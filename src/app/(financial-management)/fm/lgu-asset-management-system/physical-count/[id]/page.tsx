@@ -84,7 +84,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                 </div>
             </header>
 
-            <main className="flex-1 overflow-auto">
+            <main className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
                 <CountSessionModule sessionId={Number(id)} />
             </main>
         </div>
