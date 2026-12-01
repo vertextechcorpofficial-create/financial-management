@@ -97,7 +97,11 @@ export function DocumentPreviewDialog({ recordType, recordId, reference, memberN
               )}
             >
               {isImage(item)
-                ? <img src={fileUrl(item)} alt="" className="size-9 shrink-0 rounded object-cover" />
+                ? <>
+                    {/* Private report document. Next Image optimization cannot forward the user's auth cookies. */}
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={fileUrl(item)} alt="" className="size-9 shrink-0 rounded object-cover" />
+                  </>
                 : <span className="grid size-9 shrink-0 place-items-center rounded bg-muted text-muted-foreground"><FileText className="size-4" /></span>}
               <span className="min-w-0">
                 <span className="block truncate font-medium">{item.documentTypeName}</span>
@@ -128,6 +132,8 @@ export function DocumentPreviewDialog({ recordType, recordId, reference, memberN
           </div>
           {isImage(file)
             ? <div className="flex h-[55dvh] items-center justify-center overflow-auto rounded-xl border bg-muted/20 p-3">
+              {/* Private report document. Next Image optimization cannot forward the user's auth cookies. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={fileUrl(file)}
                 alt={file.documentTypeName}
