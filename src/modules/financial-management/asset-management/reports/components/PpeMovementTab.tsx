@@ -63,7 +63,7 @@ export default function PpeMovementTab({ report }: PpeMovementTabProps) {
                       key={idx}
                       className={
                         isGrand
-                          ? "bg-emerald-50/80 dark:bg-emerald-950/30 font-bold border-t-2 border-border"
+                          ? "bg-primary/10 font-bold border-t-2 border-border"
                           : isSubtotal
                           ? "bg-muted/20 font-bold border-t border-border/80"
                           : "hover:bg-muted/15 transition-colors"

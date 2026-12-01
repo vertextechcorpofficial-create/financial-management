@@ -159,6 +159,11 @@ export function PayrollRemittanceDialog({ initialView, initialBatchId, onClose, 
         </Button>
       ))}
     </div>
+    {view !== "detail" && (
+      <p className="mb-4 text-sm text-muted-foreground">
+        Use the posted Payroll cutoff to match deductions. Once you receive the bank remittance, record the receipt, upload the workbook, and confirm the matched batch to post it to the journal.
+      </p>
+    )}
     {error && <p role="alert" className="rounded-md border border-destructive/30 p-3 text-sm text-destructive">{error}</p>}
     {busy && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
       <Loader2 className="size-4 animate-spin" /> Processing payroll remittance...

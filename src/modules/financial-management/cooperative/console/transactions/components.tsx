@@ -23,7 +23,7 @@ export function JournalTableRow({
 }: {
   row: Row;
   paymentEndpoint: string;
-  onRemittance: (batchId: number) => void;
+  onRemittance?: (batchId: number) => void;
   onReverse: (row: Row) => void;
   onSettlement: (id: number) => void;
 }) {
@@ -33,7 +33,7 @@ export function JournalTableRow({
     .filter((value): value is string => Boolean(value)))];
   const canPrintDeposit = row.depositJournalId !== null;
   const canPrintPayment = Boolean(row.orNo && row.paymentId !== null && row.loanId !== null);
-  const canViewRemittance = row.remittanceBatchId !== null;
+  const canViewRemittance = row.remittanceBatchId !== null && Boolean(onRemittance);
   const canReverse = row.kind === "LOAN_PAYMENT" && row.paymentId !== null && row.loanId !== null &&
     !row.reversed && !row.remittanceBatchId;
   const canReverseSettlement = row.settlementId !== null && !row.settlementReversed;
@@ -97,7 +97,7 @@ export function JournalTableRow({
                 </DropdownMenuItem>
               )}
               {canViewRemittance && (
-                <DropdownMenuItem onSelect={() => onRemittance(row.remittanceBatchId!)}>View remittance</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => onRemittance?.(row.remittanceBatchId!)}>View remittance</DropdownMenuItem>
               )}
               {canReverse && <DropdownMenuItem onSelect={() => onReverse(row)}>Reverse payment</DropdownMenuItem>}
               {canReverseSettlement && <DropdownMenuItem onSelect={() => onSettlement(row.settlementId!)}>Review settlement reversal</DropdownMenuItem>}

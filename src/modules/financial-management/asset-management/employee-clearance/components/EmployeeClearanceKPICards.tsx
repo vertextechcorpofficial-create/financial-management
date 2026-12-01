@@ -19,11 +19,11 @@ export default function EmployeeClearanceKPICards({ kpis }: EmployeeClearanceKPI
       </div>
 
       {/* 2. IN CLEARANCE - Soft yellow/tan border highlighting active clearance */}
-      <div className="bg-[#fef9ee]/70 border border-[#fef08a] rounded-xl p-4 shadow-2xs space-y-1">
-        <span className="text-[10px] font-bold tracking-wider text-[#854d0e] uppercase block">
+      <div className="bg-amber-500/10 border border-amber-500/25 rounded-xl p-4 shadow-2xs space-y-1">
+        <span className="text-[10px] font-bold tracking-wider text-amber-800 dark:text-amber-300 uppercase block">
           IN CLEARANCE
         </span>
-        <div className="text-xl sm:text-2xl font-bold font-mono tracking-tight text-[#854d0e]">
+        <div className="text-xl sm:text-2xl font-bold font-mono tracking-tight text-amber-800 dark:text-amber-300">
           {kpis.inClearanceCount}
         </div>
       </div>
