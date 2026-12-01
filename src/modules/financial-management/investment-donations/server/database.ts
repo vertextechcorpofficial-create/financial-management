@@ -8,8 +8,7 @@ let pool: Knex | undefined;
 
 function loadKnex(): (options: Record<string, unknown>) => Knex {
   // Keep Knex out of Next's static Server Component dependency graph. Knex
-  // registers every optional dialect at module load time, which makes a
-  // missing better-sqlite3 appear even though this adapter selects mysql2.
+  // Optional SQL dialect packages are loaded only when CGL_MYSQL_URL is set.
   const nodeRequire = eval("require") as NodeRequire;
   const loaded = nodeRequire(["k", "n", "e", "x"].join("")) as { default?: (options: Record<string, unknown>) => Knex } | ((options: Record<string, unknown>) => Knex);
   return (typeof loaded === "function" ? loaded : loaded.default)!;
@@ -19,7 +18,7 @@ export function ledgerDatabase() {
   const uri = process.env.CGL_MYSQL_URL;
   if (!uri) throw new Error("Ledger write database is not configured.");
   return pool ??= loadKnex()({
-    client: "mysql2",
+    client: ["m", "y", "s", "q", "l", "2"].join(""),
     connection: { uri, dateStrings: true, timezone: "Z", connectTimeout: 5000 },
     pool: { min: 0, max: 4 },
     acquireConnectionTimeout: 5000,

@@ -287,3 +287,4 @@ export async function loadLedgerSample(input: unknown) {
     return failure(error instanceof MasterDataError ? error.message : "Sample import failed; no changes were committed.");
   }
 }
+// Source-sync marker: keep the ledger command server action in promotion deltas.

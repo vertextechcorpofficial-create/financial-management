@@ -19,7 +19,7 @@ async function readAnnualReviewEvents(): Promise<ReviewEvent[] | null> {
     let events: Array<Record<string, unknown>>;
     let fingerprint: string | undefined;
     if (process.env.CGL_MYSQL_URL) {
-      events = await ledgerDatabase()("cgl_annual_review_events").orderBy("revision").select("*") as Array<Record<string, unknown>>;
+      events = await ledgerDatabase()("cgl_annual_review_events").orderBy("revision").select("*") as unknown as Array<Record<string, unknown>>;
     } else {
       const request = ledgerClient();
       let snapshot: Awaited<ReturnType<typeof latestPostingSnapshot>> = null;
@@ -36,7 +36,7 @@ async function readAnnualReviewEvents(): Promise<ReviewEvent[] | null> {
       // cgl_postings is the authoritative source for the Directus posting path.
       // Fall back to the normalized event collection during migration/legacy reads.
       events = Array.isArray(snapshotEvents) ? snapshotEvents as Array<Record<string, unknown>> :
-        await ledgerRows(request, "cgl_annual_review_events", "fiscal_start,revision,id") as Array<Record<string, unknown>>;
+        await ledgerRows(request, "cgl_annual_review_events", "fiscal_start,revision,id");
     }
     const parsed = events.map(event => review.parse({ ...event, checks: typeof event.checks === "string" ? JSON.parse(event.checks) : event.checks,
       ...(fingerprint ? { stale: event.evidenceFingerprint !== fingerprint } : {}) }));
