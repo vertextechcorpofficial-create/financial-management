@@ -510,6 +510,9 @@ function AssessmentChecks({ preview }: { preview: LoanEnrollmentPreview }) {
       {payroll.state === "verified" && (
         <div className="space-y-2">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Payroll headroom</p>
+          <p className="text-xs text-muted-foreground">
+            Take-home pay is assessed using the posted VOS Payroll cutoff of {date(payroll.reference.cutoffDate)}.
+          </p>
           <Kv rows={payroll.cutoffs.map(row => [
             date(row.cutoff), peso(row.payment) + " / " + peso(row.headroom) + " headroom",
           ])} />
