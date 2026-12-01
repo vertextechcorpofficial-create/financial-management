@@ -5,7 +5,7 @@ export async function fetchData(period?: string): Promise<DataPayload> {
   const response = await fetch(`/api/fm/management-analytics/data${query}`, { cache: "no-store" });
   const body = (await response.json()) as { success: boolean; data?: DataPayload; error?: string };
   if (!response.ok || !body.success || !body.data) {
-    throw new Error(body.error ?? `The data desk could not be read (${response.status}).`);
+    throw new Error(body.error ?? `Failed to load data pipeline (${response.status}).`);
   }
   return body.data;
 }

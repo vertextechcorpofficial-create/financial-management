@@ -11,17 +11,19 @@ export function useCadence(initial?: string) {
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
 
-  const load = useCallback(async (next?: string) => {
+  const load = useCallback(async (next?: string): Promise<boolean> => {
     const mine = ++seq.current;
     setIsLoading(true);
     try {
       const payload = await fetchCadence(next);
-      if (mine !== seq.current) return;
+      if (mine !== seq.current) return false;
       setData(payload);
       setError(null);
+      return true;
     } catch (cause) {
-      if (mine !== seq.current) return;
-      setError(cause instanceof Error ? cause.message : "The pack could not be read.");
+      if (mine !== seq.current) return false;
+      setError(cause instanceof Error ? cause.message : "Failed to load reporting cadence.");
+      return false;
     } finally {
       if (mine === seq.current) setIsLoading(false);
     }

@@ -16,12 +16,12 @@ export async function fetchAlerts(state?: string, type?: string, page = 1, size 
   const response = await fetch(`/api/fm/management-analytics/alerts${query ? `?${query}` : ""}`, {
     cache: "no-store",
   });
-  return read<AlertsPayload>(response, "The alerts could not be read.");
+  return read<AlertsPayload>(response, "Failed to load alerts.");
 }
 
 export async function generateAlerts(): Promise<{ created: number; skipped: number; drafted: number }> {
   const response = await fetch("/api/fm/management-analytics/alerts/generate", { method: "POST" });
-  return read(response, "The alert sweep could not run.");
+  return read(response, "Failed to run alert sweep.");
 }
 
 export async function setAlertState(id: number, state: AlertState): Promise<{ id: number; state: AlertState }> {
@@ -30,12 +30,12 @@ export async function setAlertState(id: number, state: AlertState): Promise<{ id
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ state }),
   });
-  return read(response, "The alert could not be updated.");
+  return read(response, "Failed to update alert.");
 }
 
 export async function markAllAlertsRead(): Promise<{ updated: number }> {
   const response = await fetch("/api/fm/management-analytics/alerts/read-all", { method: "POST" });
-  return read(response, "Unread alerts could not be marked read.");
+  return read(response, "Failed to mark alerts as read.");
 }
 
 export async function setAlertPolicy(
@@ -47,7 +47,7 @@ export async function setAlertPolicy(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  return read(response, "The delivery rule could not be saved.");
+  return read(response, "Failed to save delivery rule.");
 }
 
 export interface VariancePolicyResult {
@@ -63,5 +63,5 @@ export async function saveVariancePolicy(policy: Policy): Promise<VariancePolicy
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(policy),
   });
-  return read(response, "The variance policy could not be saved.");
+  return read(response, "Failed to save variance policy.");
 }

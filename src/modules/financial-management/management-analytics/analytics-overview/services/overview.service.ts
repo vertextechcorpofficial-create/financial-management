@@ -17,7 +17,6 @@ import type {
 } from "../types";
 
 const MONTHS = 24;
-const DEFAULT_ERP_BASE = "http://goatedcodoer:8076";
 const ERP_LIVE_KEYS = new Set([
   "dist.opex",
   "dist.ncr",
@@ -45,7 +44,7 @@ interface ActiveCompanyInfo {
 }
 
 async function loadActiveCompaniesFromDirectory(): Promise<ActiveCompanyInfo[]> {
-  const fallbackBase = (process.env.SPRING_API_BASE_URL || DEFAULT_ERP_BASE).trim().replace(/\/+$/, "");
+  const fallbackBase = (process.env.SPRING_API_BASE_URL || "").trim().replace(/\/+$/, "");
   try {
     const res = await listItems<Record<string, unknown>>("company_list", {
       fields: ["company_code", "company_name", "springboot"],
@@ -67,12 +66,18 @@ async function loadActiveCompaniesFromDirectory(): Promise<ActiveCompanyInfo[]> 
   return [{ code: "MEN2", name: "MEN2", springboot: fallbackBase }];
 }
 
-async function fetchLiveErpReadings(period: string, springboot: string): Promise<LiveErpReading[] | null> {
+async function fetchLiveErpReadings(
+  period: string,
+  springboot: string,
+  companyCode: string,
+): Promise<LiveErpReading[] | null> {
+  if (!springboot) return null;
   try {
     const cookieStore = await cookies();
     const token = cookieStore.get(COOKIE_NAME)?.value;
     if (!token) return null;
-    const res = await fetch(`${springboot}/api/management-analytics/kpi-readings?period=${encodeURIComponent(period)}`, {
+    const qs = new URLSearchParams({ period, companyCode });
+    const res = await fetch(`${springboot}/api/management-analytics/kpi-readings?${qs.toString()}`, {
       method: "GET",
       headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(8000),
@@ -266,7 +271,9 @@ export async function loadOverview(params: { company?: string; asOf?: string }):
           limit: 6000,
         })
       : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
-    selectedDir?.springboot ? fetchLiveErpReadings(asOf, selectedDir.springboot) : Promise.resolve(null),
+    selectedDir?.springboot
+      ? fetchLiveErpReadings(asOf, selectedDir.springboot, isGroupView ? "ALL" : (company?.code ?? "ALL"))
+      : Promise.resolve(null),
   ]);
 
   const targets = new Map<string, number>();

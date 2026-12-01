@@ -104,7 +104,7 @@ export function useVariance(initialSize = 10) {
       setHasRead(true);
     } catch (caught) {
       if (requestSeq.current !== seq) return;
-      setError(caught instanceof Error ? caught.message : "The register could not be read.");
+      setError(caught instanceof Error ? caught.message : "Failed to load exception register.");
     } finally {
       if (requestSeq.current === seq) setLoading(false);
     }
@@ -143,7 +143,7 @@ export function useVariance(initialSize = 10) {
     try {
       setDetail(await fetchDetail(id));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "That exception could not be read.");
+      setError(caught instanceof Error ? caught.message : "Failed to load exception details.");
     }
   };
 
