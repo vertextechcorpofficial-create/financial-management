@@ -21,9 +21,9 @@ type Row = ApprovalQueue["rows"][number];
 type LoadResult<T> = { key: string; data?: T; error?: string };
 
 const sourceCards = [
-  { type: "membership" as const, label: "Membership", icon: UserPlus, tone: "slate" as const, ring: "ring-slate-500/40" },
-  { type: "loan" as const, label: "Loan", icon: HandCoins, tone: "emerald" as const, ring: "ring-emerald-500/40" },
-  { type: "withdrawal" as const, label: "Withdrawal", icon: Landmark, tone: "sky" as const, ring: "ring-sky-500/40" },
+  { type: "membership" as const, label: "Membership", icon: UserPlus, tone: "slate" as const },
+  { type: "loan" as const, label: "Loan", icon: HandCoins, tone: "emerald" as const },
+  { type: "withdrawal" as const, label: "Withdrawal", icon: Landmark, tone: "sky" as const },
 ];
 
 async function loadRequest<T>(url: string, signal: AbortSignal, message: string): Promise<T> {
@@ -79,11 +79,6 @@ export default function ApprovalsModule() {
 
   function setTypeFilter(value: ApprovalType | "") {
     setType(value);
-    resetPaging();
-  }
-
-  function toggleType(value: ApprovalType) {
-    setType(current => current === value ? "" : value);
     resetPaging();
   }
 
@@ -176,16 +171,7 @@ export default function ApprovalsModule() {
               : tile?.state === "pending_rollout" ? "Pending rollout"
                 : unavailable ? "Temporarily unavailable" : "Loading...";
             return (
-              <button
-                key={card.type}
-                type="button"
-                aria-pressed={type === card.type}
-                className={cn(
-                  "rounded-xl text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40",
-                  type === card.type && `ring-2 ring-offset-2 ring-offset-background ${card.ring}`,
-                )}
-                onClick={() => toggleType(card.type)}
-              >
+              <div key={card.type}>
                 <MetricCard
                   icon={card.icon}
                   label={card.label}
@@ -194,7 +180,7 @@ export default function ApprovalsModule() {
                   tone={unavailable ? "rose" : card.tone}
                   alert={unavailable}
                 />
-              </button>
+              </div>
             );
           })}
         </div>
