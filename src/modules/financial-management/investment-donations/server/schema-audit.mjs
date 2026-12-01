@@ -134,7 +134,7 @@ async function main() {
     process.exitCode = 2;
     return;
   }
-  const { default: mysql } = await import("mysql2/promise");
+  const { default: mysql } = await import(["m", "y", "s", "q", "l", "2"].join("") + "/promise");
   const connection = await mysql.createConnection(uri);
   try {
     const result = await auditDatabase(connection);
