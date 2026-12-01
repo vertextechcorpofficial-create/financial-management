@@ -22,7 +22,7 @@ import {
 } from "./withdrawal-store";
 
 type Snapshot = Awaited<ReturnType<typeof readWithdrawalSnapshots>>[number];
-type Command = "WITHDRAWAL_FILE" | "WITHDRAWAL_RELEASE" | "WITHDRAWAL_REJECT" | "WITHDRAWAL_CANCEL";
+type Command = "WITHDRAWAL_FILE" | "WITHDRAWAL_RELEASE" | "WITHDRAWAL_REJECT" | "WITHDRAWAL_CANCEL" | "WITHDRAWAL_REVISE";
 const fingerprint = z.string().regex(/^[a-f0-9]{64}$/);
 const requestKey = z.uuid();
 const reason = z.string().trim().min(1, "Enter a reason.").max(500);
@@ -37,6 +37,10 @@ const release = z.object({
 });
 const decision = z.discriminatedUnion("action", [release, z.object({ action: z.literal("reject"), requestKey, reason })]);
 const cancellation = z.object({ requestKey, reason });
+const revisionSubmission = z.object({
+  amount, releaseMethod: withdrawalMethod, reason: z.string().trim().max(200).default(""),
+  requestKey, fingerprint,
+});
 const resultSchema = z.object({
   id: withdrawalId, reference: z.string(), status: withdrawalStatus, amount: money,
   journalNo: z.string().nullable(),
@@ -309,7 +313,76 @@ export async function cancelWithdrawal(id: number, payload: unknown, actor: Loan
   return closeWithdrawal(id, parse(cancellation, payload), actor, "cancel");
 }
 
+export async function getWithdrawalRevision(id: number) {
+  ensureEnabled();
+  if (!withdrawalId.safeParse(id).success) throw new WithdrawalError(400, "Choose a valid withdrawal request.");
+  const request = await readWithdrawalRequest(id);
+  if (request.status !== "REJECTED") {
+    return {
+      canRevise: false as const, message: "This request is not waiting for revision.",
+      request: null, draft: null, reason: request.decisionReason,
+    };
+  }
+  return {
+    canRevise: true as const, message: null,
+    request: {
+      id: request.id, reference: request.reference, memberId: request.memberId,
+      memberNo: request.memberNo, memberName: request.memberName, department: request.department,
+    },
+    draft: { amount: request.amount, releaseMethod: request.releaseMethod, reason: request.requestReason ?? "" },
+    reason: request.decisionReason,
+  };
+}
+
+export async function reviseWithdrawal(id: number, payload: unknown, actor: LoanActor) {
+  ensureEnabled();
+  if (!withdrawalId.safeParse(id).success) throw new WithdrawalError(400, "Choose a valid withdrawal request.");
+  const input = parse(revisionSubmission, payload);
+  const command = {
+    type: "WITHDRAWAL_REVISE" as const, key: input.requestKey,
+    hash: loanDigest([actor.actorId, id, input]), result: resultSchema,
+  };
+  return runCommand(command, () => recordWithdrawalRevision(id, input, actor, command));
+}
+
+async function recordWithdrawalRevision(
+  id: number, input: z.infer<typeof revisionSubmission>, actor: LoanActor, command: ReceiptCommand,
+) {
+  const request = await readWithdrawalRequest(id);
+  if (request.status !== "REJECTED") {
+    throw new WithdrawalError(409, "This request is not waiting for revision.", "WITHDRAWAL_NOT_REVISABLE");
+  }
+  const review = await filingReview(request.memberId);
+  if (review.fingerprint !== input.fingerprint) throw staleWithdrawal();
+  if (review.issue) throw new WithdrawalError(422, review.issue);
+  if (amountToCents(input.amount) > amountToCents(review.balance.availableSavings)) {
+    throw new WithdrawalError(422, "The amount exceeds the available savings.", "WITHDRAWAL_INPUT", { amount: "Enter an amount within available savings." });
+  }
+  return writeSavingsCommand(command, request.memberId, review.revision, actor, writeErrors, async now => {
+    const date = todayManila(now);
+    if (date !== review.date) throw staleWithdrawal();
+    const result: Result = { id, reference: request.reference, status: "PENDING", amount: input.amount, journalNo: null };
+    const event = cooperativeAuditEvent(actor, {
+      subject: { type: "WITHDRAWAL", id }, action: "WITHDRAWAL_REVISED",
+      before: {
+        status: request.status, amount: request.amount, releaseMethod: request.releaseMethod,
+        reason: request.requestReason, decisionReason: request.decisionReason,
+      },
+      after: { status: "PENDING", amount: input.amount, releaseMethod: input.releaseMethod, reason: input.reason || null },
+    }, now);
+    return {
+      result,
+      relations: { withdrawal_event_id: { ...event, actor_name: actor.actorName } },
+      membership: { withdrawal_requests: { update: [{
+        id, status: "PENDING", amount: input.amount, release_method: input.releaseMethod, request_reason: input.reason || null,
+        decided_at: null, decided_by: null, decision_reason: null,
+      }] } },
+    };
+  });
+}
+
 export type WithdrawalDetail = Awaited<ReturnType<typeof getWithdrawalDetail>>;
 export type WithdrawalFilingReview = Awaited<ReturnType<typeof getWithdrawalFilingReview>>;
 export type StaffWithdrawalRequests = Awaited<ReturnType<typeof listStaffWithdrawalRequests>>;
 export type WithdrawalDecision = Awaited<ReturnType<typeof decideWithdrawal>>;
+export type WithdrawalRevisionSeed = Awaited<ReturnType<typeof getWithdrawalRevision>>;

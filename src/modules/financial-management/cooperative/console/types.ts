@@ -270,7 +270,7 @@ export const LOAN_STATUS_LABEL: Record<LoanStatus, string> = {
 export const WITHDRAWAL_STATUS_LABEL: Record<WithdrawalStatus, string> = {
   PENDING: "Pending",
   RELEASED: "Released",
-  REJECTED: "Rejected",
+  REJECTED: "For revision",
   CANCELLED: "Cancelled",
 };
 
