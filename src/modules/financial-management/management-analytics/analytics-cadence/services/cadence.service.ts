@@ -361,19 +361,19 @@ export async function loadCadence(requested?: string): Promise<CadencePayload> {
       rhythm: "DAILY",
       label: "Daily",
       headline:
-        totalOverdue > 0 ? `${totalOverdue} memo${totalOverdue === 1 ? "" : "s"} overdue` : "Nothing overdue today",
+        totalOverdue > 0 ? `${totalOverdue} memo${totalOverdue === 1 ? "" : "s"} overdue` : "No overdue memos",
       detail:
         totalOverdue > 0
-          ? "Owners confirm or file; the escalation sweep runs the next business day."
-          : "No exception is past its memo deadline.",
+          ? "Pending owner confirmation or memo submission; escalation runs next business day."
+          : "All exception memos are within deadline.",
       count: totalOverdue,
       tone: totalOverdue > 0 ? "danger" : "success",
     },
     {
       rhythm: "WEEKLY",
       label: "Weekly",
-      headline: `${totalOpen} exception${totalOpen === 1 ? "" : "s"} on the board`,
-      detail: "Controllers review movement before the monthly pack closes.",
+      headline: `${totalOpen} open exception${totalOpen === 1 ? "" : "s"}`,
+      detail: "Controller review of open exceptions prior to monthly close.",
       count: totalOpen,
       tone: totalOpen > 0 ? "warning" : "success",
     },
@@ -381,7 +381,7 @@ export async function loadCadence(requested?: string): Promise<CadencePayload> {
       rhythm: "MONTHLY",
       label: "Monthly",
       headline: `${readings} of ${expected} measures read for ${period}`,
-      detail: "Close the month, run the checks, then hold the management review.",
+      detail: "Complete monthly close and validation checks before executive review.",
       count: readings,
       tone: readings >= expected ? "success" : readings > 0 ? "warning" : "danger",
     },

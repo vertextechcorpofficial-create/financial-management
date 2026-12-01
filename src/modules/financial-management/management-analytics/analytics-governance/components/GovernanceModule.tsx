@@ -144,7 +144,7 @@ function GrantDialog({
 
   const submit = async () => {
     if (missing.length > 0) {
-      setError(`Still to choose: ${missing.join(", ")}.`);
+      setError(`Required: ${missing.join(", ")}.`);
       return;
     }
     setError(null);
@@ -194,7 +194,7 @@ function GrantDialog({
               </SelectContent>
             </Select>
           </div>
-          {error ? <Notice tone="danger" title="Nothing was saved">{error}</Notice> : null}
+          {error ? <Notice tone="danger" title="Validation error">{error}</Notice> : null}
         </div>
         <DialogFooter className="border-t border-border bg-muted/20 px-6 py-4">
           <Button variant="outline" onClick={() => onOpenChange(false)}>Close</Button>
@@ -317,7 +317,7 @@ function RaiseChangeDialog({
   const [changeType, setChangeType] = useState("Threshold adjustment");
   const [summary, setSummary] = useState("");
 
-  const missing = summary.trim().length < 10 ? "what changes, in at least a sentence" : "";
+  const missing = summary.trim().length < 10 ? "Enter at least 10 characters describing the change." : "";
 
   const submit = async () => {
     if (missing) return;
@@ -334,7 +334,7 @@ function RaiseChangeDialog({
       <DialogContent showCloseButton={false} className="flex max-h-[85vh] w-[95vw] flex-col overflow-hidden rounded-2xl p-0 sm:max-w-[560px]">
         <DialogHeader className="space-y-1 border-b border-border px-6 py-4">
           <DialogTitle className="text-base font-semibold">Raise a change</DialogTitle>
-          <p className="text-xs text-muted-foreground">A change of method is approved before it takes effect, and the decision is kept.</p>
+          <p className="text-xs text-muted-foreground">Method and threshold changes require approval before taking effect.</p>
         </DialogHeader>
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4">
           <div className="space-y-1.5">
@@ -366,7 +366,7 @@ function RaiseChangeDialog({
               onChange={(event) => setSummary(event.target.value)}
               rows={4}
               maxLength={450}
-              placeholder="Raise the freight threshold from 8% to 9%; the lanes renegotiated contracts."
+              placeholder="e.g. Increase freight threshold from 8% to 9% following lane contract renewal."
               aria-invalid={summary.length > 0 && Boolean(missing)}
             />
             <p className="text-[11px] text-muted-foreground">{summary.trim().length}/450 characters</p>
@@ -579,7 +579,7 @@ export function GovernanceModule() {
 
   if (governance.error) {
     return (
-      <Notice tone="danger" title="Access and governance could not be read">
+      <Notice tone="danger" title="Failed to load governance data">
         {governance.error}
       </Notice>
     );
@@ -605,8 +605,6 @@ export function GovernanceModule() {
           </>
         }
       />
-
-      <ErpOrgRosterPanel />
 
       {!data && governance.isLoading ? (
         <Panel className="p-6">
@@ -715,6 +713,7 @@ export function GovernanceModule() {
 
           {/* 2. Organisation (Editable Company Registry + Positions per Company) */}
           <TabsContent value="organisation" className="space-y-4">
+            <ErpOrgRosterPanel />
             <Panel>
               <PanelHead
                 title="Company Registry"

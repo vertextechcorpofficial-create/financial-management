@@ -50,13 +50,16 @@ export function ErpFormulaPanel({
   kpiKey,
   period,
   sourceCodes,
+  companyCode,
 }: {
   kpiKey: string;
   period: string;
   sourceCodes?: string | null;
+  companyCode?: string;
 }) {
   const supported = ERP_LIVE_KEYS.has(kpiKey) || (sourceCodes ?? "").toUpperCase().includes("ERP");
-  const requestKey = `${kpiKey}|${period}`;
+  const effectiveCompany = companyCode?.trim() || "ALL";
+  const requestKey = `${kpiKey}|${period}|${effectiveCompany}`;
   const [state, setState] = useState<{
     key: string;
     status: "ready" | "error";
@@ -68,7 +71,8 @@ export function ErpFormulaPanel({
     if (!supported || !period) return;
     let cancelled = false;
 
-    fetch(`/api/fm/management-analytics/erp-readings?period=${encodeURIComponent(period)}`, {
+    const qs = new URLSearchParams({ period, companyCode: effectiveCompany });
+    fetch(`/api/fm/management-analytics/erp-readings?${qs.toString()}`, {
       cache: "no-store",
     })
       .then(async (res) => {
@@ -83,7 +87,7 @@ export function ErpFormulaPanel({
             key: requestKey,
             status: "error",
             reading: null,
-            error: body?.error || `Live ERP inputs unavailable (${res.status}).`,
+            error: body?.error || `ERP formula inputs unavailable (${res.status}).`,
           });
           return;
         }
@@ -96,7 +100,7 @@ export function ErpFormulaPanel({
             key: requestKey,
             status: "error",
             reading: null,
-            error: "Could not reach ERP_SERVER for live inputs.",
+            error: "Unable to load ERP formula inputs.",
           });
         }
       });
@@ -104,7 +108,7 @@ export function ErpFormulaPanel({
     return () => {
       cancelled = true;
     };
-  }, [kpiKey, period, requestKey, supported]);
+  }, [effectiveCompany, kpiKey, period, requestKey, supported]);
 
   if (!supported) return null;
 
@@ -127,7 +131,7 @@ export function ErpFormulaPanel({
   if (!state.reading) {
     return (
       <div className="rounded-lg border border-border/60 bg-muted/20 p-3 text-xs text-muted-foreground">
-        No live ERP breakdown was returned for <span className="font-mono">{kpiKey}</span> in {period}.
+        No ERP calculation breakdown available for <span className="font-mono">{kpiKey}</span> in {period}.
       </div>
     );
   }
@@ -139,12 +143,12 @@ export function ErpFormulaPanel({
   return (
     <div className="space-y-2.5 rounded-xl border border-border/70 bg-muted/15 p-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <MicroLabel>How it was worked out · ERP ({period})</MicroLabel>
+        <MicroLabel>Calculation Breakdown · ERP ({period})</MicroLabel>
         <ErpTags kpiKey={kpiKey} sourceCodes="ERP" basis={state.reading.basis} />
       </div>
 
       {formulaText ? (
-        <Callout tone="primary" title="Working formula (assumed until confirmed)">
+        <Callout tone="primary" title="Formula">
           {formulaText}
         </Callout>
       ) : null}

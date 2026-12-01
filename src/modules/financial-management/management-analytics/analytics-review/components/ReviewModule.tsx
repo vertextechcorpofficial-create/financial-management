@@ -195,7 +195,8 @@ function ActiveItemWorkspace({
   useEffect(() => {
     if (!exception?.kpi_id) return;
     let cancelled = false;
-    fetch(`/api/fm/management-analytics/tiers/${exception.kpi_id}`, { cache: "no-store" })
+    const qs = new URLSearchParams({ period, companyCode: exception.companyCode || "ALL" });
+    fetch(`/api/fm/management-analytics/tiers/${exception.kpi_id}?${qs.toString()}`, { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((body: {
         data?: {
@@ -220,7 +221,7 @@ function ActiveItemWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [exception?.kpi_id, exception?.dp]);
+  }, [exception?.kpi_id, exception?.dp, exception?.companyCode, period]);
 
   const activePreview = exception && kpiPreview?.kpiId === exception.kpi_id ? kpiPreview : null;
 
@@ -320,7 +321,12 @@ function ActiveItemWorkspace({
             </div>
           ) : null}
 
-          <ErpFormulaPanel kpiKey={exception.kpiKey} period={period} sourceCodes={exception.sourceCodes} />
+          <ErpFormulaPanel
+            kpiKey={exception.kpiKey}
+            period={period}
+            sourceCodes={exception.sourceCodes}
+            companyCode={exception.companyCode}
+          />
 
           <div className="grid gap-3 rounded-lg border border-border/60 bg-muted/15 p-3 sm:grid-cols-2">
             <div>
@@ -380,7 +386,7 @@ function ActiveItemWorkspace({
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-muted-foreground">
-              Feeds past their freshness window during {period}. Confirm whether numbers on this agenda remain provisional.
+              Feeds past SLA for {period}. Confirm whether affected figures remain provisional.
             </p>
             <Link
               href={`/fm/management-analytics/analytics-data?period=${encodeURIComponent(period)}`}

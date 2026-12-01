@@ -3,9 +3,10 @@
 import * as React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { RotateCcw } from "lucide-react";
+import { RotateCcw, Save, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
 import {
@@ -19,6 +20,7 @@ import {
   Stat,
 } from "./BoardKit";
 import {
+  COMPANY_PARAM,
   CURRENCY_PARAM,
   FX_PHP_PER_USD,
   PERIOD_PARAM,
@@ -29,6 +31,8 @@ import {
 import { useErpEndpoint } from "./useErpEndpoint";
 import { useScenario } from "../hooks/useScenario";
 import { Notice } from "./Notice";
+import { RemoveScenarioDialog } from "./RemoveScenarioDialog";
+import type { ScenarioRow } from "../types";
 
 interface FinancialSummaryPayload {
   sample?: boolean;
@@ -87,15 +91,25 @@ const PRESETS: Array<{ label: string; levers: Levers }> = [
 
 export function ScenarioModule() {
   const searchParams = useSearchParams();
+  const companyCode = searchParams.get(COMPANY_PARAM)?.trim() || "ALL";
   const currency: CurrencyCode = searchParams.get(CURRENCY_PARAM) === "USD" ? "USD" : "PHP";
   const periodParam = searchParams.get(PERIOD_PARAM);
   const period = isPeriod(periodParam) ? periodParam : recentPeriods(1)[0];
 
   const scenario = useScenario();
-  const fin = useErpEndpoint<FinancialSummaryPayload>("financial-summary", { period });
-  const fx = useErpEndpoint<FxRatesPayload>("fx-rates", { from: period, to: period, base: "PHP", quote: "USD" });
+  const fin = useErpEndpoint<FinancialSummaryPayload>("financial-summary", { period, companyCode });
+  const fx = useErpEndpoint<FxRatesPayload>("fx-rates", {
+    from: period,
+    to: period,
+    base: "PHP",
+    quote: "USD",
+    companyCode,
+  });
 
   const [levers, setLevers] = React.useState<Levers>(DEFAULT_LEVERS);
+  const [scenarioName, setScenarioName] = React.useState("");
+  const [scenarioNote, setScenarioNote] = React.useState("");
+  const [removeTarget, setRemoveTarget] = React.useState<ScenarioRow | null>(null);
 
   const fxRate = fx.data?.rates?.[0]?.monthlyAverage ?? fx.data?.annualBudgetRate ?? FX_PHP_PER_USD;
   const scale = currency === "USD" ? 1 / fxRate : 1;
@@ -182,23 +196,39 @@ export function ScenarioModule() {
 
   if (scenario.error) {
     return (
-      <Notice tone="danger" title="The planner could not be read">
+      <Notice tone="danger" title="Failed to load scenarios">
         {scenario.error}
       </Notice>
     );
   }
 
   const isDirty = Object.values(levers).some((v) => v !== 0);
+  const savedScenarios = scenario.data?.scenarios ?? [];
+
+  const handleSaveScenario = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const trimmed = scenarioName.trim();
+    if (!trimmed) return;
+    const created = await scenario.save({
+      name: trimmed,
+      basePeriod: period,
+      note: scenarioNote.trim() || null,
+    });
+    if (created) {
+      setScenarioName("");
+      setScenarioNote("");
+    }
+  };
 
   return (
     <div className="space-y-5">
       <BoardHeader
         eyebrow="Management Analytics · What-If Modeling"
-        title={`Scenario Planner · ${fin.data?.companyName ?? men2?.name ?? "MEN2 Distribution"}`}
-        subtitle="Stress-test Revenue, Contribution Margin, Fixed Costs, Cash Conversion Cycle, and USD/PHP against EBITDA and Days Cash."
+        title={`Scenario Planner · ${fin.data?.companyName ?? men2?.name ?? (companyCode === "ALL" ? "Group" : companyCode)}`}
+        subtitle="Model revenue, contribution margin, fixed costs, cash conversion cycle, and FX impacts on EBITDA and liquidity."
         meta={
           <div className="flex flex-wrap items-center gap-2">
-            {fin.sample ? <SampleBadge label="Sample financial baseline · BCK_DUMMY" /> : hasFinancialModel ? <LiveBadge /> : null}
+            {fin.sample ? <SampleBadge label="Sample financial baseline" /> : hasFinancialModel ? <LiveBadge /> : null}
             <span className="rounded-md border border-border/70 bg-muted/40 px-2.5 py-1 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
               {currency === "USD" ? `USD @ ₱${fxRate.toFixed(2)}` : `PHP · ${period}`}
             </span>
@@ -206,24 +236,31 @@ export function ScenarioModule() {
         }
       />
 
-      {!hasFinancialModel && !fin.loading ? (
+      {fin.forbidden ? (
+        <Callout tone="warning" title="Access restricted">
+          {fin.error ?? "Your role does not have permission to view the financial summary baseline."}
+        </Callout>
+      ) : fin.error && !fin.loading ? (
+        <Callout tone="danger" title="Financial baseline unavailable">
+          {fin.error}
+        </Callout>
+      ) : !hasFinancialModel && !fin.loading ? (
         <>
-          <Callout tone="warning" title="Waiting on Financial Baseline Endpoints from ERP_SERVER">
-            <code className="font-mono text-[11px]">GET /api/management-analytics/financial-summary</code> is not yet
-            available on this server. Revenue, Contribution Margin, and Cash Conversion Cycle remain disabled rather
-            than invented.{" "}
+          <Callout tone="warning" title="Financial baseline unavailable">
+            Financial summary data is not yet available for this scope. Revenue, contribution margin, and cash
+            conversion cycle inputs are disabled until baseline figures are returned.{" "}
             <Link href="/fm/management-analytics/analytics-data" className="font-medium underline">
-              Inspect live ERP metrics in Data Life Cycle →
+              Check ERP data status →
             </Link>
           </Callout>
           {men2 ? (
             <Panel>
-              <PanelHead title={`${men2.name} · Available Inputs`} description="Only verified ERP figures shown." />
+              <PanelHead title={`${men2.name} · Available Inputs`} description="Verified ERP figures." />
               <div className="grid grid-cols-2 gap-4 p-4 sm:grid-cols-4">
                 <Stat label="Annual Opex Run-rate" value={fmtM(men2.fixed)} note={men2.kpiBasis} />
-                <Stat label="Annual Revenue" value="—" note="Awaiting ERP endpoint" />
-                <Stat label="Contribution Margin" value="—" note="Awaiting ERP endpoint" />
-                <Stat label="Cash Conversion Cycle" value="—" note="Awaiting ERP endpoint" />
+                <Stat label="Annual Revenue" value="—" note="Awaiting ERP baseline" />
+                <Stat label="Contribution Margin" value="—" note="Awaiting ERP baseline" />
+                <Stat label="Cash Conversion Cycle" value="—" note="Awaiting ERP baseline" />
               </div>
             </Panel>
           ) : null}
@@ -233,10 +270,8 @@ export function ScenarioModule() {
       ) : (
         <>
           {fin.sample ? (
-            <Callout tone="warning" title="Running on ERP Test-Server Sample Baseline (sample: true)">
-              Financial summary figures below come from <code className="font-mono text-[11px]">BCK_DUMMY</code> sample
-              responses so you can test the Scenario Workbench layout. Live ERP COGS and inventory valuation are still
-              pending.
+            <Callout tone="warning" title="Sample baseline active">
+              Showing sample ERP financial summary figures for modeling. Live COGS and inventory valuation are pending.
             </Callout>
           ) : null}
 
@@ -435,6 +470,91 @@ export function ScenarioModule() {
           </div>
         </>
       )}
+
+      {/* Saved Scenarios */}
+      <Panel>
+        <PanelHead
+          title="Saved Scenarios"
+          description="Save, activate, or remove named scenario presets."
+          count={`${savedScenarios.length} saved`}
+        />
+        <form onSubmit={(e) => void handleSaveScenario(e)} className="flex flex-wrap items-center gap-2 border-b border-border/60 px-4 py-3">
+          <Input
+            value={scenarioName}
+            onChange={(e) => setScenarioName(e.target.value)}
+            placeholder="Scenario name (e.g. FY26 Downside)"
+            aria-label="Scenario name"
+            className="h-8 w-full sm:w-[240px]"
+          />
+          <Input
+            value={scenarioNote}
+            onChange={(e) => setScenarioNote(e.target.value)}
+            placeholder="Optional note"
+            aria-label="Scenario note"
+            className="h-8 w-full sm:w-[260px]"
+          />
+          <Button type="submit" size="sm" className="h-8 gap-1.5" disabled={scenario.isSaving || !scenarioName.trim()}>
+            <Save className="h-3.5 w-3.5" aria-hidden />
+            {scenario.isSaving ? "Saving…" : "Save scenario"}
+          </Button>
+        </form>
+        {savedScenarios.length === 0 ? (
+          <p className="px-4 py-5 text-xs text-muted-foreground">No saved scenarios yet.</p>
+        ) : (
+          <ul className="divide-y divide-border/50">
+            {savedScenarios.map((row) => (
+              <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-foreground">{row.name}</span>
+                    {row.is_active ? (
+                      <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+                        Active
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="text-muted-foreground">
+                    Base {row.base_period}
+                    {row.note ? ` · ${row.note}` : ""}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {!row.is_active ? (
+                    <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => void scenario.activate(row.id)}>
+                      Activate
+                    </Button>
+                  ) : null}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-2 text-xs text-muted-foreground hover:text-destructive"
+                    disabled={Boolean(row.is_active)}
+                    title={row.is_active ? "Activate another scenario before removing this one." : "Remove scenario"}
+                    onClick={() => setRemoveTarget(row)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+
+      <RemoveScenarioDialog
+        row={removeTarget}
+        open={removeTarget !== null}
+        busy={scenario.isSaving}
+        onOpenChange={(open) => {
+          if (!open) setRemoveTarget(null);
+        }}
+        onConfirm={async (id) => {
+          const target = removeTarget;
+          setRemoveTarget(null);
+          await scenario.remove(id, target?.name ?? "scenario");
+        }}
+      />
     </div>
   );
 }
