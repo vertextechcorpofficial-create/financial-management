@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Image from "next/image";
 import { ArrowDown, ArrowUp, ChevronsUpDown, Eye, History, MoreHorizontal, Package, Pencil } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -98,11 +99,13 @@ function Thumb({ fileId, alt }: { fileId: string | null; alt: string }) {
     );
   }
   return (
-    <img
+    <Image
       src={"/api/fm/lgu-asset-management-system/registry/image/" + fileId}
       alt={alt}
+      width={36}
+      height={36}
+      unoptimized
       className="h-9 w-9 shrink-0 rounded border object-cover"
-      loading="lazy"
     />
   );
 }

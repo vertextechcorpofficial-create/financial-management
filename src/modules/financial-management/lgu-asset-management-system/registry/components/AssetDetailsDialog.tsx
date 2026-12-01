@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Image from "next/image";
 import {
   Dialog,
   DialogContent,
@@ -73,9 +74,12 @@ export function AssetDetailsDialog({ open, onOpenChange, asset, lookups }: Asset
         <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-4">
           <div className="mb-4 flex items-start gap-4">
             {asset.item_image ? (
-              <img
+              <Image
                 src={"/api/fm/lgu-asset-management-system/registry/image/" + asset.item_image}
                 alt={asset.description}
+                width={96}
+                height={96}
+                unoptimized
                 className="h-24 w-24 rounded border object-cover"
               />
             ) : (

@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { CloudUpload } from "lucide-react";
+import Image from "next/image";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -253,9 +254,12 @@ export function AssetFormDialog({ open, onOpenChange, lookups, initial, busy, on
             >
               {itemImage ? (
                 <>
-                  <img
+                  <Image
                     src={"/api/fm/lgu-asset-management-system/registry/image/" + itemImage}
                     alt="Asset photo"
+                    width={80}
+                    height={80}
+                    unoptimized
                     className="h-20 w-20 rounded object-cover"
                   />
                   <span className="text-xs text-muted-foreground">Click or drop to replace</span>
