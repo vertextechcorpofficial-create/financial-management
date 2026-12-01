@@ -32,6 +32,7 @@ export function TiersModule() {
   const catalog = useCatalog();
   const [detail, setDetail] = useState<CatalogDetail | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
 
   const pageCount = useMemo(
@@ -57,10 +58,13 @@ export function TiersModule() {
     setDetailOpen(true);
     setDetail(null);
     setDetailError(null);
+    setDetailLoading(true);
     try {
       setDetail(await fetchCatalogDetail(row.kpi.id));
     } catch (cause) {
-      setDetailError(cause instanceof Error ? cause.message : "The KPI could not be read.");
+      setDetailError(cause instanceof Error ? cause.message : "Failed to load KPI details.");
+    } finally {
+      setDetailLoading(false);
     }
   };
 
@@ -70,8 +74,8 @@ export function TiersModule() {
         title="Analytics Taxonomy & KPI Catalogue"
         subtitle={
           catalog.period
-            ? `Four analytics maturity tiers (Descriptive, Diagnostic, Predictive, Prescriptive) and every measure the group runs, judged on ${catalog.period}.`
-            : "Four analytics maturity tiers (Descriptive, Diagnostic, Predictive, Prescriptive) and every measure the group runs."
+            ? `Descriptive, Diagnostic, Predictive, and Prescriptive KPI taxonomy as of ${catalog.period}.`
+            : "Descriptive, Diagnostic, Predictive, and Prescriptive KPI taxonomy."
         }
         meta={
           <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium tabular-nums text-muted-foreground">
@@ -80,7 +84,11 @@ export function TiersModule() {
         }
       />
 
-      <AnalyticsTaxonomyPanel rows={catalog.rows} allOptions={catalog.allOptions} />
+      <AnalyticsTaxonomyPanel
+        rows={catalog.rows}
+        allOptions={catalog.allOptions}
+        companyCode={catalog.filters.company}
+      />
 
       <Panel>
         <PanelHead
@@ -180,7 +188,7 @@ export function TiersModule() {
 
         {catalog.error ? (
           <div className={`border-l-[3px] border-destructive bg-destructive/10 px-4 py-3 text-sm`}>
-            <p className="font-medium">The catalogue could not be read.</p>
+            <p className="font-medium">Failed to load KPI catalogue.</p>
             <p className="text-muted-foreground">{catalog.error}</p>
           </div>
         ) : null}
@@ -272,7 +280,7 @@ export function TiersModule() {
           </table>
           {!catalog.isLoading && catalog.total === 0 ? (
             <p className="px-4 py-8 text-center text-sm text-muted-foreground">
-              No measure matches these filters. Clear one, or change the category.
+              No KPIs match the current filters.
             </p>
           ) : null}
         </div>
@@ -317,10 +325,14 @@ export function TiersModule() {
         />
       </Panel>
 
-      <KpiDetailDialog detail={detail} open={detailOpen} onOpenChange={setDetailOpen} />
-      {detailError && detailOpen ? (
-        <p className="text-sm text-destructive">{detailError}</p>
-      ) : null}
+      <KpiDetailDialog
+        detail={detail}
+        open={detailOpen}
+        onOpenChange={setDetailOpen}
+        loading={detailLoading}
+        error={detailError}
+        companyCode={catalog.filters.company}
+      />
     </div>
   );
 }

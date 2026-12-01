@@ -173,7 +173,7 @@ export function ExecutivePackDialog({
     autoTable(doc, {
       startY: yAfterHealth + 18,
       head: [["Company", "Measure", compare === "ytd" ? "YTD Avg" : "Actual", compareLabel, "Variance", "Status"]],
-      body: scorecard.slice(0, 60).map((item) => [
+      body: scorecard.map((item) => [
         item.companyCode,
         item.name,
         formatMetric(compare === "ytd" ? item.ytdActual : item.actual, item.unit, item.dp, currency),
@@ -275,8 +275,10 @@ export function ExecutivePackDialog({
                     <th className="px-3 py-2">Company</th>
                     <th className="px-3 py-2 text-right">Health</th>
                     <th className="px-3 py-2 text-right">On track</th>
-                    <th className="px-3 py-2 text-right">Watch / Prov.</th>
+                    <th className="px-3 py-2 text-right">Watch</th>
+                    <th className="px-3 py-2 text-right">Provisional</th>
                     <th className="px-3 py-2 text-right">Breach</th>
+                    <th className="px-3 py-2 text-right">Favorable</th>
                     <th className="px-3 py-2 text-right">Open</th>
                     <th className="px-3 py-2 text-right">Overdue</th>
                   </tr>
@@ -288,9 +290,11 @@ export function ExecutivePackDialog({
                       <td className="px-3 py-2 text-right font-mono tabular-nums">
                         {row.health !== null ? Math.round(row.health) : "—"}
                       </td>
-                      <td className="px-3 py-2 text-right font-mono tabular-nums">{row.onTrack + row.favourable}</td>
-                      <td className="px-3 py-2 text-right font-mono tabular-nums">{row.watch + row.provisional}</td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums">{row.onTrack}</td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums">{row.watch}</td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums">{row.provisional}</td>
                       <td className="px-3 py-2 text-right font-mono tabular-nums text-destructive">{row.breach}</td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums">{row.favourable}</td>
                       <td className="px-3 py-2 text-right font-mono tabular-nums">{row.exceptionsOpen}</td>
                       <td className="px-3 py-2 text-right font-mono tabular-nums">{row.memoOverdue}</td>
                     </tr>

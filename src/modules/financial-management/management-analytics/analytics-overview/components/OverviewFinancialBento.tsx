@@ -100,14 +100,14 @@ function AgingBarRow({
   );
 }
 
-export function OverviewFinancialBento({ asOf }: { asOf: string }) {
+export function OverviewFinancialBento({ asOf, companyCode }: { asOf: string; companyCode: string }) {
   const search = useSearchParams();
   const currency: CurrencyCode = search.get(CURRENCY_PARAM) === "USD" ? "USD" : "PHP";
   const scale = currency === "USD" ? 1 / FX_PHP_PER_USD : 1;
   const symbol = currency === "USD" ? "$" : "₱";
 
-  const opex = useErpEndpoint<OpexBreakdownPayload>("financial/opex-breakdown", { period: asOf });
-  const aging = useErpEndpoint<WorkingCapitalAgingPayload>("financial/working-capital-aging", { period: asOf });
+  const opex = useErpEndpoint<OpexBreakdownPayload>("financial/opex-breakdown", { period: asOf, companyCode });
+  const aging = useErpEndpoint<WorkingCapitalAgingPayload>("financial/working-capital-aging", { period: asOf, companyCode });
 
   if (!opex.loading && !aging.loading && !opex.available && !aging.available) {
     return null;

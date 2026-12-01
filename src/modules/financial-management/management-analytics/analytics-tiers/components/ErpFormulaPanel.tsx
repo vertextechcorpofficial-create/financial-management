@@ -50,13 +50,16 @@ export function ErpFormulaPanel({
   kpiKey,
   period,
   sourceCodes,
+  companyCode = "ALL",
 }: {
   kpiKey: string;
   period: string;
   sourceCodes?: string | null;
+  companyCode?: string;
 }) {
   const supported = ERP_LIVE_KEYS.has(kpiKey) || (sourceCodes ?? "").toUpperCase().includes("ERP");
-  const requestKey = `${kpiKey}|${period}`;
+  const resolvedCompany = companyCode?.trim() || "ALL";
+  const requestKey = `${kpiKey}|${period}|${resolvedCompany}`;
   const [state, setState] = useState<{
     key: string;
     status: "ready" | "error";
@@ -68,9 +71,10 @@ export function ErpFormulaPanel({
     if (!supported || !period) return;
     let cancelled = false;
 
-    fetch(`/api/fm/management-analytics/erp-readings?period=${encodeURIComponent(period)}`, {
-      cache: "no-store",
-    })
+    fetch(
+      `/api/fm/management-analytics/erp-readings?period=${encodeURIComponent(period)}&companyCode=${encodeURIComponent(resolvedCompany)}`,
+      { cache: "no-store" },
+    )
       .then(async (res) => {
         const body = (await res.json().catch(() => null)) as {
           success?: boolean;
@@ -96,7 +100,7 @@ export function ErpFormulaPanel({
             key: requestKey,
             status: "error",
             reading: null,
-            error: "Could not reach ERP_SERVER for live inputs.",
+            error: "Could not reach ERP server for formula inputs.",
           });
         }
       });
@@ -104,7 +108,7 @@ export function ErpFormulaPanel({
     return () => {
       cancelled = true;
     };
-  }, [kpiKey, period, requestKey, supported]);
+  }, [kpiKey, period, resolvedCompany, requestKey, supported]);
 
   if (!supported) return null;
 
@@ -139,12 +143,12 @@ export function ErpFormulaPanel({
   return (
     <div className="space-y-2.5 rounded-xl border border-border/70 bg-muted/15 p-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <MicroLabel>How it was worked out · ERP ({period})</MicroLabel>
+        <MicroLabel>ERP Formula Breakdown · {period}</MicroLabel>
         <ErpTags kpiKey={kpiKey} sourceCodes="ERP" basis={state.reading.basis} />
       </div>
 
       {formulaText ? (
-        <Callout tone="primary" title="Working formula (assumed until confirmed)">
+        <Callout tone="primary" title="Assumed formula">
           {formulaText}
         </Callout>
       ) : null}

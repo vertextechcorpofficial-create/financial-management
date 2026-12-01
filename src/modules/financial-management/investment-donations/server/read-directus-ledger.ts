@@ -65,3 +65,4 @@ export async function readDirectusLedger() {
   });
   return { journal, registers };
 }
+// Source-sync marker: keep the Directus ledger reader in promotion deltas.
