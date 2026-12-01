@@ -30,7 +30,7 @@ export default function ImpairmentKPICards({
             REVIEW DATE
           </span>
           {!isSignedOff && onUpdateDate && (
-            <label className="text-[10px] text-blue-600 hover:underline cursor-pointer font-medium relative inline-flex items-center gap-1">
+            <label className="text-[10px] text-primary hover:underline cursor-pointer font-medium relative inline-flex items-center gap-1">
               <Calendar className="h-2.5 w-2.5" />
               <span>Change</span>
               <input
@@ -49,8 +49,8 @@ export default function ImpairmentKPICards({
       </div>
 
       {/* 2. ASSETS WITH INDICATORS - Highlighted soft-yellow card */}
-      <div className="bg-[#fef9ee]/80 border border-[#fef08a] rounded-xl p-4 shadow-2xs space-y-1">
-        <span className="text-[10px] font-bold tracking-wider text-[#854d0e] uppercase block">
+      <div className="bg-amber-500/10 border border-amber-500/25 rounded-xl p-4 shadow-2xs space-y-1">
+        <span className="text-[10px] font-bold tracking-wider text-amber-800 dark:text-amber-300 uppercase block">
           ASSETS WITH INDICATORS
         </span>
         <div className="text-xl sm:text-2xl font-bold font-mono tracking-tight text-foreground">

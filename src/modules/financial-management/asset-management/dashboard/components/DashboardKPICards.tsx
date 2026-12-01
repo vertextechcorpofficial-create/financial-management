@@ -36,12 +36,12 @@ export default function DashboardKPICards({ metrics }: DashboardKPICardsProps) {
         </div>
       </div>
 
-      {/* 3. CARRYING AMOUNT (PPE) - Highlighted in Emerald/Dark Green */}
-      <div className="bg-[#1b4332] text-white border border-[#1b4332] rounded-xl p-4 shadow-xs space-y-2">
-        <span className="text-[10px] font-bold tracking-wider uppercase block text-emerald-100">
+      {/* 3. CARRYING AMOUNT (PPE) - Highlighted with System Theme Primary */}
+      <div className="bg-primary text-primary-foreground border border-primary rounded-xl p-4 shadow-xs space-y-2">
+        <span className="text-[10px] font-bold tracking-wider uppercase block text-primary-foreground/80">
           Carrying Amount (PPE)
         </span>
-        <div className="text-lg sm:text-xl font-bold font-mono tracking-tight text-white">
+        <div className="text-lg sm:text-xl font-bold font-mono tracking-tight text-primary-foreground">
           {formatNumber(metrics.carryingAmountPPE)}
         </div>
       </div>

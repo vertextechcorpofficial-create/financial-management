@@ -37,7 +37,7 @@ function differingPairs(row: StatementRow): Array<readonly [string, number]> {
 /** One labelled delta per line: three figures in one truncated sentence is a tooltip, not a column. */
 function VarianceLines({ row }: { row: StatementRow }) {
   const differing = differingPairs(row);
-  if (differing.length === 0) return <span className="text-xs text-muted-foreground">none</span>;
+  if (differing.length === 0) return <span className="text-xs text-muted-foreground">—</span>;
   return (
     <dl className="space-y-0.5 text-xs">
       {differing.map(([label, delta]) => (
@@ -101,8 +101,8 @@ export function StatementsTable({ rows, isLoading, isFiltered, onOpen }: Props) 
               <tr>
                 <td colSpan={COLUMNS} className="px-4 py-14 text-center text-sm text-muted-foreground">
                   {isFiltered
-                    ? "No statement matches this filter. Clear it to see every comparison."
-                    : "No lender statement has been recorded yet. Record one to compare it against our figures."}
+                    ? "No statements match this filter."
+                    : "No lender statements recorded yet."}
                 </td>
               </tr>
             ) : (
@@ -116,7 +116,7 @@ export function StatementsTable({ rows, isLoading, isFiltered, onOpen }: Props) 
                   <td className="px-3 py-2.5 whitespace-nowrap">{row.loanNo}</td>
                   <td className="px-3 py-2.5">
                     <span className="block max-w-[140px] truncate" title={row.lenderName ?? undefined}>
-                      {row.lenderName ?? "not recorded"}
+                      {row.lenderName ?? "—"}
                     </span>
                   </td>
                   <td className="px-3 py-2.5">
@@ -154,8 +154,8 @@ export function StatementsTable({ rows, isLoading, isFiltered, onOpen }: Props) 
         ) : rows.length === 0 ? (
           <li className="px-4 py-12 text-center text-sm text-muted-foreground">
             {isFiltered
-              ? "No statement matches this filter."
-              : "No lender statement has been recorded yet."}
+              ? "No statements match this filter."
+              : "No lender statements recorded yet."}
           </li>
         ) : (
           rows.map((row) => (
@@ -170,7 +170,7 @@ export function StatementsTable({ rows, isLoading, isFiltered, onOpen }: Props) 
                 <StatusBadge tone={STATEMENT_RESULT_TONE[row.result]}>{STATEMENT_RESULT_LABEL[row.result]}</StatusBadge>
               </div>
               <div className="mt-0.5 text-xs text-muted-foreground">
-                {row.loanNo} · {row.lenderName ?? "not recorded"}
+                {row.loanNo} · {row.lenderName ?? "—"}
               </div>
               {/* One shape per metric: label on its own line, then the lender figure, then ours. The
                   old label-beside-value row wrapped per card, so the pair columns never lined up. */}

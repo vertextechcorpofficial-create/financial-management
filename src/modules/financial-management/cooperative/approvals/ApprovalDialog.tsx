@@ -9,9 +9,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ConsoleDialog, EmptyState, Kv, Panel, StatusChip } from "../console/components/ui";
-import { LoanDecisionPanel, LoanReleaseDetails } from "../loans/LoanDecisionPanel";
+import { LoanDecisionActions, LoanDecisionProvider, LoanDecisionReview, LoanReleaseDetails } from "../loans/LoanDecisionPanel";
+import { loanStatusLabel } from "../loans/loan-status";
 import { MetricCard, PersonAvatar } from "../members/components";
 import { date, peso, statusText } from "../members/format";
+import { requestStatusLabel } from "../status-labels";
 import type { LoanDecisionResult } from "../server/loan-decisions";
 import type { ApprovalDetail, ApprovalQueue } from "../server/approvals";
 import type { WithdrawalDecision } from "../server/withdrawals";
@@ -37,6 +39,7 @@ export function ApprovalDialog({ row, onChanged, onClose }: {
   onClose: () => void;
 }) {
   const [attempt, setAttempt] = useState(0);
+  const [tab, setTab] = useState("summary");
   const [result, setResult] = useState<LoadResult<ApprovalDetail>>();
   const [decision, setDecision] = useState<LoanDecisionResult>();
   const [withdrawalResult, setWithdrawalResult] = useState<WithdrawalDecision>();
@@ -63,12 +66,26 @@ export function ApprovalDialog({ row, onChanged, onClose }: {
   const chipStatus = loan ? (loan.releasedOn ? "ACTIVE" : loan.status)
     : request ? (request.status === "RELEASED" ? "ACTIVE" : request.status)
       : row.released ? "ACTIVE" : row.status;
-  const chipLabel = loan ? (loan.releasedOn ? "Released" : loan.status === "APPROVED" ? "For release" : undefined)
-    : request ? (request.status === "RELEASED" ? "Released" : undefined)
-      : row.status === "APPROVED" ? row.released ? "Released" : "For release" : undefined;
+  const chipLabel = loan
+    ? (loan.releasedOn ? "Released" : loan.status === "APPROVED" ? "For release" : loan.status === "REJECTED" ? "For revision" : undefined)
+    : request
+      ? (request.status === "RELEASED" ? "Released" : request.status === "REJECTED" ? "For revision" : undefined)
+      : row.status === "APPROVED" ? (row.released ? "Released" : "For release")
+        : row.status === "REJECTED" ? "For revision" : undefined;
+  const showLoanDecision = Boolean(loan && (loan.status === "PENDING" || loan.status === "APPROVED"));
+  const decisionEndpoint = showLoanDecision ? `${path}/decision` : undefined;
   const retry = () => setAttempt(value => value + 1);
 
   return (
+    <LoanDecisionProvider
+      endpoint={decisionEndpoint}
+      refreshKey={attempt}
+      onChanged={value => {
+        setDecision(value);
+        setAttempt(current => current + 1);
+        onChanged();
+      }}
+    >
     <ConsoleDialog
       open
       onOpenChange={open => { if (!open) onClose(); }}
@@ -87,7 +104,10 @@ export function ApprovalDialog({ row, onChanged, onClose }: {
         </span>
       )}
       description={`${typeLabel} request · Filed ${date(row.filedAt)}`}
-      footer={<Button variant="outline" onClick={onClose}>Close</Button>}
+      footer={<>
+        <Button variant="outline" className="sm:mr-auto" onClick={onClose}>Close</Button>
+        {showLoanDecision && <LoanDecisionActions onChoose={() => setTab("summary")} />}
+      </>}
       wide
     >
       {!current && <ApprovalDetailSkeleton />}
@@ -98,7 +118,7 @@ export function ApprovalDialog({ row, onChanged, onClose }: {
           <Button variant="outline" size="sm" onClick={retry}>Retry request</Button>
         </div>
       )}
-      {detail && <Tabs defaultValue="summary" className="w-full min-w-0">
+      {detail && <Tabs value={tab} onValueChange={setTab} className="w-full min-w-0">
         <TabsList className="flex h-auto w-full max-w-full min-w-0 justify-start gap-1 overflow-x-auto rounded-lg bg-muted/50 p-1">
           <TabsTrigger value="summary" className={tabTriggerClass}><LayoutDashboard className="size-3.5" /> Summary</TabsTrigger>
           {detail.type === "loan" && <TabsTrigger value="documents" className={tabTriggerClass}><FolderClosed className="size-3.5" /> Documents</TabsTrigger>}
@@ -107,16 +127,7 @@ export function ApprovalDialog({ row, onChanged, onClose }: {
 
         <TabsContent value="summary" className="mt-4 space-y-4">
           {loanDetail && (
-            <LoanSummary
-              detail={loanDetail}
-              decision={decision}
-              path={path}
-              onChanged={value => {
-                setDecision(value);
-                setAttempt(current => current + 1);
-                onChanged();
-              }}
-            />
+            <LoanSummary detail={loanDetail} decision={decision} />
           )}
           {withdrawalDetail && (
             <WithdrawalSummary
@@ -149,14 +160,13 @@ export function ApprovalDialog({ row, onChanged, onClose }: {
         </TabsContent>
       </Tabs>}
     </ConsoleDialog>
+    </LoanDecisionProvider>
   );
 }
 
-function LoanSummary({ detail, decision, path, onChanged }: {
+function LoanSummary({ detail, decision }: {
   detail: LoanDetail;
   decision?: LoanDecisionResult;
-  path: string;
-  onChanged: (result: LoanDecisionResult) => void;
 }) {
   const { loan } = detail;
   const release = detail.release ?? (decision?.journalNo ? decision : null);
@@ -171,7 +181,7 @@ function LoanSummary({ detail, decision, path, onChanged }: {
       {decision && (
         <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">
           {decision.status === "ACTIVE" ? `Loan released · ${decision.journalNo}`
-            : decision.status === "APPROVED" ? "Loan approved and ready for release." : "Loan rejected."}
+            : decision.status === "APPROVED" ? "Loan approved and ready for release." : "Loan sent for revision."}
         </p>
       )}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -207,7 +217,7 @@ function LoanSummary({ detail, decision, path, onChanged }: {
           ["Member", `${loan.memberName}${loan.memberNo ? ` · ${loan.memberNo}` : ""}`],
           ["Product", loan.productName],
           ["Filed", date(loan.appliedOn)],
-          ["Status", loan.releasedOn ? "Released" : loan.status === "APPROVED" ? "For release" : statusText(loan.status)],
+          ["Status", loan.releasedOn ? "Released" : loan.status === "APPROVED" ? "For release" : loanStatusLabel(loan.status)],
           ...(loan.approvedOn ? [["Approved", date(loan.approvedOn)]] as [string, string][] : []),
           ["Processing fee on release", peso(loan.processingFee)],
           ...(loan.signedPricing ? [
@@ -220,12 +230,7 @@ function LoanSummary({ detail, decision, path, onChanged }: {
         ]} />
       </Panel>
       {release && <LoanReleaseDetails release={release} />}
-      {showDecision && (
-        <LoanDecisionPanel
-          endpoint={`${path}/decision`}
-          onChanged={result => onChanged(result)}
-        />
-      )}
+      {showDecision && <LoanDecisionReview />}
     </>
   );
 }
@@ -276,7 +281,9 @@ function LoanDocuments({ detail }: { detail: LoanDetail }) {
 function withdrawalHistory(entries: Withdrawal["history"]) {
   return entries.map(entry => ({
     date: (entry.occurredAtManila || entry.occurredAt).slice(0, 10),
-    text: `${statusText(entry.action)}${entry.reason ? ` · ${entry.reason}` : ""}`,
+    text: `${entry.action === "WITHDRAWAL_REJECTED" ? "Returned for revision"
+      : entry.action === "WITHDRAWAL_REVISED" ? "Revised and resubmitted"
+        : statusText(entry.action)}${entry.reason ? ` · ${entry.reason}` : ""}`,
     actor: entry.actorName ?? (entry.actorId ? `User ${entry.actorId}` : null),
   }));
 }
@@ -296,7 +303,7 @@ function WithdrawalSummary({ detail, endpoint, result, onChanged, onStale }: {
     <>
       {result && (
         <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">
-          Withdrawal {statusText(result.status).toLowerCase()} · {result.reference}
+          {result.status === "REJECTED" ? "Withdrawal sent for revision." : `Withdrawal ${statusText(result.status).toLowerCase()}`} · {result.reference}
           {result.journalNo ? ` · ${result.journalNo}` : ""}
         </p>
       )}
@@ -328,7 +335,7 @@ function WithdrawalSummary({ detail, endpoint, result, onChanged, onStale }: {
           <MetricCard
             icon={ShieldCheck}
             label="Status"
-            value={statusText(request.status)}
+            value={requestStatusLabel(request.status)}
             detail={request.decidedAt ? `Decided ${date(request.decidedAt)}` : "Decision recorded"}
             tone={request.status === "RELEASED" ? "emerald" : request.status === "REJECTED" ? "rose" : "slate"}
           />
@@ -369,7 +376,7 @@ function WithdrawalSummary({ detail, endpoint, result, onChanged, onStale }: {
           ["Release method", request.releaseMethod === "PAYROLL" ? "Payroll bank account" : "Cash at the office"],
           ["Filed", date(request.filedOn)],
           ["Request reason", request.requestReason || "—"],
-          ["Status", statusText(request.status)],
+          ["Status", requestStatusLabel(request.status)],
           ...(request.decidedAt ? [["Decided", date(request.decidedAt)]] as [string, string][] : []),
           ...(request.decisionReason ? [["Decision reason", request.decisionReason]] as [string, string][] : []),
           ...(request.payoutReference ? [["Payout reference", request.payoutReference]] as [string, string][] : []),

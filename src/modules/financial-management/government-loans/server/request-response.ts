@@ -32,7 +32,18 @@ export async function withLoanRequestAccess(workspace: "dashboard" | "loan-appli
           ? { message: "Government Loans data changed while loading. Refresh the dashboard." }
           : { message: "A Government Loans data source could not be loaded. Try again." },
         { status: validation ? 409 : 503 });
+      } else if (error instanceof ZodError) {
+        console.error("Government Loans request read failed validation", error.issues.map(issue => ({
+          code: issue.code, path: issue.path.join("."), message: issue.message,
+        })));
+        response = Response.json(
+          { message: "Government Loans data changed while loading. Refresh the list." },
+          { status: 409 },
+        );
       } else {
+        console.error("Government Loans request read failed", error instanceof GovernmentLoansDirectusError
+          ? { source: error.source, status: error.status, code: error.code }
+          : { error: error instanceof Error ? error.name : "Unknown" });
         response = Response.json({ message: "The loan request service is temporarily unavailable. Try again." }, { status: 503 });
       }
     }

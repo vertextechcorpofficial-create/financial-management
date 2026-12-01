@@ -76,7 +76,7 @@ export default function ImpairmentReviewTable({
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <Link
                               href={`/fm/asset-management/registration/${line.asset_id}`}
-                              className="font-mono font-bold text-emerald-800 hover:underline"
+                              className="font-mono font-bold text-primary hover:underline"
                             >
                               {line.asset_tag}
                             </Link>
@@ -91,7 +91,7 @@ export default function ImpairmentReviewTable({
 
                         {/* Callout box if pending approval exists */}
                         {line.pending_approval_notice && (
-                          <div className="bg-[#fef9ee] border border-[#fef08a] rounded-lg p-2.5 text-[11px] text-[#854d0e] leading-snug">
+                          <div className="bg-amber-500/10 border border-amber-500/25 rounded-lg p-2.5 text-[11px] text-amber-800 dark:text-amber-300 leading-snug">
                             {line.pending_approval_notice}
                           </div>
                         )}
@@ -130,7 +130,7 @@ export default function ImpairmentReviewTable({
                               return (
                                 <span
                                   key={ind.id}
-                                  className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-200"
+                                  className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-primary/10 text-primary border border-primary/20"
                                 >
                                   {ind.label}
                                 </span>
@@ -164,7 +164,7 @@ export default function ImpairmentReviewTable({
                               <button
                                 type="button"
                                 onClick={() => onToggleObsolete(line.id, false)}
-                                className="text-[11px] text-blue-600 hover:underline font-medium"
+                                className="text-[11px] text-primary hover:underline font-medium"
                               >
                                 Remove obsolete flag
                               </button>
@@ -172,7 +172,7 @@ export default function ImpairmentReviewTable({
                               <button
                                 type="button"
                                 onClick={() => onToggleObsolete(line.id, true)}
-                                className="text-[11px] text-blue-600 hover:underline font-medium"
+                                className="text-[11px] text-primary hover:underline font-medium"
                               >
                                 + Flag obsolete
                               </button>
@@ -460,7 +460,7 @@ export default function ImpairmentReviewTable({
             size="sm"
             onClick={onSignOff}
             disabled={isSigningOff || isSignedOff || unconcludedCount > 0}
-            className="h-8 text-xs font-medium bg-[#85a3d0] hover:bg-[#7292c0] text-white shadow-2xs"
+            className="h-8 text-xs font-medium bg-primary hover:bg-primary/90 text-primary-foreground shadow-2xs"
           >
             {isSigningOff ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}
             {isSignedOff ? "Review signed off" : "Sign off review"}

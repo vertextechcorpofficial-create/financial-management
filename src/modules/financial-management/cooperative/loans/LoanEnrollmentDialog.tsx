@@ -12,7 +12,9 @@ import { date, peso } from "../members/format";
 import type { Product } from "../policies/policy-types";
 import type { LoanEnrollmentChoices, LoanEnrollmentPreview } from "../server/loan-enrollment";
 import type { LoanEnrollmentResult } from "../server/loan-enrollment-save";
+import type { LoanRevisionSeed } from "../server/loan-revision";
 import { AssessmentCheck } from "./components";
+import { amountToCents, centsToAmount } from "./loan-schedule";
 import { LoanMemberSelect } from "./LoanMemberSelect";
 
 type Member = LoanEnrollmentChoices["members"][number];
@@ -92,15 +94,18 @@ function requestMessage(error: unknown) {
   return message;
 }
 
-export function LoanEnrollmentDialog({ onClose, onSaved }: {
+export function LoanEnrollmentDialog({ onClose, onSaved, revisionId }: {
   onClose: () => void;
   onSaved: (result: LoanEnrollmentResult, release: { requested: boolean; reviewDocuments: boolean }) => void;
+  revisionId?: number;
 }) {
+  const revising = revisionId !== undefined;
   const [member, setMember] = useState<Member>();
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [choices, setChoices] = useState<{ key: string; result?: LoanEnrollmentChoices; error?: string }>();
   const [lookupAttempt, setLookupAttempt] = useState(0);
+  const [revision, setRevision] = useState<{ key: number; result?: LoanRevisionSeed; error?: string }>();
 
   const [draft, setDraft] = useState<Draft>();
   const [signed, setSigned] = useState(false);
@@ -110,6 +115,7 @@ export function LoanEnrollmentDialog({ onClose, onSaved }: {
   const [requestKey, setRequestKey] = useState(() => newRequestKey());
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const goodsAmountHelpId = useId();
 
   const lookup = new URLSearchParams({ q: search, page: String(page) }).toString();
   const lookupKey = lookup + ":" + lookupAttempt;
@@ -126,6 +132,34 @@ export function LoanEnrollmentDialog({ onClose, onSaved }: {
     }, 200);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [lookup, lookupKey]);
+
+  const seed = revising && revision?.key === revisionId ? revision.result : undefined;
+
+  useEffect(() => {
+    if (revisionId === undefined) return;
+    const controller = new AbortController();
+    memberFetch<LoanRevisionSeed>(`/api/fm/cooperative/loans/${revisionId}/revision`, { signal: controller.signal })
+      .then(result => { if (!controller.signal.aborted) setRevision({ key: revisionId, result }); })
+      .catch(error => { if (!controller.signal.aborted) setRevision({ key: revisionId, error: requestMessage(error) }); });
+    return () => controller.abort();
+  }, [revisionId]);
+
+  useEffect(() => {
+    if (!seed?.canRevise) return;
+    setMember(seed.loan.member);
+    setDraft(seed.draft);
+  }, [seed]);
+
+  // A product may have changed its options since the loan was returned; keep the draft selectable.
+  useEffect(() => {
+    if (!seed?.canRevise || !selectedProduct || !draft) return;
+    const term = selectedProduct.termsMonths.includes(draft.term) ? draft.term : selectedProduct.termsMonths[0];
+    const frequency = selectedProduct.frequencies.includes(draft.frequency) ? draft.frequency : selectedProduct.frequencies[0];
+    const mode = selectedProduct.modes.includes(draft.mode) ? draft.mode : selectedProduct.modes[0];
+    const method = (selectedProduct.methods as readonly string[]).includes(draft.method) ? draft.method : selectedProduct.methods[0];
+    if (term === draft.term && frequency === draft.frequency && mode === draft.mode && method === draft.method) return;
+    setDraft({ ...draft, term, frequency, mode, method: method as Draft["method"] });
+  }, [seed, selectedProduct, draft]);
 
   const principalValue = draft ? normalizeNumeric(draft.principal) : "";
   const rateValue = draft ? normalizeNumeric(draft.rate) : "";
@@ -160,6 +194,17 @@ export function LoanEnrollmentDialog({ onClose, onSaved }: {
     : "";
   const assessed = evaluation?.key === assessmentKey ? evaluation : undefined;
   const preview = assessed?.preview;
+  const goodsItem = selectedProduct?.kind === "GOODS"
+    ? selectedProduct.items.find(item => item.id !== undefined && String(item.id) === draft?.itemId)
+    : undefined;
+  const goodsQuantity = Number(draft?.quantity ?? "");
+  const goodsQuantityValid = Number.isInteger(goodsQuantity) && goodsQuantity >= 1 && goodsQuantity <= 10;
+  const computedGoodsPrincipal = goodsItem && goodsQuantityValid
+    ? centsToAmount(amountToCents(goodsItem.price) * BigInt(goodsQuantity))
+    : "";
+  const goodsPrincipal = selectedProduct?.kind === "GOODS"
+    ? preview?.snapshot.principal ?? computedGoodsPrincipal
+    : "";
 
   useEffect(() => {
     const body = payloadRef.current;
@@ -188,6 +233,7 @@ export function LoanEnrollmentDialog({ onClose, onSaved }: {
 
   function chooseProduct(id: string) {
     const product = products?.find(row => row.id === Number(id));
+    if (product && product.id === draft?.productId) return;
     setDraft(product ? {
       productId: product.id, principal: "", itemId: "", quantity: "1", rate: product.rateDefault ?? "",
       method: product.methods[0], term: product.termsMonths[0], frequency: product.frequencies[0], mode: product.modes[0],
@@ -198,17 +244,22 @@ export function LoanEnrollmentDialog({ onClose, onSaved }: {
 
   async function save() {
     if (!preview?.canEnroll || !signed || saving) return;
+    if (revising && !seed?.canRevise) return;
     setSaveError("");
     setSaving(true);
     try {
-      const result = await memberFetch<LoanEnrollmentResult>("/api/fm/cooperative/loans", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ draft: JSON.parse(payload), signed, fingerprint: preview.fingerprint, requestKey }),
-      });
-      onSaved(result, { requested: releaseNow, reviewDocuments: preview.snapshot.documents.length > 0 });
+      const body = { draft: JSON.parse(payload), signed, fingerprint: preview.fingerprint, requestKey };
+      const result = await memberFetch<LoanEnrollmentResult>(
+        revising ? `/api/fm/cooperative/loans/${revisionId}/revision` : endpoint,
+        {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(revising ? { ...body, revision: seed?.canRevise ? seed.revision : 0 } : body),
+        },
+      );
+      onSaved(result, { requested: revising ? false : releaseNow, reviewDocuments: preview.snapshot.documents.length > 0 });
     } catch (error) {
       setSaveError(requestMessage(error));
-      if (error instanceof MemberApiError && ["STALE_ASSESSMENT", "NOT_ELIGIBLE", "PRODUCT_CLOSED", "MEMBER_INACTIVE"].includes(error.payload?.code ?? "")) {
+      if (error instanceof MemberApiError && ["STALE_ASSESSMENT", "NOT_ELIGIBLE", "PRODUCT_CLOSED", "MEMBER_INACTIVE", "STALE_LOAN_REVIEW", "LOAN_NOT_REVISABLE"].includes(error.payload?.code ?? "")) {
         edit();
         setSaveError(requestMessage(error));
         setPreviewAttempt(current => current + 1);
@@ -223,8 +274,8 @@ export function LoanEnrollmentDialog({ onClose, onSaved }: {
     <ConsoleDialog
       open
       onOpenChange={open => { if (!open && !saving) onClose(); }}
-      title="Enroll loan"
-      description="Record a signed loan agreement and send it to Approvals."
+      title={revising ? "Revise loan" : "Enroll loan"}
+      description={revising ? "Update the terms and resubmit the loan to Approvals." : "Record a signed loan agreement and send it to Approvals."}
       wide
       footerClassName="backdrop-blur"
       footer={(
@@ -234,41 +285,63 @@ export function LoanEnrollmentDialog({ onClose, onSaved }: {
             : <AssessmentStatus payload={payload} assessed={assessed} onRetry={() => setPreviewAttempt(value => value + 1)} />}
           <div className="flex flex-wrap items-center justify-end gap-2">
             <p className="mr-auto hidden max-w-xs text-left text-[11px] leading-4 text-muted-foreground sm:block">
-              Enrolling files the signed agreement and sends the loan to Approvals.
+              {revising ? "Resubmitting returns the same loan to Approvals for review." : "Enrolling files the signed agreement and sends the loan to Approvals."}
             </p>
             <Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
-            <Button onClick={() => void save()} disabled={!preview?.canEnroll || !signed || saving}>
+            <Button onClick={() => void save()} disabled={!preview?.canEnroll || !signed || saving || (revising && !seed?.canRevise)}>
               {saving ? <Loader2 className="size-4 animate-spin" /> : <HandCoins className="size-4" />}
-              {saving ? "Enrolling..." : releaseNow ? "Enroll and review release" : "Enroll loan"}
+              {saving ? (revising ? "Resubmitting..." : "Enrolling...") : revising ? "Resubmit for approval" : releaseNow ? "Enroll and review release" : "Enroll loan"}
             </Button>
           </div>
         </div>
       )}
     >
+      {revising && !seed ? (
+        revision?.error
+          ? <p role="alert" className="text-sm text-destructive">{revision.error}</p>
+          : <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Loading the loan for revision...</p>
+      ) : seed && !seed.canRevise ? (
+        <p role="alert" className="text-sm text-destructive">{seed.message}</p>
+      ) : (
       <div className="min-w-0 space-y-5">
+        {seed?.canRevise && seed.reason && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50/70 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
+            <p className="font-semibold">Returned for revision</p>
+            <p className="mt-0.5 text-xs">{seed.reason}</p>
+          </div>
+        )}
         <section className="space-y-3">
           <SectionHeading
             step="1"
             title="Member"
-            description="Only active Cooperative members appear here."
+            description={revising ? "The borrower stays the same during revision." : "Only active Cooperative members appear here."}
             required
           />
-          <LoanMemberSelect
-            member={member}
-            members={currentChoices?.result?.members ?? []}
-            page={currentChoices?.result?.page ?? page}
-            hasMore={currentChoices?.result?.hasMore ?? false}
-            loading={!currentChoices}
-            error={currentChoices?.error}
-            search={search}
-            onSearchChange={value => { setSearch(value); setPage(1); }}
-            onPageChange={setPage}
-            onRetry={() => setLookupAttempt(value => value + 1)}
-            onSelect={choice => { setMember(choice); edit(); }}
-            disabled={saving}
-            required
-          />
-          {currentChoices?.error && (
+          {revising && member ? (
+            <div className="rounded-xl border bg-muted/20 p-3 text-sm">
+              <p className="font-medium">{member.name}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {member.employeeNumber}{member.department ? ` · ${member.department}` : ""} · Borrower cannot be changed
+              </p>
+            </div>
+          ) : (
+            <LoanMemberSelect
+              member={member}
+              members={currentChoices?.result?.members ?? []}
+              page={currentChoices?.result?.page ?? page}
+              hasMore={currentChoices?.result?.hasMore ?? false}
+              loading={!currentChoices}
+              error={currentChoices?.error}
+              search={search}
+              onSearchChange={value => { setSearch(value); setPage(1); }}
+              onPageChange={setPage}
+              onRetry={() => setLookupAttempt(value => value + 1)}
+              onSelect={choice => { setMember(choice); edit(); }}
+              disabled={saving}
+              required
+            />
+          )}
+          {!revising && currentChoices?.error && (
             <div className="flex flex-wrap items-center gap-2">
               <p role="alert" className="text-xs text-destructive">{currentChoices.error}</p>
               <Button type="button" size="sm" variant="outline" onClick={() => setLookupAttempt(value => value + 1)}>Retry choices</Button>
@@ -312,6 +385,15 @@ export function LoanEnrollmentDialog({ onClose, onSaved }: {
                   </NativeSelect>
                 </Field>
                 <Field label="Quantity" required><Input type="number" min={1} max={10} step={1} value={draft.quantity} onChange={event => update("quantity", event.target.value)} disabled={saving} /></Field>
+                <Field label="Unit price (₱)">
+                  <Input readOnly value={goodsItem?.price ?? ""} placeholder="Select an item" className="bg-muted/40 font-mono tabular-nums text-foreground" />
+                </Field>
+                <div className="min-w-0 space-y-1 text-sm">
+                  <Field label="Loan amount (₱)">
+                    <Input readOnly aria-describedby={goodsAmountHelpId} value={goodsPrincipal} placeholder="Select an item and quantity" className="bg-muted/40 font-mono font-medium tabular-nums text-foreground" />
+                  </Field>
+                  <p id={goodsAmountHelpId} className="text-xs text-muted-foreground">Item price × quantity; used as the assessment principal.</p>
+                </div>
               </>}
               <Field label="Term" required>
                 <NativeSelect className="w-full" disabled={saving} value={draft.term} onChange={event => update("term", Number(event.target.value))}>
@@ -337,21 +419,21 @@ export function LoanEnrollmentDialog({ onClose, onSaved }: {
           <SectionHeading
             step="3"
             title="Agreement"
-            description="Confirm the signed agreement before enrolling."
+            description={revising ? "Confirm the revised agreement before resubmitting." : "Confirm the signed agreement before enrolling."}
           />
           <div className="space-y-3 rounded-xl border bg-muted/20 p-3">
             <Kv rows={[
-              ["Agreement no.", "Assigned on save"],
+              ["Agreement no.", seed?.canRevise ? seed.loan.agreementNo : "Assigned on save"],
               ["Signing date", preview ? date(preview.snapshot.signingDate) : "Today, Manila time"],
             ]} />
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" className="mt-1" checked={signed} disabled={saving || !preview?.canEnroll} aria-required="true" onChange={event => setSigned(event.target.checked)} />
-              <span><span className="text-destructive" aria-hidden="true">*</span> The member signed the loan agreement and promissory note.</span>
+              <span><span className="text-destructive" aria-hidden="true">*</span> The member signed the {revising ? "revised " : ""}loan agreement and promissory note.</span>
             </label>
             {preview && preview.snapshot.documents.length > 0 && (
               <p className="text-xs text-muted-foreground">Collect {preview.snapshot.documents.map(rule => rule.name).join(", ")} in Documents after saving.</p>
             )}
-            {currentChoices?.result?.releaseAvailable && (
+            {!revising && currentChoices?.result?.releaseAvailable && (
               <label className="flex items-start gap-2 text-sm">
                 <input type="checkbox" className="mt-1" checked={releaseNow} disabled={saving} onChange={event => setReleaseNow(event.target.checked)} />
                 <span>Approve and release now <span className="block text-xs text-muted-foreground">The loan is filed as Pending before you add documents and confirm payout.</span></span>
@@ -372,6 +454,7 @@ export function LoanEnrollmentDialog({ onClose, onSaved }: {
           </section>
         )}
       </div>
+      )}
       {saveError && (
         <div role="alert" className="mt-4 flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
@@ -389,11 +472,11 @@ function AssessmentSummary({ preview }: { preview: LoanEnrollmentPreview }) {
   return (
     <div className="w-full space-y-2">
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
-        <div className="min-w-0">
+        <div>
           <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Total payable</p>
           <p className="font-mono text-xl font-semibold tabular-nums">{peso(pricing.totalPayable)}</p>
         </div>
-        <dl className="grid min-w-0 flex-1 grid-cols-2 gap-x-5 gap-y-1 text-xs sm:grid-cols-3 xl:grid-cols-6">
+        <dl className="grid flex-1 grid-cols-2 gap-x-5 gap-y-1 text-xs sm:grid-cols-3 xl:grid-cols-6">
           <div><dt className="text-muted-foreground">Principal</dt><dd className="font-mono tabular-nums">{peso(snapshot.principal)}</dd></div>
           <div><dt className="text-muted-foreground">Regular</dt><dd className="font-mono tabular-nums">{peso(pricing.regularPayment)}</dd></div>
           <div><dt className="text-muted-foreground">Final</dt><dd className="font-mono tabular-nums">{peso(pricing.finalPayment)}</dd></div>
@@ -427,6 +510,9 @@ function AssessmentChecks({ preview }: { preview: LoanEnrollmentPreview }) {
       {payroll.state === "verified" && (
         <div className="space-y-2">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Payroll headroom</p>
+          <p className="text-xs text-muted-foreground">
+            Take-home pay is assessed using the posted VOS Payroll cutoff of {date(payroll.reference.cutoffDate)}.
+          </p>
           <Kv rows={payroll.cutoffs.map(row => [
             date(row.cutoff), peso(row.payment) + " / " + peso(row.headroom) + " headroom",
           ])} />

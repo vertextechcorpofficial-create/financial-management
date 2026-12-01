@@ -52,7 +52,7 @@ export default function AssetRegisterTab({ report }: AssetRegisterTabProps) {
                     <td className="py-2.5 px-3 font-mono font-medium">
                       <Link
                         href={`/fm/asset-management/registration/${r.id}`}
-                        className="text-emerald-700 dark:text-emerald-400 hover:underline"
+                        className="text-primary hover:underline"
                       >
                         {r.assetTag}
                       </Link>

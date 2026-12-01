@@ -34,7 +34,11 @@ export type StoredLoanDocument = z.output<typeof documentRow>;
 export const requestRow = z.object({
   id: positiveId, status: statuses, revision: positiveId, form: requestForm,
   employee_name: z.string().nullable(), agency_name: z.string().nullable(),
-  missing_fields: z.partialRecord(z.enum(Object.keys(requestForm.shape) as Array<keyof RequestForm>), z.string()),
+  missing_fields: z.preprocess(
+    value => Array.isArray(value) && value.length === 0 ? null : value,
+    z.partialRecord(z.enum(Object.keys(requestForm.shape) as Array<keyof RequestForm>), z.string())
+      .nullish().transform(value => value ?? {}),
+  ),
   updated_at: z.string(), requested_at: z.string().nullable(),
 });
 export const requestDetailRow = requestRow.extend({ filed_assessment: z.custom<LoanRequest["filedAssessment"]>() });

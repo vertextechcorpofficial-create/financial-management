@@ -412,7 +412,7 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
               {record.employee_name}
             </h1>
             {record.status === "In clearance" && (
-              <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-[#fef08a] text-[#854d0e] border border-[#fef08a]">
+              <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30">
                 In clearance
               </span>
             )}
@@ -451,7 +451,7 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
               size="sm"
               onClick={handleIssueClearance}
               disabled={issuing}
-              className="bg-[#1b4332] hover:bg-[#143326] text-white text-xs h-9"
+              className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs h-9"
             >
               {issuing ? (
                 <Loader2 className="h-4 w-4 animate-spin mr-1.5" />
@@ -531,7 +531,7 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
                             <div className="flex items-center gap-1.5">
                               <Link
                                 href={`/fm/asset-management/registration/${asset.id}`}
-                                className="font-mono font-bold text-emerald-800 hover:underline"
+                                className="font-mono font-bold text-primary hover:underline"
                               >
                                 {asset.asset_tag}
                               </Link>
@@ -580,7 +580,7 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
                           }
                           placeholder="Select action..."
                           searchPlaceholder="Search action..."
-                          className="w-full h-8 border-[#1b4332]/40 focus:ring-[#1b4332]"
+                          className="w-full h-8 border-primary/40 focus:ring-primary"
                         />
 
                         {/* Sub-inputs when Returned to Stock */}
@@ -674,7 +674,7 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
           <Button
             onClick={handleProcessAll}
             disabled={submitting || record.assets.length === 0}
-            className="bg-[#1b4332] hover:bg-[#143326] text-white font-medium px-5 h-9 text-xs"
+            className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium px-5 h-9 text-xs"
           >
             {submitting ? (
               <Loader2 className="h-4 w-4 animate-spin mr-1.5" />
@@ -711,7 +711,7 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
                       <td className="py-2.5 px-4">
                         <Link
                           href={`/fm/asset-management/registration/${line.asset_id}`}
-                          className="font-mono font-bold text-emerald-800 hover:underline"
+                          className="font-mono font-bold text-primary hover:underline"
                         >
                           {line.asset_tag}
                         </Link>

@@ -8,12 +8,19 @@ export const dynamic = "force-dynamic";
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   return withLoans(async () => {
     const receipt = await getSavingsDepositReceipt(Number((await params).id));
-    return cooperativeReceiptPdf(receipt.orNo, [
-      ["Member", `${receipt.memberName} (${receipt.employeeNo})`],
-      ["Receipt date", receipt.receiptDate], ["Posting date", receipt.businessDate],
-      ["Journal", receipt.journalNo], ["Channel", "Over the counter"], ["Cashier", receipt.cashier],
-      ...(receipt.reference ? [["Reference", receipt.reference]] as [string, string][] : []),
-      ["Savings deposit", `PHP ${receipt.amount}`], ["Total received", `PHP ${receipt.amount}`],
-    ]);
+    return cooperativeReceiptPdf({
+      orNo: receipt.orNo,
+      memberName: receipt.memberName,
+      memberNo: receipt.employeeNo,
+      referenceLabel: "Reference",
+      reference: receipt.reference || receipt.employeeNo,
+      receiptDate: receipt.receiptDate,
+      postingDate: receipt.businessDate,
+      journalNo: receipt.journalNo,
+      channel: "Over the counter",
+      receivedBy: receipt.cashier,
+      particulars: [{ label: "Savings deposit", amount: receipt.amount }],
+      total: receipt.amount,
+    });
   }, "transactions");
 }

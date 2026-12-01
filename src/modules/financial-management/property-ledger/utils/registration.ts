@@ -5,6 +5,7 @@ import { assetSchema, type Asset, type Portfolio } from "../types";
 export const registrationSchema = assetSchema.superRefine((asset, ctx) => {
   const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: "custom", path, message });
   if (!asset.location.trim()) issue(["location"], "Location is required.");
+  if (!asset.tags.length) issue(["tags"], "At least one group is required.");
   if (asset.kind === "land" && asset.cost <= 0) issue(["cost"], "Acquisition cost must be greater than zero.");
   if (asset.kind === "building") {
     if (!asset.parts.length) issue(["parts"], "At least one valid component is required.");

@@ -44,7 +44,7 @@ export default function EmployeeClearanceTable({
                     <td className="py-3.5 px-4 font-semibold text-foreground">
                       <Link
                         href={`/fm/asset-management/employee-clearance/${emp.employee_id}`}
-                        className="hover:underline hover:text-emerald-800"
+                        className="hover:underline hover:text-primary"
                       >
                         {emp.employee_name}
                       </Link>
@@ -61,7 +61,7 @@ export default function EmployeeClearanceTable({
                     <td className="py-3.5 px-4">
                       {isInClearance ? (
                         <div>
-                          <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-[#fef08a] text-[#854d0e] border border-[#fef08a]">
+                          <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30">
                             In clearance
                           </span>
                           {emp.last_day && (
@@ -79,7 +79,7 @@ export default function EmployeeClearanceTable({
                     <td className="py-3.5 px-4 text-right">
                       <Link
                         href={`/fm/asset-management/employee-clearance/${emp.employee_id}`}
-                        className="text-blue-600 hover:text-blue-800 font-medium inline-flex items-center gap-0.5 hover:underline"
+                        className="text-primary hover:text-primary/80 font-medium inline-flex items-center gap-0.5 hover:underline"
                         onClick={(e) => e.stopPropagation()}
                       >
                         Open &rarr;

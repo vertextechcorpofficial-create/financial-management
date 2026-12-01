@@ -41,7 +41,7 @@ export default function RecentAccountingEventsTable({ events }: RecentAccounting
                 <td className="py-3 px-3">
                   <Link
                     href={`/fm/asset-management/registration/${ev.assetId}`}
-                    className="text-emerald-700 hover:text-emerald-900 underline font-semibold font-mono"
+                    className="text-primary hover:text-primary/80 underline font-semibold font-mono"
                   >
                     {ev.assetTag}
                   </Link>

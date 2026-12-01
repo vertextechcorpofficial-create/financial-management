@@ -36,7 +36,7 @@ function money(value: number) {
 /** A blank or missing value has to say so: an empty cell reads as "nothing here", not "unknown". */
 function text(value: string | null | undefined): string {
   const trimmed = (value ?? "").trim();
-  return trimmed === "" ? "not recorded" : trimmed;
+  return trimmed === "" ? "—" : trimmed;
 }
 
 /** `children` is typed as text on purpose: a truncated node would have no title to read it by. */
@@ -87,7 +87,7 @@ export function StatementDetailDialog({ row, open, onOpenChange }: Props) {
             <StatusBadge tone={STATEMENT_RESULT_TONE[row.result]}>{STATEMENT_RESULT_LABEL[row.result]}</StatusBadge>
           </div>
           <DialogDescription>
-            Statement dated {formatDateMDY(row.statementDate)} compared with our figures on the same date.
+            Statement as of {formatDateMDY(row.statementDate)} vs. system balances.
           </DialogDescription>
         </DialogHeader>
 
@@ -144,7 +144,7 @@ export function StatementDetailDialog({ row, open, onOpenChange }: Props) {
               <Row label="Loan">{row.loanNo}</Row>
               <Row label="Lender">{lender}</Row>
               <Row label="Statement date">{formatDateMDY(row.statementDate)}</Row>
-              <Row label="Recorded">{row.createdAt ? phtDisplayStamp(row.createdAt) : "not recorded"}</Row>
+              <Row label="Recorded">{row.createdAt ? phtDisplayStamp(row.createdAt) : "—"}</Row>
             </dl>
           </section>
 
