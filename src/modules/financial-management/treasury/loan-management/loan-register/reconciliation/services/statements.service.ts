@@ -269,10 +269,8 @@ export async function recordStatement(
     new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" }).format(value);
   const sentence =
     result === "AGREES"
-      ? `The lender's ${peso(input.lenderPrincipal)} principal, ${peso(input.lenderInterest)} interest, ${peso(input.lenderPenalties)} penalties and ${peso(input.lenderAdvances)} advances all match our books on ${input.statementDate}.`
-      : `Our books differ on ${breaks.map((line) => line.label.toLowerCase()).join(", ")}: ${breaks
-          .map((line) => `${line.label} ${peso(line.variance)}`)
-          .join(", ")}.`;
+      ? `Matches system balances as of ${input.statementDate}.`
+      : `Variances found: ${breaks.map((line) => `${line.label} ${peso(line.variance)}`).join(", ")}.`;
 
   const now = phtStamp();
   const saved = await createItem<RawStatement>("loan_statement_comparison", {
@@ -307,7 +305,7 @@ export async function recordStatement(
 export async function assertStatementDateOpen(statementDate: string, lockedThrough: string | null) {
   if (lockedThrough && statementDate <= lockedThrough) {
     throw new LoanConflictError(
-      `The books are closed through ${lockedThrough}, so a statement dated ${statementDate} cannot be recorded.`,
+      `Books are closed through ${lockedThrough}; cannot record statements on or before this date.`,
     );
   }
 }

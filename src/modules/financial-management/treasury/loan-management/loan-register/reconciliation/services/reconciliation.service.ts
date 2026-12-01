@@ -1,10 +1,15 @@
 import { phtStamp, phtToday } from "../pht";
 import { LIABILITY_MAPPING_KEYS, RECONCILIATION_TOLERANCE } from "../constants";
 import type {
+  CashAccountMovementRow,
+  CashMovementTotals,
   ReconciliationResult,
   ReconciliationRow,
   RollForward,
   RollForwardLine,
+  RollForwardMatrixRow,
+  SubLedgerLoanRow,
+  SubLedgerTotals,
 } from "../types";
 import { asString, createItem, getItem, listItems, updateItem } from "./directus";
 import { LoanConflictError, LoanNotFoundError, LoanValidationError } from "./errors";
@@ -52,6 +57,54 @@ type RawLock = {
   note: string | null;
   reopened_at: string | null;
 };
+
+type RawLoan = {
+  id: number;
+  loan_no: string;
+  lender_name: string;
+  lender_type: string;
+  status: string;
+  release_date: string | null;
+  schedule_version: number;
+  advance_balance: string | number | null;
+};
+
+type RawSchedule = {
+  loan_id: number;
+  payment_due_date: string;
+  principal: string | number | null;
+  paid_principal: string | number | null;
+  interest: string | number | null;
+  paid_interest: string | number | null;
+};
+
+type RawPaymentAccount = {
+  id: number;
+  name: string;
+  kind: string | null;
+  coa_id: number | null;
+};
+
+const APPROVED_STATUSES = ["CURRENT", "OVERDUE", "PAID_OFF", "PREPAID"] as const;
+
+function addDaysIso(iso: string, days: number): string {
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+}
+
+function addMonthsIso(iso: string, months: number): string {
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1 + months, d));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+}
+
+function daysBetweenIso(from: string, to: string): number {
+  const a = Date.parse(`${from.slice(0, 10)}T00:00:00Z`);
+  const b = Date.parse(`${to.slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
+  return Math.floor((b - a) / 86_400_000);
+}
 
 /** Entry types that move the liability accounts upward (they add to what we owe). */
 const UPWARD_TYPES = new Set(["RELEASE"]);
@@ -167,10 +220,23 @@ export async function buildRollForward(input: {
   periodEnd: string;
 }): Promise<RollForward> {
   const { periodStart, periodEnd } = input;
-  if (periodStart > periodEnd) {
-    throw new LoanValidationError("The period ends before it starts.", {
-      periodEnd: ["The period ends before it starts."],
+  const today = phtToday();
+  if (periodEnd > today) {
+    throw new LoanValidationError("Period end cannot be in the future.", {
+      periodEnd: [`Select a date on or before ${today}.`],
     });
+  }
+  if (periodStart > periodEnd) {
+    throw new LoanValidationError("Period end must be on or after period start.", {
+      periodEnd: ["End date must be on or after start date."],
+    });
+  }
+  const { lockedPeriodStart } = await nextReconciliationBounds();
+  if (lockedPeriodStart && periodStart !== lockedPeriodStart) {
+    throw new LoanValidationError(
+      `Period must start on ${lockedPeriodStart} (day after last reconciliation).`,
+      { periodStart: [`Must start on ${lockedPeriodStart}.`] },
+    );
   }
 
   const accounts = await loadLiabilityAccounts();
@@ -236,17 +302,15 @@ export async function buildRollForward(input: {
 
   const sentence =
     result === "RECONCILED"
-      ? `The roll-forward closes at ${peso(closingBalance)} and the ledger balance at ${peso(ledgerClosing)}, so the period reconciles.`
-      : `The roll-forward closes at ${peso(closingBalance)} against a ledger balance of ${peso(ledgerClosing)}: a difference of ${peso(difference)} the period cannot explain.`;
+      ? `Closing balance (${peso(closingBalance)}) matches the general ledger.`
+      : `Closing balance (${peso(closingBalance)}) differs from the general ledger (${peso(ledgerClosing)}) by ${peso(difference)}.`;
 
   const notes: string[] = [];
   const hasRelease = entries.some(
     (entry) => entry.entry_type === "RELEASE" && entry.entry_date <= periodEnd,
   );
   if (!hasRelease) {
-    notes.push(
-      "No release entry has been posted, so the liability accounts carry no opening balance and the roll-forward runs negative.",
-    );
+    notes.push("No loan release entries posted yet.");
   }
   const unclassified = periodLines.filter((line) => {
     const entry = entryById.get(line.entry_id);
@@ -262,13 +326,13 @@ export async function buildRollForward(input: {
       unclassified.map((line) => entryById.get(line.entry_id)?.entry_type).filter(Boolean) as string[],
     );
     notes.push(
-      `${[...types].join(", ")} postings touch the liability accounts but are not part of the roll-forward, so they land in the difference.`,
+      `Unclassified entry types (${[...types].join(", ")}) posted to liability accounts are included in the variance.`,
     );
   }
   const unjournalised = paymentRows.filter((payment) => !payment.journal_entry_id);
   if (unjournalised.length > 0) {
     notes.push(
-      `${unjournalised.length} payment${unjournalised.length === 1 ? " has" : "s have"} no journal entry, so the ledger side is short by ${peso(sum(unjournalised.map((row) => ({ amount: num(row.amount) }))))}.`,
+      `${unjournalised.length} payment${unjournalised.length === 1 ? " has" : "s have"} no journal entry (${peso(sum(unjournalised.map((row) => ({ amount: num(row.amount) }))))}).`,
     );
   }
 
@@ -295,6 +359,323 @@ export async function buildRollForward(input: {
 
   const lockedThrough = lock?.locked_through ?? null;
 
+  // --- Pre-reconciliation datasets: Sub-ledger, 5-column Roll-Forward Matrix, and Cash Movements ---
+  const [advanceMapRows, approvedLoanRes, paymentAccountRes] = await Promise.all([
+    listItems<{ mapping_key: string; coa_id: number }>("loan_gl_mapping", {
+      fields: ["mapping_key", "coa_id"],
+      filter: { mapping_key: { _eq: "ADVANCE_TO_LENDER" } },
+      limit: 5,
+    }).catch(() => ({ rows: [] as { mapping_key: string; coa_id: number }[] })),
+    listItems<RawLoan>("loan", {
+      fields: ["id", "loan_no", "lender_name", "lender_type", "status", "release_date", "schedule_version", "advance_balance"],
+      filter: { status: { _in: [...APPROVED_STATUSES] } },
+      sort: "loan_no",
+      limit: 500,
+    }),
+    listItems<RawPaymentAccount>("loan_payment_account", {
+      fields: ["id", "name", "kind", "coa_id"],
+      sort: "sort,name",
+      limit: 200,
+    }).catch(() => ({ rows: [] as RawPaymentAccount[] })),
+  ]);
+
+  const advanceCoaId = advanceMapRows.rows[0] ? Number(advanceMapRows.rows[0].coa_id) : null;
+  const principalCoaId = accounts.find((a) => a.key === "LOAN_PRINCIPAL")?.coaId ?? -1;
+  const accruedCoaId = accounts.find((a) => a.key === "ACCRUED_INTEREST")?.coaId ?? -1;
+  const unamortizedCoaId = accounts.find((a) => a.key === "UNAMORTIZED_COSTS")?.coaId ?? -1;
+
+  const paymentAccounts = paymentAccountRes.rows.filter((a) => a.coa_id != null && Number(a.coa_id) > 0);
+  const extraCoaIds = [
+    ...new Set([
+      ...(advanceCoaId ? [advanceCoaId] : []),
+      ...paymentAccounts.map((a) => Number(a.coa_id)),
+    ]),
+  ].filter((id) => !coaIds.includes(id));
+
+  const extraLines = extraCoaIds.length > 0 ? await loadLines(entries.map((e) => e.id), extraCoaIds) : [];
+  const allLines = [...lines, ...extraLines];
+
+  // Approved loans active on or before periodEnd
+  const approvedLoans = approvedLoanRes.rows.filter(
+    (loan) => !loan.release_date || loan.release_date.slice(0, 10) <= periodEnd,
+  );
+
+  // Load schedules for approved loans to compute current portion (due <= periodEnd + 12m) & days overdue
+  const byVersion = new Map<number, number[]>();
+  for (const loan of approvedLoans) {
+    const v = Number(loan.schedule_version) || 1;
+    byVersion.set(v, [...(byVersion.get(v) ?? []), loan.id]);
+  }
+  const schedulesByLoan = new Map<number, RawSchedule[]>();
+  for (const [version, ids] of byVersion) {
+    const { rows: schedRows } = await listItems<RawSchedule>("loan_schedule", {
+      fields: ["loan_id", "payment_due_date", "principal", "paid_principal", "interest", "paid_interest"],
+      filter: { _and: [{ loan_id: { _in: ids } }, { version: { _eq: version } }] },
+      sort: "period_no",
+      limit: Math.min(5000, Math.max(400, ids.length * 400)),
+    });
+    for (const s of schedRows) {
+      const lid = Number(s.loan_id);
+      schedulesByLoan.set(lid, [...(schedulesByLoan.get(lid) ?? []), s]);
+    }
+  }
+
+  // Group all posted lines through periodEnd by loan_id for sub-ledger balances
+  const linesByLoan = new Map<number, RawLine[]>();
+  for (const line of allLines) {
+    const entry = entryById.get(line.entry_id);
+    if (!entry || entry.loan_id == null) continue;
+    const lid = Number(entry.loan_id);
+    linesByLoan.set(lid, [...(linesByLoan.get(lid) ?? []), line]);
+  }
+
+  const netCreditForCoa = (list: RawLine[], coaId: number) =>
+    round2(list.filter((l) => Number(l.coa_id) === coaId).reduce((acc, l) => acc + num(l.credit) - num(l.debit), 0));
+  const netDebitForCoa = (list: RawLine[], coaId: number) =>
+    round2(list.filter((l) => Number(l.coa_id) === coaId).reduce((acc, l) => acc + num(l.debit) - num(l.credit), 0));
+
+  const cutoff12m = addMonthsIso(periodEnd, 12);
+  const subLedger: SubLedgerLoanRow[] = approvedLoans.map((loan) => {
+    const loanLines = linesByLoan.get(loan.id) ?? [];
+    const principalPayable = netCreditForCoa(loanLines, principalCoaId);
+    const accruedInterest = netCreditForCoa(loanLines, accruedCoaId);
+    const unamortizedCosts = netCreditForCoa(loanLines, unamortizedCoaId);
+    const carryingAmount = round2(principalPayable + accruedInterest + unamortizedCosts);
+    const advanceWithLender = advanceCoaId ? netDebitForCoa(loanLines, advanceCoaId) : round2(num(loan.advance_balance));
+
+    const sched = schedulesByLoan.get(loan.id) ?? [];
+    let daysOverdue = 0;
+    let dueWithin12m = 0;
+    for (const row of sched) {
+      const prinOut = round2(num(row.principal) - num(row.paid_principal));
+      const intOut = round2(num(row.interest) - num(row.paid_interest));
+      const dueDate = row.payment_due_date.slice(0, 10);
+      if (prinOut + intOut > 0.005 && dueDate < periodEnd) {
+        daysOverdue = Math.max(daysOverdue, daysBetweenIso(dueDate, periodEnd));
+      }
+      if (prinOut > 0.005 && dueDate <= cutoff12m) {
+        dueWithin12m = round2(dueWithin12m + prinOut);
+      }
+    }
+    const currentPortion = principalPayable > 0 ? round2(Math.min(principalPayable, dueWithin12m)) : 0;
+    const nonCurrentPortion = principalPayable > 0 ? round2(Math.max(0, principalPayable - currentPortion)) : 0;
+
+    return {
+      loanId: loan.id,
+      loanNo: loan.loan_no,
+      lenderName: loan.lender_name,
+      lenderType: loan.lender_type,
+      status: loan.status,
+      daysOverdue,
+      principalPayable,
+      accruedInterest,
+      unamortizedCosts,
+      carryingAmount,
+      currentPortion,
+      nonCurrentPortion,
+      advanceWithLender,
+    };
+  });
+
+  const subLedgerTotals: SubLedgerTotals = {
+    principalPayable: round2(subLedger.reduce((s, r) => s + r.principalPayable, 0)),
+    accruedInterest: round2(subLedger.reduce((s, r) => s + r.accruedInterest, 0)),
+    unamortizedCosts: round2(subLedger.reduce((s, r) => s + r.unamortizedCosts, 0)),
+    carryingAmount: round2(subLedger.reduce((s, r) => s + r.carryingAmount, 0)),
+    currentPortion: round2(subLedger.reduce((s, r) => s + r.currentPortion, 0)),
+    nonCurrentPortion: round2(subLedger.reduce((s, r) => s + r.nonCurrentPortion, 0)),
+    advanceWithLender: round2(subLedger.reduce((s, r) => s + r.advanceWithLender, 0)),
+  };
+
+  // Multi-column Roll-Forward Matrix (5 columns)
+  const makeMatrixRow = (
+    key: string,
+    label: string,
+    kind: RollForwardMatrixRow["kind"],
+    rowLines: RawLine[],
+  ): RollForwardMatrixRow => {
+    const principalPayable = netCreditForCoa(rowLines, principalCoaId);
+    const accruedInterest = netCreditForCoa(rowLines, accruedCoaId);
+    const unamortizedCosts = netCreditForCoa(rowLines, unamortizedCoaId);
+    const carryingAmount = round2(principalPayable + accruedInterest + unamortizedCosts);
+    const advanceWithLender = advanceCoaId ? netDebitForCoa(rowLines, advanceCoaId) : 0;
+    const entrySet = new Set(rowLines.map((l) => l.entry_id));
+    return {
+      key,
+      label,
+      kind,
+      count: entrySet.size,
+      principalPayable,
+      accruedInterest,
+      unamortizedCosts,
+      carryingAmount,
+      advanceWithLender,
+    };
+  };
+
+  const trackedCoaSet = new Set([...coaIds, ...(advanceCoaId ? [advanceCoaId] : [])]);
+  const trackedLines = allLines.filter((l) => trackedCoaSet.has(Number(l.coa_id)));
+  const openingTracked = trackedLines.filter((l) => {
+    const e = entryById.get(l.entry_id);
+    return e && e.entry_date < periodStart;
+  });
+  const periodTracked = trackedLines.filter((l) => {
+    const e = entryById.get(l.entry_id);
+    return e && e.entry_date >= periodStart;
+  });
+  const periodByTypes = (types: Set<string>) =>
+    periodTracked.filter((l) => {
+      const e = entryById.get(l.entry_id);
+      return e && types.has(e.entry_type);
+    });
+
+  const knownMatrixTypes = new Set([
+    ...UPWARD_TYPES,
+    ...ACCRUAL_TYPES,
+    "PAYMENT",
+    "CHECK_ENCASHMENT",
+    "PREPAYMENT",
+    "RESTRUCTURE",
+    "PAYOFF",
+  ]);
+  const otherMatrixLines = periodTracked.filter((l) => {
+    const e = entryById.get(l.entry_id);
+    return e && !knownMatrixTypes.has(e.entry_type);
+  });
+
+  const matrixOpening = makeMatrixRow("opening", "Opening balances", "opening", openingTracked);
+  const matrixMovements: RollForwardMatrixRow[] = [
+    makeMatrixRow("newLoans", "New loans released", "movement", periodByTypes(UPWARD_TYPES)),
+    makeMatrixRow("interest", "Interest expense & cost amortization", "movement", periodByTypes(ACCRUAL_TYPES)),
+    makeMatrixRow("payments", "Payments to lenders", "movement", periodByTypes(new Set(["PAYMENT", "CHECK_ENCASHMENT"]))),
+    makeMatrixRow("prepayments", "Partial prepayments", "movement", periodByTypes(new Set(["PREPAYMENT"]))),
+    makeMatrixRow("restructures", "Restructurings", "movement", periodByTypes(new Set(["RESTRUCTURE"]))),
+    makeMatrixRow("payoffs", "Early payoffs", "movement", periodByTypes(new Set(["PAYOFF"]))),
+  ];
+  if (otherMatrixLines.length > 0) {
+    matrixMovements.push(makeMatrixRow("other", "Other postings", "movement", otherMatrixLines));
+  }
+
+  const matrixClosing = makeMatrixRow("closing", "Closing balances", "closing", trackedLines);
+  const matrixSubLedger: RollForwardMatrixRow = {
+    key: "subledger",
+    label: "Sub-ledger ending balances",
+    kind: "subledger",
+    count: subLedger.length,
+    principalPayable: subLedgerTotals.principalPayable,
+    accruedInterest: subLedgerTotals.accruedInterest,
+    unamortizedCosts: subLedgerTotals.unamortizedCosts,
+    carryingAmount: subLedgerTotals.carryingAmount,
+    advanceWithLender: subLedgerTotals.advanceWithLender,
+  };
+  const matrixVariance: RollForwardMatrixRow = {
+    key: "variance",
+    label: "Difference",
+    kind: "variance",
+    count: 0,
+    principalPayable: round2(matrixClosing.principalPayable - matrixSubLedger.principalPayable),
+    accruedInterest: round2(matrixClosing.accruedInterest - matrixSubLedger.accruedInterest),
+    unamortizedCosts: round2(matrixClosing.unamortizedCosts - matrixSubLedger.unamortizedCosts),
+    carryingAmount: round2(matrixClosing.carryingAmount - matrixSubLedger.carryingAmount),
+    advanceWithLender: round2(matrixClosing.advanceWithLender - matrixSubLedger.advanceWithLender),
+  };
+
+  const matrix: RollForwardMatrixRow[] = [
+    matrixOpening,
+    ...matrixMovements,
+    matrixClosing,
+    matrixSubLedger,
+    matrixVariance,
+  ];
+
+  // Cash, Bank & E-Wallet Account Movements (debit-positive inflows/outflows per account)
+  const COST_TYPES = new Set(["COST_PAYMENT", "ORIGINATION_COST", "DST"]);
+  const INCOME_TYPES = new Set(["PAS23_INCOME", "INVESTMENT_INCOME"]);
+
+  const cashMovements: CashAccountMovementRow[] = paymentAccounts.map((acc) => {
+    const accCoa = Number(acc.coa_id);
+    const accLines = allLines.filter((l) => Number(l.coa_id) === accCoa);
+    let opening = 0;
+    let loanProceeds = 0;
+    let costsAndDst = 0;
+    let paymentsToLenders = 0;
+    let partialPrepayments = 0;
+    let earlyPayoffs = 0;
+    let checksEncashed = 0;
+    let investmentIncome = 0;
+    let otherMovements = 0;
+
+    for (const line of accLines) {
+      const entry = entryById.get(line.entry_id);
+      if (!entry) continue;
+      const net = num(line.debit) - num(line.credit);
+      if (entry.entry_date < periodStart) {
+        opening += net;
+        continue;
+      }
+      if (entry.entry_type === "RELEASE") {
+        if (net >= 0) loanProceeds += net;
+        else costsAndDst += net;
+      } else if (COST_TYPES.has(entry.entry_type)) {
+        costsAndDst += net;
+      } else if (entry.entry_type === "PAYMENT") {
+        paymentsToLenders += net;
+      } else if (entry.entry_type === "PREPAYMENT") {
+        partialPrepayments += net;
+      } else if (entry.entry_type === "PAYOFF") {
+        earlyPayoffs += net;
+      } else if (entry.entry_type === "CHECK_ENCASHMENT") {
+        checksEncashed += net;
+      } else if (INCOME_TYPES.has(entry.entry_type)) {
+        investmentIncome += net;
+      } else {
+        otherMovements += net;
+      }
+    }
+
+    const closing = round2(
+      opening +
+        loanProceeds +
+        costsAndDst +
+        paymentsToLenders +
+        partialPrepayments +
+        earlyPayoffs +
+        checksEncashed +
+        investmentIncome +
+        otherMovements,
+    );
+
+    return {
+      accountId: acc.id,
+      accountName: acc.name,
+      accountType: acc.kind ?? "BANK",
+      coaId: accCoa,
+      opening: round2(opening),
+      loanProceeds: round2(loanProceeds),
+      costsAndDst: round2(costsAndDst),
+      paymentsToLenders: round2(paymentsToLenders),
+      partialPrepayments: round2(partialPrepayments),
+      earlyPayoffs: round2(earlyPayoffs),
+      checksEncashed: round2(checksEncashed),
+      investmentIncome: round2(investmentIncome),
+      otherMovements: round2(otherMovements),
+      closing,
+    };
+  });
+
+  const cashMovementTotals: CashMovementTotals = {
+    opening: round2(cashMovements.reduce((s, r) => s + r.opening, 0)),
+    loanProceeds: round2(cashMovements.reduce((s, r) => s + r.loanProceeds, 0)),
+    costsAndDst: round2(cashMovements.reduce((s, r) => s + r.costsAndDst, 0)),
+    paymentsToLenders: round2(cashMovements.reduce((s, r) => s + r.paymentsToLenders, 0)),
+    partialPrepayments: round2(cashMovements.reduce((s, r) => s + r.partialPrepayments, 0)),
+    earlyPayoffs: round2(cashMovements.reduce((s, r) => s + r.earlyPayoffs, 0)),
+    checksEncashed: round2(cashMovements.reduce((s, r) => s + r.checksEncashed, 0)),
+    investmentIncome: round2(cashMovements.reduce((s, r) => s + r.investmentIncome, 0)),
+    otherMovements: round2(cashMovements.reduce((s, r) => s + r.otherMovements, 0)),
+    closing: round2(cashMovements.reduce((s, r) => s + r.closing, 0)),
+  };
+
   return {
     periodStart,
     periodEnd,
@@ -312,6 +693,11 @@ export async function buildRollForward(input: {
     sentence,
     notes,
     lines: linesOut,
+    matrix,
+    subLedger,
+    subLedgerTotals,
+    cashMovements,
+    cashMovementTotals,
     lockedThrough,
     readOnly: Boolean(lockedThrough && periodEnd <= lockedThrough),
     accounts,
@@ -487,14 +873,25 @@ export async function listAllReconciliations(): Promise<ReconciliationRow[]> {
  * so a period cannot accumulate three slightly different versions of the same month.
  */
 export async function saveReconciliation(
-  input: { periodStart: string; periodEnd: string; remarks?: string },
+  input: { periodStart: string; periodEnd: string; remarks?: string; closeBooks?: boolean },
   actorId: number | null,
 ): Promise<ReconciliationRow> {
   const rollForward = await buildRollForward(input);
   if (rollForward.readOnly) {
-    throw new LoanConflictError(
-      `The books are closed through ${rollForward.lockedThrough}, so the period ending ${input.periodEnd} cannot be saved.`,
-    );
+    throw new LoanConflictError(`Books are closed through ${rollForward.lockedThrough}.`);
+  }
+
+  const reconciled =
+    rollForward.result === "RECONCILED" && Math.abs(rollForward.difference) < RECONCILIATION_TOLERANCE;
+  if (input.closeBooks) {
+    if (!actorId) {
+      throw new LoanConflictError("Sign-in required to close books.");
+    }
+    if (!reconciled) {
+      throw new LoanConflictError(
+        `Period ending ${input.periodEnd} has a variance of ₱${rollForward.difference.toFixed(2)}. Resolve it before closing books.`,
+      );
+    }
   }
 
   const existing = await listItems<{ id: number; signed_at: string | null }>("loan_reconciliation", {
@@ -504,12 +901,11 @@ export async function saveReconciliation(
   });
   const previous = existing.rows[0];
   if (previous?.signed_at) {
-    throw new LoanConflictError(
-      `The period ending ${input.periodEnd} is already signed off, so its figures cannot be replaced. Reopen it first if the ledger moved.`,
-    );
+    throw new LoanConflictError(`Period ending ${input.periodEnd} is already finalized.`);
   }
 
   const now = phtStamp();
+  const note = input.remarks?.trim() ? input.remarks.trim() : null;
   const payload = {
     period_start: input.periodStart,
     period_end: input.periodEnd,
@@ -523,7 +919,8 @@ export async function saveReconciliation(
     closing_balance: num2(rollForward.closingBalance),
     difference: num2(rollForward.difference),
     result: rollForward.result,
-    remarks: input.remarks?.trim() ? input.remarks.trim() : null,
+    remarks: note,
+    ...(reconciled && actorId ? { signed_by: actorId, signed_at: now } : {}),
     updated_at: now,
     updated_by: actorId,
   };
@@ -536,65 +933,113 @@ export async function saveReconciliation(
         created_by: actorId,
       });
 
+  if (input.closeBooks && actorId) {
+    const lock = await currentLock();
+    if (!lock || input.periodEnd > lock.locked_through) {
+      await createItem("loan_period_lock", {
+        locked_through: input.periodEnd,
+        note: note ?? `Closed via Loan Reconciliation (${input.periodStart} to ${input.periodEnd})`,
+        locked_by: actorId,
+        locked_at: now,
+        created_by: actorId,
+      });
+    }
+  }
+
   const names = await namesFor([Number(saved.signed_by ?? 0)]);
   return toRow(saved, names, await stalePeriods([saved]));
 }
 
-/** Sign-off: the actor and the PHT wall clock, written once. */
+/** Sign-off: the actor and the PHT wall clock, written once. Optionally closes the books through period_end. */
 export async function signOffReconciliation(
   id: number,
   actorId: number | null,
   remarks?: string,
+  closeBooks = false,
 ): Promise<ReconciliationRow> {
   if (!actorId) {
-    throw new LoanConflictError("Signing off needs a signed-in user, and this request has none.");
+    throw new LoanConflictError("Sign-in required to sign off.");
   }
   const row = await getItem<RawReconciliation>("loan_reconciliation", id, RECONCILIATION_FIELDS).catch(
     () => null,
   );
-  if (!row) throw new LoanNotFoundError("That reconciliation row no longer exists.");
+  if (!row) throw new LoanNotFoundError("Reconciliation record not found.");
 
   if (row.period_end && row.signed_at) {
-    throw new LoanConflictError(`The period ending ${row.period_end} is already signed off.`);
+    throw new LoanConflictError(`Period ending ${row.period_end} is already signed off.`);
   }
-  // A snapshot the ledger has since outrun cannot be signed: the sign-off would certify figures
-  // the current postings no longer reproduce.
   if ((await stalePeriods([row])).has(row.id)) {
     throw new LoanConflictError(
-      `The period ending ${row.period_end} was recorded before later postings dated inside it, so its figures no longer describe the ledger. Rebuild the period, then sign it off.`,
+      `New entries were posted for the period ending ${row.period_end} after it was saved. Rebuild before signing off.`,
     );
   }
   const difference = num(row.difference);
   if (row.result !== "RECONCILED" || Math.abs(difference) >= 0.005) {
     throw new LoanConflictError(
-      `The period ending ${row.period_end} shows a difference of ₱${difference.toFixed(2)}. Reconcile it before signing off, or the sign-off would freeze that difference as accepted.`,
+      `Period ending ${row.period_end} has a variance of ₱${difference.toFixed(2)}. Resolve it before signing off.`,
     );
   }
   const lock = await currentLock();
   if (lock && row.period_end && row.period_end <= lock.locked_through) {
-    throw new LoanConflictError(
-      `The books are closed through ${lock.locked_through}, so the period ending ${row.period_end} cannot be signed.`,
-    );
+    throw new LoanConflictError(`Books are closed through ${lock.locked_through}.`);
   }
 
+  const now = phtStamp();
   const note = remarks?.trim() ? remarks.trim() : row.remarks;
   const saved = await updateItem<RawReconciliation>("loan_reconciliation", id, {
     remarks: note ?? null,
     signed_by: actorId,
-    signed_at: phtStamp(),
-    updated_at: phtStamp(),
+    signed_at: now,
+    updated_at: now,
     updated_by: actorId,
   });
+
+  if (closeBooks && row.period_end && (!lock || row.period_end > lock.locked_through)) {
+    await createItem("loan_period_lock", {
+      locked_through: row.period_end,
+      note: note ?? `Closed via Loan Reconciliation sign-off (${row.period_start} to ${row.period_end})`,
+      locked_by: actorId,
+      locked_at: now,
+      created_by: actorId,
+    });
+  }
+
   const names = await namesFor([actorId]);
   return toRow(saved, names, await stalePeriods([saved]));
 }
 
-/** Today in the PHT wall clock, so the UI can default its period without asking the server. */
-export function defaultPeriod(): { periodStart: string; periodEnd: string } {
+/** Latest saved reconciliation's end date, plus the mandatory next-day start so periods stay linear without gaps. */
+export async function nextReconciliationBounds(): Promise<{
+  lastReconciliationEnd: string | null;
+  lockedPeriodStart: string | null;
+}> {
+  const { rows } = await listItems<{ period_end: string }>("loan_reconciliation", {
+    fields: ["period_end"],
+    sort: "-period_end,-id",
+    limit: 1,
+  });
+  const lastEnd = rows[0]?.period_end ? rows[0].period_end.slice(0, 10) : null;
+  return {
+    lastReconciliationEnd: lastEnd,
+    lockedPeriodStart: lastEnd ? addDaysIso(lastEnd, 1) : null,
+  };
+}
+
+/** Default period: locked next-day start (or 1st of current month if none saved) through today (PHT). */
+export async function defaultPeriod(): Promise<{
+  periodStart: string;
+  periodEnd: string;
+  lockedPeriodStart: string | null;
+  lastReconciliationEnd: string | null;
+}> {
   const today = phtToday();
   const [year, month] = today.split("-").map(Number);
-  const start = `${year}-${String(month).padStart(2, "0")}-01`;
-  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  const end = `${year}-${String(month).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
-  return { periodStart: start, periodEnd: end };
+  const firstOfMonth = `${year}-${String(month).padStart(2, "0")}-01`;
+  const { lockedPeriodStart, lastReconciliationEnd } = await nextReconciliationBounds();
+  return {
+    periodStart: lockedPeriodStart ?? firstOfMonth,
+    periodEnd: today,
+    lockedPeriodStart,
+    lastReconciliationEnd,
+  };
 }

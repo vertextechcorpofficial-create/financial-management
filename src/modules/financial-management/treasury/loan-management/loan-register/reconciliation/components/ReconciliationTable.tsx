@@ -1,7 +1,6 @@
 "use client";
 
 import { Skeleton } from "@/components/ui/skeleton";
-import { Button } from "@/components/ui/button";
 import { formatCurrency, cn } from "@/lib/utils";
 
 import { formatDateMDY, phtDisplayStamp } from "../pht";
@@ -9,17 +8,14 @@ import type { ReconciliationRow } from "../types";
 import { RECONCILIATION_TOLERANCE, RESULT_LABEL, RESULT_TONE } from "../constants";
 import { StatusBadge } from "./StatusBadge";
 
-/** A snapshot is only true for the ledger it was taken from. */
-const STALE_TITLE =
-  "Postings dated inside this period were recorded after it was saved, so these figures no longer describe the ledger. Rebuild the period before signing it off.";
+const STALE_TITLE = "New entries were posted for this period after it was saved.";
 
-const COLUMNS = 7;
+const COLUMNS = 6;
 
 type Props = {
   rows: ReconciliationRow[];
   isLoading: boolean;
   isFiltered: boolean;
-  onSignOff: (row: ReconciliationRow) => void;
   onOpen: (row: ReconciliationRow) => void;
 };
 
@@ -32,15 +28,17 @@ function money(value: number) {
   return <span className="tabular-nums">{peso(value)}</span>;
 }
 
-function signedLabel(row: ReconciliationRow) {
-  if (!row.signedAt) return <span className="text-muted-foreground">Not signed</span>;
+function savedByLabel(row: ReconciliationRow) {
+  if (!row.signedAt && !row.createdAt) return <span className="text-muted-foreground">—</span>;
+  const stamp = row.signedAt ?? row.createdAt;
   return (
     <span className="text-xs">
-      {/* Wraps rather than truncates: a clipped name is unreadable and the signature is the point. */}
-      <span className="block break-words" title={row.signedByName ?? undefined}>
-        {row.signedByName ?? "Signed"}
-      </span>
-      <span className="block text-muted-foreground tabular-nums">{phtDisplayStamp(row.signedAt)}</span>
+      {row.signedByName ? (
+        <span className="block break-words" title={row.signedByName}>
+          {row.signedByName}
+        </span>
+      ) : null}
+      {stamp ? <span className="block text-muted-foreground tabular-nums">{phtDisplayStamp(stamp)}</span> : null}
     </span>
   );
 }
@@ -50,7 +48,7 @@ function movementLabel(row: ReconciliationRow): string {
   const moved = MOBILE_MOVEMENT.map((bucket) => [bucket.label.toLowerCase(), bucket.pick(row)] as const).filter(
     ([, amount]) => Math.abs(amount) >= 0.005,
   );
-  if (moved.length === 0) return "No movement in this period";
+  if (moved.length === 0) return "No movement";
   return moved.map(([label, amount]) => `${label} ${peso(amount)}`).join(" \u00b7 ");
 }
 
@@ -65,7 +63,7 @@ const MOBILE_MOVEMENT: Array<{ label: string; pick: (row: ReconciliationRow) => 
 ];
 
 /** The saved periods. One row per period: the figures the sign-off froze, not a live recalculation. */
-export function ReconciliationTable({ rows, isLoading, isFiltered, onSignOff, onOpen }: Props) {
+export function ReconciliationTable({ rows, isLoading, isFiltered, onOpen }: Props) {
   return (
     <>
       <div className="hidden overflow-x-auto min-[1300px]:block">
@@ -77,8 +75,7 @@ export function ReconciliationTable({ rows, isLoading, isFiltered, onSignOff, on
               <th className="px-3 py-2.5 text-right font-medium">Closing</th>
               <th className="px-3 py-2.5 text-right font-medium">Difference</th>
               <th className="px-3 py-2.5 text-left font-medium">Result</th>
-              <th className="px-3 py-2.5 text-left font-medium">Signed</th>
-              <th className="px-4 py-2.5 text-right font-medium">Action</th>
+              <th className="px-4 py-2.5 text-left font-medium">Saved</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border/60">
@@ -96,8 +93,8 @@ export function ReconciliationTable({ rows, isLoading, isFiltered, onSignOff, on
               <tr>
                 <td colSpan={COLUMNS} className="px-4 py-14 text-center text-sm text-muted-foreground">
                   {isFiltered
-                    ? "No saved period matches this filter. Clear it to see every reconciliation."
-                    : "No period has been reconciled yet. Build a roll-forward above and save it."}
+                    ? "No saved periods match this filter."
+                    : "No saved reconciliations yet. Build and save a roll-forward above."}
                 </td>
               </tr>
             ) : (
@@ -143,29 +140,7 @@ export function ReconciliationTable({ rows, isLoading, isFiltered, onSignOff, on
                       ) : null}
                     </div>
                   </td>
-                  <td className="px-3 py-2.5">{signedLabel(row)}</td>
-                  <td className="px-4 py-2.5 text-right">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-8"
-                      disabled={Boolean(row.signedAt) || row.stale}
-                      title={
-                        row.signedAt
-                          ? "This period is already signed off"
-                          : row.stale
-                            ? "Rebuild this period before signing it off: postings recorded after it was saved have moved the ledger."
-                            : "Sign off this period"
-                      }
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onSignOff(row);
-                      }}
-                    >
-                      {row.signedAt ? "Signed" : "Sign off"}
-                    </Button>
-                  </td>
+                  <td className="px-4 py-2.5">{savedByLabel(row)}</td>
                 </tr>
               ))
             )}
@@ -183,8 +158,8 @@ export function ReconciliationTable({ rows, isLoading, isFiltered, onSignOff, on
         ) : rows.length === 0 ? (
           <li className="px-4 py-12 text-center text-sm text-muted-foreground">
             {isFiltered
-              ? "No saved period matches this filter."
-              : "No period has been reconciled yet. Build a roll-forward above and save it."}
+              ? "No saved periods match this filter."
+              : "No saved reconciliations yet. Build and save a roll-forward above."}
           </li>
         ) : (
           rows.map((row) => (
@@ -244,32 +219,14 @@ export function ReconciliationTable({ rows, isLoading, isFiltered, onSignOff, on
                 })}
               </dl>
               {MOBILE_MOVEMENT.every((bucket) => Math.abs(bucket.pick(row)) < RECONCILIATION_TOLERANCE) ? (
-                <p className="mt-1.5 text-xs text-muted-foreground">No movement in this period.</p>
+                <p className="mt-1.5 text-xs text-muted-foreground">No movement</p>
               ) : null}
-              <div className="mt-2 flex items-center justify-between gap-2">
-                <span className="min-w-0 break-words text-xs text-muted-foreground">
-                  {row.signedAt
-                    ? `${row.signedByName ?? "Signed"} · ${phtDisplayStamp(row.signedAt)}`
-                    : "Not signed"}
-                </span>
-                {/* The pill beside the period already says Reconciled, so a signed row shows the
-                    signature line only; the action appears while it can still be taken. */}
-                {row.signedAt ? null : (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-8 shrink-0"
-                    disabled={row.stale}
-                    title={row.stale ? "Rebuild this period before signing it off." : undefined}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onSignOff(row);
-                    }}
-                  >
-                    Sign off
-                  </Button>
-                )}
+              <div className="mt-2 text-xs text-muted-foreground">
+                {row.signedAt
+                  ? `${row.signedByName ?? "Saved"} · ${phtDisplayStamp(row.signedAt)}`
+                  : row.createdAt
+                    ? `Saved ${phtDisplayStamp(row.createdAt)}`
+                    : "—"}
               </div>
             </li>
           ))

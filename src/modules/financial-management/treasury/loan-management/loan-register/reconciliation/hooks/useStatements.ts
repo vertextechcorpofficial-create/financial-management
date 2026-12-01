@@ -38,7 +38,7 @@ export function useStatements() {
         setState({ rows: data.rows, total: data.total, page: data.page, pageSize: data.pageSize });
       } catch (caught) {
         if (seq !== requestSeq.current) return;
-        setError(caught instanceof Error ? caught.message : "The statements could not be read.");
+        setError(caught instanceof Error ? caught.message : "Failed to load statements.");
       } finally {
         if (seq === requestSeq.current) setIsLoading(false);
       }
@@ -70,7 +70,7 @@ export function useStatements() {
         await load(1, state.pageSize, resultFilter, loanFilter);
         return recorded;
       } catch (caught) {
-        setError(caught instanceof Error ? caught.message : "The statement could not be recorded.");
+        setError(caught instanceof Error ? caught.message : "Failed to record statement.");
         return null;
       } finally {
         setIsSaving(false);

@@ -26,9 +26,10 @@ export const saveReconciliationSchema = z
     periodStart: dateOnly,
     periodEnd: dateOnly,
     remarks: z.string().trim().max(1000).optional().or(z.literal("")),
+    closeBooks: z.boolean().optional(),
   })
   .refine((value) => value.periodStart <= value.periodEnd, {
-    message: "The period ends before it starts.",
+    message: "End date must be on or after start date.",
     path: ["periodEnd"],
   });
 
