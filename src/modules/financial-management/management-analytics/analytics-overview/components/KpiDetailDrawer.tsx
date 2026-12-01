@@ -31,6 +31,14 @@ interface BreakdownPayload {
   sample?: boolean;
   aggregationMode?: string;
   orphanRecordCount?: number;
+  byCompany?: Array<{
+    companyCode: string;
+    companyName: string;
+    actual: number | null;
+    target: number | null;
+    variancePct: number | null;
+    sharePct: number | null;
+  }>;
   byUnit?: Array<{
     unitCode: string;
     unitName: string;
@@ -104,6 +112,7 @@ function shortMonth(period: string): string {
 
 export function KpiDetailDrawer({
   row,
+  companyCode,
   companyName,
   asOf,
   currency,
@@ -111,6 +120,7 @@ export function KpiDetailDrawer({
   onOpenChange,
 }: {
   row: OverviewRow | null;
+  companyCode: string;
   companyName: string;
   asOf: string;
   currency: CurrencyCode;
@@ -126,19 +136,19 @@ export function KpiDetailDrawer({
 
   const breakdown = useErpEndpoint<BreakdownPayload>(
     activeKpiKey && tab === "diag" ? "kpi-readings/breakdown" : null,
-    activeKpiKey ? { kpiKey: activeKpiKey, period: asOf } : undefined,
+    activeKpiKey ? { kpiKey: activeKpiKey, period: asOf, companyCode } : undefined,
   );
   const drivers = useErpEndpoint<DriversPayload>(
     activeKpiKey && tab === "diag" ? "kpi-readings/drivers" : null,
-    activeKpiKey ? { kpiKey: activeKpiKey, period: asOf, limit: 6 } : undefined,
+    activeKpiKey ? { kpiKey: activeKpiKey, period: asOf, companyCode, limit: 6 } : undefined,
   );
   const transactions = useErpEndpoint<TransactionsPayload>(
     activeKpiKey && tab === "diag" ? "kpi-readings/transactions" : null,
-    activeKpiKey ? { kpiKey: activeKpiKey, period: asOf, page: 1, size: 10 } : undefined,
+    activeKpiKey ? { kpiKey: activeKpiKey, period: asOf, companyCode, page: 1, size: 10 } : undefined,
   );
   const targets = useErpEndpoint<TargetsPayload>(
     activeKpiKey && tab === "desc" ? "kpi-targets" : null,
-    activeKpiKey ? { year: curYear } : undefined,
+    activeKpiKey ? { year: curYear, companyCode } : undefined,
   );
 
   const fc = useMemo(() => (row ? forecast(row.points, row.kpi, 3) : null), [row]);
@@ -332,6 +342,7 @@ export function KpiDetailDrawer({
                 kpiKey={row.kpi.kpi_key}
                 sourceCodes={row.kpi.source_codes}
                 period={asOf}
+                companyCode={companyCode}
               />
             </TabsContent>
 

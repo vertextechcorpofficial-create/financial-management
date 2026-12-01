@@ -30,14 +30,16 @@ interface SourcesHealthPayload {
   }>;
 }
 
-export function ErpDataHealthPanel({ period }: { period: string }) {
-  const recon = useErpEndpoint<ReconciliationPayload>("reconciliation", { period });
-  const health = useErpEndpoint<SourcesHealthPayload>("sources/health");
+export function ErpDataHealthPanel({ period, companyCode = "ALL" }: { period: string; companyCode?: string }) {
+  const resolvedCompany = companyCode?.trim() || "ALL";
+  const recon = useErpEndpoint<ReconciliationPayload>("reconciliation", { period, companyCode: resolvedCompany });
+  const health = useErpEndpoint<SourcesHealthPayload>("sources/health", { companyCode: resolvedCompany });
 
   if (!recon.loading && !health.loading && !recon.available && !health.available) {
     return null;
   }
 
+  const intercompanyBalances = recon.data?.intercompanyBalances ?? [];
   const gates = recon.data
     ? [
         {
@@ -55,8 +57,10 @@ export function ErpDataHealthPanel({ period }: { period: string }) {
         {
           key: "INTERCOMPANY",
           label: "Intercompany Matching",
-          passed: true,
-          detail: `${recon.data.intercompanyBalances?.length ?? 0} counterparty balances reported`,
+          passed:
+            intercompanyBalances.length > 0 &&
+            intercompanyBalances.every((b) => Number.isFinite(b.ourRecordedAmount)),
+          detail: `${intercompanyBalances.length} counterparty balances reported`,
         },
         {
           key: "DEDUPLICATION",
@@ -78,7 +82,7 @@ export function ErpDataHealthPanel({ period }: { period: string }) {
       <Panel>
         <PanelHead
           title="ERP Pipeline Validation Gates"
-          description={`5-gate QA verification from ERP_SERVER for ${period}.`}
+          description={`5-gate ERP QA verification for ${period}.`}
           right={recon.sample ? <SampleBadge /> : null}
         />
         <div className="divide-y divide-border/50 px-4">

@@ -1,5 +1,6 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { Panel, PanelHead, SampleBadge } from "./BoardKit";
 import { useErpEndpoint } from "./useErpEndpoint";
 import { StatusBadge } from "./StatusBadge";
@@ -23,8 +24,10 @@ interface PositionsPayload {
 }
 
 export function ErpOrgRosterPanel() {
-  const units = useErpEndpoint<UnitsPayload>("org/units");
-  const positions = useErpEndpoint<PositionsPayload>("org/positions");
+  const searchParams = useSearchParams();
+  const companyCode = searchParams.get("company") || "ALL";
+  const units = useErpEndpoint<UnitsPayload>("org/units", { companyCode });
+  const positions = useErpEndpoint<PositionsPayload>("org/positions", { companyCode });
 
   if (!units.loading && !positions.loading && !units.available && !positions.available) {
     return null;

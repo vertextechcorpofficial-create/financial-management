@@ -6,7 +6,7 @@ import type { BaselineRow, Levers, ScenarioPayload, ScenarioRow } from "../types
 type Row = Record<string, unknown>;
 
 const COMPANY_FIELDS = ["id", "code", "name", "kind", "sort"];
-const KPI_FIELDS = ["id", "kpi_key", "tier", "unit"];
+const KPI_FIELDS = ["id", "kpi_key", "company_id", "tier", "unit"];
 const SCENARIO_FIELDS = ["id", "name", "base_period", "fx_pct", "levers", "note", "is_active", "created_at", "created_by"];
 
 const num = (value: unknown, fallback = 0) => {
@@ -83,7 +83,7 @@ export async function loadScenario(): Promise<ScenarioPayload> {
     : [];
 
   notices.push(
-    "ERP_SERVER currently exposes the 8 operational & opex KPIs for MEN2 only. Revenue, Contribution Margin, and Cash Conversion Cycle endpoints are pending (MANAGEMENT ANALYTICS API.md §8).",
+    "ERP operational and opex KPIs are live; full revenue, contribution margin, and working-capital baselines use the financial summary endpoint.",
   );
 
   const scenarios = saved.rows.map(mapScenario);

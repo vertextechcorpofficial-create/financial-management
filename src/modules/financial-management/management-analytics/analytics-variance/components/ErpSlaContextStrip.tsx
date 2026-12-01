@@ -15,10 +15,10 @@ interface PositionsPayload {
   positions?: Array<{ positionCode: string; title: string; isVacant?: boolean }>;
 }
 
-export function ErpSlaContextStrip({ period }: { period: string }) {
+export function ErpSlaContextStrip({ period, companyCode = "ALL" }: { period: string; companyCode?: string }) {
   const year = period.slice(0, 4);
   const holidays = useErpEndpoint<HolidaysPayload>("calendar/holidays", { year, country: "PH" });
-  const positions = useErpEndpoint<PositionsPayload>("org/positions");
+  const positions = useErpEndpoint<PositionsPayload>("org/positions", { companyCode });
 
   if (!holidays.available && !positions.available) return null;
   if (holidays.loading && positions.loading) return null;
