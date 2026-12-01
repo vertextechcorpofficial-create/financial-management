@@ -6,6 +6,7 @@ import { INVESTMENT_DONATIONS_WORKSPACES, type WorkspaceKey } from "./workspaces
 import type { ReconciliationRecord } from "./server/reconciliation-access";
 import type { ReviewEvent } from "./annual-review";
 import { cgtBalance } from "./trades";
+import { loanInterest } from "./loans";
 
 type GivingPolicy = { giveMode?: string; netIncome: number; givePct: number; giveFixed?: number; gainsPct?: number };
 
@@ -86,12 +87,13 @@ export function periodChecklist(month: string, entries: readonly Entry[], regist
   const previous = new Date(`${month}-01T00:00:00Z`);
   previous.setUTCMonth(previous.getUTCMonth() - 1);
   const first = entries.map(row => row.date.slice(0, 7)).sort()[0];
-  const period = registers.periods[month];
   const historical = registers.recons[month];
   const snapshot = signed ?? (historical?.at ? historical : undefined);
   const unchanged = Boolean(snapshot && !reconciliationLines(month, entries, registers.lots, snapshot).some(row => row.changed));
-  const accrued = Boolean(period?.accruedAt) || registers.debts.every(debt =>
-    !entries.some(row => row.date <= through && row.lines.some(line => line.acct === "2000" && line.tag === debt.id)));
+  let accrued = false;
+  try { accrued = registers.debts.filter(debt => !("cancelled" in debt && debt.cancelled)).every(debt =>
+    centavos(loanInterest(entries, debt, through, registers.policy.dayCount)) === 0); }
+  catch { /* Invalid loan settings must not make the close checklist pass. */ }
   return [
     { label: "The month has ended", required: true, ok: through < today },
     { label: "Previous month is closed", required: true, ok: month === first || Boolean(registers.periods[previous.toISOString().slice(0, 7)]?.closedAt) },
@@ -141,6 +143,7 @@ export function annualReviewEvidence(entries: readonly Entry[], registers: Ledge
   const gifts = entries.filter(row => row.type === "donation" && !row.reversedBy && row.date >= fy.from && row.date <= fy.to);
   const missing = gifts.filter(row => requiredDonationDocs(row, documents?.[row.id]).some(doc => !doc.ok)).length;
   const target = givingTarget(registers.policy, entries, fy.from, fy.to);
+  const capitalTarget = Number(registers.policy.savingsTarget ?? 0);
   const format = (amount: number) => amount.toLocaleString("en-PH", { style: "currency", currency: "PHP" });
   const portfolio = registers.lots.reduce((sum, row) => sum + row.openQty * (registers.securities[row.sym]?.price ?? 0), 0);
   const drift = registers.classes.filter(group => {
@@ -148,7 +151,7 @@ export function annualReviewEvidence(entries: readonly Entry[], registers: Ledge
     return portfolio > 0 && Math.abs(amount / portfolio * 100 - group.target) > group.band;
   }).length;
   return [
-    `${format(raised)} raised; ${reconciled}/12 months signed and unchanged`,
+    `${format(raised)} raised against the ${format(capitalTarget)} annual target; ${reconciled}/12 months signed and unchanged`,
     `${format(-balance(activity, "4100"))} realized gain/loss; ${format(balance(activity, "5100"))} fees; ${drift} classes currently outside policy bands`,
     `${giftCandidates(registers, new Date().toISOString().slice(0, 10)).length} currently held taxable lots with gains`,
     `${format(balance(activity, "5000"))} given; ${format(target)} target; ${missing} gifts with missing documents`,
@@ -160,7 +163,7 @@ type DocumentEvidence = { reference?: string; status?: string; documents?: { cer
 export function requiredDonationDocs(entry: Entry, evidence?: DocumentEvidence) {
   const receipt = entry.data.receipt as { cert?: boolean; f1800?: boolean; deed?: boolean } | undefined;
   const form = entry.data.exempt ? { key: "cert" as const, label: "Certificate of Donation (Form 2322)",
-    ok: evidence?.documents?.cert ?? Boolean(evidence?.reference || receipt?.cert) } : { key: "f1800" as const,
+    ok: evidence?.documents?.cert ?? Boolean(receipt?.cert) } : { key: "f1800" as const,
     label: "Donor's tax return filed (Form 1800)", ok: evidence?.documents?.f1800 ?? Boolean(evidence?.status === "filed-manually" || receipt?.f1800) };
   return [form, ...(entry.data.consumed ? [{ key: "deed" as const, label: "Deed and securities transfer confirmation",
     ok: evidence?.documents?.deed ?? Boolean(receipt?.deed) }] : [])];
@@ -217,8 +220,8 @@ export function buildOverviewAlerts(entries: readonly Entry[], registers: Ledger
     const live = recons?.find(row => row.month_start.slice(0, 7) === month);
     const historic = registers.recons[month];
     const signed = live?.signed_at ? live.payload : !live && historic?.at ? historic : null;
-    if (!signed) add("monthly-reconciliation", `${month}: reconciliation has not been signed.`);
-    else if (reconciliationLines(month, entries, registers.lots, signed).some(row => row.changed)) add("monthly-reconciliation", `${month}: reconciliation changed after sign-off.`);
+    if (!signed) add("monthly-reconciliation-reconciliator", `${month}: reconciliation has not been signed.`);
+    else if (reconciliationLines(month, entries, registers.lots, signed).some(row => row.changed)) add("monthly-reconciliation-reconciliator", `${month}: reconciliation changed after sign-off.`);
     if (!registers.periods[month]?.closedAt) add("period-close", `${month}: period is not closed.`);
   }
   registers.subs.filter(row => !("cancelled" in row && row.cancelled) && row.callDue &&
@@ -233,7 +236,7 @@ export function buildOverviewAlerts(entries: readonly Entry[], registers: Ledger
   for (const start of reviewYears) {
     const year = Number(start.slice(0, 4)) + (policy.reviewMonth + 1 < policy.fyStart ? 1 : 0);
     const deadline = new Date(Date.UTC(year, policy.reviewMonth + 1, 0)).toISOString().slice(0, 10);
-    if (asOf > deadline && !reviews?.some(row => row.fiscal_start === start && row.action === "sign")) add("annual-review", `The annual SOP review for the financial year starting ${start} is overdue.`);
+    if (asOf > deadline && !reviews?.some(row => row.fiscal_start === start && row.action === "sign")) add("annual-review-preparer", `The annual SOP review for the financial year starting ${start} is overdue.`);
   }
   if (centavos(balance(entries)) !== 0) add("transactions", "The trial balance is out of balance.");
   return output;
