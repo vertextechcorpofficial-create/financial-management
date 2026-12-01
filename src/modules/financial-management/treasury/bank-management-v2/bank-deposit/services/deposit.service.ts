@@ -27,8 +27,7 @@ import { depositCancelEntry, depositCashEntry, receivedCheckEntry } from "../eve
  * Bank Deposit reads and writes.
  *
  * Deposit slips already exist as `bank_deposit` + `bank_deposit_details`, and the
- * money waiting to be deposited is `collection_invoices` (types CASH and ADJUSTMENT), the same
- * 4 = check), so this service reuses them instead of a parallel model. The only new
+ * money waiting to be deposited is sourced from `collection_invoices` and overage details. The only new
  * rows are the checks created per deposited check, which feed Check & Clearing.
  */
 
@@ -227,7 +226,8 @@ async function loadInvoices(
  * BANK_TRANSFER, GCASH, etc.) is depositable and read directly from `collection_invoices.type`.
  * ADJUSTMENT is excluded here because shortages are not money and overages live in `collection_details`.
  */
-const NON_DEPOSITABLE_TYPES = ["MEMO", "DRAFT", "EWT", "RETURN", "ADJUSTMENT"] as const;
+const NON_DEPOSITABLE_TYPES = ["MEMO", "DRAFT", "NONE", "EWT", "EWT / Form 2307", "RETURN", "ADJUSTMENT"] as const;
+const WITHHOLDING_METHOD_ID = 10;
 
 type SettlementRow = {
   id: number;
@@ -235,6 +235,7 @@ type SettlementRow = {
   invoice_id: number | null;
   amount: number | string | null;
   type: string | null;
+  source_temp_id?: string | null;
 };
 
 type OverageDetailRow = {
@@ -255,6 +256,7 @@ function formatInvoiceTypeLabel(rawType: string): string {
   if (upper === "CHECK" || upper === "CHEQUE") return "Check";
   if (upper === "GCASH") return "GCash";
   if (upper === "EWT") return "EWT";
+  if (cleaned !== upper) return cleaned;
   return cleaned
     .replace(/[_-]+/g, " ")
     .toLowerCase()
@@ -273,13 +275,18 @@ function isCheckType(rawType: string): boolean {
  *    linked via `bank_deposit_details.collection_detail_id`.
  */
 export async function listUndepositedAssets(): Promise<UndepositedAsset[]> {
+  const { rows: withholdingMethods } = await listItems<{ method_name: string | null }>("payment_methods", {
+    fields: ["method_name"], filter: { method_id: { _eq: WITHHOLDING_METHOD_ID } }, limit: 1,
+  });
+  const excludedTypes = [...new Set([...NON_DEPOSITABLE_TYPES, ...withholdingMethods.flatMap(row => row.method_name || [])])];
+  const excludedNames = new Set(excludedTypes.map(name => name.trim().toUpperCase()));
   const [{ rows: settlements }, { rows: overageDetails }, { rows: links }, checkResult] = await Promise.all([
     listItems<SettlementRow>("collection_invoices", {
-      fields: ["id", "collection_id", "invoice_id", "amount", "type"],
+      fields: ["id", "collection_id", "invoice_id", "amount", "type", "source_temp_id"],
       filter: {
         _and: [
           { type: { _nnull: true } },
-          { type: { _nin: [...NON_DEPOSITABLE_TYPES] } },
+          { type: { _nin: excludedTypes } },
         ],
       },
       sort: "-id",
@@ -312,7 +319,35 @@ export async function listUndepositedAssets(): Promise<UndepositedAsset[]> {
     links.map((link) => Number(link.collection_detail_id ?? 0)).filter((id) => id > 0),
   );
 
-  const pendingInvoices = settlements.filter((row) => !depositedInvoices.has(Number(row.id)));
+  const candidates = settlements.filter(row =>
+    !depositedInvoices.has(Number(row.id)) && !excludedNames.has(asString(row.type).trim().toUpperCase())
+    && !/^ewt-/i.test(asString(row.source_temp_id)));
+  const sourceMethods = new Map<string, number>();
+  // A stored label can differ from the current method name or the settlement category.
+  const candidatePouches = [...new Set(candidates.flatMap(row =>
+    row.source_temp_id && row.source_temp_id !== "CASH_SUMMARY" && !/^(cash|check)$/i.test(asString(row.type).trim())
+      ? row.collection_id ?? []
+      : [],
+  ))];
+  for (let start = 0; start < candidatePouches.length; start += 100) {
+    const collectionIds = candidatePouches.slice(start, start + 100);
+    const limit = 100;
+    for (let page = 1; ; page++) {
+      const { rows, total } = await listItems<{ id: number; collection_id: number; remarks: string | null; payment_method: number }>("collection_details", {
+        fields: ["id", "collection_id", "remarks", "payment_method"], sort: "id", limit, page,
+        filter: { collection_id: { _in: collectionIds }, payment_method: { _nnull: true } },
+      });
+      for (const row of rows) {
+        const method = Number(row.payment_method);
+        if (row.remarks) sourceMethods.set(row.collection_id + ":" + row.remarks, method);
+        sourceMethods.set(row.collection_id + ":collection-detail-" + row.id, method);
+        sourceMethods.set(row.collection_id + ":chk-db-" + row.id, method);
+      }
+      if (page * limit >= total || rows.length === 0) break;
+    }
+  }
+  const sourceMethod = (row: SettlementRow) => sourceMethods.get(row.collection_id + ":" + row.source_temp_id);
+  const pendingInvoices = candidates.filter(row => sourceMethod(row) !== WITHHOLDING_METHOD_ID);
   const pendingOverages = overageDetails.filter((row) => !depositedDetails.has(Number(row.id)));
   if (!pendingInvoices.length && !pendingOverages.length) return [];
 
@@ -366,7 +401,8 @@ export async function listUndepositedAssets(): Promise<UndepositedAsset[]> {
     const invoice = invoices.get(Number(row.invoice_id ?? 0));
     const customerCode = invoice?.customerCode ?? null;
     const rawType = asString(row.type);
-    const isCheck = isCheckType(rawType);
+    const method = sourceMethod(row);
+    const isCheck = method === undefined ? isCheckType(rawType) : method !== CASH;
     const check = isCheck
       ? checkByRef.get(asString(parent?.collection_receipt_no) || asString(parent?.docNo) || "")
       : undefined;

@@ -245,7 +245,8 @@ export default function SettlementInvoiceCartTable({
                                                 return (
                                                     <React.Fragment key={sourceId}>
                                                         <div className="text-[8px] font-bold text-muted-foreground uppercase tracking-widest flex gap-1 justify-end leading-none">
-                                                            <span>{combinedSources.find(w => w.id === sourceId)?.type || "ADJ"}</span>
+                                                            <span>{invoiceAllocations.find(a => a.sourceTempId === sourceId)?.paymentMethodName ||
+                                                                combinedSources.find(w => w.id === sourceId)?.type || "ADJ"}</span>
                                                             <span className="text-foreground font-mono">₱{formatSettlementAmount(net + (overage?.originalAmount ?? 0))}</span>
                                                         </div>
                                                         {overage && <div className="flex justify-end gap-1 text-xs text-amber-700 dark:text-amber-400">
