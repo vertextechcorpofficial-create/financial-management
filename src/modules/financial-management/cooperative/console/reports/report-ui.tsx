@@ -35,11 +35,11 @@ export const reportTotalsHighlights: Partial<Record<ReportKey, string[]>> = {
   aging: ["Total past due", "Penalties"],
   collections: ["Total", "Loan payment", "Savings", "Fees"],
   savings: ["Opening", "Deposits", "Withdrawals", "Closing"],
-  roster: ["Posted savings", "Loan balance"],
+  roster: ["Membership fee", "Posted savings", "Loan balance"],
 };
 
 export const reportMetadataHighlights: Partial<Record<ReportKey, string[]>> = {
-  soa: ["Member", "Status", "Membership agreement"],
+  soa: ["Member", "Status", "Membership agreement", "Membership fee", "Fee channel", "Fee journal", "Fee official receipt"],
   "trial-balance": ["Opening check", "Period check", "Closing check"],
   "month-end": ["Employer opening balance", "Net recognized employer receivables", "Net verified remittances"],
   audit: ["From", "To"],
