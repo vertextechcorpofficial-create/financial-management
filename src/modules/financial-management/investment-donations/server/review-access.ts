@@ -19,7 +19,7 @@ async function readAnnualReviewEvents(): Promise<ReviewEvent[] | null> {
     let events: Array<Record<string, unknown>>;
     let fingerprint: string | undefined;
     if (process.env.CGL_MYSQL_URL) {
-      events = await ledgerDatabase()("cgl_annual_review_events").orderBy("revision").select("*");
+      events = await ledgerDatabase()("cgl_annual_review_events").orderBy("revision").select("*") as unknown as Array<Record<string, unknown>>;
     } else {
       const request = ledgerClient();
       let snapshot: Awaited<ReturnType<typeof latestPostingSnapshot>> = null;
