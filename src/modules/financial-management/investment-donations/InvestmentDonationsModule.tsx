@@ -811,7 +811,6 @@ export default function InvestmentDonationsModule({ workspace, canPost, canRever
            </Panel><Panel active={activeTab === 3}>
            <Card><CardHeader><CardTitle>Deployment planner</CardTitle></CardHeader><CardContent className="space-y-3">
             <p className="text-sm">Amounts above {peso(policy.lumpThreshold)} are split into up to {policy.tranches} monthly tranches. Underweight classes receive priority.</p>
-            {checks.some(check => !check.ok) && <p className="text-sm text-destructive">Hold deployment until the pre-investment checks pass.</p>}
             <label className="block max-w-xs text-sm">Amount (PHP)
               <Input type="number" min="0.01" step="0.01" value={deploymentAmount} onChange={event => setDeploymentAmount(event.target.value)} />
             </label>

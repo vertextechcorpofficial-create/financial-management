@@ -18,14 +18,14 @@ import { addMoney } from "../utils/money";
 export { todayMonth } from "../utils/dates";
 
 const ValidationContext = createContext<Record<string, string>>({});
-export function Field({ label, children }: { label: string; children: React.ReactNode }) {
+export function Field({ label, children, labelClassName }: { label: string; children: React.ReactNode; labelClassName?: string }) {
   const generatedId = useId();
   const errors = useContext(ValidationContext);
   const control = isValidElement<{ id?: string; name?: string; required?: boolean; "aria-invalid"?: boolean; "aria-describedby"?: string }>(children) ? children : null;
   const controlId = control?.props.id || generatedId;
   const error = errors[control?.props.name ?? ""];
   return <div className="grid min-w-0 content-start gap-2 text-sm font-medium">
-    <Label htmlFor={controlId}>{label}{control?.props.required && <span className="text-destructive" aria-hidden="true">*</span>}</Label>
+    <Label className={labelClassName} htmlFor={controlId}>{label}{control?.props.required && <span className="text-destructive" aria-hidden="true">*</span>}</Label>
     {control ? cloneElement(control, { id: controlId, "aria-invalid": !!error, "aria-describedby": error ? `${controlId}-error` : undefined }) : children}
     {error && <p id={`${controlId}-error`} className="text-xs text-destructive">{error}</p>}
   </div>;
@@ -35,6 +35,7 @@ export function newAsset(kind: Asset["kind"], entityId: string): Asset {
   return { id: newLedgerId(), version: 1, kind, name: "", entityId, landId: "", location: "", tags: [], acquired: todayMonth(), cost: 0, rate: 5, growth: "compound", method: "sl", parts: kind === "building" ? [{ id: newLedgerId(), name: "Whole building", cost: 0, life: 25, salvage: 10, date: todayMonth() }] : [], events: [], sale: null, notes: "", details: {} };
 }
 const numericValue = (value: number) => Number.isFinite(value) ? value : "";
+const moneyInput = (value: number) => Number.isFinite(value) ? value.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "";
 const numericDetailKeys = ["area", "floorArea", "storeys", "yearBuilt", "zonal", "assessed"];
 const requiredDetailKeys = ["area", "floorArea", "storeys", "yearBuilt"];
 
@@ -85,7 +86,7 @@ export function AssetDialog({ initial, portfolio, saving, onClose, onSave }: { i
               <Field label="Entity"><select name="entityId" required className={selectClass} value={asset.entityId} onChange={e => setAsset(a => ({ ...a, entityId: e.target.value, landId: "" }))}><option value="">Select company…</option>{portfolio.entities.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select></Field>
               <Field label="Location"><Input name="location" required maxLength={120} value={asset.location} onChange={e => update("location", e.target.value)} /></Field>
               <Field label="Acquired month"><Input name="acquired" required type="month" min="1900-01" max="2199-12" value={asset.acquired} onChange={e => { const acquired = e.target.value; setAsset(a => ({ ...a, acquired, parts: a.parts.map(p => p.date === a.acquired ? { ...p, date: acquired } : p) })); }} /></Field>
-              <Field label="Tags (comma separated)"><Input name="tags" value={tags} onChange={e => setTags(e.target.value)} /></Field>
+               <Field label="Groups (comma separated)"><Input name="tags" required value={tags} onChange={e => setTags(e.target.value)} /></Field>
               {asset.kind === "land" ? <>
                 <Field label="Acquisition cost"><Input name="cost" required type="number" min={0.01} step="0.01" value={numericValue(asset.cost)} onChange={e => update("cost", e.target.valueAsNumber)} /></Field>
                 <Field label="Projected annual growth (%)"><Input name="rate" required type="number" min={-50} max={100} step="0.01" value={numericValue(asset.rate)} onChange={e => update("rate", e.target.valueAsNumber)} /></Field>
@@ -104,13 +105,13 @@ export function AssetDialog({ initial, portfolio, saving, onClose, onSave }: { i
                 update("parts", [...typicalParts(total, asset.acquired, portfolio.policies.componentSplit), ...improvements]);
               }}>Use typical split</Button></div>
               {errors.parts && <p className="text-xs text-destructive">{errors.parts}</p>}
-              {asset.parts.map((p, index) => <div key={p.id} className="grid items-start gap-3 rounded-md bg-muted/40 p-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_5rem_5rem_minmax(12rem,1.5fr)_2.25rem]">
-                <Field label="Name"><Input name={`parts.${index}.name`} required maxLength={120} value={p.name} onChange={e => updatePart(p.id, { name: e.target.value })} /></Field>
-                <Field label="Cost"><Input name={`parts.${index}.cost`} required type="number" min={0.01} step="0.01" value={numericValue(p.cost)} onChange={e => updatePart(p.id, { cost: e.target.valueAsNumber })} /></Field>
-                <Field label="Life (years)"><Input name={`parts.${index}.life`} required type="number" min={1} max={100} value={numericValue(p.life)} onChange={e => updatePart(p.id, { life: e.target.valueAsNumber })} /></Field>
-                <Field label="Salvage (%)"><Input name={`parts.${index}.salvage`} required type="number" min={0} max={100} step="0.01" value={numericValue(p.salvage)} onChange={e => updatePart(p.id, { salvage: e.target.valueAsNumber })} /></Field>
-                <Field label="In-service month"><Input name={`parts.${index}.date`} required className="min-w-[12rem]" type="month" min={asset.acquired} max="2199-12" value={p.date} onChange={e => updatePart(p.id, { date: e.target.value })} /></Field>
-                <Button type="button" variant="outline" size="icon" className="mt-6" disabled={asset.parts.length === 1} onClick={() => update("parts", asset.parts.filter(x => x.id !== p.id))}><Trash2 className="size-4" /><span className="sr-only">Remove {p.name}</span></Button>
+               {asset.parts.map((p, index) => <div key={p.id} className="grid items-end gap-3 rounded-md bg-muted/40 p-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_5rem_5rem_minmax(12rem,1.5fr)_2.25rem]">
+                 <Field label="Name" labelClassName="min-h-10 flex items-end"><Input name={`parts.${index}.name`} required maxLength={120} value={p.name} onChange={e => updatePart(p.id, { name: e.target.value })} /></Field>
+                 <Field label="Cost" labelClassName="min-h-10 flex items-end"><Input name={`parts.${index}.cost`} required inputMode="decimal" value={moneyInput(p.cost)} onChange={e => updatePart(p.id, { cost: Number(e.target.value.replace(/,/g, "")) })} /></Field>
+                 <Field label="Life (years)" labelClassName="min-h-10 flex items-end"><Input name={`parts.${index}.life`} required type="number" min={1} max={100} value={numericValue(p.life)} onChange={e => updatePart(p.id, { life: e.target.valueAsNumber })} /></Field>
+                 <Field label="Salvage (%)" labelClassName="min-h-10 flex items-end"><Input name={`parts.${index}.salvage`} required type="number" min={0} max={100} step="0.01" value={numericValue(p.salvage)} onChange={e => updatePart(p.id, { salvage: e.target.valueAsNumber })} /></Field>
+                 <Field label="In-service month" labelClassName="min-h-10 flex items-end"><Input name={`parts.${index}.date`} required className="min-w-[12rem]" type="month" min={asset.acquired} max="2199-12" value={p.date} onChange={e => updatePart(p.id, { date: e.target.value })} /></Field>
+                 <Button type="button" variant="outline" size="icon" className="self-end" disabled={asset.parts.length === 1} onClick={() => update("parts", asset.parts.filter(x => x.id !== p.id))}><Trash2 className="size-4" /><span className="sr-only">Remove {p.name}</span></Button>
               </div>)}
               <Button type="button" variant="outline" size="sm" disabled={asset.parts.length >= 100} onClick={() => update("parts", [...asset.parts, { id: newLedgerId(), name: "New component", cost: 0, life: 10, salvage: 0, date: asset.acquired }])}><Plus className="size-4" />Add component</Button>
             </section>}
