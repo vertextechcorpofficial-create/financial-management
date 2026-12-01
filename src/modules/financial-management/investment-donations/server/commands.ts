@@ -245,7 +245,7 @@ export async function readLedgerActivity(limit = 100) {
     const sources = ["cgl_audit_events", "cgl_master_events", "cgl_period_events", "cgl_reconciliation_events", "cgl_annual_review_events"];
     const parse = (value: unknown): unknown => typeof value === "string" ? JSON.parse(value) : value ?? null;
     const batches = process.env.CGL_MYSQL_URL
-      ? await ledgerDatabase().transaction(async (trx: import("knex").Knex) => Promise.all(sources.map(table => trx(table).orderBy("id", "desc").limit(limit).select("*"))),
+      ? await ledgerDatabase().transaction(async trx => Promise.all(sources.map(table => trx(table).orderBy("id", "desc").limit(limit).select("*"))),
         { isolationLevel: "repeatable read", readOnly: true })
       : await Promise.all(sources.map(table => ledgerClient()(table, { query: { sort: "-id", limit: String(limit) } })));
     if (batches.some(rows => !Array.isArray(rows))) throw new Error("Invalid activity response.");

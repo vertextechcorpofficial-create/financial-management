@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Knex } from "knex";
+import type { Knex } from "./knex-types";
 import type { WorkspaceKey } from "../workspaces";
 import { allows, canManageMaster, masterWorkspaces, workspaceRole, type LedgerAccess } from "./permissions";
 import { calendarDate, masterCommand, MasterDataError, parsePriceCsv } from "./master-data.mjs";
@@ -95,7 +95,7 @@ export type PreparedLedgerCommand = {
 };
 export type LedgerCommandResult = { ok: true; number?: number | null; revision?: number; id?: string };
 // A bound adapter lets the endpoint own the outer transaction and idempotency commit.
-export type LedgerCommandDatabase = { transaction: <T>(callback: (trx: Knex.Transaction) => Promise<T>) => Promise<T> };
+export type LedgerCommandDatabase = { transaction: <T>(callback: (trx: Knex) => Promise<T>) => Promise<T> };
 
 /** Validate and authorize on every request, before looking up an idempotent response. */
 export function prepareLedgerCommand(operation: string, input: unknown, access: LedgerAccess): PreparedLedgerCommand {
