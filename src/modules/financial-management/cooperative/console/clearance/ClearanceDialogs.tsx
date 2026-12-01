@@ -18,7 +18,7 @@ import type { MemberDocument, MemberDocumentList } from "../../members/types";
 import type { ClearanceActionResult } from "../../server/clearance-commands";
 import type { ClearanceDetail, ClearanceMemberChoices } from "../../server/clearance-store";
 import { caseStatusChip, ConsoleDialog, Kv, Panel, StatusChip } from "../components/ui";
-import { formatDate } from "../format";
+import { amountPayload, cleanAmount, formatAmountInput, formatDate } from "../format";
 import { CLEARANCE_REASONS } from "../types";
 import { ClearanceSettlementPreview, PostedClearance } from "./ClearanceSettlementPreview";
 import { ClearanceDetailSkeleton, HistoryTimeline } from "./components";
@@ -29,25 +29,6 @@ type Saved = (result: ClearanceActionResult) => void;
 type Changes = ReturnType<typeof useClearanceMutation>;
 const emptyDraft: Draft = { reason: "RESIGNATION", separationDate: "", notes: "", finalPay: "" };
 const tabTriggerClass = "shrink-0 gap-1.5 whitespace-nowrap data-[state=active]:bg-background";
-
-function cleanAmount(value: string) {
-  const plain = value.replace(/,/g, "").replace(/[^\d.]/g, "");
-  if (!plain) return "";
-  const [whole = "", ...fraction] = plain.split(".");
-  return `${(whole || "0").slice(0, 10)}${fraction.length ? "." + fraction.join("").slice(0, 2) : ""}`;
-}
-
-function formatAmountInput(value: string) {
-  const cleaned = cleanAmount(value);
-  if (!cleaned) return "";
-  const [whole, fraction = ""] = cleaned.split(".");
-  return `${Number(whole || "0").toLocaleString("en-US")}.${(fraction + "00").slice(0, 2)}`;
-}
-
-function amountPayload(value: string) {
-  const cleaned = cleanAmount(value).replace(/\.$/, "");
-  return cleaned || null;
-}
 
 function DraftFields({ draft, setDraft, disabled, errors = {} }: {
   draft: Draft;
