@@ -10,13 +10,18 @@ export const dynamic = "force-dynamic";
 /** Everything the page needs before the user types: the loan list, the lock, today's period. */
 export async function GET() {
   try {
-    const [loans, lock] = await Promise.all([listLoanOptions(), currentLock()]);
+    const [loans, lock, periodInfo] = await Promise.all([listLoanOptions(), currentLock(), defaultPeriod()]);
     return ok({
       loans,
       lockedThrough: lock?.locked_through ?? null,
       lockNote: lock?.note ?? null,
       today: phtToday(),
-      defaultPeriod: defaultPeriod(),
+      lockedPeriodStart: periodInfo.lockedPeriodStart,
+      lastReconciliationEnd: periodInfo.lastReconciliationEnd,
+      defaultPeriod: {
+        periodStart: periodInfo.periodStart,
+        periodEnd: periodInfo.periodEnd,
+      },
     });
   } catch (error) {
     return handleRouteError(error, "GET loan reconciliation context", "The loans could not be read.");

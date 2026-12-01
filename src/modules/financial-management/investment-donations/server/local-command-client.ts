@@ -1,4 +1,4 @@
-import type { Knex } from "knex";
+import type { Knex } from "./knex-types";
 import type { LedgerAccess } from "./permissions";
 import type { LedgerCommandStatus } from "../client-idempotency";
 import { runCommand, commandStatus } from "./directus-extension/command-runner.mjs";

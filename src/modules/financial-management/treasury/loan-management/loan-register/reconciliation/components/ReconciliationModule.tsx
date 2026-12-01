@@ -14,7 +14,6 @@ import { ReconciliationTable } from "./ReconciliationTable";
 import { Notice } from "./Notice";
 import { RollForwardPanel } from "./RollForwardPanel";
 import { ReconciliationDetailDialog } from "./ReconciliationDetailDialog";
-import { SignOffDialog } from "./SignOffDialog";
 import { StatementsPanel } from "./StatementsPanel";
 import { TablePager, pageCountFor, usePageSize } from "./TablePager";
 import type { ReconciliationRow } from "../types";
@@ -24,7 +23,6 @@ export function ReconciliationModule() {
   const reconciliation = useReconciliation();
   const statements = useStatements();
   const [tab, setTab] = useState("roll-forward");
-  const [signing, setSigning] = useState<ReconciliationRow | null>(null);
   const [viewing, setViewing] = useState<ReconciliationRow | null>(null);
   const [pageSize, setPageSize] = usePageSize(RECONCILIATION_STORAGE_KEY, RECONCILIATION_PAGE_SIZE);
   const pageCount = pageCountFor(reconciliation.total, pageSize);
@@ -35,14 +33,13 @@ export function ReconciliationModule() {
         <div>
           <h1 className="text-lg font-semibold">Loan Reconciliation</h1>
           <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-            Prove the loan ledger ties for a period, sign the result, and compare a lender statement against our own
-            schedule and payments.
+            Reconcile loan balances by period, close completed periods, and compare lender statements.
           </p>
         </div>
         <p className="text-xs text-muted-foreground">
           {reconciliation.context?.lockedThrough
             ? `Books closed through ${formatDateMDY(reconciliation.context.lockedThrough)}`
-            : "No period is closed"}
+            : "No closed periods"}
         </p>
       </div>
 
@@ -65,6 +62,8 @@ export function ReconciliationModule() {
             onPeriodChange={reconciliation.setPeriod}
             rollForward={reconciliation.rollForward}
             today={reconciliation.context?.today ?? ""}
+            lockedPeriodStart={reconciliation.context?.lockedPeriodStart ?? null}
+            lastReconciliationEnd={reconciliation.context?.lastReconciliationEnd ?? null}
             isBuilding={reconciliation.isBuilding}
             isSaving={reconciliation.isSaving}
             onBuild={() => void reconciliation.build()}
@@ -77,8 +76,8 @@ export function ReconciliationModule() {
                 <h2 className="text-sm font-semibold">Saved periods</h2>
                 <p className="mt-0.5 text-xs text-muted-foreground">
                   {reconciliation.total === 0
-                    ? "Nothing saved yet."
-                    : `${reconciliation.total} period${reconciliation.total === 1 ? "" : "s"} reconciled`}
+                    ? "No saved periods"
+                    : `${reconciliation.total} saved period${reconciliation.total === 1 ? "" : "s"}`}
                 </p>
               </div>
               <Select value={reconciliation.resultFilter} onValueChange={reconciliation.setResultFilter}>
@@ -95,10 +94,10 @@ export function ReconciliationModule() {
 
             {reconciliation.error ? (
               <div className="px-4 pt-3">
-                <Notice tone="danger" title="The roll-forward did not come back">
+                <Notice tone="danger" title="Unable to load reconciliation">
                   {reconciliation.error}{" "}
                   <button type="button" className="underline" onClick={() => void reconciliation.reload()}>
-                    Try again
+                    Retry
                   </button>
                 </Notice>
               </div>
@@ -115,7 +114,6 @@ export function ReconciliationModule() {
               rows={reconciliation.rows}
               isLoading={reconciliation.isLoading}
               isFiltered={reconciliation.resultFilter !== "ALL"}
-              onSignOff={(row) => setSigning(row)}
               onOpen={(row) => setViewing(row)}
             />
 
@@ -153,15 +151,6 @@ export function ReconciliationModule() {
         onOpenChange={(open) => {
           if (!open) setViewing(null);
         }}
-      />
-
-      <SignOffDialog
-        row={signing}
-        open={signing !== null}
-        onOpenChange={(open) => {
-          if (!open) setSigning(null);
-        }}
-        onConfirm={(row, remarks) => reconciliation.signOff(row.id, remarks)}
       />
     </div>
   );
