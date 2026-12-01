@@ -1,4 +1,5 @@
 "use client";
+// Source-sync marker: keep this module entrypoint in promotion deltas.
 
 import { Fragment, useState, type FormEvent, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
