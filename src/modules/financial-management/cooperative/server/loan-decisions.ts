@@ -16,7 +16,7 @@ import { LoanError, readLoanForChange } from "./loans";
 import { todayManila } from "./member-read";
 import { getPolicies } from "./policies";
 
-const rate = z.string().regex(/^\d{1,3}(?:\.\d{1,6})?$/);
+const rate = z.string().regex(/^\d{1,3}(?:\.\d{1,6})?$/, "Enter an interest rate with up to 3 digits and 6 decimals.");
 const signedRules = z.object({
   rateMin: rate.nullable(), rateMax: rate.nullable(),
   minimumMembershipMonths: z.number().int().nonnegative(),
@@ -250,7 +250,7 @@ export async function decideLoan(id: number, payload: unknown, actor: LoanActor)
     throw new LoanError(422, preview.releaseIssue && release ? preview.releaseIssue : "Resolve the review checks before continuing.", "LOAN_REVIEW_BLOCKED");
   }
 
-  if (input.action === "REJECT" && !input.reason) throw new LoanError(422, "Enter a rejection reason.", "LOAN_INPUT", { reason: "Required." });
+  if (input.action === "REJECT" && !input.reason) throw new LoanError(422, "Enter the reason for revision.", "LOAN_INPUT", { reason: "Required." });
   const hasFee = release && amountToCents(loan.processingFee) > 0n;
   if (release) {
     if (!input.payoutConfirmed) throw new LoanError(422, "Confirm the payout before releasing the loan.", "LOAN_INPUT");

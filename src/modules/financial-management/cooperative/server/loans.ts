@@ -320,6 +320,7 @@ function mapLoan(row: Row, installments: LoanInstallment[], documents: Row[], as
     productCode: text(row.product_code),
     productName: text(row.product_name) || "Cooperative loan",
     productKind: text(row.product_kind).toUpperCase() === "GOODS" ? "GOODS" as const : "CASH" as const,
+    itemId: idOf(row.product_item_id) || null,
     itemName: text(row.item_name) || null,
     itemQuantity: Math.max(1, number(row.item_quantity) || 1),
     principal: decimalText(row.principal),
@@ -332,6 +333,7 @@ function mapLoan(row: Row, installments: LoanInstallment[], documents: Row[], as
     frequency: frequencyOf(row.frequency),
     mode: text(row.mode).toUpperCase() === "OTC" ? "OTC" as const : "PAYROLL" as const,
     purpose: text(row.purpose) || null,
+    decisionReason: text(row.decision_reason) || null,
     status,
     releaseMethod: text(row.release_method).toUpperCase() || null,
     processingFee: decimalText(row.processing_fee),
@@ -502,11 +504,13 @@ function history(loan: Row, audit: Row[]) {
           : Number.isNaN(time.valueOf()) ? null : todayManila(time);
     const action = text(row.action).replaceAll("_", " ").toLowerCase();
     if (!date || !action) continue;
+    const label = row.action === "LOAN_ENROLLED" ? "Submitted for approval"
+      : row.action === "LOAN_REJECTED" ? "Returned for revision"
+        : row.action === "LOAN_REVISED" ? "Revised and resubmitted"
+          : action.replace(/^./, character => character.toUpperCase());
     entries.push({
       date,
-      text: row.action === "LOAN_ENROLLED" ? "Submitted for approval" : [
-        action.replace(/^./, character => character.toUpperCase()), text(row.reason),
-      ].filter(Boolean).join(" · "),
+      text: [label, text(row.reason)].filter(Boolean).join(" · "),
       actor: text(row.actor_name) || (idOf(row.actor_user_id) ? `User ${idOf(row.actor_user_id)}` : null),
     });
   }
