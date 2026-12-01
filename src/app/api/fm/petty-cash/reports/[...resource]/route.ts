@@ -8,7 +8,7 @@ type Context = { params: Promise<{ resource: string[] }> };
 const reports = "(?:vouchers|funds|reps|ewt|journal|tb|counts|audit|gl-lines|voucher-lines|fund-master|liquidation|custodian-accountability|gl-reconciliation)", id = "[1-9]\\d{0,17}";
 export async function GET(request: NextRequest, context: Context) {
   const path = (await context.params).resource.join("/"), query = request.nextUrl.searchParams.toString(), tail = query ? `?${query}` : "";
-  const allowed = /^(metadata|overview|current-position|audit\/verify|lookups\/(funds|accounts|payees))$/.test(path) || new RegExp(`^(tables|print|print-data|export)/${reports}$`).test(path) || new RegExp(`^audit/${id}$`).test(path) || new RegExp(`^certificates/${id}(?:/print)?$`).test(path);
+  const allowed = /^(metadata|companies|overview|current-position|audit\/verify|lookups\/(funds|accounts|payees|personnel))$/.test(path) || new RegExp(`^(tables|print|print-data|export)/${reports}$`).test(path) || new RegExp(`^companies/${id}/signatory$`).test(path) || new RegExp(`^audit/${id}$`).test(path) || new RegExp(`^certificates/${id}(?:/print)?$`).test(path);
   if (!allowed) return missing();
   if (path.startsWith("export/")) {
     const source = await proxySpring(`/api/petty-cash/reports/${path}${tail}`, { headers: { Accept: "text/csv, application/json" }, cache: "no-store", signal: AbortSignal.any([request.signal, AbortSignal.timeout(60_000)]) });
@@ -25,7 +25,8 @@ export async function GET(request: NextRequest, context: Context) {
 }
 function missing() { return NextResponse.json({ code: "NOT_FOUND", message: "Unknown Petty Cash report resource." }, { status: 404, headers: { "Cache-Control": "no-store" } }); }
 export async function POST(request: NextRequest, context: Context) {
-  if ((await context.params).resource.join("/") !== "certificates") return missing();
-  try { const body = JSON.stringify(await request.json()); return readPettyCash("reports/certificates", { method: "POST", body, signal: request.signal }); }
+  const path = (await context.params).resource.join("/");
+  if (path !== "certificates" && !new RegExp(`^(companies/${id}/signatory|funds/${id}/company)$`).test(path)) return missing();
+  try { const body = JSON.stringify(await request.json()); return readPettyCash(`reports/${path}`, { method: "POST", body, signal: request.signal }); }
   catch { return NextResponse.json({ code: "INVALID_REQUEST", message: "Send a valid certificate request." }, { status: 400, headers: { "Cache-Control": "no-store" } }); }
 }
