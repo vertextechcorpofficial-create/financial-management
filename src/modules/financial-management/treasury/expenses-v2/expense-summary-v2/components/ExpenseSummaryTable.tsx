@@ -52,6 +52,7 @@ interface ExpenseSummaryTableProps {
   approvers?: ExpenseApproverOption[];
   selectedEncoderName?: string;
   onBackToEncoders?: () => void;
+  initialGroupKey?: string;
   onViewDetails: (item: ExpenseSummaryItem) => void;
 }
 
@@ -64,10 +65,11 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
   approvers = [],
   selectedEncoderName,
   onBackToEncoders,
+  initialGroupKey,
   onViewDetails,
 }) => {
   const [groupBy, setGroupBy] = useState<"receipt" | "day" | "week">("week");
-  const [selectedGroupKey, setSelectedGroupKey] = useState<string>("");
+  const [selectedGroupKey, setSelectedGroupKey] = useState<string>(initialGroupKey || "");
   const [selectedHistoryItem, setSelectedHistoryItem] = useState<ExpenseSummaryItem | null>(null);
 
   const getSupplierName = useCallback(

@@ -29,6 +29,7 @@ export const ExpenseSummaryV2Module: React.FC = () => {
 
   // Navigation state: null = Encoders List (Screen 1), number = Selected Encoder ID (Screen 2)
   const [selectedEncoderId, setSelectedEncoderId] = useState<number | null>(null);
+  const [selectedWeekLabel, setSelectedWeekLabel] = useState<string | null>(null);
 
   // Selected item for details modal
   const [activeItem, setActiveItem] = useState<ExpenseSummaryItem | null>(null);
@@ -358,22 +359,30 @@ export const ExpenseSummaryV2Module: React.FC = () => {
          <SummaryEncoderCardsGrid
            unfinishedWeeks={unfinishedWeekGroups}
            approvers={approvers}
-          onSelectEncoder={(userId) => setSelectedEncoderId(userId)}
+           onSelectEncoder={(userId, weekLabel) => {
+             setSelectedEncoderId(userId);
+             setSelectedWeekLabel(weekLabel || null);
+           }}
         />
       ) : (
-        <ExpenseSummaryTable
-          expenses={selectedEncoderFilteredItems}
+         <ExpenseSummaryTable
+           key={`${selectedEncoderId}-${selectedWeekLabel || "latest"}`}
+           expenses={selectedEncoderFilteredItems}
           suppliers={suppliers}
           coas={coas}
           divisions={divisions}
           departments={departments}
-          approvers={approvers}
+           approvers={approvers}
+           initialGroupKey={selectedWeekLabel || undefined}
           selectedEncoderName={
             selectedEncoderUser
               ? `${selectedEncoderUser.user_fname} ${selectedEncoderUser.user_lname}`
               : undefined
           }
-          onBackToEncoders={() => setSelectedEncoderId(null)}
+           onBackToEncoders={() => {
+             setSelectedEncoderId(null);
+             setSelectedWeekLabel(null);
+           }}
           onViewDetails={(item) => setActiveItem(item)}
         />
       )}
