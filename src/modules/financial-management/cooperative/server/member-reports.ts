@@ -81,7 +81,7 @@ const columns: Record<Exclude<MemberReportKey, "docs">, ReportColumn[]> = {
   savings: [{ label: "Member" }, { label: "Employee no." }, { label: "Department" }, { label: "Current status" },
     { label: "Per cutoff", kind: "money" }, { label: "Opening", kind: "money" }, { label: "Deposits", kind: "money" },
     { label: "Withdrawals", kind: "money" }, { label: "Closing", kind: "money" }],
-  roster: [{ label: "Employee" }, { label: "Employee no." }, { label: "Department" }, { label: "Status" },
+  roster: [{ label: "Employee" }, { label: "Department" }, { label: "Status" },
     { label: "Agreement" }, { label: "Member since", kind: "date" }, { label: "Months", kind: "number" },
     { label: "Documents" }, { label: "Posted savings", kind: "money" }, { label: "Loan balance", kind: "money" }],
 };
@@ -259,7 +259,7 @@ async function memberReport(key: "savings" | "roster", filters: Filters, day: st
     const docs = member ? documents?.get(member.id) : undefined;
     const loanBalance = member && loans.state === "ready" ? memberLoanBalances(byMember.get(member.id) ?? []).loanBalance : null;
     return { id: row.userId, cells: [
-      row.name, String(row.userId), row.department, MEMBER_STATUS_LABEL[row.status],
+      row.name, row.department, MEMBER_STATUS_LABEL[row.status],
       member ? agreements.get(member.id) ?? null : null, member?.joined_at ?? null,
       member ? monthsSince(member.joined_at, day) : null, docs ? docs.onFile + " of " + docs.required : null,
       member?.savings_balance ?? null, loanBalance,
