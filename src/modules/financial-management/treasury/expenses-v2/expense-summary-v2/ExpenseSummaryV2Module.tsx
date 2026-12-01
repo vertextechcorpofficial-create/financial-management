@@ -11,6 +11,8 @@ import {
   SummaryFilterState,
   ExpenseApproverOption,
   UnfinishedWeekSummary,
+  CashIssuanceSummaryItem,
+  CashIssuanceSalesmanGroup,
 } from "./types";
 import { SummaryMetricsCards } from "./components/SummaryMetricsCards";
 import { SummaryFiltersBar } from "./components/SummaryFiltersBar";
@@ -26,6 +28,7 @@ export const ExpenseSummaryV2Module: React.FC = () => {
   const [divisions, setDivisions] = useState<DivisionInfo[]>([]);
   const [departments, setDepartments] = useState<DepartmentOption[]>([]);
   const [approvers, setApprovers] = useState<ExpenseApproverOption[]>([]);
+  const [cashIssuances, setCashIssuances] = useState<CashIssuanceSummaryItem[]>([]);
 
   // Navigation state: null = Encoders List (Screen 1), number = Selected Encoder ID (Screen 2)
   const [selectedEncoderId, setSelectedEncoderId] = useState<number | null>(null);
@@ -55,6 +58,14 @@ export const ExpenseSummaryV2Module: React.FC = () => {
       const summaryRes = await fetch("/api/fm/treasury/expenses-v2/expense-summary-v2");
       const summaryJson = await summaryRes.json();
       setExpenses(summaryJson.data || []);
+
+      const cashIssuanceRes = await fetch("/api/fm/treasury/disbursements?page=0&size=1000&type=All&status=All");
+      if (cashIssuanceRes.ok) {
+        const cashIssuanceJson = await cashIssuanceRes.json();
+        setCashIssuances(cashIssuanceJson.content || []);
+      } else {
+        setCashIssuances([]);
+      }
 
       // Fetch suppliers
       const supRes = await fetch("/api/fm/treasury/expenses-v2/expense-creation-v2/suppliers");
@@ -242,6 +253,18 @@ export const ExpenseSummaryV2Module: React.FC = () => {
     });
   }, [filteredExpenses]);
 
+  const cashIssuanceGroups = useMemo<CashIssuanceSalesmanGroup[]>(() => {
+    const groups = new Map<number, CashIssuanceSalesmanGroup>();
+    cashIssuances.forEach((item) => {
+      const encoderId = Number(item.encoderId || 0);
+      const encoderName = item.encoderName || (encoderId ? `Salesman #${encoderId}` : "Unassigned salesman");
+      const current = groups.get(encoderId) || { encoderId, encoderName, items: [] };
+      current.items.push(item);
+      groups.set(encoderId, current);
+    });
+    return [...groups.values()].sort((a, b) => a.encoderName.localeCompare(b.encoderName));
+  }, [cashIssuances]);
+
   // Selected encoder raw items (unfiltered by screen 2 filters, but scoped to encoder)
   const selectedEncoderExpenses = useMemo(() => {
     if (!selectedEncoderId) return [];
@@ -358,6 +381,7 @@ export const ExpenseSummaryV2Module: React.FC = () => {
       {!selectedEncoderId ? (
          <SummaryEncoderCardsGrid
            unfinishedWeeks={unfinishedWeekGroups}
+           cashIssuanceGroups={cashIssuanceGroups}
            approvers={approvers}
            onSelectEncoder={(userId, weekLabel) => {
              setSelectedEncoderId(userId);

@@ -1,19 +1,33 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
-import { ExpenseApproverOption, UnfinishedWeekSummary } from "../types";
-import { ArrowRight, Receipt, Clock3, UserCheck, CalendarClock, AlertTriangle } from "lucide-react";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { CashIssuanceSalesmanGroup, ExpenseApproverOption, UnfinishedWeekSummary } from "../types";
+import { ArrowRight, Receipt, Clock3, UserCheck, CalendarClock, AlertTriangle, WalletCards, Check } from "lucide-react";
+
+const CASH_STAGES = ["Draft", "Submitted", "Approved", "Released", "Posted"];
+const cashStageIndex = (status: string) => {
+  const normalized = status.toLowerCase();
+  if (normalized === "partially released") return 3;
+  if (normalized === "returned for revision") return 1;
+  return Math.max(0, CASH_STAGES.findIndex((stage) => stage.toLowerCase() === normalized));
+};
+const cashStageDate = (item: CashIssuanceSalesmanGroup["items"][number]) => item.status === "Posted" ? item.datePosted || item.dateReleased || item.dateApproved || item.dateSubmitted || item.dateCreated : item.status === "Released" ? item.dateReleased || item.dateApproved || item.dateSubmitted || item.dateCreated : item.status === "Approved" ? item.dateApproved || item.dateSubmitted || item.dateCreated : item.status === "Submitted" ? item.dateSubmitted || item.dateCreated : item.dateCreated;
+const daysSince = (value?: string) => value ? Math.max(0, Math.floor((Date.now() - Date.parse(value)) / 86_400_000)) : 0;
 
 
 interface SummaryEncoderCardsGridProps {
   unfinishedWeeks: UnfinishedWeekSummary[];
+  cashIssuanceGroups: CashIssuanceSalesmanGroup[];
   approvers: ExpenseApproverOption[];
   onSelectEncoder: (userId: number, weekLabel?: string) => void;
 }
 
 export const SummaryEncoderCardsGrid: React.FC<SummaryEncoderCardsGridProps> = ({
   unfinishedWeeks,
+  cashIssuanceGroups,
   approvers,
   onSelectEncoder,
 }) => {
@@ -24,12 +38,25 @@ export const SummaryEncoderCardsGrid: React.FC<SummaryEncoderCardsGridProps> = (
     }).format(val || 0);
   };
 
+  const unfinishedBySalesman = unfinishedWeeks.reduce<Map<number, UnfinishedWeekSummary[]>>((groups, week) => {
+    const current = groups.get(week.encoderId) || [];
+    current.push(week);
+    groups.set(week.encoderId, current);
+    return groups;
+  }, new Map());
+
   return (
-    <div className="space-y-4">
-      {unfinishedWeeks.length > 0 && <section className="space-y-2">
+    <TooltipProvider><div className="space-y-4">
+      {unfinishedWeeks.length > 0 && <section className="space-y-5">
         <div className="flex items-center gap-2"><CalendarClock className="h-4 w-4 text-amber-600" /><h3 className="text-sm font-bold text-foreground">Unfinished Weeks</h3><Badge variant="secondary" className="text-[10px]">{unfinishedWeeks.length} cards</Badge></div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-          {unfinishedWeeks.map((week) => {
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        {[...unfinishedBySalesman.entries()].map(([encoderId, weeks]) => {
+          const salesman = weeks[0];
+          const initials = salesman.encoderName.split(" ").map((name) => name[0]).join("").slice(0, 2).toUpperCase();
+          return <article key={encoderId} className="rounded-xl border border-amber-500/40 bg-card p-4 shadow-xs">
+            <div className="flex items-center gap-3 border-b border-border/70 pb-3"><span className="flex h-9 w-9 items-center justify-center rounded-full border border-primary/30 bg-primary/10 text-xs font-bold text-primary">{initials}</span><div><h4 className="text-sm font-bold text-foreground">{salesman.encoderName}</h4><p className="text-[11px] text-muted-foreground">{weeks.length} unfinished week{weeks.length === 1 ? "" : "s"}</p></div><AlertTriangle className="ml-auto h-4 w-4 text-amber-600" /></div>
+            <div className="divide-y divide-border/70">
+          {weeks.map((week) => {
             const pendingItems = week.items.filter((item) => item.status === "Pending Approval");
             const approvalItem = [...(pendingItems.length ? pendingItems : week.items)].sort((a, b) => Date.parse(b.created_at || "") - Date.parse(a.created_at || ""))[0];
             const divisionId = Number(approvalItem?.division_id || week.divisionId || 0);
@@ -42,15 +69,34 @@ export const SummaryEncoderCardsGrid: React.FC<SummaryEncoderCardsGridProps> = (
               ? `${configuredApprover.user_fname || ""} ${configuredApprover.user_lname || ""}`.trim()
               : null;
             const approverName = approvalItem?.current_approver_name || configuredName || `Tier ${level} approver`;
-            return <button key={week.key} type="button" onClick={() => onSelectEncoder(week.encoderId, week.weekLabel)} className="rounded-xl border border-amber-500/40 bg-card p-4 text-left shadow-xs transition hover:border-amber-500 hover:shadow-md">
-              <div className="flex items-start justify-between gap-3 border-b border-border/80 pb-3"><div><p className="font-bold text-sm text-foreground">{week.weekLabel}</p><p className="text-xs text-muted-foreground">{week.encoderName}</p></div><AlertTriangle className="h-4 w-4 text-amber-600" /></div>
-              <div className="mt-3 grid grid-cols-2 gap-2 text-xs"><div className="rounded-lg border border-primary/20 bg-primary/5 p-2.5"><span className="text-[10px] text-muted-foreground block font-medium">Current approver</span><span className="font-semibold text-foreground flex items-center gap-1 mt-0.5 truncate" title={approverName}><UserCheck className="w-3.5 h-3.5 text-primary shrink-0" />{approverName}</span><span className="text-[10px] text-muted-foreground block mt-1">Tier {level} Approval · {week.weekLabel}</span></div><div className="rounded-lg border border-border/70 bg-muted/50 p-2.5 text-right"><span className="text-[10px] text-muted-foreground block font-medium">Approval aging</span><span className="font-mono font-bold text-foreground flex items-center justify-end gap-1 mt-0.5"><Clock3 className="w-3.5 h-3.5 text-primary" />{approvalItem?.approval_days_pending ?? 0} days</span>{approvalItem?.approval_started_at && <span className="text-[10px] text-muted-foreground block mt-1">Since {new Date(approvalItem.approval_started_at).toLocaleDateString("en-PH")}</span>}</div></div>
+            const tierApprovers = approvers.filter((approver) => {
+              const approverDivisionId = typeof approver.division_id === "object" && approver.division_id ? approver.division_id.division_id : approver.division_id;
+              return Number(approverDivisionId) === divisionId;
+            }).sort((a, b) => a.approver_hierarchy - b.approver_hierarchy);
+            const maxTier = Math.max(2, tierApprovers.reduce((max, approver) => Math.max(max, approver.approver_hierarchy), 0));
+            return <div key={week.key} className="py-4 first:pt-3 last:pb-1">
+              <div className="flex items-center justify-between gap-3"><p className="font-bold text-sm text-foreground">{week.weekLabel}</p><span className="text-[11px] font-medium text-muted-foreground">{week.itemCount} unfinished</span></div>
+              <div className="mt-3 grid grid-cols-2 gap-2 text-xs"><div className="rounded-lg border border-primary/20 bg-primary/5 p-2.5"><span className="text-[10px] text-muted-foreground block font-medium">Current approver</span><span className="font-semibold text-foreground flex items-center gap-1 mt-0.5 truncate" title={approverName}><UserCheck className="w-3.5 h-3.5 text-primary shrink-0" />{approverName}</span><div className="mt-2 flex items-center gap-1">{Array.from({ length: maxTier }, (_, index) => { const tier = index + 1; const tierApprover = tierApprovers.find((approver) => approver.approver_hierarchy === tier); const tierName = typeof tierApprover?.approver_id === "object" && tierApprover.approver_id ? `${tierApprover.approver_id.user_fname} ${tierApprover.approver_id.user_lname}` : "Not assigned"; return <React.Fragment key={tier}><Tooltip><TooltipTrigger asChild><span className={`flex h-5 w-5 items-center justify-center rounded-full border text-[9px] font-bold ${tier < level ? "border-emerald-500 bg-emerald-500 text-white" : tier === level ? "border-primary bg-primary text-primary-foreground ring-2 ring-primary/20" : "border-border bg-muted text-muted-foreground"}`}>{tier < level ? <Check className="h-3 w-3" /> : tier}</span></TooltipTrigger><TooltipContent><p>Tier {tier} of {maxTier} Approval</p><p>Approver: {tierName}</p></TooltipContent></Tooltip>{tier < maxTier && <span className={`h-px flex-1 ${tier < level ? "bg-emerald-500" : "bg-border"}`} />}</React.Fragment>; })}</div><span className="text-[10px] text-muted-foreground block mt-1">Hover a tier to see its approver · {week.weekLabel}</span></div><div className="rounded-lg border border-border/70 bg-muted/50 p-2.5 text-right"><span className="text-[10px] text-muted-foreground block font-medium">Approval aging</span><span className="font-mono font-bold text-foreground flex items-center justify-end gap-1 mt-0.5"><Clock3 className="w-3.5 h-3.5 text-primary" />{approvalItem?.approval_days_pending ?? 0} days</span>{approvalItem?.approval_started_at && <span className="text-[10px] text-muted-foreground block mt-1">Since {new Date(approvalItem.approval_started_at).toLocaleDateString("en-PH")}</span>}</div></div>
               <div className="mt-3 rounded-lg border border-border/70 bg-muted/50 p-2.5 text-xs"><div className="grid grid-cols-2 gap-2"><div><span className="text-[10px] text-muted-foreground block font-medium">Expense Receipts</span><span className="font-mono font-bold text-foreground flex items-center gap-1 mt-0.5"><Receipt className="w-3.5 h-3.5 text-primary" />{week.itemCount} items</span></div><div className="text-right"><span className="text-[10px] text-muted-foreground block font-medium">Total Amount</span><span className="font-mono font-bold text-amber-700 dark:text-amber-400 mt-0.5 block">{formatCurrency(week.totalAmount)}</span></div></div></div>
-              <div className="mt-3 flex items-center justify-between border-t border-border/80 pt-3 text-xs"><span className="text-[11px] font-medium text-muted-foreground">{week.pendingCount} pending · {week.concernCount} concern</span><span className="inline-flex h-7 items-center gap-1 rounded-md bg-primary px-2.5 text-xs font-semibold text-primary-foreground">View Details <ArrowRight className="w-3.5 h-3.5" /></span></div>
-            </button>;
-          })}
+              <div className="mt-3 text-xs"><span className="text-[11px] font-medium text-muted-foreground">{week.pendingCount} pending · {week.concernCount} concern</span></div>
+            </div>;
+           })}
+            </div>
+            <div className="mt-3 border-t border-border/70 pt-3"><button type="button" onClick={() => onSelectEncoder(salesman.encoderId, weeks[0]?.weekLabel)} className="inline-flex h-8 w-full items-center justify-center gap-1 rounded-md bg-primary px-2.5 text-xs font-semibold text-primary-foreground">View Details <ArrowRight className="w-3.5 h-3.5" /></button></div>
+          </article>;
+        })}
         </div>
       </section>}
-    </div>
+      {cashIssuanceGroups.length > 0 && <section className="space-y-4">
+        <div className="flex items-center gap-2"><WalletCards className="h-4 w-4 text-primary" /><h3 className="text-sm font-bold text-foreground">Cash Issuance</h3><Badge variant="secondary" className="text-[10px]">{cashIssuanceGroups.reduce((count, group) => count + group.items.length, 0)} vouchers</Badge></div>
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+          {cashIssuanceGroups.map((group) => <article key={group.encoderId} className="rounded-xl border border-border bg-card p-4 shadow-xs">
+            <div className="flex items-center justify-between gap-3 border-b border-border/70 pb-3"><div><h4 className="text-sm font-bold text-foreground">{group.encoderName}</h4><p className="text-[11px] text-muted-foreground">{group.items.length} Cash Issuance {group.items.length === 1 ? "item" : "items"}</p></div><WalletCards className="h-4 w-4 text-primary" /></div>
+            <div className="divide-y divide-border/70">{group.items.map((item) => { const stage = cashStageIndex(item.status); const stageStarted = cashStageDate(item); return <div key={item.id} className="py-4 first:pt-3 last:pb-0 text-xs"><div className="flex items-center justify-between gap-3"><p className="font-bold text-primary truncate">{item.docNo || `Voucher #${item.id}`}</p><Badge variant="outline" className="text-[10px]">{item.status}</Badge></div><div className="mt-3 flex items-center gap-1">{CASH_STAGES.map((stageName, index) => <React.Fragment key={stageName}><Tooltip><TooltipTrigger asChild><span className={`flex h-6 w-6 items-center justify-center rounded-full border text-[10px] font-bold ${index < stage ? "border-emerald-500 bg-emerald-500 text-white" : index === stage ? "border-primary bg-primary text-primary-foreground ring-2 ring-primary/20" : "border-border bg-muted text-muted-foreground"}`}>{index < stage ? <Check className="h-3.5 w-3.5" /> : index + 1}</span></TooltipTrigger><TooltipContent><p>{stageName}</p><p>{index === stage ? `Approver: ${item.approverName || "Not assigned"}` : index < stage ? "Completed" : "Not reached"}</p></TooltipContent></Tooltip>{index < CASH_STAGES.length - 1 && <span className={`h-px flex-1 ${index < stage ? "bg-emerald-500" : "bg-border"}`} />}</React.Fragment>)}</div><div className="mt-3 grid grid-cols-2 gap-2"><div className="rounded-lg border border-primary/20 bg-primary/5 p-2.5"><span className="text-[10px] text-muted-foreground block font-medium">Current approver</span><span className="font-semibold text-foreground flex items-center gap-1 mt-0.5 truncate"><UserCheck className="h-3.5 w-3.5 shrink-0 text-primary" />{item.approverName || "Not assigned"}</span><span className="mt-1 block text-[10px] text-muted-foreground">{item.status} stage</span></div><div className="rounded-lg border border-border/70 bg-muted/50 p-2.5 text-right"><span className="text-[10px] text-muted-foreground block font-medium">Stage aging</span><span className="mt-0.5 flex items-center justify-end gap-1 font-mono font-bold text-foreground"><Clock3 className="h-3.5 w-3.5 text-primary" />{daysSince(stageStarted)} days</span>{stageStarted && <span className="mt-1 block text-[10px] text-muted-foreground">Since {new Date(stageStarted).toLocaleDateString("en-PH")}</span>}</div></div><div className="mt-3 flex items-end justify-between rounded-lg border border-border/70 bg-muted/50 p-2.5"><div><span className="block text-[10px] font-medium text-muted-foreground">Payment state</span><span className="font-medium text-foreground">{item.paymentState || "Unpaid"}</span></div><div className="text-right"><span className="block text-[10px] font-medium text-muted-foreground">Total amount</span><span className="font-mono font-bold text-emerald-600">{formatCurrency(item.totalAmount)}</span></div></div></div>; })}</div>
+            <div className="mt-3 border-t border-border/70 pt-3"><Link href="/fm/treasury/cash-issuance/all" className="inline-flex h-8 w-full items-center justify-center gap-1 rounded-md bg-primary px-2.5 text-xs font-semibold text-primary-foreground">View Details <ArrowRight className="h-3.5 w-3.5" /></Link></div>
+          </article>)}
+        </div>
+      </section>}
+    </div></TooltipProvider>
   );
 };

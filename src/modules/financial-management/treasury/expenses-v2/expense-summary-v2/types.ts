@@ -105,6 +105,26 @@ export interface UnfinishedWeekSummary {
   totalAmount: number;
   items: ExpenseSummaryItem[];
 }
+export interface CashIssuanceSummaryItem {
+  id: number;
+  docNo: string;
+  encoderId?: number;
+  encoderName: string;
+  approverName?: string;
+  status: string;
+  paymentState?: string;
+  totalAmount: number;
+  dateCreated?: string;
+  dateSubmitted?: string;
+  dateApproved?: string;
+  dateReleased?: string;
+  datePosted?: string;
+}
+export interface CashIssuanceSalesmanGroup {
+  encoderId: number;
+  encoderName: string;
+  items: CashIssuanceSummaryItem[];
+}
 
 export interface SummaryFilterState {
   search: string;
