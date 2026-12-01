@@ -61,7 +61,7 @@ export default function WaitingApprovalsTable({
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <Link
                             href={`/fm/asset-management/registration/${item.asset_id}`}
-                            className="font-mono font-bold text-emerald-800 hover:underline"
+                            className="font-mono font-bold text-primary hover:underline"
                           >
                             {item.asset_tag}
                           </Link>
@@ -102,7 +102,7 @@ export default function WaitingApprovalsTable({
                           size="sm"
                           disabled={isProcessing}
                           onClick={() => onApprove(item.id)}
-                          className="h-8 px-3 text-xs bg-[#1b4332] hover:bg-[#143326] text-white font-medium"
+                          className="h-8 px-3 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium"
                         >
                           {isProcessing ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />

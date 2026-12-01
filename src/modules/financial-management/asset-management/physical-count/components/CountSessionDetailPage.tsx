@@ -434,7 +434,7 @@ export default function CountSessionDetailPage({
             </h1>
             <Badge
               variant="outline"
-              className="bg-blue-50 text-blue-600 border-blue-200 text-[11px] font-semibold"
+              className="bg-primary/10 text-primary border-primary/20 text-[11px] font-semibold"
             >
               {session?.status}
             </Badge>
@@ -510,8 +510,8 @@ export default function CountSessionDetailPage({
           </span>
         </div>
 
-        <div className="p-3.5 rounded-xl border bg-emerald-900 text-white dark:bg-emerald-950">
-          <span className="text-[10px] font-bold text-emerald-200 uppercase tracking-wider block">
+        <div className="p-3.5 rounded-xl border border-primary bg-primary text-primary-foreground">
+          <span className="text-[10px] font-bold text-primary-foreground/80 uppercase tracking-wider block">
             Accuracy
           </span>
           <span className="text-xl font-bold font-mono text-white mt-1 block">
@@ -702,7 +702,7 @@ export default function CountSessionDetailPage({
                           type="checkbox"
                           checked={isChecked}
                           onChange={() => {}} // handled by row click
-                          className="h-4 w-4 rounded border-muted-foreground/30 text-emerald-700 focus:ring-emerald-600"
+                          className="h-4 w-4 rounded border-muted-foreground/30 accent-primary focus:ring-primary"
                         />
                         <div>
                           <div className="text-xs font-bold text-foreground">
@@ -761,7 +761,7 @@ export default function CountSessionDetailPage({
                   />
                   <Button
                     type="submit"
-                    className="h-9 px-4 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium"
+                    className="h-9 px-4 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium"
                   >
                     Add
                   </Button>
@@ -963,7 +963,7 @@ export default function CountSessionDetailPage({
                       {formatPHP(item.carrying_amount)}
                     </td>
                     <td className="py-3 px-3">
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-600 dark:bg-blue-950 dark:text-blue-300 border border-blue-200">
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-primary/10 text-primary border border-primary/20">
                         {item.verified_by || "RFID read"}
                       </span>
                     </td>
@@ -1158,7 +1158,7 @@ export default function CountSessionDetailPage({
           )}
           <Button
             onClick={handleCompleteCount}
-            className="bg-emerald-800 hover:bg-emerald-900 text-white font-medium text-xs h-9 px-4"
+            className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium text-xs h-9 px-4"
           >
             Complete count
           </Button>

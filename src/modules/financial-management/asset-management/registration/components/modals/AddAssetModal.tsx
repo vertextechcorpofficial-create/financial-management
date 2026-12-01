@@ -351,7 +351,7 @@ export default function AddAssetModal({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button className="bg-blue-600 hover:bg-blue-700 text-white font-medium">
+        <Button className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium">
           <Plus className="mr-2 h-4 w-4" /> Add New Asset
         </Button>
       </DialogTrigger>
@@ -1128,7 +1128,7 @@ export default function AddAssetModal({
                 <Button
                   type="submit"
                   disabled={loading}
-                  className="h-9 text-xs px-5 bg-blue-600 hover:bg-blue-700 text-white font-medium"
+                  className="h-9 text-xs px-5 bg-primary hover:bg-primary/90 text-primary-foreground font-medium"
                 >
                   {loading && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
                   Save Asset

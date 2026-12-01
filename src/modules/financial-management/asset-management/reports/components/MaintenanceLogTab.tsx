@@ -56,7 +56,7 @@ export default function MaintenanceLogTab({ report }: MaintenanceLogTabProps) {
                       {r.assetId ? (
                         <Link
                           href={`/fm/asset-management/registration/${r.assetId}`}
-                          className="text-emerald-700 dark:text-emerald-400 hover:underline"
+                          className="text-primary hover:underline"
                         >
                           {r.assetTag}
                         </Link>
