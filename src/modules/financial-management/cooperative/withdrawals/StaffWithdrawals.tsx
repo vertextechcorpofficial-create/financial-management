@@ -18,7 +18,8 @@ import { MemberApiError, memberFetch, newRequestKey } from "../members/client";
 import { date, peso } from "../members/format";
 import type { listActiveCooperativeMembers } from "../server/loan-enrollment";
 import type { WithdrawalRequest } from "../server/withdrawal-store";
-import type { StaffWithdrawalRequests, WithdrawalDecision, WithdrawalFilingReview } from "../server/withdrawals";
+import type { StaffWithdrawalRequests, WithdrawalDecision, WithdrawalFilingReview, WithdrawalRevisionSeed } from "../server/withdrawals";
+import { requestStatusLabel } from "../status-labels";
 import { SavingsReview, withdrawalMethodLabel } from "./SavingsReview";
 
 const endpoint = "/api/fm/cooperative/transactions/withdrawals";
@@ -49,6 +50,7 @@ export function StaffWithdrawals({ onQueueChanged }: { onQueueChanged?: () => vo
   const [attempt, setAttempt] = useState(0);
   const [filing, setFiling] = useState(false);
   const [cancelling, setCancelling] = useState<WithdrawalRequest>();
+  const [revising, setRevising] = useState<WithdrawalRequest>();
   const [notice, setNotice] = useState("");
   const params = new URLSearchParams({ search, status, page: String(page) });
   const { data, error, loading } = useWithdrawalData<StaffWithdrawalRequests>(`${endpoint}?${params}`, attempt, 200);
@@ -57,10 +59,11 @@ export function StaffWithdrawals({ onQueueChanged }: { onQueueChanged?: () => vo
   const from = ready && ready.total > 0 ? (ready.page - 1) * pageSize + 1 : 0;
   const to = ready ? Math.min((ready.page - 1) * pageSize + ready.rows.length, ready.total) : 0;
 
-  function changed(result: WithdrawalDecision) {
-    setNotice(`${result.reference} ${result.status === "CANCELLED" ? "cancelled" : "filed for approval"}.`);
+  function changed(result: WithdrawalDecision, revised = false) {
+    setNotice(`${result.reference} ${revised ? "resubmitted for approval" : result.status === "CANCELLED" ? "cancelled" : "filed for approval"}.`);
     setFiling(false);
     setCancelling(undefined);
+    setRevising(undefined);
     setAttempt(value => value + 1);
     onQueueChanged?.();
     if (result.status === "PENDING") {
@@ -116,8 +119,9 @@ export function StaffWithdrawals({ onQueueChanged }: { onQueueChanged?: () => vo
             <label className="space-y-1.5 text-[11px] font-medium text-muted-foreground">
               Status
               <NativeSelect aria-label="Withdrawal status" value={status} onChange={event => { setStatus(event.target.value); setPage(1); }} className="h-9 w-full">
-                <option value="PENDING">Pending</option><option value="ALL">All statuses</option>
-                <option value="RELEASED">Released</option><option value="REJECTED">Rejected</option><option value="CANCELLED">Cancelled</option>
+                {(["PENDING", "ALL", "RELEASED", "REJECTED", "CANCELLED"] as const).map(value => (
+                  <option key={value} value={value}>{requestStatusLabel(value)}</option>
+                ))}
               </NativeSelect>
             </label>
             <div className="flex items-end justify-between gap-2 sm:col-span-2 xl:col-span-3">
@@ -190,10 +194,13 @@ export function StaffWithdrawals({ onQueueChanged }: { onQueueChanged?: () => vo
                   </TableCell>
                   <TableCell className="hidden whitespace-nowrap lg:table-cell">{withdrawalMethodLabel[row.releaseMethod]}</TableCell>
                   <TableCell className="text-right font-mono tabular-nums">{peso(row.amount)}</TableCell>
-                  <TableCell><StatusChip status={row.status} /></TableCell>
+                  <TableCell><StatusChip status={row.status} label={requestStatusLabel(row.status)} /></TableCell>
                   <TableCell className="text-right">
                     {row.status === "PENDING" && (
                       <Button type="button" size="sm" variant="ghost" onClick={() => setCancelling(row)}>Cancel</Button>
+                    )}
+                    {row.status === "REJECTED" && (
+                      <Button type="button" size="sm" variant="outline" onClick={() => setRevising(row)}>Revise</Button>
                     )}
                   </TableCell>
                 </TableRow>
@@ -222,6 +229,7 @@ export function StaffWithdrawals({ onQueueChanged }: { onQueueChanged?: () => vo
         )}
       </>}
       {filing && <RecordWithdrawalDialog onClose={() => setFiling(false)} onFiled={changed} />}
+      {revising && <RecordWithdrawalDialog revisionId={revising.id} onClose={() => setRevising(undefined)} onFiled={result => changed(result, true)} />}
       {cancelling && <CancelWithdrawalDialog request={cancelling} onClose={() => setCancelling(undefined)} onCancelled={changed}
         onStale={() => setAttempt(value => value + 1)} />}
     </Panel>
@@ -254,7 +262,10 @@ function WithdrawalSkeleton() {
   );
 }
 
-function RecordWithdrawalDialog({ onClose, onFiled }: { onClose: () => void; onFiled: (result: WithdrawalDecision) => void }) {
+function RecordWithdrawalDialog({ onClose, onFiled, revisionId }: {
+  onClose: () => void; onFiled: (result: WithdrawalDecision) => void; revisionId?: number;
+}) {
+  const revising = revisionId !== undefined;
   const [member, setMember] = useState<MemberChoices["members"][number]>();
   const [memberSearch, setMemberSearch] = useState("");
   const [memberPage, setMemberPage] = useState(1);
@@ -267,12 +278,28 @@ function RecordWithdrawalDialog({ onClose, onFiled }: { onClose: () => void; onF
   const [error, setError] = useState("");
   const busy = useRef(false);
   const key = useRef<string | null>(null);
-  const choices = useWithdrawalData<MemberChoices>(`${endpoint}?${new URLSearchParams({
+  const revision = useWithdrawalData<WithdrawalRevisionSeed>(
+    revising ? `/api/fm/cooperative/transactions/withdrawals/${revisionId}/revision` : null, 0);
+  const seed = revision.data;
+
+  useEffect(() => {
+    if (!seed?.canRevise) return;
+    setMember({
+      id: seed.request.memberId, employeeNumber: seed.request.memberNo,
+      name: seed.request.memberName, department: seed.request.department,
+    });
+    setAmount(seed.draft.amount);
+    setMethod(seed.draft.releaseMethod);
+    setReason(seed.draft.reason);
+  }, [seed]);
+
+  const choices = useWithdrawalData<MemberChoices>(revising ? null : `${endpoint}?${new URLSearchParams({
     select: "members", q: memberSearch, page: String(memberPage),
   })}`, lookupAttempt, 180);
   const review = useWithdrawalData<WithdrawalFilingReview>(member ? `${endpoint}?memberId=${member.id}` : null, reviewAttempt);
   const canFile = !!member && !!review.data && !review.data.issue && /^\d{1,10}(?:\.\d{1,2})?$/.test(amount.trim())
-    && Number(amount) > 0 && Number(amount) <= Number(review.data.balance.availableSavings);
+    && Number(amount) > 0 && Number(amount) <= Number(review.data.balance.availableSavings)
+    && (!revising || seed?.canRevise === true);
 
   function reload() {
     key.current = null;
@@ -286,14 +313,17 @@ function RecordWithdrawalDialog({ onClose, onFiled }: { onClose: () => void; onF
     setError("");
     key.current ??= newRequestKey();
     try {
-      onFiled(await memberFetch<WithdrawalDecision>(endpoint, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ memberId: member.id, amount, releaseMethod: method, reason,
-          fingerprint: review.data.fingerprint, requestKey: key.current }),
-      }));
+      const body = { amount, releaseMethod: method, reason, fingerprint: review.data.fingerprint, requestKey: key.current };
+      onFiled(await memberFetch<WithdrawalDecision>(
+        revising ? `/api/fm/cooperative/transactions/withdrawals/${revisionId}/revision` : endpoint,
+        {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(revising ? body : { ...body, memberId: member.id }),
+        },
+      ));
     } catch (cause) {
       if (cause instanceof MemberApiError && cause.payload?.code === "STALE_WITHDRAWAL") reload();
-      setError(cause instanceof Error ? cause.message : "The withdrawal could not be filed.");
+      setError(cause instanceof Error ? cause.message : revising ? "The withdrawal could not be resubmitted." : "The withdrawal could not be filed.");
     } finally {
       busy.current = false;
       setSaving(false);
@@ -303,34 +333,57 @@ function RecordWithdrawalDialog({ onClose, onFiled }: { onClose: () => void; onF
   return (
     <ConsoleDialog
       open
-      title="Record withdrawal request"
-      description="File a savings withdrawal for approval and reserve the amount."
+      title={revising ? "Revise withdrawal request" : "Record withdrawal request"}
+      description={revising ? "Update the amount or payout details and resubmit to Approvals." : "File a savings withdrawal for approval and reserve the amount."}
       onOpenChange={open => { if (!open && !busy.current) onClose(); }}
       footerClassName="backdrop-blur"
       footer={<>
         <p className="mr-auto hidden max-w-48 text-left text-[11px] leading-4 text-muted-foreground sm:block">
-          The request reserves the amount until it is released or rejected in Approvals.
+          {revising ? "Resubmitting reserves the amount again until Approvals decides." : "The request reserves the amount until it is released or rejected in Approvals."}
         </p>
         <Button variant="outline" disabled={saving} onClick={onClose}>Close</Button>
         <Button disabled={!canFile || saving} onClick={() => void submit()}>
           {saving && <Loader2 className="size-4 animate-spin" />}
-          {saving ? "Saving..." : "Submit for approval"}
+          {saving ? "Saving..." : revising ? "Resubmit for approval" : "Submit for approval"}
         </Button>
       </>}
     >
+      {revising && !seed ? (
+        revision.error
+          ? <p role="alert" className="text-sm text-destructive">{revision.error}</p>
+          : <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Loading the request for revision...</p>
+      ) : seed && !seed.canRevise ? (
+        <p role="alert" className="text-sm text-destructive">{seed.message}</p>
+      ) : (
       <div className="space-y-5">
+        {seed?.canRevise && seed.reason && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50/70 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
+            <p className="font-semibold">Returned for revision</p>
+            <p className="mt-0.5 text-xs">{seed.reason}</p>
+          </div>
+        )}
         {error && (
           <div role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
             <p>{error}</p>
           </div>
         )}
         <section className="space-y-3">
-          <SectionHeading step="1" title="Member" description="Only active Cooperative members appear here." />
+          <SectionHeading step="1" title="Member"
+            description={revising ? "The member stays the same during revision." : "Only active Cooperative members appear here."} />
+          {revising && member ? (
+            <div className="rounded-xl border bg-muted/20 p-3 text-sm">
+              <p className="font-medium">{member.name}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {member.employeeNumber}{member.department ? ` · ${member.department}` : ""} · Member cannot be changed
+              </p>
+            </div>
+          ) : (
           <LoanMemberSelect member={member} members={choices.data?.members ?? []} page={memberPage}
             hasMore={choices.data?.hasMore ?? false} loading={choices.loading} error={choices.error}
             search={memberSearch} onSearchChange={value => { setMemberSearch(value); setMemberPage(1); }}
             onPageChange={setMemberPage} onRetry={() => setLookupAttempt(value => value + 1)} disabled={saving}
             onSelect={value => { setMember(value); key.current = null; setError(""); }} />
+          )}
         </section>
         <section className="space-y-3">
           <SectionHeading step="2" title="Savings review" description="The request is checked against the current savings and policy." />
@@ -377,7 +430,7 @@ function RecordWithdrawalDialog({ onClose, onFiled }: { onClose: () => void; onF
               </NativeSelect>
             </label>
           </div>
-          {review.data && Number(amount) > Number(review.data.balance.availableSavings) &&
+          {review.data && review.data.balance.availableSavings !== null && Number(amount) > Number(review.data.balance.availableSavings) &&
             <p className="text-sm text-destructive">The amount exceeds the available savings.</p>}
           <label className="space-y-1 text-sm">
             <span>Reason (optional)</span>
@@ -386,6 +439,7 @@ function RecordWithdrawalDialog({ onClose, onFiled }: { onClose: () => void; onF
           </label>
         </section>
       </div>
+      )}
     </ConsoleDialog>
   );
 }

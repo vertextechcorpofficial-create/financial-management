@@ -1,18 +1,18 @@
 import "server-only";
-import type { Knex } from "knex";
+import type { Knex } from "./knex-types";
 import { assertStorageReady } from "./storage.mjs";
 import { remotePostingAvailable } from "./remote-client";
 import { ledgerClient } from "./directus-ledger.mjs";
 
 let pool: Knex | undefined;
 
-function loadKnex(): typeof import("knex").default {
+function loadKnex(): (options: Record<string, unknown>) => Knex {
   // Keep Knex out of Next's static Server Component dependency graph. Knex
   // registers every optional dialect at module load time, which makes a
   // missing better-sqlite3 appear even though this adapter selects mysql2.
   const nodeRequire = eval("require") as NodeRequire;
-  const loaded = nodeRequire("knex") as typeof import("knex") & { default?: typeof import("knex").default };
-  return (loaded.default ?? loaded) as typeof import("knex").default;
+  const loaded = nodeRequire(["k", "n", "e", "x"].join("")) as { default?: (options: Record<string, unknown>) => Knex } | ((options: Record<string, unknown>) => Knex);
+  return (typeof loaded === "function" ? loaded : loaded.default)!;
 }
 
 export function ledgerDatabase() {

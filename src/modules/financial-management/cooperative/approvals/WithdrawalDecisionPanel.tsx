@@ -19,7 +19,7 @@ type Action = "release" | "reject";
 
 const actionDescriptions: Record<Action, string> = {
   release: "Post the savings payout and journal entry.",
-  reject: "Close the request with a recorded reason.",
+  reject: "Record what needs revision and return the request.",
 };
 
 export function WithdrawalDecisionPanel({
@@ -115,7 +115,7 @@ export function WithdrawalDecisionPanel({
                   )}
                 >
                   <span className="flex items-center gap-2 text-sm font-semibold">
-                    <Icon className="size-4" /> {value === "release" ? "Release" : "Reject"}
+                    <Icon className="size-4" /> {value === "release" ? "Release" : "For revision"}
                   </span>
                   <span className="mt-1 block text-xs text-muted-foreground">{actionDescriptions[value]}</span>
                 </button>
@@ -126,7 +126,7 @@ export function WithdrawalDecisionPanel({
 
         {action && (
           <div className="space-y-3 rounded-xl border bg-muted/20 p-3 text-sm">
-            <h3 className="font-semibold">{action === "release" ? "Release withdrawal" : "Reject withdrawal"}</h3>
+            <h3 className="font-semibold">{action === "release" ? "Release withdrawal" : "For revision"}</h3>
             {action === "release" ? <>
               <Kv rows={[
                 ["Payout", peso(request.amount)],
@@ -160,7 +160,7 @@ export function WithdrawalDecisionPanel({
               </label>
             </> : <>
               <label className="block space-y-1">
-                <span>Rejection reason</span>
+                <span>Reason for revision</span>
                 <Textarea
                   value={reason}
                   maxLength={500}
@@ -175,12 +175,12 @@ export function WithdrawalDecisionPanel({
             <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
-                variant={action === "reject" ? "destructive" : "default"}
+                variant={action === "reject" ? "outline" : "default"}
                 disabled={!canSubmit}
                 onClick={() => void submit()}
               >
                 {saving && <Loader2 className="size-4 animate-spin" />}
-                {saving ? "Saving..." : action === "release" ? "Confirm release" : "Confirm rejection"}
+                {saving ? "Saving..." : action === "release" ? "Confirm release" : "Send for revision"}
               </Button>
               <Button type="button" variant="outline" disabled={saving} onClick={() => { setAction(undefined); setError(""); }}>Cancel</Button>
             </div>
