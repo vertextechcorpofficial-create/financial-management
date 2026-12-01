@@ -17,18 +17,6 @@ import type {
 } from "../types";
 
 const MONTHS = 24;
-const ERP_LIVE_KEYS = new Set([
-  "dist.opex",
-  "dist.ncr",
-  "dist.capa",
-  "dist.abs",
-  "dist.tardy",
-  "dist.ot",
-  "dist.fill",
-  "dist.otif",
-  "dist.pick",
-  "dist.freight",
-]);
 
 interface LiveErpReading {
   kpiKey: string;
@@ -203,7 +191,7 @@ export async function loadOverview(params: { company?: string; asOf?: string }):
   ]);
 
   const maCompanies = companyRows.rows.map(mapCompany);
-  const distTemplate = maCompanies.find((row) => row.code === "dist") ?? maCompanies[0];
+  const distTemplate = maCompanies.find((row) => row.code === "men2" || row.code === "dist") ?? maCompanies[0];
 
   // Build real company list directly from Directus `company_list` (no invented mock entities).
   const companies: CompanyRow[] = activeDirectory.map((dir, idx) => {
@@ -243,18 +231,15 @@ export async function loadOverview(params: { company?: string; asOf?: string }):
     ? men2Dir
     : (activeDirectory.find((d) => d.code.toUpperCase() === (selectedCompany?.code.toUpperCase() ?? "")) ??
       men2Dir);
-  const isMen2Scope = isGroupView || (selectedCompany?.code.toUpperCase() ?? "") === "MEN2";
 
   const company = selectedCompany;
-  const kpis = isMen2Scope
-    ? kpiRows.rows
-        .map(mapKpi)
-        .filter((kpi) => ERP_LIVE_KEYS.has(kpi.kpi_key) && (!distTemplate || kpi.company_id === distTemplate.id))
-    : kpiRows.rows
-        .map(mapKpi)
-        .filter((kpi) => company && kpi.company_id === company.id && ERP_LIVE_KEYS.has(kpi.kpi_key));
+  const allActiveKpis = kpiRows.rows.map(mapKpi);
+  const kpis = isGroupView
+    ? allActiveKpis.filter((kpi) => !distTemplate || kpi.company_id === distTemplate.id)
+    : allActiveKpis.filter((kpi) => company && kpi.company_id === company.id);
   const liveKpiIds = kpis.map((k) => k.id);
   const policy = loadPolicy(settingRows.rows.map((row) => ({ setting_key: asString(row.setting_key), value: asString(row.value) })));
+  const erpBase = (process.env.SPRING_API_BASE_URL || "").trim().replace(/\/+$/, "");
 
   const [targetRows, actualRows, liveErpReadings] = await Promise.all([
     liveKpiIds.length > 0
@@ -271,8 +256,8 @@ export async function loadOverview(params: { company?: string; asOf?: string }):
           limit: 6000,
         })
       : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
-    selectedDir?.springboot
-      ? fetchLiveErpReadings(asOf, selectedDir.springboot, isGroupView ? "ALL" : (company?.code ?? "ALL"))
+    erpBase
+      ? fetchLiveErpReadings(asOf, erpBase, isGroupView ? "ALL" : (company?.code ?? "ALL"))
       : Promise.resolve(null),
   ]);
 
@@ -290,7 +275,9 @@ export async function loadOverview(params: { company?: string; asOf?: string }):
   if (liveErpReadings) {
     const kpiByKey = new Map(kpis.map((k) => [k.kpi_key, k]));
     for (const reading of liveErpReadings) {
-      const kpi = kpiByKey.get(reading.kpiKey);
+      const kpi =
+        kpiByKey.get(reading.kpiKey) ??
+        (reading.kpiKey.startsWith("dist.") ? kpiByKey.get(`men2.${reading.kpiKey.slice(5)}`) : undefined);
       if (!kpi) continue;
       const cellKey = `${kpi.id}|${asOf}`;
       if (typeof reading.value === "number" && Number.isFinite(reading.value)) {
@@ -363,7 +350,7 @@ export async function loadOverview(params: { company?: string; asOf?: string }):
           id: company.id,
           code: company.code,
           name: company.name,
-          industry: "Distribution",
+          industry: company.industry ?? "Operating Entity",
           revenueWeight: company.revenue_weight,
           health,
           onTrack: counts.ON_TRACK + counts.FAVORABLE,

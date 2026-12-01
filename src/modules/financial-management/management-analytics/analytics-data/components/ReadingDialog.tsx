@@ -34,7 +34,7 @@ export function ReadingDialog({
   defaultPeriod: string;
   onSaved: () => void;
 }) {
-  const [companyCode, setCompanyCode] = useState(defaultCompanyCode ?? "dist");
+  const [companyCode, setCompanyCode] = useState(defaultCompanyCode ?? "men2");
   const [kpiId, setKpiId] = useState<number | null>(null);
   const [period, setPeriod] = useState(defaultPeriod);
   const [value, setValue] = useState("");
