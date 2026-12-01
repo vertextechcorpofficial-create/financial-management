@@ -1,13 +1,14 @@
 "use client";
 
 import * as React from "react";
-import { FileSpreadsheet, Layers, Plus, RefreshCw, Search, X } from "lucide-react";
+import { Activity, Building2, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, FileSpreadsheet, Layers, Plus, RefreshCw, Search, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { AssetHistory, BulkAssetInput, LguAsset, LguAssetInput } from "../types";
 import { HistoryDialog } from "../custody/components/HistoryDialog";
 import { RECORD_STATUS_LABELS } from "../types";
+import { AssetDetailsDialog } from "./components/AssetDetailsDialog";
 import { AssetFormDialog } from "./components/AssetFormDialog";
 import { BulkAssetDialog } from "./components/BulkAssetDialog";
 import { RegistryTable } from "./components/RegistryTable";
@@ -30,6 +31,30 @@ export default function RegistryModule() {
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [bulkOpen, setBulkOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<LguAsset | null>(null);
+  const [selected, setSelected] = React.useState<Set<number>>(new Set());
+  const [viewing, setViewing] = React.useState<LguAsset | null>(null);
+
+  // a filter or page change starts a new selection, so a hidden row is never acted on
+  React.useEffect(() => {
+    setSelected(new Set());
+  }, [query.q, query.classId, query.officeId, query.recordStatus, query.page, query.pageSize]);
+
+  function toggleRow(id: number) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleAll() {
+    setSelected((prev) => {
+      const everySelected = data.assets.length > 0 && data.assets.every((a) => prev.has(a.id));
+      if (everySelected) return new Set();
+      return new Set(data.assets.map((a) => a.id));
+    });
+  }
 
   // a disposed asset leaves custody, so its papers have to stay reachable from here
   async function openHistory(asset: LguAsset) {
@@ -117,7 +142,7 @@ export default function RegistryModule() {
           </Button>
           <Button onClick={openCreate}>
             <Plus className="mr-2 h-4 w-4" />
-            Register asset
+            Add New Asset
           </Button>
         </div>
       </div>
@@ -129,33 +154,39 @@ export default function RegistryModule() {
             value={query.q ?? ""}
             onChange={(e) => patchQuery({ q: e.target.value, page: 1 })}
             placeholder="Search property number, description, officer..."
-            className="pl-9"
+            className="h-10 rounded-lg border-border/70 bg-muted/30 pl-9"
           />
         </div>
-        <div className="w-56">
+        <div className="relative w-56">
+          <Layers className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <SearchableSelect
             options={classOptions}
             value={query.classId ? String(query.classId) : ""}
             onChange={(v) => patchQuery({ classId: v ? Number(v) : null, page: 1 })}
             placeholder="All classes"
             allowClear
+            className="h-10 w-full justify-start rounded-lg border-border/70 bg-muted/30 pl-9 font-normal"
           />
         </div>
-        <div className="w-56">
+        <div className="relative w-56">
+          <Building2 className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <SearchableSelect
             options={officeOptions}
             value={query.officeId ? String(query.officeId) : ""}
             onChange={(v) => patchQuery({ officeId: v ? Number(v) : null, page: 1 })}
             placeholder="All offices"
             allowClear
+            className="h-10 w-full justify-start rounded-lg border-border/70 bg-muted/30 pl-9 font-normal"
           />
         </div>
-        <div className="w-44">
+        <div className="relative w-44">
+          <Activity className="pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <SearchableSelect
             options={STATUS_OPTIONS}
             value={query.recordStatus ?? "active"}
             onChange={(v) => patchQuery({ recordStatus: v as typeof query.recordStatus, page: 1 })}
             placeholder="Status"
+            className="h-10 w-full justify-start rounded-lg border-border/70 bg-muted/30 pl-9 font-normal"
           />
         </div>
         {hasActiveFilters ? (
@@ -176,7 +207,7 @@ export default function RegistryModule() {
         </div>
       ) : null}
 
-      <div className="rounded-lg border">
+      <div className="overflow-hidden rounded-xl border border-border/70 bg-card/40">
         <RegistryTable
           assets={data.assets}
           lookups={data.lookups}
@@ -189,31 +220,75 @@ export default function RegistryModule() {
           }}
           onEdit={openEdit}
           onHistory={(asset) => void openHistory(asset)}
-          onRetire={() => undefined}
+          onView={(asset) => setViewing(asset)}
+          onRetire={undefined}
+          selected={selected}
+          onToggleRow={toggleRow}
+          onToggleAll={toggleAll}
         />
       </div>
 
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted-foreground">
-          Page {data.page} of {totalPages}
+          {selected.size} of {data.total} row(s) selected.
         </p>
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={(query.page ?? 1) <= 1}
-            onClick={() => patchQuery({ page: Math.max(1, (query.page ?? 1) - 1) })}
-          >
-            Previous
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={(query.page ?? 1) >= totalPages}
-            onClick={() => patchQuery({ page: (query.page ?? 1) + 1 })}
-          >
-            Next
-          </Button>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2 text-sm">
+            <span className="text-muted-foreground">Rows per page</span>
+            <select
+              className="h-8 rounded-md border bg-background px-2 text-sm"
+              value={String(query.pageSize ?? 10)}
+              onChange={(e) => patchQuery({ pageSize: Number(e.target.value), page: 1 })}
+              aria-label="Rows per page"
+            >
+              {[10, 25, 50, 100].map((n) => (
+                <option key={n} value={String(n)}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </div>
+          <p className="text-sm">
+            Page {data.page} of {totalPages}
+          </p>
+          <div className="flex gap-1">
+            <Button
+              variant="outline"
+              size="icon"
+              disabled={(query.page ?? 1) <= 1}
+              onClick={() => patchQuery({ page: 1 })}
+              aria-label="First page"
+            >
+              <ChevronsLeft className="h-4 w-4" />
+            </Button>
+            <Button
+              variant="outline"
+              size="icon"
+              disabled={(query.page ?? 1) <= 1}
+              onClick={() => patchQuery({ page: Math.max(1, (query.page ?? 1) - 1) })}
+              aria-label="Previous page"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <Button
+              variant="outline"
+              size="icon"
+              disabled={(query.page ?? 1) >= totalPages}
+              onClick={() => patchQuery({ page: (query.page ?? 1) + 1 })}
+              aria-label="Next page"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+            <Button
+              variant="outline"
+              size="icon"
+              disabled={(query.page ?? 1) >= totalPages}
+              onClick={() => patchQuery({ page: totalPages })}
+              aria-label="Last page"
+            >
+              <ChevronsRight className="h-4 w-4" />
+            </Button>
+          </div>
         </div>
       </div>
 
@@ -225,6 +300,15 @@ export default function RegistryModule() {
         onSubmit={async (input: BulkAssetInput) => {
           await createBulk(input);
         }}
+      />
+
+      <AssetDetailsDialog
+        open={viewing !== null}
+        onOpenChange={(next) => {
+          if (!next) setViewing(null);
+        }}
+        asset={viewing}
+        lookups={data.lookups}
       />
 
       <AssetFormDialog

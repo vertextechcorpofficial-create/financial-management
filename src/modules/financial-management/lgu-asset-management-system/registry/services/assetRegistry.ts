@@ -70,6 +70,12 @@ function mapAsset(row: Record<string, unknown>): LguAsset {
     serial_no: (row.serial_no as string) ?? null,
     brand: (row.brand as string) ?? null,
     model: (row.model as string) ?? null,
+    barcode: (row.barcode as string) ?? null,
+    rfid_code: (row.rfid_code as string) ?? null,
+    security_tag: (row.security_tag as string) ?? null,
+    item_image: (row.item_image as string) ?? null,
+    item_type_id: toNumber(row.item_type_id),
+    warranty_until: (row.warranty_until as string) ?? null,
     remarks: (row.remarks as string) ?? null,
     record_status: ((row.record_status as string) ?? "active") as AssetRecordStatus,
     disposed_at: (row.disposed_at as string) ?? null,
@@ -107,14 +113,21 @@ async function loadLookups(): Promise<RegistryLookups> {
   const active = JSON.stringify({ status: { _eq: "active" } });
   const q = "?filter=" + encodeURIComponent(active) + "&sort=sort&limit=-1";
 
-  const [classes, offices, fundSources, conditions] = await Promise.all([
+  const [classes, offices, fundSources, conditions, itemTypes] = await Promise.all([
     directusGet("/items/lgu_asset_class" + q) as Promise<{ data: Record<string, unknown>[] }>,
     directusGet("/items/lgu_office" + q) as Promise<{ data: Record<string, unknown>[] }>,
     directusGet("/items/lgu_fund_source" + q) as Promise<{ data: Record<string, unknown>[] }>,
     directusGet("/items/lgu_condition" + q) as Promise<{ data: Record<string, unknown>[] }>,
+    directusGet("/items/lgu_item_type" + q) as Promise<{ data: Record<string, unknown>[] }>,
   ]);
 
   return {
+    itemTypes: (itemTypes.data ?? []).map((r) => ({
+      id: Number(r.id),
+      name: text(r.name),
+      code: (r.code as string) ?? null,
+      status: text(r.status),
+    })),
     classes: (classes.data ?? []).map((r) => ({
       id: Number(r.id),
       code: text(r.code),
@@ -272,6 +285,12 @@ function serializeInput(input: LguAssetInput): Record<string, unknown> {
     invoice_no: input.invoice_no ?? null,
     iar_no: input.iar_no ?? null,
     serial_no: input.serial_no ?? null,
+    barcode: input.barcode ?? null,
+    rfid_code: input.rfid_code ?? null,
+    security_tag: input.security_tag ?? "Deactivated",
+    item_image: input.item_image ?? null,
+    item_type_id: input.item_type_id ?? null,
+    warranty_until: input.warranty_until ?? null,
     brand: input.brand ?? null,
     model: input.model ?? null,
     remarks: input.remarks ?? null,
@@ -371,6 +390,7 @@ export async function createBulkAssets(input: BulkAssetInput): Promise<BulkCreat
       property_no: propertyNo,
       description: input.description,
       class_id: input.class_id,
+      item_type_id: input.item_type_id ?? null,
       is_semi_expendable: semi,
       cost: unitCost,
       acquisition_date: input.acquisition_date,
@@ -432,6 +452,7 @@ export async function updateAsset(id: number, input: Partial<LguAssetInput>): Pr
     "life_months", "office_id", "accountable_officer_id", "accountable_officer_name",
     "location", "condition_id", "mode_of_acquisition", "fund_source_id", "donor_name",
     "supplier", "po_no", "invoice_no", "iar_no", "serial_no", "brand", "model", "remarks",
+    "barcode", "rfid_code", "security_tag", "item_image", "item_type_id", "warranty_until",
     "property_no",
   ];
   for (const k of keys) {

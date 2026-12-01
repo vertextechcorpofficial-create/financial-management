@@ -50,6 +50,11 @@ interface FeatureLink {
 
 const FEATURES: FeatureLink[] = [
   {
+    title: "Dashboard",
+    href: "/fm/lgu-asset-management-system/dashboard",
+    description: "One view of what is registered, who holds it, its condition, and what it is worth.",
+  },
+  {
     title: "Property Register",
     href: "/fm/lgu-asset-management-system/registration",
     description: "PPE register with automatic classification and property numbering.",
@@ -73,19 +78,6 @@ const FEATURES: FeatureLink[] = [
     title: "Reports",
     href: "/fm/lgu-asset-management-system/reports",
     description: "Property ledger and straight line depreciation schedule.",
-  },
-];
-
-const UPCOMING: FeatureLink[] = [
-  {
-    title: "Attachments",
-    href: "#",
-    description: "Photographs and scanned forms on the asset record.",
-  },
-  {
-    title: "Bulk import",
-    href: "#",
-    description: "Load an existing register from a spreadsheet.",
   },
 ];
 
@@ -150,20 +142,6 @@ export default function LguAssetManagementModule() {
           </Link>
         ))}
       </div>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Next to build</CardTitle>
-          <CardDescription>Scoped, not started.</CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-2 text-sm text-muted-foreground">
-          {UPCOMING.map((item) => (
-            <p key={item.title}>
-              <span className="font-medium text-foreground">{item.title}</span>: {item.description}
-            </p>
-          ))}
-        </CardContent>
-      </Card>
 
       <Card>
         <CardHeader>
