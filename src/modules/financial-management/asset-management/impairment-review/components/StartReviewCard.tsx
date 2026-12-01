@@ -85,7 +85,7 @@ export default function StartReviewCard({ onStart, isStarting }: StartReviewCard
           <Button
             type="submit"
             disabled={isStarting || !reviewName.trim()}
-            className="h-9 px-4 text-xs bg-[#1b4332] hover:bg-[#143326] text-white font-medium shadow-2xs shrink-0"
+            className="h-9 px-4 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium shadow-2xs shrink-0"
           >
             {isStarting ? (
               <>

@@ -14,7 +14,7 @@ export default function AssetDashboardModule() {
   if (isLoading) {
     return (
       <div className="flex flex-col items-center justify-center p-20 space-y-3">
-        <Loader2 className="h-8 w-8 animate-spin text-[#1e3a2b]" />
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
         <p className="text-xs text-muted-foreground">Loading asset metrics & alerts...</p>
       </div>
     );
@@ -33,7 +33,7 @@ export default function AssetDashboardModule() {
   const { metrics, carryingByClass, complianceAlerts, recentEvents } = data;
 
   return (
-    <div className="p-6 md:p-8 space-y-6 max-w-[1400px] mx-auto bg-[#faf8f5]/40 min-h-screen">
+    <div className="p-6 md:p-8 space-y-6 max-w-[1400px] mx-auto bg-background min-h-screen">
       {/* Title & PFRS Position Subtitle */}
       <div>
         <h1 className="text-3xl sm:text-4xl font-serif font-black tracking-tight text-foreground">
@@ -48,11 +48,11 @@ export default function AssetDashboardModule() {
       <DashboardKPICards metrics={metrics} />
 
       {/* Middle Row: Carrying Amount by Class + Compliance & Review Alerts */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-5">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        <div className="lg:col-span-5 flex flex-col">
           <CarryingAmountByClass data={carryingByClass} />
         </div>
-        <div className="lg:col-span-7">
+        <div className="lg:col-span-7 flex flex-col">
           <ComplianceReviewAlerts alerts={complianceAlerts} />
         </div>
       </div>

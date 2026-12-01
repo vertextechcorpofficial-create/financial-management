@@ -40,7 +40,7 @@ export default function RecentlyDecidedTable({ items }: RecentlyDecidedTableProp
                     <td className="py-3.5 px-4">
                       <Link
                         href={`/fm/asset-management/registration/${item.asset_id}`}
-                        className="font-mono font-bold text-emerald-800 hover:underline"
+                        className="font-mono font-bold text-primary hover:underline"
                       >
                         {item.asset_tag}
                       </Link>{" "}
