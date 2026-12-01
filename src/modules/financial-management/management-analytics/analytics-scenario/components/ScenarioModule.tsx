@@ -529,7 +529,7 @@ export function ScenarioModule() {
                     variant="ghost"
                     size="sm"
                     className="h-7 px-2 text-xs text-muted-foreground hover:text-destructive"
-                    disabled={row.is_active}
+                    disabled={Boolean(row.is_active)}
                     title={row.is_active ? "Activate another scenario before removing this one." : "Remove scenario"}
                     onClick={() => setRemoveTarget(row)}
                   >
@@ -543,15 +543,16 @@ export function ScenarioModule() {
       </Panel>
 
       <RemoveScenarioDialog
-        target={removeTarget}
+        row={removeTarget}
+        open={removeTarget !== null}
+        busy={scenario.isSaving}
         onOpenChange={(open) => {
           if (!open) setRemoveTarget(null);
         }}
-        onConfirm={async () => {
-          if (!removeTarget) return;
+        onConfirm={async (id) => {
           const target = removeTarget;
           setRemoveTarget(null);
-          await scenario.remove(target.id, target.name);
+          await scenario.remove(id, target?.name ?? "scenario");
         }}
       />
     </div>
