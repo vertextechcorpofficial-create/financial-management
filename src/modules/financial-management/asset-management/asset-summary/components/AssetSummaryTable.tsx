@@ -100,9 +100,9 @@ export default function AssetSummaryTable({
                       </td>
                       <td className="py-3 px-3 text-muted-foreground">{group.itemType}</td>
                       <td className="py-3 px-3 text-muted-foreground">{group.classification}</td>
-                      <td className="py-3 px-2 text-center font-bold text-blue-600">
+                      <td className="py-3 px-2 text-center font-bold text-primary">
                         {group.inUseCount > 0 ? (
-                          <span className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-blue-50 text-blue-700 text-[11px]">
+                          <span className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-primary/10 text-primary text-[11px]">
                             {group.inUseCount}
                           </span>
                         ) : (
@@ -124,7 +124,7 @@ export default function AssetSummaryTable({
                       <td className="py-3 px-3 text-right font-mono text-muted-foreground">
                         {formatCurrency(group.accumDepAndImp)}
                       </td>
-                      <td className="py-3 px-3 text-right font-mono text-blue-600 font-bold">
+                      <td className="py-3 px-3 text-right font-mono text-primary font-bold">
                         {formatCurrency(group.projectedValue)}
                       </td>
                     </tr>
@@ -149,7 +149,7 @@ export default function AssetSummaryTable({
                                 <div>
                                   <Link
                                     href={`/fm/asset-management/registration/${unit.id}`}
-                                    className="font-mono font-semibold text-emerald-800 hover:underline"
+                                    className="font-mono font-semibold text-primary hover:underline"
                                     onClick={(e) => e.stopPropagation()}
                                   >
                                     {unit.asset_tag}
@@ -191,7 +191,7 @@ export default function AssetSummaryTable({
                             <td className="py-2.5 px-3 text-right font-mono text-muted-foreground">
                               {formatCurrency(unitAccum)}
                             </td>
-                            <td className="py-2.5 px-3 text-right font-mono text-blue-600 font-bold">
+                            <td className="py-2.5 px-3 text-right font-mono text-primary font-bold">
                               {formatCurrency(unitVal)}
                             </td>
                           </tr>
@@ -225,7 +225,7 @@ export default function AssetSummaryTable({
               <td className="py-3 px-3 text-right font-mono font-bold text-muted-foreground">
                 {formatCurrency(totalAccumDep)}
               </td>
-              <td className="py-3 px-3 text-right font-mono font-bold text-blue-600">
+              <td className="py-3 px-3 text-right font-mono font-bold text-primary">
                 {formatCurrency(totalProjectedValue)}
               </td>
             </tr>

@@ -51,8 +51,8 @@ export default function AssetSummaryKPICards({
       </div>
 
       {/* 4. PROJECTED VALUE - Dark Green Card matching design */}
-      <div className="bg-[#1b4332] text-white border border-[#1b4332] rounded-xl p-4 shadow-xs space-y-1">
-        <span className="text-[10px] font-bold tracking-wider uppercase block text-emerald-100">
+      <div className="bg-primary text-primary-foreground border border-primary rounded-xl p-4 shadow-xs space-y-1">
+        <span className="text-[10px] font-bold tracking-wider uppercase block text-primary-foreground/80">
           PROJECTED VALUE
         </span>
         <div className="text-xl sm:text-2xl font-bold font-mono tracking-tight text-white">
