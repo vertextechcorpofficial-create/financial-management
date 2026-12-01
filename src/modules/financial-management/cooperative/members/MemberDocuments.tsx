@@ -23,6 +23,7 @@ export function CooperativeDocuments({
   requirementSource = "The document rules come from Policies.",
   storageReady,
   canEdit,
+  canAct = canEdit,
   onChanged,
   renderFileAction,
 }: {
@@ -33,6 +34,7 @@ export function CooperativeDocuments({
   requirementSource?: string;
   storageReady: boolean;
   canEdit: boolean;
+  canAct?: boolean;
   onChanged: () => void;
   renderFileAction?: (file: MemberDocument) => ReactNode;
 }) {
@@ -60,6 +62,7 @@ export function CooperativeDocuments({
   const types = onFile ?? [];
   const typeOptions = filter && !types.some(type => type.id === filter.id) ? [...types, filter] : types;
   const uploadType = allowedTypes.has(Number(documentTypeId)) ? documentTypeId : "";
+  const selectedUploadType = allowedTypes.get(Number(uploadType));
 
   useEffect(() => {
     if (seededQuery.current !== null && query === seededQuery.current && attempt === 0) return;
@@ -89,6 +92,10 @@ export function CooperativeDocuments({
   function addFiles(selected: File[]) {
     if (busy || !storageReady || !selected.length) return;
     setNotice("");
+    if (!uploadType) {
+      setError("Choose a document type before adding files.");
+      return;
+    }
     if (files.length + selected.length > maxFiles) {
       setError("Choose up to 10 files per batch.");
       return;
@@ -209,7 +216,7 @@ export function CooperativeDocuments({
               <NativeSelect
                 id="cooperative-upload-type"
                 value={uploadType}
-                disabled={!storageReady || Boolean(busy)}
+                disabled={!storageReady || Boolean(busy) || files.length > 0}
                 onChange={event => {
                   setDocumentTypeId(event.target.value);
                   setBatch(files);
@@ -219,6 +226,11 @@ export function CooperativeDocuments({
                 <option value="" disabled>Choose a document type</option>
                 {[...allowedTypes.values()].map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
               </NativeSelect>
+              {files.length > 0 && (
+                <p className="text-[11px] font-normal text-muted-foreground">
+                  Remove all staged files to change the document type.
+                </p>
+              )}
             </div>
             <label
               className="space-y-1.5 text-xs font-medium text-muted-foreground"
@@ -248,11 +260,16 @@ export function CooperativeDocuments({
             </label>
           </div>
           {files.length > 0 && (
-            <ul aria-label="Files to upload" className="mt-3 divide-y rounded-lg border">
+            <ul aria-label="Files to upload" className="mt-4 divide-y rounded-lg border">
               {files.map((file, index) => (
-                <li key={index} className="flex items-center gap-2 px-2 py-1 text-sm">
-                  <span className="min-w-0 flex-1 break-all">{file.name}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">{fileSize(file.size)}</span>
+                <li key={index} className="flex items-start gap-2 px-2 py-2 text-sm">
+                  <div className="min-w-0 flex-1">
+                    <p className="break-all">{file.name}</p>
+                    <span className="mt-1 inline-block max-w-full rounded-full border bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                      {selectedUploadType?.name ?? "Document type required"}
+                    </span>
+                  </div>
+                  <span className="shrink-0 pt-0.5 text-xs text-muted-foreground">{fileSize(file.size)}</span>
                   <Button
                     type="button" variant="ghost" size="icon" className="size-8 shrink-0"
                     aria-label={"Remove " + file.name + " from batch"} disabled={Boolean(busy)}
@@ -347,7 +364,7 @@ export function CooperativeDocuments({
                   <TableCell className="text-right font-mono text-xs tabular-nums">{fileSize(document.size)}</TableCell>
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-0.5">
-                      {canEdit && !busy && renderFileAction?.(document)}
+                      {canAct && !busy && renderFileAction?.(document)}
                       <Button asChild size="icon" variant="ghost" className="size-8" title="Open" aria-label={`Open ${document.filename}`}>
                         <a href={endpoint + "/" + document.id} target="_blank" rel="noreferrer"><ExternalLink className="size-4" /></a>
                       </Button>
