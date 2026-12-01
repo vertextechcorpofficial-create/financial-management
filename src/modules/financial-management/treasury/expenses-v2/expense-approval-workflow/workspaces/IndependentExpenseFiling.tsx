@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowLeft, Building2, FilePlus2, History, Inbox, LockKeyhole, Paperclip, RefreshCw, Save, Send } from "lucide-react";
+import { ArrowLeft, Building2, Clock3, FilePlus2, History, Inbox, LockKeyhole, Paperclip, RefreshCw, Save, Send, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -19,6 +19,8 @@ const ROOT = "/fm/treasury/expenses-v2/expense-approval-workflow";
 const API = "/api/fm/treasury/expenses-v2/expense-approval-workflow/requests";
 const blank = (): IndependentExpenseForm => ({ expenseDate: "", amount: "", category: "", purpose: "", payee: "", requestedCompany: "", department: "", attachments: [], specialDetails: {} });
 type Context = { actor: { id: number; name: string }; organization: { companyId: number | null; companyName: string; departmentId: number | null; departmentName: string }; categories: { code: string; name: string }[]; items: IndependentExpenseEvent[]; dummyEnabled: boolean };
+const approvalDate = (value: string | null) => value ? new Date(value).toLocaleString("en-PH", { timeZone: "Asia/Manila" }) : "Pending";
+const approvalDays = (enteredAt: string, completedAt: string | null) => Math.max(0, Math.floor((Date.parse(completedAt || new Date().toISOString()) - Date.parse(enteredAt)) / 86_400_000));
 
 export function IndependentExpenseFiling({ showForm = true, embedded = false }: { showForm?: boolean; embedded?: boolean }) {
   const [context, setContext] = useState<Context | null>(null);
@@ -163,23 +165,25 @@ export function IndependentExpenseFiling({ showForm = true, embedded = false }: 
     </form></CardContent></Card>}
     <section className="space-y-3">
       <div className="flex items-center justify-between"><h2 className="flex items-center gap-2 font-semibold"><Inbox aria-hidden="true" className="size-4 text-primary" />Your expense requests</h2>{showForm && <Link className="text-sm text-primary underline" href={`${ROOT}/my-requests`}>View all requests</Link>}</div>
-      <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
-        <table className="w-full min-w-[680px] text-left text-sm">
-          <thead className="bg-muted/50 text-muted-foreground"><tr>{["Request", "Category", "Amount", "Status", "Actions"].map(label => <th key={label} scope="col" className="p-3 font-medium">{label}</th>)}</tr></thead>
-          <tbody>{context?.items.map(request => {
-            const s = request.snapshot;
-            return <tr key={request.case_id} className="border-t hover:bg-muted/40">
+       <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
+         <table className="w-full min-w-[680px] text-left text-sm">
+           <thead className="bg-muted/50 text-muted-foreground"><tr>{["Request", "Category", "Amount", "Status", "Current approver", "Approval aging", "Actions"].map(label => <th key={label} scope="col" className="p-3 font-medium">{label}</th>)}</tr></thead>
+           <tbody>{context?.items.map(request => {
+             const s = request.snapshot;
+             return <tr key={request.case_id} className="border-t hover:bg-muted/40">
               <td className="max-w-sm p-3"><p className="break-all font-medium">{s.reference}</p><p className="mt-1 text-xs text-muted-foreground">{s.expenseDate || "No date set"} · {s.department || "No department set"}</p></td>
               <td className="p-3">{context.categories.find(category => category.code === s.category)?.name || s.category || "Not selected"}</td>
-              <td className="whitespace-nowrap p-3 font-semibold tabular-nums">{s.amount ? expenseAmount(s.amount) : "—"}</td>
-              <td className="p-3"><ExpenseStatus value={s.status} /></td>
-              <td className="p-3"><div className="flex flex-wrap gap-1">{(s.status === "DRAFT" || s.status === "NEEDS_CORRECTION") && <Button variant="outline" size="sm" disabled={busy || uploading} onClick={() => edit(request)}>{s.status === "DRAFT" ? "Edit draft" : "Edit returned request"}</Button>}<Button variant="ghost" size="sm" onClick={() => void inspect(request.case_id)}><History aria-hidden="true" className="text-primary" />View history</Button></div></td>
-            </tr>;
-          })}{context && !context.items.length && <tr><td colSpan={5} className="p-8 text-center text-muted-foreground"><Inbox aria-hidden="true" className="mx-auto mb-2 size-6 text-primary" />No expense requests yet.</td></tr>}</tbody>
+               <td className="whitespace-nowrap p-3 font-semibold tabular-nums">{s.amount ? expenseAmount(s.amount) : "—"}</td>
+               <td className="p-3"><ExpenseStatus value={s.status} /></td>
+               <td className="p-3"><div className="flex min-w-44 items-center gap-2"><UserRound aria-hidden="true" className="size-4 shrink-0 text-primary" /><div><p className="font-medium">{s.dummyApproval?.approverName || "Not assigned"}</p><p className="text-xs text-muted-foreground">{s.dummyHandoff ? "Ready for disbursement · not yet released" : s.dummyApproval?.label || "Awaiting submission"}</p></div></div></td>
+               <td className="p-3"><div className="flex min-w-36 items-center gap-2"><Clock3 aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" /><div><p className="font-medium">{s.dummyApproval ? `${s.dummyApproval.daysPending} day${s.dummyApproval.daysPending === 1 ? "" : "s"}` : "—"}</p>{s.dummyApproval && <p className="text-xs text-muted-foreground">Since {approvalDate(s.dummyApproval.enteredAt)}</p>}</div></div></td>
+               <td className="p-3"><div className="flex flex-wrap gap-1">{(s.status === "DRAFT" || s.status === "NEEDS_CORRECTION") && <Button variant="outline" size="sm" disabled={busy || uploading} onClick={() => edit(request)}>{s.status === "DRAFT" ? "Edit draft" : "Edit returned request"}</Button>}<Button variant="ghost" size="sm" onClick={() => void inspect(request.case_id)}><History aria-hidden="true" className="text-primary" />View history</Button></div></td>
+             </tr>;
+           })}{context && !context.items.length && <tr><td colSpan={7} className="p-8 text-center text-muted-foreground"><Inbox aria-hidden="true" className="mx-auto mb-2 size-6 text-primary" />No expense requests yet.</td></tr>}</tbody>
         </table>
       </div>
     </section>
     {context?.items.filter(request => request.snapshot.status === "NEEDS_CORRECTION").map(request => <section key={request.id} className="space-y-2 rounded-lg border p-4"><h2 className="font-semibold">Correction requested · {request.snapshot.reference}</h2><p className="text-sm">{request.reason}</p><Button disabled={busy || uploading} onClick={() => edit(request)}>Correct and resubmit</Button></section>)}
-    {history && <Dialog open onOpenChange={open => { if (!open) setHistory(null); }}><DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl"><DialogHeader><DialogTitle className="flex items-center gap-2"><History aria-hidden="true" className="size-5 text-primary" />Request history</DialogTitle><DialogDescription>Review the full append-only timeline without leaving the request list.</DialogDescription></DialogHeader><ol className="space-y-3 border-s-2 border-primary/20 ps-4">{history.events.map(event => <li key={event.id} className="space-y-3 rounded-lg border p-4 text-sm"><div className="flex flex-wrap items-center gap-2"><ExpenseStatus value={event.action} /><span className="font-medium">{event.actor_name}</span></div><p className="text-xs text-muted-foreground">{new Date(event.created_at).toLocaleString("en-PH", { timeZone: "Asia/Manila" })} Manila · revision {event.revision}</p><p>{event.reason}</p><p className="whitespace-pre-wrap">{event.snapshot.purpose || "No purpose recorded in this draft."}</p><SpecialExpenseSummary category={event.snapshot.category} value={event.snapshot.specialDetails} attachments={event.snapshot.attachments} /><div className="flex flex-wrap gap-2">{event.snapshot.attachments.map((file, index) => <a key={file.id} className="inline-flex max-w-full items-center gap-2 break-all rounded-md border px-3 py-1.5 text-primary hover:bg-primary/5" href={`${API}/files?requestId=${event.case_id}&index=${index}&revision=${event.revision}`} target="_blank" rel="noopener noreferrer"><Paperclip aria-hidden="true" className="size-4 shrink-0" />{file.name}</a>)}</div></li>)}</ol></DialogContent></Dialog>}
+     {history && <Dialog open onOpenChange={open => { if (!open) setHistory(null); }}><DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl"><DialogHeader><DialogTitle className="flex items-center gap-2"><History aria-hidden="true" className="size-5 text-primary" />Request history</DialogTitle><DialogDescription>Review the full append-only timeline and time spent at each approval level.</DialogDescription></DialogHeader><ol className="space-y-3 border-s-2 border-primary/20 ps-4">{history.events.map(event => <li key={event.id} className="space-y-3 rounded-lg border p-4 text-sm"><div className="flex flex-wrap items-center gap-2"><ExpenseStatus value={event.action} /><span className="font-medium">{event.actor_name}</span></div><p className="text-xs text-muted-foreground">{new Date(event.created_at).toLocaleString("en-PH", { timeZone: "Asia/Manila" })} Manila · revision {event.revision}</p><p>{event.reason}</p>{event.snapshot.dummyApprovalHistory?.length ? <div className="space-y-2 rounded-md bg-muted/40 p-3"><p className="text-xs font-semibold">Approval levels</p>{event.snapshot.dummyApprovalHistory.map(level => <div key={`${level.stage}-${level.enteredAt}`} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-xs"><span className="font-medium">{level.label} · Approver #{level.approverId}</span><span>{level.status} · {approvalDays(level.enteredAt, level.completedAt)} day{approvalDays(level.enteredAt, level.completedAt) === 1 ? "" : "s"}</span><span className="text-muted-foreground">{approvalDate(level.enteredAt)} → {approvalDate(level.completedAt)}</span></div>)}</div> : null}<p className="whitespace-pre-wrap">{event.snapshot.purpose || "No purpose recorded in this draft."}</p><SpecialExpenseSummary category={event.snapshot.category} value={event.snapshot.specialDetails} attachments={event.snapshot.attachments} /><div className="flex flex-wrap gap-2">{event.snapshot.attachments.map((file, index) => <a key={file.id} className="inline-flex max-w-full items-center gap-2 break-all rounded-md border px-3 py-1.5 text-primary hover:bg-primary/5" href={`${API}/files?requestId=${event.case_id}&index=${index}&revision=${event.revision}`} target="_blank" rel="noopener noreferrer"><Paperclip aria-hidden="true" className="size-4 shrink-0" />{file.name}</a>)}</div></li>)}</ol></DialogContent></Dialog>}
   </section>;
 }

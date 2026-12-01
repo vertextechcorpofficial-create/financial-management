@@ -477,6 +477,22 @@ export const ExpenseDetailsModal: React.FC<ExpenseDetailsModalProps> = ({
                   </div>
 
                   <div className="flex-1 p-3 overflow-y-auto min-h-0 space-y-2.5 text-xs">
+                    {item.approval_timeline && item.approval_timeline.length > 0 && (
+                      <div className="rounded-lg border border-primary/20 bg-primary/5 p-2.5 space-y-2">
+                        <p className="text-[10px] font-bold uppercase tracking-wide text-primary">Time at each approval level</p>
+                        {item.approval_timeline.map((level) => (
+                          <div key={`${level.level}-${level.entered_at}`} className="border-t border-primary/10 pt-2 first:border-t-0 first:pt-0">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold">Level {level.level}{level.approver_name ? ` · ${level.approver_name}` : ""}</span>
+                              <span className="font-mono text-[10px]">{level.days_pending} day{level.days_pending === 1 ? "" : "s"}</span>
+                            </div>
+                            <p className="text-[10px] text-muted-foreground">
+                              {level.status} · {formatDateLog(level.entered_at)}{level.completed_at ? ` → ${formatDateLog(level.completed_at)}` : " · currently pending"}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     {loadingLogs ? (
                       <div className="py-16 flex flex-col items-center justify-center gap-2 text-muted-foreground">
                         <History className="w-6 h-6 animate-pulse text-primary" />

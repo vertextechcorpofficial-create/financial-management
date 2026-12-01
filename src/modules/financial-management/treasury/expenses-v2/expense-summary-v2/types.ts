@@ -45,6 +45,14 @@ export interface ExpenseLogEntry {
   created_by?: number | UserInfo | null;
   created_at?: string | null;
 }
+export interface ApprovalTimelineEntry {
+  level: number;
+  approver_name?: string | null;
+  entered_at: string;
+  completed_at?: string | null;
+  status: "Pending" | "Approved" | "With Concern" | "Rejected" | "Submitted To Disbursement";
+  days_pending: number;
+}
 
 export interface ExpenseSummaryItem {
   id: number;
@@ -68,6 +76,11 @@ export interface ExpenseSummaryItem {
   created_at?: string | null;
   logs?: ExpenseLogEntry[];
   has_concern?: boolean;
+  approval_stage?: string | null;
+  approval_started_at?: string | null;
+  approval_days_pending?: number | null;
+  current_approver_name?: string | null;
+  approval_timeline?: ApprovalTimelineEntry[];
 }
 
 export interface EncoderSummaryGroup {
@@ -78,6 +91,18 @@ export interface EncoderSummaryGroup {
   division_id?: number | null;
   total_count: number;
   total_amount: number;
+  items: ExpenseSummaryItem[];
+}
+export interface UnfinishedWeekSummary {
+  key: string;
+  weekLabel: string;
+  encoderId: number;
+  encoderName: string;
+  divisionId?: number | null;
+  itemCount: number;
+  pendingCount: number;
+  concernCount: number;
+  totalAmount: number;
   items: ExpenseSummaryItem[];
 }
 

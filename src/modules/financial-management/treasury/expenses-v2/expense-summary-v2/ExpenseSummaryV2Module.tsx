@@ -9,8 +9,8 @@ import {
   DivisionInfo,
   DepartmentOption,
   SummaryFilterState,
-  EncoderSummaryGroup,
   ExpenseApproverOption,
+  UnfinishedWeekSummary,
 } from "./types";
 import { SummaryMetricsCards } from "./components/SummaryMetricsCards";
 import { SummaryFiltersBar } from "./components/SummaryFiltersBar";
@@ -194,40 +194,51 @@ export const ExpenseSummaryV2Module: React.FC = () => {
     });
   }, [expenses, filters, suppliers, coas, selectedEncoderId]);
 
-  // 2. Group filtered expenses per Encoder / Submitter (created_by)
-  const encoderGroups = useMemo<EncoderSummaryGroup[]>(() => {
-    const groupsMap: Record<number, EncoderSummaryGroup> = {};
+  const unfinishedWeekGroups = useMemo<UnfinishedWeekSummary[]>(() => {
+    const groups = new Map<string, UnfinishedWeekSummary>();
+    const getWeek = (dateValue?: string) => {
+      if (!dateValue) return { key: "unknown", label: "Unknown week" };
+      const date = new Date(`${dateValue.slice(0, 10)}T00:00:00Z`);
+      if (Number.isNaN(date.getTime())) return { key: "unknown", label: "Unknown week" };
+      const day = date.getUTCDay() || 7;
+      date.setUTCDate(date.getUTCDate() + 4 - day);
+      const year = date.getUTCFullYear();
+      const yearStart = new Date(Date.UTC(year, 0, 1));
+      const week = Math.ceil((((date.getTime() - yearStart.getTime()) / 86_400_000) + 1) / 7);
+      return { key: `${year}-W${week}`, label: `Week ${week} (${year})` };
+    };
 
-    filteredExpenses.forEach((item) => {
-      const userObj =
-        typeof item.created_by === "object" && item.created_by !== null
-          ? item.created_by
-          : null;
-
-      const userId = userObj ? userObj.user_id : (item.created_by as number) || 0;
-      const fname = userObj ? userObj.user_fname : "Unknown";
-      const lname = userObj ? userObj.user_lname : `Encoder #${userId}`;
-      const email = userObj ? userObj.user_email : undefined;
-
-      if (!groupsMap[userId]) {
-        groupsMap[userId] = {
-          user_id: userId,
-          user_fname: fname,
-          user_lname: lname,
-          user_email: email,
-          division_id: item.division_id,
-          total_count: 0,
-          total_amount: 0,
-          items: [],
-        };
-      }
-
-      groupsMap[userId].items.push(item);
-      groupsMap[userId].total_count += 1;
-      groupsMap[userId].total_amount += Number(item.amount || 0);
+    filteredExpenses.filter((item) => item.status === "Pending Approval" || item.status === "With Concern").forEach((item) => {
+      const user = typeof item.created_by === "object" && item.created_by !== null ? item.created_by : null;
+      const encoderId = user ? user.user_id : Number(item.created_by || 0);
+      const week = getWeek(item.expense_date);
+      const key = `${encoderId}-${week.key}`;
+      const current = groups.get(key) || {
+        key,
+        weekLabel: week.label,
+        encoderId,
+        encoderName: user ? `${user.user_fname} ${user.user_lname}` : `Encoder #${encoderId}`,
+        divisionId: item.division_id,
+        itemCount: 0,
+        pendingCount: 0,
+        concernCount: 0,
+        totalAmount: 0,
+        items: [],
+      };
+      current.itemCount += 1;
+      current.pendingCount += item.status === "Pending Approval" ? 1 : 0;
+      current.concernCount += item.status === "With Concern" ? 1 : 0;
+      current.totalAmount += Number(item.amount || 0);
+      current.items.push(item);
+      groups.set(key, current);
     });
-
-    return Object.values(groupsMap);
+    return [...groups.values()].sort((a, b) => {
+      const aMatch = a.weekLabel.match(/Week (\d+) \((\d+)\)/);
+      const bMatch = b.weekLabel.match(/Week (\d+) \((\d+)\)/);
+      return (Number(bMatch?.[2] || 0) - Number(aMatch?.[2] || 0))
+        || (Number(bMatch?.[1] || 0) - Number(aMatch?.[1] || 0))
+        || a.encoderName.localeCompare(b.encoderName);
+    });
   }, [filteredExpenses]);
 
   // Selected encoder raw items (unfiltered by screen 2 filters, but scoped to encoder)
@@ -344,9 +355,9 @@ export const ExpenseSummaryV2Module: React.FC = () => {
 
       {/* VIEW SWITCHING: SCREEN 1 (ENCODER CARDS GRID) vs SCREEN 2 (MASTER-DETAIL GROUP VIEW FOR SELECTED ENCODER) */}
       {!selectedEncoderId ? (
-        <SummaryEncoderCardsGrid
-          groups={encoderGroups}
-          divisions={divisions}
+         <SummaryEncoderCardsGrid
+           unfinishedWeeks={unfinishedWeekGroups}
+           approvers={approvers}
           onSelectEncoder={(userId) => setSelectedEncoderId(userId)}
         />
       ) : (
