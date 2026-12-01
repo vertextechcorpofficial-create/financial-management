@@ -7,15 +7,16 @@ import { projectLoanPosition } from "../loans/position";
 import type { LoanSchedule } from "../loans/monthly-payroll";
 import { registerCsvHeader, registerCsvRow } from "../loans/register-csv";
 import {
-  registerStatusLabels, registerViews, statementSources, type AgencyStatement, type LoanRegisterPage,
-  type RegisterLoan, type RegisterLoanDetail, type RegisterStatus, type RegisterView,
+  registerPageSizes, registerSorts, registerStatusLabels, registerViews, statementSources, type AgencyStatement,
+  type LoanRegisterPage, type RegisterLoan, type RegisterLoanDetail, type RegisterSort, type RegisterStatus, type RegisterView,
 } from "../loans/types";
 import { GOVERNMENT_LOAN_AGENCIES, GOVERNMENT_LOAN_AGENCY_STATEMENTS, GOVERNMENT_LOAN_REQUESTS, readGovernmentLoansItems } from "./directus";
 import { enrollmentTerms, readOpenMonth } from "./loan-enrollment";
 import { readEnrollmentRows } from "./enrollment-sources";
 import { isoDateTime, referenceFor } from "./loan-requests";
 import { readRegisterRenewals } from "./payroll-handoff-store";
-import { payrollCoveredThrough, readApprovedScheduleChanges, readLatestLoanPayroll, readLatestReceipts } from "./payroll-month-store";
+import { payrollCoveredThrough, readApprovedScheduleChanges, readLatestLoanPayroll, readLatestReceipts,
+  type PayrollReceipt } from "./payroll-month-store";
 import { flag, LoanRequestError, pageNumber, parseInput, positiveId } from "./request-input";
 
 export const statementAmount = /^\d{1,13}(\.\d{1,2})?$/;
@@ -73,11 +74,15 @@ async function referenceRows<T>(collection: "user" | "department" | typeof GOVER
 
 type Enrolled = z.output<typeof enrolledRow>;
 
-async function schedules(rows: Enrolled[], month: string) {
+async function schedules(rows: Enrolled[], month: string, loadedReceipts?: ReadonlyMap<string, PayrollReceipt>) {
+  const firstMonth = rows.map(row => row.enrollment.firstDeductionMonth).sort()[0];
+  const scopedReceipts = loadedReceipts
+    ? new Map([...loadedReceipts].filter(([receiptMonth]) => receiptMonth >= firstMonth))
+    : undefined;
   const [agencies, renewals, receipts, changes] = await Promise.all([
     referenceRows(GOVERNMENT_LOAN_AGENCIES, agencyRow, "id,full_name,catch_up", "id", rows.map(row => row.agency_id)),
     readRegisterRenewals(rows.flatMap(row => row.payroll_loan_id === null ? [] : [row.payroll_loan_id])),
-    readLatestReceipts(rows.map(row => row.enrollment.firstDeductionMonth).sort()[0], month),
+    scopedReceipts ?? readLatestReceipts(firstMonth, month),
     readApprovedScheduleChanges(rows.map(row => row.id)),
   ]);
   const deductions = await readLatestLoanPayroll(rows.map(row => row.id), receipts);
@@ -105,12 +110,13 @@ async function schedules(rows: Enrolled[], month: string) {
 
 export async function readMonthlyLoanSchedules(month: string, employeeId?: number) {
   const result: Awaited<ReturnType<typeof schedules>> = [];
+  const receipts = await readLatestReceipts("1000-01", month);
   for (let beforeId: number | null = null; ; ) {
     const rows: Enrolled[] = await readEnrolled({
       ...(beforeId === null ? {} : { id: { _lt: beforeId } }),
       ...(employeeId === undefined ? {} : { employee_user_id: { _eq: employeeId } }),
     }, batchSize);
-    if (rows.length) result.push(...await schedules(rows, month));
+    if (rows.length) result.push(...await schedules(rows, month, receipts));
     if (rows.length < batchSize) return result;
     beforeId = rows[rows.length - 1].id;
   }
@@ -118,10 +124,11 @@ export async function readMonthlyLoanSchedules(month: string, employeeId?: numbe
 
 export async function readBillingLoanSchedules(month: string, agencyId: number, ids: number[]) {
   const result: Awaited<ReturnType<typeof schedules>> = [];
+  const receipts = await readLatestReceipts("1000-01", month);
   for (let start = 0; start < ids.length; start += batchSize) {
     const group = ids.slice(start, start + batchSize);
     const rows = await readEnrolled({ agency_id: { _eq: agencyId }, id: { _in: group } }, group.length);
-    if (rows.length) result.push(...await schedules(rows, month));
+    if (rows.length) result.push(...await schedules(rows, month, receipts));
   }
   return result;
 }
@@ -132,11 +139,12 @@ export async function readLoanSchedule(id: number, month: string, owner?: number
   return (await schedules(rows, month))[0];
 }
 
-async function project(rows: Enrolled[], period: { openMonth: string; businessDate: string }): Promise<RegisterLoan[]> {
+async function project(rows: Enrolled[], period: { openMonth: string; businessDate: string },
+  loadedReceipts?: ReadonlyMap<string, PayrollReceipt>): Promise<RegisterLoan[]> {
   if (!rows.length) return [];
   const [employees, projected] = await Promise.all([
     referenceRows("user", employeeRow, "user_id,user_department", "user_id", rows.map(row => row.employee_user_id)),
-    schedules(rows, period.openMonth),
+    schedules(rows, period.openMonth, loadedReceipts),
   ]);
   const departments = await referenceRows("department", departmentRow, "department_id,department_name", "department_id",
     employees.flatMap(employee => employee.user_department === null ? [] : [employee.user_department]));
@@ -165,12 +173,46 @@ const queryInput = z.object({
   agency: positiveId.optional(), department: positiveId.optional(), program: z.string().trim().min(1).max(160).optional(),
   status: z.enum(Object.keys(registerStatusLabels) as RegisterStatus[]).optional(),
   short: z.literal("1").optional(), flagged: z.literal("1").optional(), needsUpdate: z.literal("1").optional(),
+  sort: z.enum(Object.keys(registerSorts) as [RegisterSort, ...RegisterSort[]]).default("reference"),
+  direction: z.enum(["asc", "desc"]).default("desc"),
+  size: z.coerce.number().int().refine(value => (registerPageSizes as readonly number[]).includes(value)).default(25),
   page: pageNumber, format: z.enum(["csv"]).optional(),
 });
+
+const cents = (value: string | null) => value === null ? null : Math.round(Number(value) * 100);
+
+function sortValue(loan: RegisterLoan, key: RegisterSort): string | number | null {
+  switch (key) {
+    case "reference": return loan.reference;
+    case "employee": return loan.employee;
+    case "agency": return loan.agency;
+    case "principal": return cents(loan.principal);
+    case "amortization": return cents(loan.amortization);
+    case "counted": return loan.counted;
+    case "estimate": return cents(loan.estimate);
+    case "statement": return loan.agencyBalance.latest?.date ?? null;
+    case "difference": return loan.agencyBalance.difference === null ? null : Math.abs(cents(loan.agencyBalance.difference) ?? 0);
+    case "status": return registerStatusLabels[loan.status];
+  }
+}
+
+// Sorting happens after every match is collected because the register already scans all enrolled
+// loans to build its totals and filter options. Then only the requested slice is returned.
+function sortRegister(rows: RegisterLoan[], key: RegisterSort, direction: "asc" | "desc") {
+  rows.sort((left, right) => {
+    const a = sortValue(left, key);
+    const b = sortValue(right, key);
+    if (a === null || b === null) return a === b ? right.id - left.id : a === null ? 1 : -1;
+    const order = typeof a === "number" && typeof b === "number" ? a - b
+      : String(a).localeCompare(String(b), undefined, { numeric: true });
+    return (direction === "asc" ? order : -order) || right.id - left.id;
+  });
+}
 
 export async function listLoanRegister(params: URLSearchParams, agencyBalances = false): Promise<LoanRegisterPage | Response> {
   const input = parseInput(queryInput, Object.fromEntries(params));
   const current = await period();
+  const receipts = await readLatestReceipts("1000-01", current.openMonth);
   const systemRef = /^(?:GLR?-)?0*([1-9]\d{0,9})$/i.exec(input.q)?.[1];
   const search = input.q ? { _or: [
     { employee_name: { _icontains: input.q } }, { live_reference_key: { _icontains: input.q } },
@@ -178,8 +220,7 @@ export async function listLoanRegister(params: URLSearchParams, agencyBalances =
   ] } : {};
   const filter = { ...search, ...(input.agency ? { agency_id: { _eq: input.agency } } : {}) };
   const view = agencyBalances ? "active" : input.view;
-  const matchesPage = (count: number) => count > (input.page - 1) * pageSize && count <= input.page * pageSize;
-  const items: RegisterLoan[] = [];
+  const matches: RegisterLoan[] = [];
   const csv = input.format === "csv" ? [registerCsvHeader] : null;
   const agencies = new Map<number, string>();
   const departments = new Map<number, string>();
@@ -190,7 +231,7 @@ export async function listLoanRegister(params: URLSearchParams, agencyBalances =
 
   for (;;) {
     const batch = await readEnrolled({ ...filter, ...(beforeId === undefined ? {} : { id: { _lt: beforeId } }) }, batchSize);
-    for (const loan of await project(batch, current)) {
+    for (const loan of await project(batch, current, receipts)) {
       if (view !== "all" && loan.active !== (view === "active")) continue;
       agencies.set(loan.agencyId, loan.agency);
       if (loan.departmentId && loan.department) departments.set(loan.departmentId, loan.department);
@@ -208,20 +249,27 @@ export async function listLoanRegister(params: URLSearchParams, agencyBalances =
         (input.flagged && !flagged) || (input.needsUpdate && !needsUpdate)) continue;
 
       total++;
-      if (csv) csv.push(registerCsvRow(loan));
-      else if (matchesPage(total)) items.push(loan);
+      matches.push(loan);
     }
     if (batch.length < batchSize) break;
     beforeId = batch[batch.length - 1].id;
   }
 
-  if (csv) return new Response(csv.join("\r\n") + "\r\n", {
-    headers: { "Content-Type": "text/csv; charset=utf-8", "X-Content-Type-Options": "nosniff" },
-  });
+  if (params.has("sort")) sortRegister(matches, input.sort, input.direction);
+  if (csv) {
+    for (const loan of matches) csv.push(registerCsvRow(loan));
+    return new Response(csv.join("\r\n") + "\r\n", {
+      headers: { "Content-Type": "text/csv; charset=utf-8", "X-Content-Type-Options": "nosniff" },
+    });
+  }
   const options = (values: Map<number, string>) => [...values].map(([id, name]) => ({ id, name }))
     .sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
-  return { items, total, hasMore: total > input.page * pageSize, summary,
-    filters: { agencies: options(agencies), departments: options(departments), programs: [...programs].sort((a, b) => a.localeCompare(b)) } };
+  const start = (input.page - 1) * input.size;
+  return {
+    items: matches.slice(start, start + input.size), total, pageSize: input.size,
+    hasMore: total > start + input.size, summary,
+    filters: { agencies: options(agencies), departments: options(departments), programs: [...programs].sort((a, b) => a.localeCompare(b)) },
+  };
 }
 
 export async function readRegisterLoan(id: number) {

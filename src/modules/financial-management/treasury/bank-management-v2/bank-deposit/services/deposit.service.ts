@@ -1,6 +1,13 @@
 import "server-only";
 
-import type { DepositSlip, DepositSlipDetail, DepositSlipItem, ResolvedJournalEntry, UndepositedAsset } from "../types";
+import type {
+  DepositSlip,
+  DepositSlipDetail,
+  DepositSlipItem,
+  JournalEntryDraft,
+  ResolvedJournalEntry,
+  UndepositedAsset,
+} from "../types";
 import { daysSince, phtDisplayStamp, phtStamp, phtToday } from "../pht";
 import { postJournalEntry, PostingBlockedError, resolveJournalEntry } from "./gl.service";
 import {
@@ -14,7 +21,7 @@ import {
   roundMoney,
   updateItem,
 } from "./directus";
-import { depositCancelEntry, depositCashEntry } from "../events";
+import { depositCancelEntry, depositCashEntry, receivedCheckEntry } from "../events";
 
 /**
  * Bank Deposit reads and writes.
@@ -215,6 +222,13 @@ async function loadInvoices(
   );
 }
 
+/**
+ * Non-depositable `collection_invoices.type` values. Everything else (e.g. CASH, CHECK,
+ * BANK_TRANSFER, GCASH, etc.) is depositable and read directly from `collection_invoices.type`.
+ * ADJUSTMENT is excluded here because shortages are not money and overages live in `collection_details`.
+ */
+const NON_DEPOSITABLE_TYPES = ["MEMO", "DRAFT", "EWT", "RETURN", "ADJUSTMENT"] as const;
+
 type SettlementRow = {
   id: number;
   collection_id: number | null;
@@ -223,22 +237,66 @@ type SettlementRow = {
   type: string | null;
 };
 
+type OverageDetailRow = {
+  id: number;
+  collection_id: number | null;
+  invoice_id: number | null;
+  customer_code: string | null;
+  amount: number | string | null;
+  remarks: string | null;
+  balance_type_id: number | null;
+};
+
+function formatInvoiceTypeLabel(rawType: string): string {
+  const cleaned = rawType.trim();
+  if (!cleaned) return "Cash";
+  const upper = cleaned.toUpperCase();
+  if (upper === "CASH") return "Cash";
+  if (upper === "CHECK" || upper === "CHEQUE") return "Check";
+  if (upper === "GCASH") return "GCash";
+  if (upper === "EWT") return "EWT";
+  return cleaned
+    .replace(/[_-]+/g, " ")
+    .toLowerCase()
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function isCheckType(rawType: string): boolean {
+  return /check|cheque/i.test(rawType);
+}
+
 /**
- * The money waiting to be banked is the settlement row, not the tender line: the Collection
- * Summary reads `collection_invoices` (one row per invoice and money type), which is the only
- * place a customer and an invoice can be named. A receipt's cash tender may cover two invoices,
- * so its settlement rows carry the names the slip has to print.
+ * Undeposited money comes cleanly from two non-overlapping sources:
+ * 1. `collection_invoices` (depositable payment types, read directly from `collection_invoices.type`),
+ *    linked via `bank_deposit_details.collection_invoice_id`.
+ * 2. `collection_details` overages (`balance_type_id = 1` and `remarks` containing `adj`),
+ *    linked via `bank_deposit_details.collection_detail_id`.
  */
 export async function listUndepositedAssets(): Promise<UndepositedAsset[]> {
-  const [{ rows: settlements }, { rows: links }, checkResult] = await Promise.all([
+  const [{ rows: settlements }, { rows: overageDetails }, { rows: links }, checkResult] = await Promise.all([
     listItems<SettlementRow>("collection_invoices", {
       fields: ["id", "collection_id", "invoice_id", "amount", "type"],
-      filter: { type: { _in: ["CASH", "ADJUSTMENT"] } },
+      filter: {
+        _and: [
+          { type: { _nnull: true } },
+          { type: { _nin: [...NON_DEPOSITABLE_TYPES] } },
+        ],
+      },
+      sort: "-id",
       limit: 800,
     }),
-    listItems<{ collection_invoice_id: number | null }>("bank_deposit_details", {
-      fields: ["collection_invoice_id"],
+    listItems<OverageDetailRow>("collection_details", {
+      fields: ["id", "collection_id", "invoice_id", "customer_code", "amount", "remarks", "balance_type_id"],
+      filter: {
+        balance_type_id: { _eq: 1 },
+        remarks: { _icontains: "adj" },
+      },
+      sort: "-id",
       limit: 800,
+    }),
+    listItems<{ collection_invoice_id: number | null; collection_detail_id: number | null }>("bank_deposit_details", {
+      fields: ["collection_invoice_id", "collection_detail_id"],
+      limit: 2000,
     }),
     listItems<{ check_no: string | null; source_ref: string | null; drawee_bank: string | null }>("bank_checks", {
       fields: ["check_no", "source_ref", "drawee_bank"],
@@ -247,11 +305,28 @@ export async function listUndepositedAssets(): Promise<UndepositedAsset[]> {
     }).catch(() => ({ rows: [] as { check_no: string | null; source_ref: string | null; drawee_bank: string | null }[] })),
   ]);
 
-  const deposited = new Set(links.map((link) => Number(link.collection_invoice_id)));
-  const pending = settlements.filter((row) => !deposited.has(Number(row.id)));
-  if (!pending.length) return [];
+  const depositedInvoices = new Set(
+    links.map((link) => Number(link.collection_invoice_id ?? 0)).filter((id) => id > 0),
+  );
+  const depositedDetails = new Set(
+    links.map((link) => Number(link.collection_detail_id ?? 0)).filter((id) => id > 0),
+  );
 
-  const collectionIds = [...new Set(pending.map((row) => Number(row.collection_id)).filter(Boolean))];
+  const pendingInvoices = settlements.filter((row) => !depositedInvoices.has(Number(row.id)));
+  const pendingOverages = overageDetails.filter((row) => !depositedDetails.has(Number(row.id)));
+  if (!pendingInvoices.length && !pendingOverages.length) return [];
+
+  const collectionIds = [
+    ...new Set([
+      ...pendingInvoices.map((row) => Number(row.collection_id)).filter(Boolean),
+      ...pendingOverages.map((row) => Number(row.collection_id)).filter(Boolean),
+    ]),
+  ];
+  const invoiceIds = [
+    ...pendingInvoices.map((row) => Number(row.invoice_id ?? 0)),
+    ...pendingOverages.map((row) => Number(row.invoice_id ?? 0)),
+  ];
+
   const [{ rows: collections }, invoices] = await Promise.all([
     listItems<{
       id: number;
@@ -261,73 +336,133 @@ export async function listUndepositedAssets(): Promise<UndepositedAsset[]> {
       isPosted: unknown;
       isCancelled: unknown;
     }>("collection", { fields: COLLECTION_FIELDS, filter: { id: { _in: collectionIds } }, limit: 800 }),
-    loadInvoices(pending.map((row) => Number(row.invoice_id ?? 0))),
+    loadInvoices(invoiceIds),
   ]);
   const byId = new Map(collections.map((row) => [Number(row.id), row]));
 
-  // A received cheque names its receipt in `source_ref`, so a settlement row of that receipt
-  // knows its cheque number and drawee bank without reading the tender table.
   const checkByRef = new Map<string, { checkNo: string | null; draweeBank: string | null }>();
   for (const check of checkResult.rows) {
     const ref = asString(check.source_ref);
     if (ref && !checkByRef.has(ref)) checkByRef.set(ref, { checkNo: check.check_no, draweeBank: check.drawee_bank });
   }
 
-  const customerNames = await loadCustomerNames(
-    pending.map((row) => invoices.get(Number(row.invoice_id ?? 0))?.customerCode ?? ""),
-  );
+  const cleanCustomerCode = (raw: unknown): string | null => {
+    const s = asString(raw).trim();
+    return s && s !== "0" ? s : null;
+  };
 
-  return pending
-    .map((row) => {
-      const parent = row.collection_id == null ? undefined : byId.get(Number(row.collection_id));
-      const collectionDate = parent?.collection_date ?? null;
-      const documentNumber = parent?.collection_receipt_no || parent?.docNo || `#${row.collection_id ?? row.id}`;
-      const invoice = invoices.get(Number(row.invoice_id ?? 0));
-      const check = checkByRef.get(asString(parent?.collection_receipt_no) || asString(parent?.docNo) || "");
-      const customerCode = invoice?.customerCode ?? null;
-      return {
-        collectionInvoiceId: Number(row.id),
-        collectionId: Number(row.collection_id ?? 0),
-        invoiceId: row.invoice_id == null ? null : Number(row.invoice_id),
-        invoiceNo: invoice?.invoiceNo ?? null,
-        documentNumber,
-        collectionReference: parent?.docNo ?? null,
-        assetType: check ? "CHECK" : "CASH",
-        customer: (customerCode ? customerNames.get(customerCode) : undefined) ?? customerCode,
-        customerCode,
-        bankName: check?.draweeBank ?? null,
-        checkNo: check?.checkNo ?? null,
-        chequeDate: null,
-        collectionDate,
-        amount: roundMoney(asNumber(row.amount)),
-        ageDays: daysSince(collectionDate),
-        alreadyDeposited: false,
-        isPosted: isTruthyFlag(parent?.isPosted),
-        isCancelled: isTruthyFlag(parent?.isCancelled),
-      } satisfies UndepositedAsset;
-    })
-    // Only rows that can go on a slip belong here (P14): posted, dated, not voided. The
-    // queue is not a hiding place for ineligible rows, so there is nothing left to toggle.
-    .filter((asset) => asset.isPosted && !asset.isCancelled && asset.collectionDate !== null);
+  const allCustomerCodes = [
+    ...pendingInvoices.map((row) => invoices.get(Number(row.invoice_id ?? 0))?.customerCode ?? ""),
+    ...pendingOverages.map(
+      (row) => invoices.get(Number(row.invoice_id ?? 0))?.customerCode ?? cleanCustomerCode(row.customer_code) ?? "",
+    ),
+  ];
+  const customerNames = await loadCustomerNames(allCustomerCodes);
+
+  const invoiceAssets: UndepositedAsset[] = pendingInvoices.map((row) => {
+    const parent = row.collection_id == null ? undefined : byId.get(Number(row.collection_id));
+    const collectionDate = parent?.collection_date ?? null;
+    const documentNumber = parent?.collection_receipt_no || parent?.docNo || `#${row.collection_id ?? row.id}`;
+    const invoice = invoices.get(Number(row.invoice_id ?? 0));
+    const customerCode = invoice?.customerCode ?? null;
+    const rawType = asString(row.type);
+    const isCheck = isCheckType(rawType);
+    const check = isCheck
+      ? checkByRef.get(asString(parent?.collection_receipt_no) || asString(parent?.docNo) || "")
+      : undefined;
+
+    return {
+      rowKey: `inv:${Number(row.id)}`,
+      collectionInvoiceId: Number(row.id),
+      collectionDetailId: null,
+      collectionId: Number(row.collection_id ?? 0),
+      invoiceId: row.invoice_id == null ? null : Number(row.invoice_id),
+      invoiceNo: invoice?.invoiceNo ?? null,
+      documentNumber,
+      collectionReference: parent?.docNo ?? null,
+      assetType: isCheck ? "CHECK" : "CASH",
+      methodLabel: formatInvoiceTypeLabel(rawType),
+      paymentMethodId: isCheck ? CHECK : CASH,
+      customer: (customerCode ? customerNames.get(customerCode) : undefined) ?? customerCode,
+      customerCode,
+      bankName: isCheck ? (check?.draweeBank ?? null) : null,
+      checkNo: isCheck ? (check?.checkNo ?? null) : null,
+      chequeDate: null,
+      collectionDate,
+      amount: roundMoney(asNumber(row.amount)),
+      ageDays: daysSince(collectionDate),
+      alreadyDeposited: false,
+      isPosted: isTruthyFlag(parent?.isPosted),
+      isCancelled: isTruthyFlag(parent?.isCancelled),
+    } satisfies UndepositedAsset;
+  });
+
+  const overageAssets: UndepositedAsset[] = pendingOverages.map((row) => {
+    const parent = row.collection_id == null ? undefined : byId.get(Number(row.collection_id));
+    const collectionDate = parent?.collection_date ?? null;
+    const documentNumber = parent?.collection_receipt_no || parent?.docNo || `#${row.collection_id ?? row.id}`;
+    const invoice = invoices.get(Number(row.invoice_id ?? 0));
+    const customerCode = invoice?.customerCode ?? cleanCustomerCode(row.customer_code);
+
+    return {
+      rowKey: `det:${Number(row.id)}`,
+      collectionInvoiceId: null,
+      collectionDetailId: Number(row.id),
+      collectionId: Number(row.collection_id ?? 0),
+      invoiceId: row.invoice_id == null ? null : Number(row.invoice_id),
+      invoiceNo: invoice?.invoiceNo ?? null,
+      documentNumber,
+      collectionReference: parent?.docNo ?? null,
+      assetType: "CASH",
+      methodLabel: "Overage",
+      paymentMethodId: CASH,
+      customer: (customerCode ? customerNames.get(customerCode) : undefined) ?? customerCode,
+      customerCode,
+      bankName: null,
+      checkNo: null,
+      chequeDate: null,
+      collectionDate,
+      amount: roundMoney(asNumber(row.amount)),
+      ageDays: daysSince(collectionDate),
+      alreadyDeposited: false,
+      isPosted: isTruthyFlag(parent?.isPosted),
+      isCancelled: isTruthyFlag(parent?.isCancelled),
+    } satisfies UndepositedAsset;
+  });
+
+  return [...invoiceAssets, ...overageAssets]
+    // Only rows that can go on a slip belong here (P14): posted, dated, not voided.
+    .filter((asset) => asset.isPosted && !asset.isCancelled && asset.collectionDate !== null)
+    .sort((a, b) => {
+      const idA = a.collectionInvoiceId ?? a.collectionDetailId ?? 0;
+      const idB = b.collectionInvoiceId ?? b.collectionDetailId ?? 0;
+      return b.collectionId - a.collectionId || idB - idA;
+    });
 }
 
-export type DepositPreview = { entry: ResolvedJournalEntry; account: DepositAccount };
+export type DepositPreview = { entries: ResolvedJournalEntry[]; account: DepositAccount };
 
 /**
- * E07 preview for both dialogs. Nothing is written: the same resolver and the same account
- * GL the posting path will use run here, so the panel cannot drift from what posting does.
+ * E07 and E12 preview for both dialogs. Nothing is written: the same resolver and the same
+ * account GL the posting path will use run here, so the panel cannot drift from what posting
+ * does. One entry per posting side, in the order `createDepositSlip` writes them.
  */
-export async function previewDepositSlip(input: { bankAccountId: number; cashTotal: number }): Promise<DepositPreview> {
+export async function previewDepositSlip(input: {
+  bankAccountId: number;
+  cashTotal: number;
+  checkTotal: number;
+}): Promise<DepositPreview> {
   const account = await loadDepositAccount(input.bankAccountId);
   if (!account) throw new NotFoundError(`Bank account ${input.bankAccountId} does not exist.`);
-  const entry = await resolveJournalEntry(
-    depositCashEntry({ bankId: account.bankId, glCoaId: account.glCoaId }, roundMoney(input.cashTotal), {
-      sourceRef: "PREVIEW",
-      postingDate: phtToday(),
-      description: "Cash deposit",
-    }),
-  );
-  return { entry, account };
+  const glAccount = { bankId: account.bankId, glCoaId: account.glCoaId };
+  const base = { sourceRef: "PREVIEW", postingDate: phtToday() };
+  const cash = roundMoney(input.cashTotal);
+  const checks = roundMoney(input.checkTotal);
+  const drafts: JournalEntryDraft[] = [];
+  if (cash > 0) drafts.push(depositCashEntry(glAccount, cash, { ...base, description: "Cash deposit" }));
+  if (checks > 0) drafts.push(receivedCheckEntry("E12", glAccount, checks, { ...base, description: "Check deposit" }));
+  const entries = await Promise.all(drafts.map((draft) => resolveJournalEntry(draft)));
+  return { entries, account };
 }
 
 type UserRow = {
@@ -372,27 +507,65 @@ async function loadSlipItems(slipIds: number[]): Promise<Map<number, DepositSlip
     id: number;
     bank_deposit_id: number | null;
     collection_invoice_id: number | null;
+    collection_detail_id: number | null;
     amount: number | string | null;
     payment_method: number | null;
     check_no: string | null;
     deposit_status: string | null;
   }>("bank_deposit_details", {
-    fields: ["id", "bank_deposit_id", "collection_invoice_id", "amount", "payment_method", "check_no", "deposit_status"],
+    fields: [
+      "id",
+      "bank_deposit_id",
+      "collection_invoice_id",
+      "collection_detail_id",
+      "amount",
+      "payment_method",
+      "check_no",
+      "deposit_status",
+    ],
     filter: { bank_deposit_id: { _in: slipIds } },
     limit: 2000,
   });
   if (!links.length) return result;
 
-  const invoiceRowIds = [...new Set(links.map((link) => Number(link.collection_invoice_id)).filter(Boolean))];
-  const { rows: settlements } = invoiceRowIds.length
-    ? await listItems<{ id: number; collection_id: number | null; invoice_id: number | null }>("collection_invoices", {
-        fields: ["id", "collection_id", "invoice_id"],
-        filter: { id: { _in: invoiceRowIds } },
-        limit: 2000,
-      })
-    : { rows: [] as { id: number; collection_id: number | null; invoice_id: number | null }[] };
+  const invoiceRowIds = [...new Set(links.map((link) => Number(link.collection_invoice_id ?? 0)).filter((id) => id > 0))];
+  const detailRowIds = [...new Set(links.map((link) => Number(link.collection_detail_id ?? 0)).filter((id) => id > 0))];
+
+  const [{ rows: settlements }, { rows: overageRows }] = await Promise.all([
+    invoiceRowIds.length
+      ? listItems<{ id: number; collection_id: number | null; invoice_id: number | null; type: string | null }>(
+          "collection_invoices",
+          {
+            fields: ["id", "collection_id", "invoice_id", "type"],
+            filter: { id: { _in: invoiceRowIds } },
+            limit: 2000,
+          },
+        )
+      : Promise.resolve({
+          rows: [] as { id: number; collection_id: number | null; invoice_id: number | null; type: string | null }[],
+        }),
+    detailRowIds.length
+      ? listItems<{ id: number; collection_id: number | null; invoice_id: number | null; customer_code: string | null }>(
+          "collection_details",
+          {
+            fields: ["id", "collection_id", "invoice_id", "customer_code"],
+            filter: { id: { _in: detailRowIds } },
+            limit: 2000,
+          },
+        )
+      : Promise.resolve({
+          rows: [] as { id: number; collection_id: number | null; invoice_id: number | null; customer_code: string | null }[],
+        }),
+  ]);
+
   const settlementById = new Map(settlements.map((row) => [Number(row.id), row]));
-  const collectionIds = [...new Set(settlements.map((row) => Number(row.collection_id)).filter(Boolean))];
+  const overageById = new Map(overageRows.map((row) => [Number(row.id), row]));
+  const collectionIds = [
+    ...new Set([
+      ...settlements.map((row) => Number(row.collection_id)).filter(Boolean),
+      ...overageRows.map((row) => Number(row.collection_id)).filter(Boolean),
+    ]),
+  ];
   const [{ rows: collections }, invoices] = await Promise.all([
     collectionIds.length
       ? listItems<{ id: number; docNo: string | null; collection_receipt_no: string | null; collection_date: string | null }>(
@@ -402,53 +575,146 @@ async function loadSlipItems(slipIds: number[]): Promise<Map<number, DepositSlip
       : Promise.resolve({
           rows: [] as { id: number; docNo: string | null; collection_receipt_no: string | null; collection_date: string | null }[],
         }),
-    loadInvoices(settlements.map((row) => Number(row.invoice_id ?? 0))),
+    loadInvoices([
+      ...settlements.map((row) => Number(row.invoice_id ?? 0)),
+      ...overageRows.map((row) => Number(row.invoice_id ?? 0)),
+    ]),
   ]);
   const collectionById = new Map(collections.map((row) => [Number(row.id), row]));
-  const customerNames = await loadCustomerNames([...invoices.values()].map((entry) => entry.customerCode ?? ""));
+  const customerNames = await loadCustomerNames([
+    ...[...invoices.values()].map((entry) => entry.customerCode ?? ""),
+    ...overageRows.map((row) => asString(row.customer_code)),
+  ]);
 
-  // One row per invoice, the way the Collection Summary reads: a receipt's cash tender and its
-  // adjustment legs are two settlement rows against the same invoice, and splitting them on the
-  // slip shows the same customer twice for one invoice.
+  // Load slip headers for all slips so we have deposit_no (to join bank_checks) and
+  // total_checks (to type legacy lines that predate receipt links).
+  const { rows: headers } = await listItems<{ id: number; deposit_no: string | null; total_checks: number | string | null }>(
+    "bank_deposit",
+    {
+      fields: ["id", "deposit_no", "total_checks"],
+      filter: { id: { _in: slipIds } },
+      limit: 500,
+    },
+  );
+  const slipChecks = new Map<number, number>();
+  const slipNoById = new Map<number, string>();
+  for (const header of headers) {
+    const id = Number(header.id);
+    slipChecks.set(id, asNumber(header.total_checks));
+    const depNo = asString(header.deposit_no).trim();
+    if (depNo) slipNoById.set(id, depNo);
+  }
+
+  type BankCheckRow = {
+    id: number;
+    check_no: string | null;
+    check_date: string | null;
+    payor: string | null;
+    drawee_bank: string | null;
+    status: string | null;
+    source_ref: string | null;
+    collection_detail_id: number | null;
+  };
+  const slipNos = [...new Set(slipNoById.values())];
+  const checkOrFilters: Record<string, unknown>[] = [];
+  if (invoiceRowIds.length) checkOrFilters.push({ collection_detail_id: { _in: invoiceRowIds } });
+  if (slipNos.length) checkOrFilters.push({ source_ref: { _in: slipNos } });
+
+  const { rows: checkRows } = checkOrFilters.length
+    ? await listItems<BankCheckRow>("bank_checks", {
+        fields: ["id", "check_no", "check_date", "payor", "drawee_bank", "status", "source_ref", "collection_detail_id"],
+        filter: { direction: { _eq: "RECEIVED" }, _or: checkOrFilters },
+        limit: 2000,
+      }).catch(() => ({ rows: [] as BankCheckRow[] }))
+    : { rows: [] as BankCheckRow[] };
+
+  const checkByDetailId = new Map<number, BankCheckRow>();
+  const checkBySlipAndNo = new Map<string, BankCheckRow>();
+  const checkBySlip = new Map<string, BankCheckRow>();
+  for (const row of checkRows) {
+    const detailId = Number(row.collection_detail_id ?? 0);
+    if (detailId > 0 && !checkByDetailId.has(detailId)) checkByDetailId.set(detailId, row);
+    const ref = asString(row.source_ref).trim();
+    const chkNo = asString(row.check_no).trim();
+    if (ref && chkNo && !checkBySlipAndNo.has(`${ref}:${chkNo}`)) checkBySlipAndNo.set(`${ref}:${chkNo}`, row);
+    if (ref && !checkBySlip.has(ref)) checkBySlip.set(ref, row);
+  }
+
   const grouped = new Map<string, DepositSlipItem>();
   for (const link of links) {
-    const settlement = settlementById.get(Number(link.collection_invoice_id));
-    const parent = settlement?.collection_id == null ? undefined : collectionById.get(Number(settlement.collection_id));
-    const invoice = invoices.get(Number(settlement?.invoice_id ?? 0));
-    const customerCode = invoice?.customerCode ?? null;
-    const method = Number(link.payment_method);
+    const isOverageLink = link.collection_detail_id != null && Number(link.collection_detail_id) > 0;
+    const settlement = !isOverageLink && link.collection_invoice_id != null
+      ? settlementById.get(Number(link.collection_invoice_id))
+      : undefined;
+    const overage = isOverageLink ? overageById.get(Number(link.collection_detail_id)) : undefined;
+    const parentCollectionId = settlement?.collection_id ?? overage?.collection_id ?? null;
+    const parent = parentCollectionId == null ? undefined : collectionById.get(Number(parentCollectionId));
+    const linkedInvoiceId = settlement?.invoice_id ?? overage?.invoice_id ?? null;
+    const invoice = invoices.get(Number(linkedInvoiceId ?? 0));
+    const rawOverageCode = asString(overage?.customer_code).trim();
+    const customerCode = invoice?.customerCode ?? (rawOverageCode && rawOverageCode !== "0" ? rawOverageCode : null);
+    const method = link.payment_method != null ? Number(link.payment_method) : null;
     const slipId = Number(link.bank_deposit_id);
-    const key = `${slipId}:${settlement?.invoice_id ?? link.id}`;
+    const key = isOverageLink
+      ? `${slipId}:det:${link.collection_detail_id}`
+      : `${slipId}:inv:${settlement?.invoice_id ?? link.id}`;
     const amount = roundMoney(asNumber(link.amount));
+    const legacy = !settlement && !overage;
+    const rawSettlementType = asString(settlement?.type);
+    const isCheck = isOverageLink
+      ? false
+      : legacy
+        ? method === CHECK || link.check_no != null || (slipChecks.get(slipId) ?? 0) > 0
+        : rawSettlementType
+          ? isCheckType(rawSettlementType)
+          : method === CHECK;
+    const depositNo = slipNoById.get(slipId) ?? "";
+    const matchedCheck =
+      (link.collection_invoice_id != null ? checkByDetailId.get(Number(link.collection_invoice_id)) : undefined) ??
+      (depositNo && link.check_no ? checkBySlipAndNo.get(`${depositNo}:${asString(link.check_no).trim()}`) : undefined) ??
+      (isCheck && legacy && depositNo ? checkBySlip.get(depositNo) : undefined);
+    const resolvedCheckStatus = (matchedCheck?.status as DepositSlipItem["checkStatus"]) ?? null;
+    const resolvedLabel = isOverageLink
+      ? "Overage"
+      : rawSettlementType
+        ? formatInvoiceTypeLabel(rawSettlementType)
+        : isCheck
+          ? "Check"
+          : method === CASH
+            ? "Cash"
+            : "Adjustment";
+
     const existing = grouped.get(key);
     if (existing) {
       existing.amount = roundMoney(existing.amount + amount);
-      // A cheque anywhere in the invoice makes the row a cheque; otherwise money handed over beats
-      // a discount leg, so a cash tender and its adjustment read as one cash row.
-      if (method === CHECK) {
+      if (isCheck) {
         existing.assetType = "CHECK";
-        existing.methodLabel = "Check";
-        existing.checkNo = existing.checkNo ?? link.check_no;
-      } else if (method === CASH && existing.methodLabel !== "Check") {
-        existing.methodLabel = "Cash";
+        existing.methodLabel = resolvedLabel;
+        existing.checkNo = existing.checkNo ?? link.check_no ?? matchedCheck?.check_no ?? null;
+      }
+      if (!existing.checkStatus && resolvedCheckStatus) {
+        existing.checkStatus = resolvedCheckStatus;
       }
       continue;
     }
+    const resolvedCustomer =
+      (customerCode ? customerNames.get(customerCode) : undefined) ?? customerCode ?? matchedCheck?.payor ?? null;
     grouped.set(key, {
-      collectionInvoiceId: Number(link.collection_invoice_id ?? link.id),
+      collectionInvoiceId: Number(link.collection_invoice_id ?? link.collection_detail_id ?? link.id),
       invoiceNo: invoice?.invoiceNo ?? null,
-      assetType: method === CHECK ? "CHECK" : "CASH",
-      // A settlement row with no method was applied as an adjustment (discount, rounding), not
-      // as money handed over, so the badge says what it is instead of calling it cash.
-      methodLabel: method === CHECK ? "Check" : method === CASH ? "Cash" : "Adjustment",
-      documentNumber: parent?.collection_receipt_no || parent?.docNo || "No receipt recorded",
-      checkNo: link.check_no,
-      customer: (customerCode ? customerNames.get(customerCode) : undefined) ?? customerCode,
+      assetType: isCheck ? "CHECK" : "CASH",
+      methodLabel: resolvedLabel,
+      documentNumber: legacy
+        ? matchedCheck?.check_no || depositNo || "Legacy line — prepared before receipt links"
+        : parent?.collection_receipt_no || parent?.docNo || "No receipt recorded",
+      checkNo: link.check_no ?? matchedCheck?.check_no ?? null,
+      customer: resolvedCustomer,
       customerCode,
-      collectionDate: parent?.collection_date ?? null,
+      collectionDate: parent?.collection_date ?? matchedCheck?.check_date ?? null,
       amount,
-      checkStatus: null,
+      checkStatus: resolvedCheckStatus,
       lineStatus: asString(link.deposit_status) || "IN_TRANSIT",
+      legacy,
     });
   }
 
@@ -461,8 +727,13 @@ async function loadSlipItems(slipIds: number[]): Promise<Map<number, DepositSlip
   return result;
 }
 
-/** A cash item resolves when the slip is deposited; a check when the bank clears or returns it. */
+/**
+ * A cash item resolves when the slip is deposited; a check when the bank clears or returns it.
+ * A legacy line was written before receipt links existed: it has no settlement row and no check
+ * record, so the slip's own deposit status is the only evidence there is, and it is the one that counts.
+ */
 function itemResolved(item: DepositSlipItem): boolean {
+  if (item.legacy && !item.checkStatus) return item.lineStatus !== "IN_TRANSIT";
   if (item.assetType === "CASH") return item.lineStatus !== "IN_TRANSIT";
   return item.checkStatus === "CLEARED" || item.checkStatus === "RETURNED" || item.checkStatus === "CANCELLED";
 }
@@ -546,6 +817,7 @@ export type CreateSlipInput = {
   slipNo: string;
   remarks: string | null;
   cashIds: number[];
+  overageDetailIds?: number[];
   checkIds: number[];
   /** `bank_deposit.prepared_by` is NOT NULL, so the route must resolve the signed-in user first. */
   preparedBy: number | null;
@@ -587,7 +859,8 @@ function describeDirectusWrite(error: DirectusError, what: string): string {
 }
 
 export async function createDepositSlip(input: CreateSlipInput): Promise<CreateSlipResult> {
-  if (!input.cashIds.length && !input.checkIds.length) {
+  const overageDetailIds = input.overageDetailIds ?? [];
+  if (!input.cashIds.length && !overageDetailIds.length && !input.checkIds.length) {
     throw new ValidationError("Select at least one cash collection or check to deposit.");
   }
   if (input.preparedBy === null) {
@@ -617,16 +890,36 @@ export async function createDepositSlip(input: CreateSlipInput): Promise<CreateS
   const account = await loadDepositAccount(input.bankAccountId);
 
   const assets = await listUndepositedAssets();
-  const byId = new Map(assets.map((asset) => [asset.collectionInvoiceId, asset]));
+  const byInvoiceId = new Map(
+    assets.filter((a) => a.collectionInvoiceId !== null).map((a) => [a.collectionInvoiceId as number, a]),
+  );
+  const byDetailId = new Map(
+    assets.filter((a) => a.collectionDetailId !== null).map((a) => [a.collectionDetailId as number, a]),
+  );
 
-  const cash = input.cashIds.map((id) => byId.get(id)).filter((asset): asset is UndepositedAsset => !!asset && asset.assetType === "CASH");
-  const checks = input.checkIds.map((id) => byId.get(id)).filter((asset): asset is UndepositedAsset => !!asset && asset.assetType === "CHECK");
+  const invoiceCash = input.cashIds
+    .map((id) => byInvoiceId.get(id))
+    .filter((asset): asset is UndepositedAsset => !!asset && asset.assetType === "CASH");
+  const overageCash = overageDetailIds
+    .map((id) => byDetailId.get(id))
+    .filter((asset): asset is UndepositedAsset => !!asset && asset.assetType === "CASH");
+  const cash = [...invoiceCash, ...overageCash];
+  const checks = input.checkIds
+    .map((id) => byInvoiceId.get(id))
+    .filter((asset): asset is UndepositedAsset => !!asset && asset.assetType === "CHECK");
 
-  if (cash.length !== input.cashIds.length || checks.length !== input.checkIds.length) {
-    const known = new Set(assets.map((asset) => asset.collectionInvoiceId));
-    const missing = [...input.cashIds, ...input.checkIds].filter((id) => !known.has(id));
+  if (
+    invoiceCash.length !== input.cashIds.length ||
+    overageCash.length !== overageDetailIds.length ||
+    checks.length !== input.checkIds.length
+  ) {
+    const missingInvoices = [...input.cashIds, ...input.checkIds].filter((id) => !byInvoiceId.has(id));
+    const missingDetails = overageDetailIds.filter((id) => !byDetailId.has(id));
+    const detailText = missingDetails.length ? `overage #${missingDetails.join(", #")}` : "";
+    const invText = missingInvoices.length ? await describeMissing(missingInvoices) : "";
+    const combined = [invText, detailText].filter(Boolean).join("; ");
     throw new ValidationError(
-      `These collections are no longer waiting to be deposited: ${await describeMissing(missing)}. Refresh and try again.`,
+      `These collections are no longer waiting to be deposited: ${combined || "selected items"}. Refresh and try again.`,
     );
   }
 
@@ -704,11 +997,10 @@ export async function createDepositSlip(input: CreateSlipInput): Promise<CreateS
     for (const asset of [...cash, ...checks]) {
       await createItem("bank_deposit_details", {
         bank_deposit_id: created.id,
-        // The line is the only place the method and the cheque survive: the settlement row
-        // behind it knows the customer and the invoice, never how the money arrived.
         collection_invoice_id: asset.collectionInvoiceId,
+        collection_detail_id: asset.collectionDetailId,
         amount: asset.amount,
-        payment_method: asset.assetType === "CHECK" ? CHECK : CASH,
+        payment_method: asset.paymentMethodId ?? (asset.assetType === "CHECK" ? CHECK : CASH),
         check_no: asset.checkNo,
         cheque_date: asset.chequeDate,
         deposit_status: "IN_TRANSIT",
@@ -753,23 +1045,24 @@ export async function createDepositSlip(input: CreateSlipInput): Promise<CreateS
     }
   }
 
-  if (cashTotal > 0) {
+  const glAccount = { bankId: input.bankAccountId, glCoaId: account?.glCoaId ?? null };
+  const postBase = {
+    sourceRef: depositNo,
+    postingDate: input.depositDate,
+    description: `Bank deposit ${depositNo} (${input.slipNo})`,
+  };
+  const drafts: JournalEntryDraft[] = [];
+  if (cashTotal > 0) drafts.push(depositCashEntry(glAccount, cashTotal, postBase));
+  // A cheque on a deposit slip is a customer settlement landing in clearing, not cash in the
+  // bank, so it posts E12 next to the E07 for any cash on the same slip.
+  if (checkTotal > 0) drafts.push(receivedCheckEntry("E12", glAccount, checkTotal, postBase));
+
+  for (const draft of drafts) {
     try {
-      await postJournalEntry(
-        depositCashEntry(
-          { bankId: input.bankAccountId, glCoaId: account?.glCoaId ?? null },
-          cashTotal,
-          {
-            sourceRef: depositNo,
-            postingDate: input.depositDate,
-            description: `Bank deposit ${depositNo} (${input.slipNo})`,
-          },
-        ),
-        null,
-      );
+      await postJournalEntry(draft, null);
     } catch (error) {
       if (error instanceof PostingBlockedError) {
-        postingBlocked = { message: error.message, missingMappingKeys: error.missingMappingKeys };
+        postingBlocked ??= { message: error.message, missingMappingKeys: error.missingMappingKeys };
       } else {
         throw error;
       }
@@ -872,20 +1165,18 @@ export async function cancelDepositSlip(slipId: number, reason: string): Promise
   }
 
   const cashTotal = roundMoney(asNumber(slip.total_cash));
-  if (cashTotal > 0) {
+  const checkTotal = roundMoney(asNumber(slip.total_checks));
+  if (cashTotal > 0 || checkTotal > 0) {
     const account = await loadDepositAccount(Number(slip.target_bank_id ?? 0));
-    await postJournalEntry(
-      depositCancelEntry(
-        { bankId: Number(slip.target_bank_id ?? 0), glCoaId: account?.glCoaId ?? null },
-        cashTotal,
-        {
-          sourceRef: slip.deposit_no,
-          postingDate: phtToday(),
-          description: `Deposit slip ${slip.deposit_no} cancelled — ${reason}`,
-        },
-      ),
-      null,
-    );
+    const glAccount = { bankId: Number(slip.target_bank_id ?? 0), glCoaId: account?.glCoaId ?? null };
+    const postBase = {
+      sourceRef: slip.deposit_no,
+      postingDate: phtToday(),
+      description: `Deposit slip ${slip.deposit_no} cancelled — ${reason}`,
+    };
+    if (cashTotal > 0) await postJournalEntry(depositCancelEntry(glAccount, cashTotal, postBase), null);
+    // E12 put the cheque in clearing; E14 takes it back out, so cancelling reverses both sides.
+    if (checkTotal > 0) await postJournalEntry(receivedCheckEntry("E14", glAccount, checkTotal, postBase), null);
   }
 
   for (const checkId of checkIds) {

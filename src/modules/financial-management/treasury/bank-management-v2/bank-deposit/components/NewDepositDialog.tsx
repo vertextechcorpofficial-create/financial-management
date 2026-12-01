@@ -44,6 +44,7 @@ type Props = {
     slipNo: string;
     remarks: string | null;
     cashIds: number[];
+    overageDetailIds?: number[];
     checkIds: number[];
   }) => Promise<SlipSubmitResult>;
 };
@@ -85,10 +86,10 @@ export function NewDepositDialog({ open, onOpenChange, accounts, accountTotals, 
   // What this dialog can already see is wrong, so the row is marked before the round trip.
   // Same predicate as the queue checkbox and "Select all ready", judged at the slip date.
   const rowIssues = useMemo(() => {
-    const issues = new Map<number, string>();
+    const issues = new Map<string, string>();
     for (const asset of assets) {
       const reason = assetBlockReason(asset, depositDate);
-      if (reason) issues.set(asset.collectionInvoiceId, reason);
+      if (reason) issues.set(asset.rowKey, reason);
     }
     return issues;
   }, [assets, depositDate]);
@@ -121,8 +122,15 @@ export function NewDepositDialog({ open, onOpenChange, accounts, accountTotals, 
       depositDate,
       slipNo: slipNo.trim(),
       remarks: remarks.trim() || null,
-      cashIds: assets.filter((asset) => asset.assetType === "CASH").map((asset) => asset.collectionInvoiceId),
-      checkIds: assets.filter((asset) => asset.assetType === "CHECK").map((asset) => asset.collectionInvoiceId),
+      cashIds: assets
+        .filter((asset) => asset.assetType === "CASH" && asset.collectionInvoiceId !== null)
+        .map((asset) => asset.collectionInvoiceId as number),
+      overageDetailIds: assets
+        .filter((asset) => asset.assetType === "CASH" && asset.collectionDetailId !== null)
+        .map((asset) => asset.collectionDetailId as number),
+      checkIds: assets
+        .filter((asset) => asset.assetType === "CHECK" && asset.collectionInvoiceId !== null)
+        .map((asset) => asset.collectionInvoiceId as number),
     });
     if (!result.ok) {
       setServerError(result);
@@ -244,13 +252,13 @@ export function NewDepositDialog({ open, onOpenChange, accounts, accountTotals, 
                 <DepositPreview
                   bankAccountId={bankAccountId ? Number(bankAccountId) : null}
                   cashTotal={totals.cash}
-                  checkCount={checkCount}
+                  checkTotal={totals.checks}
                 />
                 {checkCount > 0 ? (
                   <p className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-[11px] text-muted-foreground">
                     {checkCount} check{checkCount === 1 ? "" : "s"} totalling {formatCurrency(totals.checks)}{" "}
-                    {checkCount === 1 ? "moves" : "move"} to In Clearing and debit{checkCount === 1 ? "s" : ""} the bank
-                    GL only when cleared.
+                    {checkCount === 1 ? "posts" : "post"} E12 to check clearing, and the bank GL is debited when the bank
+                    clears {checkCount === 1 ? "it" : "them"}.
                   </p>
                 ) : null}
               </div>
@@ -271,11 +279,11 @@ export function NewDepositDialog({ open, onOpenChange, accounts, accountTotals, 
                   </TableHeader>
                   <TableBody>
                     {assets.map((asset) => {
-                      const issue = rowIssues.get(asset.collectionInvoiceId);
+                      const issue = rowIssues.get(asset.rowKey);
                       const flagged = Boolean(issue) || blockedDocs.has(asset.documentNumber);
                       return (
-                        <TableRow key={asset.collectionInvoiceId} className={flagged ? "bg-destructive/10" : undefined}>
-                          <TableCell className="text-sm">{asset.assetType === "CASH" ? "Cash" : "Check"}</TableCell>
+                        <TableRow key={asset.rowKey} className={flagged ? "bg-destructive/10" : undefined}>
+                          <TableCell className="text-sm">{asset.methodLabel}</TableCell>
                           <TableCell className="max-w-[140px]">
                             <p className="truncate font-mono text-sm" title={asset.documentNumber}>
                               {asset.documentNumber}

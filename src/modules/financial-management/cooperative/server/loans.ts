@@ -205,7 +205,13 @@ function postedLoanLedger(row: Row, stored: Row[], records: Awaited<ReturnType<t
   if (payments.some(payment => text(payment.status) === "REVERSED" && !reversed.has(idOf(payment.id)))) {
     throw new LoanError(503, loanHistoryError);
   }
-  const ledger = { release, installments, movements };
+  const pricing = objectValue(objectValue(row.terms_snapshot)?.pricing);
+  const releaseAmounts = methodOf(row.method) === "UPFRONT" ? {
+    upfrontInterest: postedAmount(pricing?.upfrontInterest), netProceeds: postedAmount(pricing?.netProceeds),
+  } : undefined;
+  if (releaseAmounts && amountToCents(releaseAmounts.upfrontInterest) + amountToCents(releaseAmounts.netProceeds) !==
+    amountToCents(postedAmount(row.principal))) throw new LoanError(503, loanHistoryError);
+  const ledger = { release: { ...release, ...releaseAmounts }, installments, movements };
   const lastPosting = [...movements.map(movement => movement.date),
     ...installments.flatMap(item => [item.penaltyAssessedOn ?? "", item.settlementWaiver?.reversedOn ?? item.settlementWaiver?.date ?? ""])]
     .reduce((last, date) => date > last ? date : last, release.date);
@@ -291,7 +297,7 @@ export async function readLoanDocumentStatuses(loans: Array<{ id: number; terms_
 
 function methodOf(value: unknown): LoanMethod {
   const normalized = text(value).toUpperCase();
-  return normalized === "MARKUP" || normalized === "FLAT" ? normalized : "DIMINISHING";
+  return normalized === "MARKUP" || normalized === "FLAT" || normalized === "UPFRONT" ? normalized : "DIMINISHING";
 }
 
 function frequencyOf(value: unknown): LoanFrequency {
@@ -314,16 +320,20 @@ function mapLoan(row: Row, installments: LoanInstallment[], documents: Row[], as
     productCode: text(row.product_code),
     productName: text(row.product_name) || "Cooperative loan",
     productKind: text(row.product_kind).toUpperCase() === "GOODS" ? "GOODS" as const : "CASH" as const,
+    itemId: idOf(row.product_item_id) || null,
     itemName: text(row.item_name) || null,
     itemQuantity: Math.max(1, number(row.item_quantity) || 1),
     principal: decimalText(row.principal),
     rate: decimalText(row.rate),
     markup: decimalText(row.markup),
     method: methodOf(row.method),
+    upfrontInterest: text(objectValue(snapshot?.pricing)?.upfrontInterest) || "0.00",
+    netProceeds: text(objectValue(snapshot?.pricing)?.netProceeds) || decimalText(row.principal),
     months: number(row.months),
     frequency: frequencyOf(row.frequency),
     mode: text(row.mode).toUpperCase() === "OTC" ? "OTC" as const : "PAYROLL" as const,
     purpose: text(row.purpose) || null,
+    decisionReason: text(row.decision_reason) || null,
     status,
     releaseMethod: text(row.release_method).toUpperCase() || null,
     processingFee: decimalText(row.processing_fee),
@@ -440,7 +450,7 @@ export function loanInstallmentAmount(view: MemberLoanView) {
   const { loan, installments } = view;
   if (installments.length) return installments[0].total;
   if (!["PENDING", "APPROVED", "REJECTED"].includes(loan.status) || !loan.agreementSigned || loan.months < 1 || loan.months > 120) return null;
-  const method = loan.method === "DIMINISHING" ? "diminishing" : loan.method === "FLAT" ? "flat" : "markup";
+  const method = loan.method.toLowerCase() as Lowercase<LoanMethod>;
   try {
     const signedPayment = text(objectValue(view.termsSnapshot?.pricing)?.regularPayment);
     if (signedPayment) return postedAmount(signedPayment);
@@ -494,11 +504,13 @@ function history(loan: Row, audit: Row[]) {
           : Number.isNaN(time.valueOf()) ? null : todayManila(time);
     const action = text(row.action).replaceAll("_", " ").toLowerCase();
     if (!date || !action) continue;
+    const label = row.action === "LOAN_ENROLLED" ? "Submitted for approval"
+      : row.action === "LOAN_REJECTED" ? "Returned for revision"
+        : row.action === "LOAN_REVISED" ? "Revised and resubmitted"
+          : action.replace(/^./, character => character.toUpperCase());
     entries.push({
       date,
-      text: row.action === "LOAN_ENROLLED" ? "Submitted for approval" : [
-        action.replace(/^./, character => character.toUpperCase()), text(row.reason),
-      ].filter(Boolean).join(" · "),
+      text: [label, text(row.reason)].filter(Boolean).join(" · "),
       actor: text(row.actor_name) || (idOf(row.actor_user_id) ? `User ${idOf(row.actor_user_id)}` : null),
     });
   }

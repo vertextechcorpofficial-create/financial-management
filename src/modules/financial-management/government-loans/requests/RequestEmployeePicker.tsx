@@ -5,12 +5,14 @@ import { ChevronsUpDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Command, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { employeeOptions } from "./request-api";
+import { ListRowsSkeleton } from "../components/ui";
+import { staffRequestApi } from "./request-api";
 import type { EmployeeChoice, Page } from "./types";
 
-export function RequestEmployeePicker({ label, value, onChange, exclude, invalid, disabled }: {
+export function RequestEmployeePicker({ label, value, onChange, exclude, invalid, disabled, lookup = staffRequestApi.employeeOptions }: {
   label: string; value: EmployeeChoice | null; onChange: (choice: EmployeeChoice) => void;
   exclude?: number | null; invalid?: boolean; disabled?: boolean;
+  lookup?: typeof staffRequestApi.employeeOptions;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQuery] = useState("");
@@ -27,14 +29,14 @@ export function RequestEmployeePicker({ label, value, onChange, exclude, invalid
     if (!open) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      employeeOptions(search, controller.signal).then(data => {
+      lookup(search, controller.signal).then(data => {
         if (!controller.signal.aborted) setResult({ key, data });
       }).catch(error => {
         if (!controller.signal.aborted) setResult({ key, error: error instanceof Error ? error.message : "Could not look up employees." });
       });
     }, 180);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [open, search, key]);
+  }, [open, search, key, lookup]);
 
   return <Popover open={open} onOpenChange={setOpen} modal>
     <PopoverTrigger asChild>
@@ -49,7 +51,7 @@ export function RequestEmployeePicker({ label, value, onChange, exclude, invalid
         <CommandInput placeholder={"Search " + label.toLowerCase() + " by name or ID"} value={q} maxLength={120}
           onValueChange={value => { setQuery(value); setPage(1); }} />
         <CommandList>
-          {!data && !error && <p className="p-3 text-sm text-muted-foreground">Loading employees…</p>}
+          {!data && !error && <ListRowsSkeleton rows={4} className="p-2" />}
           {error && <div role="alert" className="p-3 text-sm">{error}
             <Button type="button" variant="ghost" size="sm" onClick={() => retry(value => value + 1)}>Retry</Button>
           </div>}
