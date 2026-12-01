@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import {
   ChevronLeft, ChevronRight, Loader2, Search, SearchX, X,
 } from "lucide-react";
@@ -21,6 +20,7 @@ import type { WithdrawalRequest } from "../server/withdrawal-store";
 import type { StaffWithdrawalRequests, WithdrawalDecision, WithdrawalFilingReview, WithdrawalRevisionSeed } from "../server/withdrawals";
 import { requestStatusLabel } from "../status-labels";
 import { SavingsReview, withdrawalMethodLabel } from "./SavingsReview";
+import { WithdrawalReviewDialog } from "./WithdrawalReviewDialog";
 
 const endpoint = "/api/fm/cooperative/transactions/withdrawals";
 const pageSize = 50;
@@ -51,6 +51,7 @@ export function StaffWithdrawals({ onQueueChanged }: { onQueueChanged?: () => vo
   const [filing, setFiling] = useState(false);
   const [cancelling, setCancelling] = useState<WithdrawalRequest>();
   const [revising, setRevising] = useState<WithdrawalRequest>();
+  const [reviewing, setReviewing] = useState<WithdrawalRequest>();
   const [notice, setNotice] = useState("");
   const params = new URLSearchParams({ search, status, page: String(page) });
   const { data, error, loading } = useWithdrawalData<StaffWithdrawalRequests>(`${endpoint}?${params}`, attempt, 200);
@@ -85,9 +86,6 @@ export function StaffWithdrawals({ onQueueChanged }: { onQueueChanged?: () => vo
       description="Record savings withdrawal requests and track their approval status."
       actions={ready ? (
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" asChild>
-            <Link href="/fm/cooperative/approvals">Open Approvals</Link>
-          </Button>
           <Button size="sm" variant="outline" onClick={() => setFiling(true)}>Record withdrawal request</Button>
         </div>
       ) : undefined}
@@ -196,12 +194,17 @@ export function StaffWithdrawals({ onQueueChanged }: { onQueueChanged?: () => vo
                   <TableCell className="text-right font-mono tabular-nums">{peso(row.amount)}</TableCell>
                   <TableCell><StatusChip status={row.status} label={requestStatusLabel(row.status)} /></TableCell>
                   <TableCell className="text-right">
-                    {row.status === "PENDING" && (
-                      <Button type="button" size="sm" variant="ghost" onClick={() => setCancelling(row)}>Cancel</Button>
-                    )}
-                    {row.status === "REJECTED" && (
-                      <Button type="button" size="sm" variant="outline" onClick={() => setRevising(row)}>Revise</Button>
-                    )}
+                    <div className="flex flex-wrap justify-end gap-1">
+                      {row.status === "PENDING" && (
+                        <Button type="button" size="sm" variant="outline" onClick={() => setReviewing(row)}>Review</Button>
+                      )}
+                      {row.status === "PENDING" && (
+                        <Button type="button" size="sm" variant="ghost" onClick={() => setCancelling(row)}>Cancel</Button>
+                      )}
+                      {row.status === "REJECTED" && (
+                        <Button type="button" size="sm" variant="outline" onClick={() => setRevising(row)}>Revise</Button>
+                      )}
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}
@@ -232,6 +235,9 @@ export function StaffWithdrawals({ onQueueChanged }: { onQueueChanged?: () => vo
       {revising && <RecordWithdrawalDialog revisionId={revising.id} onClose={() => setRevising(undefined)} onFiled={result => changed(result, true)} />}
       {cancelling && <CancelWithdrawalDialog request={cancelling} onClose={() => setCancelling(undefined)} onCancelled={changed}
         onStale={() => setAttempt(value => value + 1)} />}
+      {reviewing && <WithdrawalReviewDialog id={reviewing.id} reference={reviewing.reference}
+        onClose={() => setReviewing(undefined)}
+        onChanged={() => { setAttempt(value => value + 1); onQueueChanged?.(); }} />}
     </Panel>
   );
 }

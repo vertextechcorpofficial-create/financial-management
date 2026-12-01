@@ -7,7 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ConsoleDialog, EmptyState, Kv, Panel, StatusChip } from "../console/components/ui";
 import { MemberApiError, memberFetch, newRequestKey } from "../members/client";
 import { date, dateTime, peso } from "../members/format";
-import type { ApprovalDetail } from "../server/approvals";
+import { requestStatusLabel } from "../status-labels";
 import type { WithdrawalDecision, WithdrawalDetail } from "../server/withdrawals";
 import { SavingsReview, withdrawalMethodLabel } from "./SavingsReview";
 
@@ -25,12 +25,12 @@ export function WithdrawalReviewDialog({ id, reference, onChanged, onClose }: {
   const [notice, setNotice] = useState("");
   const busy = useRef(false);
   const key = useRef<string | null>(null);
-  const path = `/api/fm/cooperative/approvals/withdrawal/${id}`;
+  const path = `/api/fm/cooperative/transactions/withdrawals/${id}`;
 
   useEffect(() => {
     const controller = new AbortController();
-    memberFetch<Extract<ApprovalDetail, { type: "withdrawal" }>>(path, { signal: controller.signal })
-      .then(result => { if (!controller.signal.aborted) setResponse({ attempt, detail: result.detail }); })
+    memberFetch<WithdrawalDetail>(path, { signal: controller.signal })
+      .then(result => { if (!controller.signal.aborted) setResponse({ attempt, detail: result }); })
       .catch((cause: Error) => { if (!controller.signal.aborted) setResponse({ attempt, error: cause.message }); });
     return () => controller.abort();
   }, [path, attempt]);
@@ -66,7 +66,7 @@ export function WithdrawalReviewDialog({ id, reference, onChanged, onClose }: {
           ? { action, requestKey: key.current, confirmed, fingerprint: savings?.fingerprint, payoutReference }
           : { action, requestKey: key.current, reason }),
       });
-      setNotice(result.journalNo ? `Withdrawal released · ${result.journalNo}` : "Withdrawal rejected.");
+      setNotice(result.journalNo ? `Withdrawal released · ${result.journalNo}` : "Withdrawal sent for revision.");
       choose();
       setAttempt(value => value + 1);
       onChanged();
@@ -96,7 +96,7 @@ export function WithdrawalReviewDialog({ id, reference, onChanged, onClose }: {
         <Kv rows={[
           ["Member", `${request.memberName} · ${request.memberNo}`], ["Filed", dateTime(request.filedAt)],
           ["Reason", request.requestReason || "—"], ["Amount", peso(request.amount)],
-          ["Payout method", withdrawalMethodLabel[request.releaseMethod]], ["Status", <StatusChip key="status" status={request.status} />],
+          ["Payout method", withdrawalMethodLabel[request.releaseMethod]], ["Status", <StatusChip key="status" status={request.status} label={requestStatusLabel(request.status)} />],
           ...(detail.journal ? [
             ["Payout date", date(detail.journal.date)], ["Journal", detail.journal.reference],
           ] as [string, string][] : []),
@@ -113,9 +113,9 @@ export function WithdrawalReviewDialog({ id, reference, onChanged, onClose }: {
       </Panel>}
       {request.status === "PENDING" && !action && <div className="flex flex-wrap gap-2">
         <Button disabled={!canRelease} onClick={() => choose("release")}>Approve and release</Button>
-        <Button variant="outline" onClick={() => choose("reject")}>Reject</Button>
+        <Button variant="outline" onClick={() => choose("reject")}>For revision</Button>
       </div>}
-      {request.status === "PENDING" && action && <Panel title={action === "release" ? "Confirm payout" : "Confirm rejection"}>
+      {request.status === "PENDING" && action && <Panel title={action === "release" ? "Confirm payout" : "For revision"}>
         <div className="space-y-3">
           {action === "release" ? <>
             {isBank && <label className="block space-y-1 text-sm">
@@ -129,13 +129,13 @@ export function WithdrawalReviewDialog({ id, reference, onChanged, onClose }: {
                 : `I confirm that ${peso(request.amount)} was handed to the member.`}
             </label>
           </> : <label className="block space-y-1 text-sm">
-            <span>Rejection reason</span>
+            <span>Reason for revision</span>
             <Textarea value={reason} maxLength={500} disabled={posting} required
               onChange={event => { key.current = null; setReason(event.target.value); }} />
           </label>}
           <div className="flex flex-wrap gap-2">
             <Button disabled={!canSubmit || posting} onClick={() => void submit()}>
-              {posting ? "Saving…" : action === "release" ? "Confirm release" : "Confirm rejection"}
+              {posting ? "Saving…" : action === "release" ? "Confirm release" : "Send for revision"}
             </Button>
             <Button variant="outline" disabled={posting} onClick={() => choose()}>Back</Button>
           </div>
@@ -144,7 +144,9 @@ export function WithdrawalReviewDialog({ id, reference, onChanged, onClose }: {
       <Panel title="History">
         {detail.history.length ? <ul className="divide-y">
           {detail.history.map(event => <li key={event.id} className="space-y-1 py-2 text-sm">
-            <p className="font-medium">{event.action.replace(/^WITHDRAWAL_/, "").toLowerCase().replace(/^./, letter => letter.toUpperCase())}</p>
+            <p className="font-medium">{event.action === "WITHDRAWAL_REJECTED" ? "Returned for revision"
+              : event.action === "WITHDRAWAL_REVISED" ? "Revised and resubmitted"
+                : event.action.replace(/^WITHDRAWAL_/, "").toLowerCase().replace(/^./, letter => letter.toUpperCase())}</p>
             <p className="text-xs text-muted-foreground">{event.occurredAtManila} · {event.actorName || `User ${event.actorId}`}</p>
             {event.reason && <p className="break-words">{event.reason}</p>}
           </li>)}
