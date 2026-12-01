@@ -183,6 +183,7 @@ export interface SettlementAllocation {
     // CURRENT SESSION DATA
     amountApplied: number;
     allocationType: string;
+    paymentMethodName?: string;
     sourceTempId: string;
 }
 

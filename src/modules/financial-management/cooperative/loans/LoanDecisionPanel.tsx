@@ -1,6 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ComponentType } from "react";
+import {
+  createContext, useCallback, useContext, useEffect, useRef, useState,
+  type ComponentType, type ReactNode,
+} from "react";
 import {
   AlertTriangle, CheckCircle2, HandCoins, Loader2, XCircle,
 } from "lucide-react";
@@ -8,7 +11,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import { cn } from "@/lib/utils";
 import { Kv, Panel } from "../console/components/ui";
 import { MemberApiError, memberFetch, newRequestKey } from "../members/client";
 import { date, peso } from "../members/format";
@@ -18,14 +20,15 @@ import { amountToCents } from "./loan-schedule";
 
 type Action = LoanDecisionPreview["actions"][number];
 const actions: Record<Action, string> = {
-  APPROVE: "Approve", REJECT: "Reject", APPROVE_AND_RELEASE: "Approve and release", RELEASE: "Release",
+  APPROVE: "Approve", REJECT: "For revision", APPROVE_AND_RELEASE: "Approve and release", RELEASE: "Release",
 };
 const actionDescriptions: Record<Action, string> = {
   APPROVE: "Move the signed loan to For release.",
-  REJECT: "Record a rejection reason and close the request.",
+  REJECT: "Record what needs revision and return the request.",
   APPROVE_AND_RELEASE: "Approve and post the payout in one step.",
   RELEASE: "Post the payout for this approved loan.",
 };
+const actionOrder: Action[] = ["REJECT", "APPROVE", "APPROVE_AND_RELEASE", "RELEASE"];
 const actionIcons: Record<Action, ComponentType<{ className?: string }>> = {
   APPROVE: CheckCircle2,
   REJECT: XCircle,
@@ -35,6 +38,29 @@ const actionIcons: Record<Action, ComponentType<{ className?: string }>> = {
 const initialForm = {
   reason: "", payoutConfirmed: false, payoutReference: "", feeChannel: "" as "" | "CASH" | "BANK", feeConfirmed: false, feeReference: "",
 };
+
+type LoanDecisionState = {
+  preview?: LoanDecisionPreview;
+  action?: Action;
+  form: typeof initialForm;
+  saving: boolean;
+  error: string;
+  note: string;
+  canSubmit: boolean;
+  choose: (next: Action) => void;
+  cancel: () => void;
+  update: <K extends keyof typeof initialForm>(field: K, value: typeof initialForm[K]) => void;
+  submit: () => Promise<void>;
+  reload: () => void;
+};
+
+const LoanDecisionContext = createContext<LoanDecisionState | null>(null);
+
+function useLoanDecision() {
+  const value = useContext(LoanDecisionContext);
+  if (!value) throw new Error("Loan decision components must be used within LoanDecisionProvider.");
+  return value;
+}
 
 export function LoanReleaseDetails({ release }: { release: LoanDecisionResult }) {
   return (
@@ -49,14 +75,14 @@ export function LoanReleaseDetails({ release }: { release: LoanDecisionResult })
   );
 }
 
-export function LoanDecisionPanel({ endpoint, approveAndRelease, onChanged, initialPreview, initialPreviewLoading }: {
-  endpoint: string;
+export function LoanDecisionProvider({ endpoint, approveAndRelease, refreshKey = 0, onChanged, children }: {
+  endpoint?: string;
   approveAndRelease?: boolean;
+  refreshKey?: number;
   onChanged: (result: LoanDecisionResult) => void;
-  initialPreview?: LoanDecisionPreview;
-  initialPreviewLoading?: boolean;
+  children: ReactNode;
 }) {
-  const [preview, setPreview] = useState<LoanDecisionPreview | undefined>(initialPreview);
+  const [preview, setPreview] = useState<LoanDecisionPreview>();
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -67,14 +93,21 @@ export function LoanDecisionPanel({ endpoint, approveAndRelease, onChanged, init
   const pending = useRef(false);
   const retried = useRef(false);
 
-  const loadPreview = useCallback((signal?: AbortSignal) => memberFetch<LoanDecisionPreview>(endpoint, { signal }), [endpoint]);
+  const loadPreview = useCallback((signal?: AbortSignal) => {
+    if (!endpoint) return Promise.reject(new Error("No loan decision endpoint."));
+    return memberFetch<LoanDecisionPreview>(endpoint, { signal });
+  }, [endpoint]);
 
   useEffect(() => {
-    if (attempt === 0 && initialPreview) {
-      setPreview(initialPreview);
-      return;
-    }
-    if (attempt === 0 && initialPreviewLoading) return;
+    setPreview(undefined);
+    setError("");
+    setNote("");
+    setAction(approveAndRelease ? "APPROVE_AND_RELEASE" : undefined);
+    setForm(initialForm);
+    key.current = null;
+    retried.current = false;
+    if (!endpoint) return;
+
     const controller = new AbortController();
     loadPreview(controller.signal)
       .then(result => {
@@ -87,21 +120,12 @@ export function LoanDecisionPanel({ endpoint, approveAndRelease, onChanged, init
         if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Unable to load the loan checks.");
       });
     return () => controller.abort();
-  }, [loadPreview, attempt, initialPreview, initialPreviewLoading]);
+  }, [endpoint, refreshKey, attempt, approveAndRelease, loadPreview]);
 
-  function refresh() {
-    setPreview(undefined);
-    setAction(undefined);
-    setForm(initialForm);
-    setNote("");
-    key.current = null;
-    retried.current = false;
+  function reload() {
+    setError("");
     setAttempt(value => value + 1);
   }
-
-  const release = action === "APPROVE_AND_RELEASE" || action === "RELEASE";
-  const hasFee = !!preview && amountToCents(preview.fee) > 0n;
-  const bankTransfer = !!preview && preview.releaseMethod !== "CASH";
 
   function canSubmitFor(target: LoanDecisionPreview | undefined, currentAction: Action | undefined, values: typeof initialForm) {
     if (!target || !currentAction) return false;
@@ -133,9 +157,15 @@ export function LoanDecisionPanel({ endpoint, approveAndRelease, onChanged, init
     retried.current = false;
   }
 
+  function cancel() {
+    setAction(undefined);
+    setError("");
+    setNote("");
+  }
+
   async function postDecision(target: LoanDecisionPreview, currentAction: Action, values: typeof initialForm) {
     key.current ??= newRequestKey();
-    return memberFetch<LoanDecisionResult>(endpoint, {
+    return memberFetch<LoanDecisionResult>(endpoint!, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ...values, feeChannel: values.feeChannel || undefined, action: currentAction, requestKey: key.current,
@@ -145,14 +175,13 @@ export function LoanDecisionPanel({ endpoint, approveAndRelease, onChanged, init
   }
 
   async function submit() {
-    if (!action || !preview || !canSubmit || pending.current) return;
+    if (!endpoint || !action || !preview || !canSubmit || pending.current) return;
     pending.current = true;
     setSaving(true);
     setError("");
     setNote("");
     try {
       const result = await postDecision(preview, action, form);
-      refresh();
       onChanged(result);
     } catch (cause) {
       const code = cause instanceof MemberApiError ? cause.payload?.code : undefined;
@@ -164,7 +193,6 @@ export function LoanDecisionPanel({ endpoint, approveAndRelease, onChanged, init
           setPreview(fresh);
           if (fresh.actions.includes(action) && canSubmitFor(fresh, action, form)) {
             const result = await postDecision(fresh, action, form);
-            refresh();
             onChanged(result);
             return;
           }
@@ -193,6 +221,21 @@ export function LoanDecisionPanel({ endpoint, approveAndRelease, onChanged, init
   }
 
   return (
+    <LoanDecisionContext.Provider value={{
+      preview, action, form, saving, error, note, canSubmit, choose, cancel, update, submit, reload,
+    }}>
+      {children}
+    </LoanDecisionContext.Provider>
+  );
+}
+
+export function LoanDecisionReview() {
+  const { preview, action, form, saving, error, note, update, reload } = useLoanDecision();
+  const release = action === "APPROVE_AND_RELEASE" || action === "RELEASE";
+  const hasFee = !!preview && amountToCents(preview.fee) > 0n;
+  const bankTransfer = !!preview && preview.releaseMethod !== "CASH";
+
+  return (
     <Panel title="Loan review" description="Checks are recalculated from the current loan state.">
       <div className="space-y-4">
         {error && (
@@ -207,7 +250,7 @@ export function LoanDecisionPanel({ endpoint, approveAndRelease, onChanged, init
           </p>
         )}
         {!preview && (error
-          ? <Button size="sm" variant="outline" onClick={() => { setError(""); refresh(); }}>Reload review</Button>
+          ? <Button size="sm" variant="outline" onClick={reload}>Reload review</Button>
           : <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="size-4 animate-spin" /> Checking current loan details...
           </p>)}
@@ -225,46 +268,20 @@ export function LoanDecisionPanel({ endpoint, approveAndRelease, onChanged, init
           {preview.releaseIssue && (
             <p className="rounded-lg border bg-muted/20 p-3 text-sm text-muted-foreground">{preview.releaseIssue}</p>
           )}
-          {!action && (
-            <div className="grid gap-2 sm:grid-cols-2">
-              {preview.actions.map(value => {
-                const Icon = actionIcons[value];
-                const disabled = value === "APPROVE" ? !preview.canApprove : value !== "REJECT" && !preview.canRelease;
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => choose(value)}
-                    className={cn(
-                      "rounded-xl border p-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 disabled:cursor-not-allowed disabled:opacity-50",
-                      value === "REJECT"
-                        ? "hover:border-rose-300 dark:hover:border-rose-900"
-                        : "hover:border-emerald-300 dark:hover:border-emerald-900",
-                    )}
-                  >
-                    <span className="flex items-center gap-2 text-sm font-semibold">
-                      <Icon className="size-4" /> {actions[value]}
-                    </span>
-                    <span className="mt-1 block text-xs text-muted-foreground">{actionDescriptions[value]}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
           {action && (
             <div className="space-y-3 rounded-xl border bg-muted/20 p-3 text-sm">
               <h3 className="font-semibold">{actions[action]}</h3>
               {action === "REJECT" && (
                 <label className="block space-y-1">
-                  <span>Rejection reason</span>
+                  <span>Reason for revision</span>
                   <Textarea value={form.reason} maxLength={500} disabled={saving} required onChange={event => update("reason", event.target.value)} />
                 </label>
               )}
               {action === "APPROVE" && <p className="text-muted-foreground">Approve the signed loan and move it to For release.</p>}
               {release && <>
                 <Kv rows={[
-                  ["Payout", peso(preview.principal)], ["Release date", date(preview.date)], ["First due date", date(preview.firstDueDate)],
+                  ["Payout", peso(preview.netProceeds)],
+                  ...(preview.upfrontInterest !== "0.00" ? [["Gross repayment", peso(preview.principal)], ["Interest withheld upfront", peso(preview.upfrontInterest)]] as [string, string][] : []), ["Release date", date(preview.date)], ["First due date", date(preview.firstDueDate)],
                   ...(hasFee ? [["Processing fee collected separately", peso(preview.fee)] as [string, string]] : []),
                 ]} />
                 {bankTransfer && (
@@ -300,17 +317,49 @@ export function LoanDecisionPanel({ endpoint, approveAndRelease, onChanged, init
                   </label>
                 </>}
               </>}
-              <div className="flex flex-wrap gap-2">
-                <Button type="button" disabled={!canSubmit} onClick={() => void submit()}>
-                  {saving && <Loader2 className="size-4 animate-spin" />}
-                  {saving ? "Saving..." : `Confirm ${action === "APPROVE" ? "approval" : action === "REJECT" ? "rejection" : "release"}`}
-                </Button>
-                <Button type="button" variant="outline" disabled={saving} onClick={() => { setAction(undefined); setError(""); }}>Cancel</Button>
-              </div>
             </div>
           )}
         </> : null}
       </div>
     </Panel>
+  );
+}
+
+export function LoanDecisionActions({ onChoose }: { onChoose?: () => void }) {
+  const { preview, action, saving, canSubmit, choose, cancel, submit } = useLoanDecision();
+
+  if (!preview?.actions.length) return null;
+
+  if (action) {
+    return (
+      <>
+        <Button type="button" variant="outline" disabled={saving} onClick={cancel}>Cancel</Button>
+        <Button type="button" disabled={!canSubmit} onClick={() => void submit()}>
+          {saving && <Loader2 className="size-4 animate-spin" />}
+          {saving ? "Saving..." : action === "APPROVE" ? "Confirm approval" : action === "REJECT" ? "Send for revision" : "Confirm release"}
+        </Button>
+      </>
+    );
+  }
+
+  return (
+    <>
+      {actionOrder.filter(value => preview.actions.includes(value)).map(value => {
+        const Icon = actionIcons[value];
+        const disabled = value === "APPROVE" ? !preview.canApprove : value !== "REJECT" && !preview.canRelease;
+        return (
+          <Button
+            key={value}
+            type="button"
+            variant={value === "REJECT" || value === "APPROVE" ? "outline" : "default"}
+            disabled={disabled}
+            title={actionDescriptions[value]}
+            onClick={() => { choose(value); onChoose?.(); }}
+          >
+            <Icon className="size-4" /> {actions[value]}
+          </Button>
+        );
+      })}
+    </>
   );
 }

@@ -15,7 +15,7 @@ export type ReportKey = keyof typeof reportMenu;
 export type MemberReportKey = "soa" | "savings" | "roster" | "docs";
 export const reportLoanStatuses = {
   PENDING: "For approval", APPROVED: "For release", ACTIVE: "Active", PAST_DUE: "Past due",
-  FULLY_PAID: "Fully paid", DEFAULTED: "Defaulted", REJECTED: "Rejected",
+  FULLY_PAID: "Fully paid", DEFAULTED: "Defaulted", REJECTED: "For revision",
 } as const;
 export const reportRecordTypes = { membership: "Membership", loan: "Loan", clearance: "Exit clearance" } as const;
 export const reportPageSize = 50;

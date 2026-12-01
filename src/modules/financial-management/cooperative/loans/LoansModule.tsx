@@ -21,8 +21,9 @@ import { CooperativeDocuments } from "../members/MemberDocuments";
 import type { LoanEnrollmentResult } from "../server/loan-enrollment-save";
 import { LoanEnrollmentDialog } from "./LoanEnrollmentDialog";
 import { LoanPaymentDialog } from "./LoanPaymentDialog";
-import { LoanDecisionPanel, LoanReleaseDetails } from "./LoanDecisionPanel";
-import type { LoanDecisionPreview, LoanDecisionResult } from "../server/loan-decisions";
+import { LoanDecisionActions, LoanDecisionProvider, LoanDecisionReview, LoanReleaseDetails } from "./LoanDecisionPanel";
+import { loanStatusLabel } from "./loan-status";
+import type { LoanDecisionResult } from "../server/loan-decisions";
 import { amountToCents, installmentStatus } from "./loan-schedule";
 import { DetailSkeleton, RegisterSkeleton } from "./components";
 
@@ -36,16 +37,20 @@ type LoanRow = {
   productCode: string;
   productName: string;
   productKind: "CASH" | "GOODS";
+  itemId: number | null;
   itemName: string | null;
   itemQuantity: number;
   principal: string;
   rate: string;
   markup: string;
-  method: "DIMINISHING" | "FLAT" | "MARKUP";
+  method: "DIMINISHING" | "FLAT" | "MARKUP" | "UPFRONT";
+  upfrontInterest: string;
+  netProceeds: string;
   months: number;
   frequency: "CUTOFF" | "MONTHLY";
   mode: "PAYROLL" | "OTC";
   purpose: string | null;
+  decisionReason: string | null;
   status: string;
   releaseMethod: string | null;
   processingFee: string;
@@ -131,7 +136,6 @@ const date = (value: string | null | undefined) => {
     ? value
     : new Intl.DateTimeFormat("en-PH", { timeZone: "Asia/Manila", dateStyle: "medium" }).format(parsed);
 };
-const statusText = (value: string) => value === "APPROVED" ? "For release" : value.replaceAll("_", " ").toLowerCase().replace(/^./, character => character.toUpperCase());
 const tabTriggerClass = "shrink-0 gap-1.5 whitespace-nowrap data-[state=active]:bg-background";
 
 export default function LoansModule() {
@@ -145,9 +149,10 @@ export default function LoansModule() {
   const [data, setData] = useState<Register>();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  const [selected, setSelected] = useState<{ id: number; tab?: "documents" | "review"; releaseNow?: boolean }>();
+  const [selected, setSelected] = useState<{ id: number; tab?: "summary" | "documents" | "review"; releaseNow?: boolean }>();
   const [enrolling, setEnrolling] = useState(false);
-  const [saved, setSaved] = useState<LoanEnrollmentResult>();
+  const [revising, setRevising] = useState<number>();
+  const [saved, setSaved] = useState<{ result: LoanEnrollmentResult; revised: boolean }>();
 
   const query = useMemo(() => {
     const params = new URLSearchParams({ page: String(page) });
@@ -203,11 +208,6 @@ export default function LoansModule() {
     };
   }
 
-  function toggleStatus(value: string) {
-    setStatus(current => current === value ? "" : value);
-    setPage(1);
-  }
-
   function clearFilters() {
     setSearch("");
     setProduct("");
@@ -224,20 +224,20 @@ export default function LoansModule() {
   const kpis = data ? [
     {
       key: "ACTIVE", icon: Wallet, label: "Active", value: data.tiles.active.count,
-      detail: `${peso(data.tiles.active.balance)} receivable`, tone: "emerald" as const, activeRing: "ring-emerald-500/40", alert: false,
+      detail: `${peso(data.tiles.active.balance)} receivable`, tone: "emerald" as const, alert: false,
     },
     {
       key: "PENDING", icon: CircleDollarSign, label: "For approval", value: data.tiles.pending.count,
-      detail: `${peso(data.tiles.pending.principal)} requested`, tone: "amber" as const, activeRing: "ring-amber-500/40", alert: false,
+      detail: `${peso(data.tiles.pending.principal)} requested`, tone: "amber" as const, alert: false,
     },
     {
       key: "APPROVED", icon: CheckCircle2, label: "For release", value: data.tiles.approved.count,
-      detail: "Approved, not yet released", tone: "sky" as const, activeRing: "ring-sky-500/40", alert: false,
+      detail: "Approved, not yet released", tone: "sky" as const, alert: false,
     },
     {
       key: "PAST_DUE", icon: AlertTriangle, label: "Past due", value: data.tiles.pastDue.count,
       detail: `${peso(data.tiles.pastDue.amount)} behind · ${peso(data.tiles.pastDue.penalties)} penalties`,
-      tone: "rose" as const, activeRing: "ring-rose-500/40", alert: data.tiles.pastDue.count > 0,
+      tone: "rose" as const, alert: data.tiles.pastDue.count > 0,
     },
   ] : [];
 
@@ -268,10 +268,10 @@ export default function LoansModule() {
         <div role="status" className="flex flex-wrap items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">
           <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
           <div className="min-w-0 flex-1">
-            <p className="font-semibold">Loan saved for approval</p>
+            <p className="font-semibold">{saved.revised ? "Loan resubmitted for approval" : "Loan saved for approval"}</p>
             <div className="mt-2 flex flex-wrap gap-2 font-mono text-[11px]">
-              <span className="rounded-md border border-emerald-200 bg-background/70 px-2 py-1">{saved.loanNo}</span>
-              <span className="rounded-md border border-emerald-200 bg-background/70 px-2 py-1">{saved.agreementNo}</span>
+              <span className="rounded-md border border-emerald-200 bg-background/70 px-2 py-1">{saved.result.loanNo}</span>
+              <span className="rounded-md border border-emerald-200 bg-background/70 px-2 py-1">{saved.result.agreementNo}</span>
             </div>
           </div>
           <Button size="icon" variant="ghost" className="size-7 shrink-0" onClick={() => setSaved(undefined)} aria-label="Dismiss loan notice">
@@ -297,16 +297,7 @@ export default function LoansModule() {
       {data && (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {kpis.map(kpi => (
-            <button
-              key={kpi.key}
-              type="button"
-              className={cn(
-                "rounded-xl text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40",
-                status === kpi.key && `ring-2 ring-offset-2 ring-offset-background ${kpi.activeRing}`,
-              )}
-              onClick={() => toggleStatus(kpi.key)}
-              aria-pressed={status === kpi.key}
-            >
+            <div key={kpi.key}>
               <MetricCard
                 icon={kpi.icon}
                 label={kpi.label}
@@ -315,7 +306,7 @@ export default function LoansModule() {
                 tone={kpi.tone}
                 alert={kpi.alert}
               />
-            </button>
+            </div>
           ))}
         </div>
       )}
@@ -347,7 +338,7 @@ export default function LoansModule() {
               <NativeSelect value={status} onChange={event => changeFilter(setStatus)(event.target.value)} className="h-9 w-full">
                 <option value="">All statuses</option>
                 {data?.filterOptions.statuses.filter(value => value !== "MISSING_DOCS").map(value => (
-                  <option key={value} value={value}>{statusText(value)}</option>
+                  <option key={value} value={value}>{loanStatusLabel(value)}</option>
                 ))}
               </NativeSelect>
             </label>
@@ -439,14 +430,21 @@ export default function LoansModule() {
 
       {enrolling && <LoanEnrollmentDialog onClose={() => setEnrolling(false)} onSaved={(result, release) => {
         setEnrolling(false);
-        setSaved(result);
+        setSaved({ result, revised: false });
         setSelected({ id: result.id, tab: release.requested && !release.reviewDocuments ? "review" : "documents", releaseNow: release.requested });
+        setAttempt(value => value + 1);
+      }} />}
+      {revising !== undefined && <LoanEnrollmentDialog revisionId={revising} onClose={() => setRevising(undefined)} onSaved={result => {
+        setRevising(undefined);
+        setSaved({ result, revised: true });
+        setSelected({ id: result.id });
         setAttempt(value => value + 1);
       }} />}
       {selected && <LoanDialog key={selected.id} id={selected.id} initialTab={selected.tab}
         decisionEndpoint={"/api/fm/cooperative/loans/" + selected.id + "/decision"} approveAndRelease={selected.releaseNow}
         paymentEndpoint={`/api/fm/cooperative/loans/${selected.id}/payments`} onPayment={() => setAttempt(value => value + 1)}
         onDocumentsChanged={() => setAttempt(value => value + 1)} onDecision={() => setAttempt(value => value + 1)}
+        onRevise={id => { setSelected(undefined); setRevising(id); }}
         onClose={() => setSelected(undefined)} />}
     </main>
   );
@@ -495,7 +493,8 @@ function LoanRegisterRow({ loan, onOpen }: { loan: LoanRow; onOpen: () => void }
         </span>
       </TableCell>
       <TableCell className="whitespace-nowrap">
-        <StatusChip status={pastDue ? "PAST_DUE" : loan.status} label={loan.status === "APPROVED" ? "For release" : undefined} />
+        <StatusChip status={pastDue ? "PAST_DUE" : loan.status}
+          label={pastDue ? undefined : loan.status === "APPROVED" ? "For release" : loan.status === "REJECTED" ? "For revision" : undefined} />
         {loan.status === "ACTIVE" && loan.nextDueDate && (
           <span className="mt-1 block whitespace-nowrap text-[11px] text-muted-foreground">Next {date(loan.nextDueDate)}</span>
         )}
@@ -525,7 +524,7 @@ function LoanRegisterRow({ loan, onOpen }: { loan: LoanRow; onOpen: () => void }
 }
 
 export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, initialTab = "summary",
-  decisionEndpoint, approveAndRelease, paymentEndpoint, onPayment, onDecision, onDocumentsChanged, onClose }: {
+  decisionEndpoint, approveAndRelease, paymentEndpoint, onPayment, onDecision, onDocumentsChanged, onRevise, onClose }: {
   id: number;
   endpoint?: string;
   initialTab?: "summary" | "documents" | "review";
@@ -535,6 +534,7 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
   onPayment?: () => void;
   onDecision?: () => void;
   onDocumentsChanged?: () => void;
+  onRevise?: (id: number) => void;
   onClose: () => void;
 }) {
   const [detail, setDetail] = useState<Detail>();
@@ -543,8 +543,6 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
   const [attempt, setAttempt] = useState(0);
   const [tab, setTab] = useState<string>(initialTab);
   const [decision, setDecision] = useState<LoanDecisionResult>();
-  const [decisionPreview, setDecisionPreview] = useState<LoanDecisionPreview>();
-  const [decisionPreviewLoading, setDecisionPreviewLoading] = useState(false);
   const [paying, setPaying] = useState(false);
 
   useEffect(() => {
@@ -564,29 +562,6 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
   }, [endpoint, attempt]);
 
   const loan = detail?.loan;
-  const reviewLoanId = loan?.id;
-  const reviewLoanStatus = loan?.status;
-
-  // Load the review checks alongside the detail so opening the Review tab does not wait for both.
-  useEffect(() => {
-    if (!decisionEndpoint || !reviewLoanId || (reviewLoanStatus !== "PENDING" && reviewLoanStatus !== "APPROVED")) {
-      setDecisionPreview(undefined);
-      setDecisionPreviewLoading(false);
-      return;
-    }
-    const controller = new AbortController();
-    setDecisionPreviewLoading(true);
-    fetch(decisionEndpoint, { cache: "no-store", signal: controller.signal })
-      .then(async response => {
-        const payload = await response.json().catch(() => null);
-        if (!response.ok || !payload) throw new Error(payload?.message || "Unable to load the loan checks.");
-        return payload as LoanDecisionPreview;
-      })
-      .then(payload => { if (!controller.signal.aborted) setDecisionPreview(payload); })
-      .catch(() => undefined)
-      .finally(() => { if (!controller.signal.aborted) setDecisionPreviewLoading(false); });
-    return () => controller.abort();
-  }, [decisionEndpoint, reviewLoanId, reviewLoanStatus]);
   const docs = loan?.documents;
   const status = decision?.status ?? loan?.status;
   const showReview = decisionEndpoint && (status === "PENDING" || status === "APPROVED");
@@ -594,6 +569,17 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
   const chipStatus = status === "ACTIVE" && pastDue ? "PAST_DUE" : status;
 
   return (
+    <LoanDecisionProvider
+      endpoint={showReview ? decisionEndpoint : undefined}
+      approveAndRelease={approveAndRelease && status === "PENDING"}
+      refreshKey={attempt}
+      onChanged={result => {
+        setDecision(result);
+        setTab("summary");
+        setAttempt(value => value + 1);
+        onDecision?.();
+      }}
+    >
     <ConsoleDialog
       open
       onOpenChange={open => { if (!open) onClose(); }}
@@ -603,7 +589,8 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
           <span className="min-w-0">
             <span className="flex min-w-0 flex-wrap items-center gap-2">
               <span className="min-w-0 truncate font-mono">{loan?.loanNo ?? `Loan ${id}`}</span>
-              {chipStatus && <StatusChip status={chipStatus} label={chipStatus === "APPROVED" ? "For release" : undefined} />}
+              {chipStatus && <StatusChip status={chipStatus}
+                label={chipStatus === "APPROVED" ? "For release" : chipStatus === "REJECTED" ? "For revision" : undefined} />}
             </span>
             <span className="mt-0.5 block truncate text-xs font-normal text-muted-foreground">
               {loan ? `${loan.memberName}${loan.memberNo ? ` · ${loan.memberNo}` : ""}` : "Loading loan..."}
@@ -612,9 +599,13 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
         </span>
       )}
       description={loan ? `${loan.productName} · Agreement ${loan.agreementNo}` : undefined}
-      footerClassName="sticky bottom-0 z-20 -mx-6 -mb-6 mt-4 border-t bg-background/95 px-6 py-3 backdrop-blur"
+      footerClassName="backdrop-blur"
       footer={<>
         <Button variant="outline" className="sm:mr-auto" onClick={onClose}>Close</Button>
+        {status === "REJECTED" && onRevise && !loading && !error && (
+          <Button onClick={() => onRevise(id)}><HandCoins className="size-4" /> Revise loan</Button>
+        )}
+        {showReview && <LoanDecisionActions onChoose={() => setTab("review")} />}
         {paymentEndpoint && status === "ACTIVE" && !loading && !error && (
           <Button onClick={() => setPaying(true)}><Receipt className="size-4" /> Post payment</Button>
         )}
@@ -634,7 +625,7 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
           {decision && (
             <p role="status" className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">
               {decision.status === "ACTIVE" ? `Loan released · ${decision.journalNo}`
-                : decision.status === "APPROVED" ? "Loan approved and ready for release." : "Loan rejected."}
+                : decision.status === "APPROVED" ? "Loan approved and ready for release." : "Loan sent for revision."}
             </p>
           )}
           <TabsList className="flex h-auto w-full max-w-full min-w-0 justify-start gap-1 overflow-x-auto rounded-lg bg-muted/50 p-1">
@@ -660,8 +651,8 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
               <MetricCard
                 icon={TrendingUp}
                 label={loan.productKind === "GOODS" ? "Markup" : "Interest"}
-                value={loan.productKind === "GOODS" ? `${loan.markup}%` : `${loan.rate}% / mo`}
-                detail={loan.productKind === "GOODS" ? "Catalog price markup" : statusText(loan.method)}
+                value={loan.productKind === "GOODS" ? `${loan.markup}%` : `${loan.rate}%${loan.method === "UPFRONT" ? " upfront" : " / mo"}`}
+                detail={loan.productKind === "GOODS" ? "Catalog price markup" : loanStatusLabel(loan.method)}
                 tone="sky"
               />
               <MetricCard
@@ -733,7 +724,8 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
                   ["Regular installment", peso(loan.signedPricing.regularPayment)],
                   ["Final installment", peso(loan.signedPricing.finalPayment)],
                 ] as [string, string | number][] : []),
-                [loan.productKind === "GOODS" ? "Markup" : "Monthly interest", loan.productKind === "GOODS" ? loan.markup + "%" : loan.rate + "% · " + statusText(loan.method)],
+                [loan.productKind === "GOODS" ? "Markup" : loan.method === "UPFRONT" ? "Upfront interest rate" : "Monthly interest", loan.productKind === "GOODS" ? loan.markup + "%" : loan.rate + "% · " + loanStatusLabel(loan.method)],
+                ...(loan.method === "UPFRONT" ? [["Upfront interest withheld", peso(loan.upfrontInterest)], ["Net payout", peso(loan.netProceeds)]] as [string, string][] : []),
                 ["Processing fee on release", peso(loan.processingFee)],
                 ["Late penalty", loan.penaltyPercent + "% after " + loan.graceDays + " days"],
                 ["Applied", date(loan.appliedOn)],
@@ -811,6 +803,7 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
                           ) : item.officialReceiptNo ?? item.referenceNo ?? item.journalNo ?? "—"}
                         </div>
                         {item.journalNo && (item.officialReceiptNo || item.referenceNo) && <div className="text-muted-foreground">{item.journalNo}</div>}
+                        {item.channel === "PAYROLL" && item.status === "POSTED" && <div className="text-muted-foreground">Payment ID {item.id}</div>}
                       </TableCell>
                       <TableCell className="text-right font-mono tabular-nums">{peso(item.principal)}</TableCell>
                       <TableCell className="text-right font-mono tabular-nums">{peso(item.interest)}</TableCell>
@@ -868,19 +861,7 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
           </TabsContent>
           {showReview && (
             <TabsContent value="review" className="mt-4">
-              <LoanDecisionPanel
-                key={attempt}
-                endpoint={decisionEndpoint}
-                initialPreview={decisionPreview}
-                initialPreviewLoading={decisionPreviewLoading}
-                approveAndRelease={approveAndRelease && status === "PENDING"}
-                onChanged={result => {
-                  setDecision(result);
-                  setTab("summary");
-                  setAttempt(value => value + 1);
-                  onDecision?.();
-                }}
-              />
+              <LoanDecisionReview />
             </TabsContent>
           )}
         </Tabs>
@@ -899,5 +880,6 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
         />
       )}
     </ConsoleDialog>
+    </LoanDecisionProvider>
   );
 }
