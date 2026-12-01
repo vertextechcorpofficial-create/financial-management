@@ -23,5 +23,5 @@ export type Fund = {
   id: number; docNo: string; name: string | null; status: string; imprestAmount: number | null; perVoucherLimit: number | null; approvalThreshold: number | null;
   expectedCash: number; version: number; createdAt: string; policyVersion: number | null;
   branch: FundReference | null; department: FundReference | null; division: FundReference | null; custodian: FundReference | null;
-  requestedBy: FundReference | null; fundAccount: FundReference | null;
+  requestedBy: FundReference | null; fundAccount: FundReference | null; company: FundReference | null;
 };

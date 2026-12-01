@@ -357,8 +357,8 @@ export function Empty({ children }: { children: ReactNode }) {
 export function ReadFailure({ title, reason }: { title: string; reason: string }) {
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <BoardHeader title={title} subtitle="Nothing on this board is a figure until the read returns." />
-      <Callout tone="danger" title="This board could not be read">
+      <BoardHeader title={title} subtitle="Data unavailable until the request succeeds." />
+      <Callout tone="danger" title="Unable to load data">
         {reason}
       </Callout>
     </div>

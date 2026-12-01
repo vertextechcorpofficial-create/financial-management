@@ -135,9 +135,9 @@ function previewJson(row: AlertRow): string {
 async function copy(text: string, what: string) {
   try {
     await navigator.clipboard.writeText(text);
-    toast.success(`The ${what} is on the clipboard.`);
+    toast.success(`${what.charAt(0).toUpperCase() + what.slice(1)} copied to clipboard.`);
   } catch {
-    toast.error("This browser blocked clipboard access.");
+    toast.error("Clipboard access denied.");
   }
 }
 
@@ -205,10 +205,12 @@ export function AlertsModule() {
     const next = { ...state, [target]: !state[target] };
     if (!next.inApp && !next.email && !next.chat) next.inApp = true;
     const primary = next.email ? "EMAIL" : next.chat ? "CHAT" : "IN_APP";
-    void alerts.updatePolicyRule(policy.id, {
-      channel: primary,
-      recipients: packRecipientsWithChannels(next),
-    });
+    void alerts
+      .updatePolicyRule(policy.id, {
+        channel: primary,
+        recipients: packRecipientsWithChannels(next),
+      })
+      .catch((cause: unknown) => toast.error(cause instanceof Error ? cause.message : "Failed to save delivery rule."));
   }
 
   const unreadCount = payload?.counts.unread ?? 0;
@@ -257,11 +259,11 @@ export function AlertsModule() {
                   .then((result) => {
                     toast.success(
                       result.created === 0
-                        ? `Nothing new. ${result.skipped} already on the board.`
+                        ? `No new alerts. ${result.skipped} already recorded.`
                         : `${result.created} new ${result.created === 1 ? "alert" : "alerts"} generated.`,
                     );
                   })
-                  .catch((cause: unknown) => toast.error(cause instanceof Error ? cause.message : "The sweep did not run."))
+                  .catch((cause: unknown) => toast.error(cause instanceof Error ? cause.message : "Alert sweep failed."))
               }
             >
               <BellRing className="h-4 w-4" /> Run sweep
@@ -271,7 +273,7 @@ export function AlertsModule() {
       />
 
       {alerts.error ? (
-        <Notice tone="danger" title="The alerts could not be read">
+        <Notice tone="danger" title="Failed to load alerts">
           {alerts.error}
         </Notice>
       ) : null}
@@ -285,24 +287,10 @@ export function AlertsModule() {
         {/* Tab 1: Alert Inbox */}
         <TabsContent value="inbox" className="space-y-4">
           <Panel className="space-y-4 p-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="grid flex-1 grid-cols-3 gap-4">
-                <Stat label="Unread" value={payload?.counts.unread ?? 0} note="Waiting review" />
-                <Stat label="Read" value={payload?.counts.read ?? 0} note="Seen, not owned" />
-                <Stat label="Acknowledged" value={payload?.counts.acked ?? 0} note="Owned &amp; active" />
-              </div>
-              <div
-                className={
-                  highOpen > 0
-                    ? "rounded-lg border border-destructive/30 bg-destructive/10 px-3.5 py-2 text-right"
-                    : "rounded-lg border border-border/60 bg-muted/20 px-3.5 py-2 text-right"
-                }
-              >
-                <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">High &amp; open pill</p>
-                <p className={highOpen > 0 ? "font-mono text-xl font-semibold text-destructive" : "font-mono text-xl font-semibold"}>
-                  {highOpen}
-                </p>
-              </div>
+            <div className="grid grid-cols-3 gap-4">
+              <Stat label="Unread" value={payload?.counts.unread ?? 0} note="Waiting review" />
+              <Stat label="Read" value={payload?.counts.read ?? 0} note="Seen, not owned" />
+              <Stat label="Acknowledged" value={payload?.counts.acked ?? 0} note="Owned &amp; active" />
             </div>
             {/* Mutually exclusive 3-segment breakdown */}
             <StackBar
@@ -367,12 +355,32 @@ export function AlertsModule() {
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       {row.state === "UNREAD" ? (
-                        <Button variant="outline" size="sm" className="h-8" disabled={alerts.isBusy} onClick={() => alerts.mark(row.id, "READ")}>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-8"
+                          disabled={alerts.isBusy}
+                          onClick={() =>
+                            void alerts
+                              .mark(row.id, "READ")
+                              .catch((cause: unknown) => toast.error(cause instanceof Error ? cause.message : "Failed to update alert."))
+                          }
+                        >
                           Mark read
                         </Button>
                       ) : null}
                       {row.state !== "ACKED" ? (
-                        <Button variant="outline" size="sm" className="h-8" disabled={alerts.isBusy} onClick={() => alerts.mark(row.id, "ACKED")}>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-8"
+                          disabled={alerts.isBusy}
+                          onClick={() =>
+                            void alerts
+                              .mark(row.id, "ACKED")
+                              .catch((cause: unknown) => toast.error(cause instanceof Error ? cause.message : "Failed to update alert."))
+                          }
+                        >
                           Acknowledge
                         </Button>
                       ) : null}
@@ -504,7 +512,11 @@ export function AlertsModule() {
                                 checked={policy.is_enabled}
                                 disabled={alerts.isBusy}
                                 aria-label={`Enable ${TYPE_LABEL[policy.type] ?? policy.type}`}
-                                onCheckedChange={(next) => void alerts.updatePolicyRule(policy.id, { isEnabled: next })}
+                                onCheckedChange={(next) =>
+                                  void alerts
+                                    .updatePolicyRule(policy.id, { isEnabled: next })
+                                    .catch((cause: unknown) => toast.error(cause instanceof Error ? cause.message : "Failed to save delivery rule."))
+                                }
                               />
                             </td>
                             <td className="px-2 py-2.5 text-center">
