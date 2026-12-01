@@ -263,7 +263,7 @@ export const LOAN_STATUS_LABEL: Record<LoanStatus, string> = {
   APPROVED: "For release",
   ACTIVE: "Active",
   FULLY_PAID: "Fully paid",
-  REJECTED: "Rejected",
+  REJECTED: "For revision",
   DEFAULTED: "Defaulted",
 };
 

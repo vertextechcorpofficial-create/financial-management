@@ -250,7 +250,7 @@ export async function decideLoan(id: number, payload: unknown, actor: LoanActor)
     throw new LoanError(422, preview.releaseIssue && release ? preview.releaseIssue : "Resolve the review checks before continuing.", "LOAN_REVIEW_BLOCKED");
   }
 
-  if (input.action === "REJECT" && !input.reason) throw new LoanError(422, "Enter a rejection reason.", "LOAN_INPUT", { reason: "Required." });
+  if (input.action === "REJECT" && !input.reason) throw new LoanError(422, "Enter the reason for revision.", "LOAN_INPUT", { reason: "Required." });
   const hasFee = release && amountToCents(loan.processingFee) > 0n;
   if (release) {
     if (!input.payoutConfirmed) throw new LoanError(422, "Confirm the payout before releasing the loan.", "LOAN_INPUT");

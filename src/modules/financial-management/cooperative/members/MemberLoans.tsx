@@ -6,6 +6,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EmptyState, Panel, StatusChip } from "../console/components/ui";
 import { LoanDialog } from "../loans/LoansModule";
+import { loanStatusLabel } from "../loans/loan-status";
 import { peso } from "./format";
 import type { MemberDetail } from "./types";
 
@@ -32,7 +33,7 @@ export function MemberLoans({ userId, loans, onRetry }: { userId: number; loans:
             <label htmlFor="cooperative-member-loan-status" className="block text-xs font-medium text-muted-foreground">Loan status</label>
             <NativeSelect id="cooperative-member-loan-status" value={filter} onChange={event => setFilter(event.target.value)}>
               <option value="">All</option><option value="OPEN">Open</option>
-              <option value="FULLY_PAID">Fully paid</option><option value="REJECTED">Rejected</option>
+              <option value="FULLY_PAID">Fully paid</option><option value="REJECTED">For revision</option>
             </NativeSelect>
           </div>
           <div className="overflow-hidden rounded-lg border">
@@ -52,7 +53,7 @@ export function MemberLoans({ userId, loans, onRetry }: { userId: number; loans:
                       </Button>
                       <div className="text-xs text-muted-foreground">{item.productName}</div>
                     </TableCell>
-                    <TableCell><StatusChip status={item.status} /></TableCell>
+                    <TableCell><StatusChip status={item.status} label={loanStatusLabel(item.status)} /></TableCell>
                     <TableCell>
                       {item.requiredDocuments ? (item.requiredDocuments - item.documentsMissing) + "/" + item.requiredDocuments + " on file" : "None required"}
                     </TableCell>
