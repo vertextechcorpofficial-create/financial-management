@@ -33,7 +33,7 @@ const withdrawalEndpoint = "/api/fm/cooperative/transactions/withdrawals";
 const pageSize = 50;
 const tabTriggerClass = "shrink-0 gap-1.5 whitespace-nowrap data-[state=active]:bg-background";
 
-export default function TransactionsModule() {
+export default function TransactionsModule({ payrollRemittanceAvailable }: { payrollRemittanceAvailable: boolean }) {
   const [search, setSearch] = useState("");
   const [type, setType] = useState("");
   const [channel, setChannel] = useState("");
@@ -45,7 +45,7 @@ export default function TransactionsModule() {
   const [error, setError] = useState("");
   const [payment, setPayment] = useState(false);
   const [deposit, setDeposit] = useState(false);
-  const [remittance, setRemittance] = useState<{ view: "upload" | "history" | "detail"; batchId?: number }>();
+  const [remittance, setRemittance] = useState<{ view: "history" } | { view: "detail"; batchId: number }>();
   const [reversal, setReversal] = useState<ReversiblePayment>();
   const [settlementReversal, setSettlementReversal] = useState<number>();
   const [notice, setNotice] = useState("");
@@ -237,13 +237,17 @@ export default function TransactionsModule() {
             description={legacy
               ? "Posted loan repayments and reversals."
               : "Every posted Cooperative transaction, filtered by the controls below."}
-            actions={indexed ? (
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="outline" onClick={() => setRemittance({ view: "upload" })}>Payroll remittance</Button>
-                <Button size="sm" variant="ghost" onClick={() => setRemittance({ view: "history" })}>Batch history</Button>
-              </div>
+            actions={indexed && payrollRemittanceAvailable ? (
+              <Button size="sm" variant="outline" onClick={() => setRemittance({ view: "history" })}>Batch history</Button>
             ) : undefined}
           >
+            {(indexed || !payrollRemittanceAvailable) && (
+              <p className="mb-4 text-sm text-muted-foreground">
+                {payrollRemittanceAvailable
+                  ? "Posted Payroll cutoffs provide the deduction amounts. After receiving the bank remittance, record the receipt and confirm the matched batch to post the entries here."
+                  : "Payroll remittance pending rollout."}
+              </p>
+            )}
             <div className="mb-4 rounded-xl border bg-muted/20 p-3">
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 <label className="space-y-1.5 text-[11px] font-medium text-muted-foreground sm:col-span-2 xl:col-span-3">
@@ -332,7 +336,7 @@ export default function TransactionsModule() {
                       key={row.id}
                       row={row}
                       paymentEndpoint={loanPaymentEndpoint}
-                      onRemittance={batchId => setRemittance({ view: "detail", batchId })}
+                      onRemittance={payrollRemittanceAvailable ? batchId => setRemittance({ view: "detail", batchId }) : undefined}
                       onReverse={openReversal}
                       onSettlement={setSettlementReversal}
                     />
@@ -373,7 +377,7 @@ export default function TransactionsModule() {
         setNotice(`Savings deposit posted · ${result.orNo}`);
         refresh();
       }} />}
-      {remittance && <PayrollRemittanceDialog initialView={remittance.view} initialBatchId={remittance.batchId}
+      {remittance && <PayrollRemittanceDialog initialView={remittance.view} initialBatchId={remittance.view === "detail" ? remittance.batchId : undefined}
         onClose={() => setRemittance(undefined)} onChanged={message => { setNotice(message); refresh(); }} />}
       {reversal && <ReversalDialog row={reversal} endpoint={loanPaymentEndpoint} onClose={() => setReversal(undefined)} onPosted={result => {
         setReversal(undefined);

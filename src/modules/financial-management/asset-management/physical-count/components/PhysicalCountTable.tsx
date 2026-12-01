@@ -59,7 +59,7 @@ export default function PhysicalCountTable({ data }: PhysicalCountTableProps) {
                     {s.counted_by_name}
                   </td>
                   <td className="py-3 px-2">
-                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-600 dark:bg-blue-950 dark:text-blue-300 border border-blue-200">
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-primary/10 text-primary border border-primary/20">
                       {s.method_name}
                     </span>
                   </td>
@@ -94,7 +94,7 @@ export default function PhysicalCountTable({ data }: PhysicalCountTableProps) {
                     <span
                       className={`px-2.5 py-1 rounded-full text-[10px] font-semibold border ${
                         s.status === "In progress"
-                          ? "bg-blue-50 text-blue-600 border-blue-200 dark:bg-blue-950/40 dark:border-blue-800"
+                          ? "bg-primary/10 text-primary border-primary/20"
                           : "bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800"
                       }`}
                     >
@@ -116,7 +116,7 @@ export default function PhysicalCountTable({ data }: PhysicalCountTableProps) {
             <React.Fragment key={a.id}>
               <Link
                 href={`/fm/asset-management/registration/${a.id}`}
-                className="text-emerald-700 dark:text-emerald-400 font-mono underline hover:text-emerald-800"
+                className="text-primary font-mono underline hover:text-primary/80"
               >
                 {a.asset_tag}
               </Link>

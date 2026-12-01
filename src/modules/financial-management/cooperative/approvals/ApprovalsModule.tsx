@@ -11,7 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import { Panel } from "../console/components/ui";
 import { MetricCard } from "../members/components";
-import { statusText } from "../members/format";
+import { requestStatusLabel } from "../status-labels";
 import type { ApprovalQueue } from "../server/approvals";
 import { ApprovalDialog } from "./ApprovalDialog";
 import { approvalStatuses, approvalTypes, type ApprovalStatusFilter, type ApprovalType } from "./filters";
@@ -36,7 +36,7 @@ async function loadRequest<T>(url: string, signal: AbortSignal, message: string)
 export default function ApprovalsModule() {
   const [search, setSearch] = useState("");
   const [type, setType] = useState<ApprovalType | "">("");
-  const [status, setStatus] = useState<ApprovalStatusFilter>("PENDING");
+  const [status, setStatus] = useState<ApprovalStatusFilter>("ALL");
   const [page, setPage] = useState(1);
   const [cursor, setCursor] = useState<string | null>(null);
   const [cursorHistory, setCursorHistory] = useState<Array<string | null>>([null]);
@@ -90,7 +90,7 @@ export default function ApprovalsModule() {
   function clearFilters() {
     setSearch("");
     setType("");
-    setStatus("PENDING");
+    setStatus("ALL");
     resetPaging();
   }
 
@@ -129,7 +129,7 @@ export default function ApprovalsModule() {
   const shownPage = data?.page ?? page;
   const from = data && data.total > 0 ? (shownPage - 1) * data.pageSize + 1 : 0;
   const to = data ? Math.min((shownPage - 1) * data.pageSize + data.rows.length, data.total) : 0;
-  const hasFilters = Boolean(search.trim() || type || status !== "PENDING");
+  const hasFilters = Boolean(search.trim() || type || status !== "ALL");
 
   return (
     <main className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
@@ -227,7 +227,7 @@ export default function ApprovalsModule() {
               Status
               <NativeSelect value={status} onChange={event => setStatusFilter(event.target.value as ApprovalStatusFilter)} className="h-9 w-full">
                 {approvalStatuses.map(value => (
-                  <option key={value} value={value}>{value === "ALL" ? "All statuses" : statusText(value)}</option>
+                  <option key={value} value={value}>{requestStatusLabel(value)}</option>
                 ))}
               </NativeSelect>
             </label>

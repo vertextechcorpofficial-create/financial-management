@@ -54,6 +54,8 @@ export type ReconciliationContext = {
   lockedThrough: string | null;
   lockNote: string | null;
   today: string;
+  lockedPeriodStart: string | null;
+  lastReconciliationEnd: string | null;
   defaultPeriod: { periodStart: string; periodEnd: string };
 };
 
@@ -90,12 +92,20 @@ export function saveRollForward(input: {
   periodStart: string;
   periodEnd: string;
   remarks?: string;
+  closeBooks?: boolean;
 }): Promise<ReconciliationRow> {
   return sendJson<ReconciliationRow>(BASE, "POST", input);
 }
 
-export function signOffReconciliation(id: number, remarks?: string): Promise<ReconciliationRow> {
-  return sendJson<ReconciliationRow>(`${BASE}/${id}/sign-off`, "POST", { remarks: remarks ?? "" });
+export function signOffReconciliation(
+  id: number,
+  remarks?: string,
+  closeBooks = false,
+): Promise<ReconciliationRow> {
+  return sendJson<ReconciliationRow>(`${BASE}/${id}/sign-off`, "POST", {
+    remarks: remarks ?? "",
+    closeBooks,
+  });
 }
 
 export type StatementPage = {

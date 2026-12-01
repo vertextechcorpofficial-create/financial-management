@@ -4,8 +4,20 @@ import { formatMonth } from "./dates";
 
 export type ScheduleKind = "land" | "building" | "all";
 export type ScheduleRow = Snapshot & { assetName?: string; assetKind?: "land" | "building"; total: number };
+export type PropertyGroup = { id: string; label: string; assetIds: string[] };
+export function propertyGroups(assets: Asset[]): PropertyGroup[] {
+  const lands = assets.filter(asset => asset.kind === "land");
+  const groups: PropertyGroup[] = [{ id: "", label: "All properties", assetIds: assets.map(asset => asset.id) }];
+  for (const land of lands) {
+    const buildings = assets.filter(asset => asset.kind === "building" && asset.landId === land.id);
+    groups.push({ id: `property:${land.id}`, label: `Property: ${land.name} (land + ${buildings.length} ${buildings.length === 1 ? "building" : "buildings"})`, assetIds: [land.id, ...buildings.map(asset => asset.id)] });
+  }
+  for (const building of assets.filter(asset => asset.kind === "building" && !asset.landId)) groups.push({ id: `building:${building.id}`, label: `Building with no land: ${building.name}`, assetIds: [building.id] });
+  return groups;
+}
 export function reportRows(portfolio: Portfolio, kind: ScheduleKind, through: string, granularity: "monthly" | "quarterly" | "annual", from: string, assetId: string, breakdown: "totals" | "asset"): ScheduleRow[] {
-  const assets = portfolio.assets.filter(a => (kind === "all" || a.kind === kind) && (!assetId || a.id === assetId));
+  const selectedIds = assetId.startsWith("property:") || assetId.startsWith("building:") ? new Set(propertyGroups(portfolio.assets).find(group => group.id === assetId)?.assetIds ?? []) : null;
+  const assets = portfolio.assets.filter(a => (kind === "all" || a.kind === kind) && (!assetId || selectedIds?.has(a.id) || a.id === assetId));
   const group = (rows: Snapshot[]) => schedule(rows.filter(r => !from || r.month >= from), granularity, portfolio.policies.fyStart);
   if (!assets.length) return [];
   if (breakdown === "asset") return assets.flatMap(asset => {

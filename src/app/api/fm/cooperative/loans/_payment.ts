@@ -30,11 +30,22 @@ export function serveLoanPayment(request: Request, id: number, workspace: Worksp
 async function printReceipt(id: number, paymentId: number) {
   const receipt = await getPaymentReceipt(id, paymentId);
   if (!receipt.orNo) throw new LoanError(404, "The official receipt is unavailable.");
-  return cooperativeReceiptPdf(receipt.orNo, [
-    ["Member", receipt.memberName], ["Loan", receipt.loanNo], ["Receipt date", receipt.receiptDate],
-    ["Posting date", receipt.businessDate], ["Journal", receipt.journalNo],
-    ...(receipt.reference ? [["Reference", receipt.reference]] as [string, string][] : []), ["Channel", "Over the counter"],
-    ["Principal", `PHP ${receipt.principal}`], ["Interest or markup", `PHP ${receipt.interest}`],
-    ["Penalty", `PHP ${receipt.penalty}`], ["Total received", `PHP ${receipt.amount}`],
-  ], receipt.reversed);
+  return cooperativeReceiptPdf({
+    orNo: receipt.orNo,
+    memberName: receipt.memberName,
+    referenceLabel: "Loan Reference",
+    reference: receipt.loanNo,
+    receiptDate: receipt.receiptDate,
+    postingDate: receipt.businessDate,
+    journalNo: receipt.journalNo,
+    channel: receipt.channel === "OTC" ? "Over the counter" : "Payroll",
+    externalReference: receipt.reference,
+    particulars: [
+      { label: "Principal", amount: receipt.principal },
+      { label: "Interest or markup", amount: receipt.interest },
+      { label: "Penalty", amount: receipt.penalty },
+    ],
+    total: receipt.amount,
+    reversed: receipt.reversed,
+  });
 }

@@ -1,0 +1,11 @@
+import { getWithdrawalDetail } from "@/modules/financial-management/cooperative/server/withdrawals";
+import { withLoans } from "../../../loans/_response";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+type Context = { params: Promise<{ id: string }> };
+
+export async function GET(_request: Request, { params }: Context) {
+  return withLoans(async () => getWithdrawalDetail(Number((await params).id)), "transactions");
+}

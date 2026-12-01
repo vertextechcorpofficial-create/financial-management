@@ -299,7 +299,9 @@ export function AddMemberDialog({
                           {check.values.netPay ? peso(check.values.netPay) : "Unavailable"}
                         </p>
                         <p className="text-xs text-muted-foreground">
-                          {check.payroll.state === "verified" ? `Posted cutoff ${date(check.payroll.cutoffDate)}` : "Posted VOS payroll unavailable"}
+                          {check.payroll.state === "verified"
+                            ? `Assessment uses the posted VOS Payroll cutoff of ${date(check.payroll.cutoffDate)}.`
+                            : "Posted VOS payroll unavailable"}
                         </p>
                       </div>
                       <span className="grid size-9 place-items-center rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">

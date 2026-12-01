@@ -9,7 +9,7 @@ export default function PeriodCloseKPICards({ data }: PeriodCloseKPICardsProps) 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
       {/* 1. Closed Through (Highlighted in dark green card like screenshot) */}
-      <div className="rounded-xl p-5 shadow-2xs bg-[#1b4332] text-white space-y-1">
+      <div className="rounded-xl p-5 shadow-2xs bg-primary text-primary-foreground border border-primary space-y-1">
         <span className="text-[10px] font-bold tracking-wider uppercase opacity-80 block">
           CLOSED THROUGH
         </span>

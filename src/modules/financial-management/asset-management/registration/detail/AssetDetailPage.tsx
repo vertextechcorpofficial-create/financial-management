@@ -497,11 +497,11 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
         </div>
 
         {/* Carrying Amount Highlight Card */}
-        <div className="p-3.5 rounded-xl bg-emerald-950 text-emerald-50 dark:bg-emerald-900 border border-emerald-800 shadow-xs">
-          <span className="text-[10px] font-bold text-emerald-200 uppercase tracking-wider block">
+        <div className="p-3.5 rounded-xl bg-primary text-primary-foreground border border-primary shadow-xs">
+          <span className="text-[10px] font-bold text-primary-foreground/80 uppercase tracking-wider block">
             Carrying Amount
           </span>
-          <span className="text-base font-black font-mono text-emerald-100 mt-1 block">
+          <span className="text-base font-black font-mono text-primary-foreground mt-1 block">
             {formatPHP(carryingAmount)}
           </span>
         </div>
@@ -1035,7 +1035,7 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
                 <Button
                   onClick={handlePostEvent}
                   disabled={submittingEvent}
-                  className="w-full h-9 text-xs bg-emerald-700 hover:bg-emerald-800 text-white font-medium"
+                  className="w-full h-9 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium"
                 >
                   {submittingEvent && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
                   Post event
@@ -1328,7 +1328,7 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
                   id="maintWarranty"
                   checked={maintWarranty}
                   onChange={(e) => setMaintWarranty(e.target.checked)}
-                  className="rounded border-muted-foreground/30 text-emerald-700 focus:ring-emerald-600 h-3.5 w-3.5"
+                  className="rounded border-muted-foreground/30 accent-primary focus:ring-primary h-3.5 w-3.5"
                 />
                 <label htmlFor="maintWarranty" className="text-muted-foreground cursor-pointer">
                   Covered by warranty — no cost to the company
@@ -1376,7 +1376,7 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
               <Button
                 onClick={handleSaveMaintenance}
                 disabled={submittingMaint}
-                className="w-full h-9 text-xs bg-emerald-800 hover:bg-emerald-900 text-white font-medium"
+                className="w-full h-9 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium"
               >
                 {submittingMaint && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
                 Save maintenance
@@ -1631,7 +1631,7 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
               type="button"
               onClick={handleRecordTransfer}
               disabled={submittingTransfer}
-              className="h-9 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium"
+              className="h-9 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium"
             >
               {submittingTransfer && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
               Record Transfer
@@ -1692,7 +1692,7 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
                   setActiveTab("events");
                   setEventType("Disposal / derecognition");
                 }}
-                className="h-9 text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium"
+                className="h-9 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium"
               >
                 Go to Dispose
               </Button>

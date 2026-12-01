@@ -14,7 +14,7 @@ export function ApprovalRow({ row, onOpen }: { row: Row; onOpen: () => void }) {
   const TypeIcon = row.type === "loan" ? HandCoins : Landmark;
   const chipStatus = row.released ? "ACTIVE" : row.status;
   const label = row.status === "APPROVED" ? (row.released ? "Released" : "For release")
-    : row.status === "REJECTED" && row.type === "loan" ? "For revision" : undefined;
+    : row.status === "REJECTED" ? "For revision" : undefined;
 
   return (
     <TableRow

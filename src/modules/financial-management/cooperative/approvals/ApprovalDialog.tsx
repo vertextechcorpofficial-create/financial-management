@@ -13,6 +13,7 @@ import { LoanDecisionActions, LoanDecisionProvider, LoanDecisionReview, LoanRele
 import { loanStatusLabel } from "../loans/loan-status";
 import { MetricCard, PersonAvatar } from "../members/components";
 import { date, peso, statusText } from "../members/format";
+import { requestStatusLabel } from "../status-labels";
 import type { LoanDecisionResult } from "../server/loan-decisions";
 import type { ApprovalDetail, ApprovalQueue } from "../server/approvals";
 import type { WithdrawalDecision } from "../server/withdrawals";
@@ -67,8 +68,10 @@ export function ApprovalDialog({ row, onChanged, onClose }: {
       : row.released ? "ACTIVE" : row.status;
   const chipLabel = loan
     ? (loan.releasedOn ? "Released" : loan.status === "APPROVED" ? "For release" : loan.status === "REJECTED" ? "For revision" : undefined)
-    : request ? (request.status === "RELEASED" ? "Released" : undefined)
-      : row.status === "APPROVED" ? row.released ? "Released" : "For release" : undefined;
+    : request
+      ? (request.status === "RELEASED" ? "Released" : request.status === "REJECTED" ? "For revision" : undefined)
+      : row.status === "APPROVED" ? (row.released ? "Released" : "For release")
+        : row.status === "REJECTED" ? "For revision" : undefined;
   const showLoanDecision = Boolean(loan && (loan.status === "PENDING" || loan.status === "APPROVED"));
   const decisionEndpoint = showLoanDecision ? `${path}/decision` : undefined;
   const retry = () => setAttempt(value => value + 1);
@@ -278,7 +281,9 @@ function LoanDocuments({ detail }: { detail: LoanDetail }) {
 function withdrawalHistory(entries: Withdrawal["history"]) {
   return entries.map(entry => ({
     date: (entry.occurredAtManila || entry.occurredAt).slice(0, 10),
-    text: `${statusText(entry.action)}${entry.reason ? ` · ${entry.reason}` : ""}`,
+    text: `${entry.action === "WITHDRAWAL_REJECTED" ? "Returned for revision"
+      : entry.action === "WITHDRAWAL_REVISED" ? "Revised and resubmitted"
+        : statusText(entry.action)}${entry.reason ? ` · ${entry.reason}` : ""}`,
     actor: entry.actorName ?? (entry.actorId ? `User ${entry.actorId}` : null),
   }));
 }
@@ -298,7 +303,7 @@ function WithdrawalSummary({ detail, endpoint, result, onChanged, onStale }: {
     <>
       {result && (
         <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">
-          Withdrawal {statusText(result.status).toLowerCase()} · {result.reference}
+          {result.status === "REJECTED" ? "Withdrawal sent for revision." : `Withdrawal ${statusText(result.status).toLowerCase()}`} · {result.reference}
           {result.journalNo ? ` · ${result.journalNo}` : ""}
         </p>
       )}
@@ -330,7 +335,7 @@ function WithdrawalSummary({ detail, endpoint, result, onChanged, onStale }: {
           <MetricCard
             icon={ShieldCheck}
             label="Status"
-            value={statusText(request.status)}
+            value={requestStatusLabel(request.status)}
             detail={request.decidedAt ? `Decided ${date(request.decidedAt)}` : "Decision recorded"}
             tone={request.status === "RELEASED" ? "emerald" : request.status === "REJECTED" ? "rose" : "slate"}
           />
@@ -371,7 +376,7 @@ function WithdrawalSummary({ detail, endpoint, result, onChanged, onStale }: {
           ["Release method", request.releaseMethod === "PAYROLL" ? "Payroll bank account" : "Cash at the office"],
           ["Filed", date(request.filedOn)],
           ["Request reason", request.requestReason || "—"],
-          ["Status", statusText(request.status)],
+          ["Status", requestStatusLabel(request.status)],
           ...(request.decidedAt ? [["Decided", date(request.decidedAt)]] as [string, string][] : []),
           ...(request.decisionReason ? [["Decision reason", request.decisionReason]] as [string, string][] : []),
           ...(request.payoutReference ? [["Payout reference", request.payoutReference]] as [string, string][] : []),

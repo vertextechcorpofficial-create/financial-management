@@ -159,7 +159,7 @@ export default function ActivityLogTab({
                       {r.assetId && r.assetTag ? (
                         <Link
                           href={`/fm/asset-management/registration/${r.assetId}`}
-                          className="text-emerald-700 dark:text-emerald-400 hover:underline font-medium"
+                          className="text-primary hover:underline font-medium"
                         >
                           {r.assetTag}
                         </Link>

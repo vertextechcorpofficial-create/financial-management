@@ -165,7 +165,7 @@ export default function PeriodCloseSection({
             <Button
               onClick={onClose}
               disabled={isSubmitting || !data.canClose || (data.isYearEnd && !yearEndConfirmed)}
-              className="w-full sm:w-auto px-5 h-8 text-xs bg-[#1b4332] hover:bg-[#143326] text-white font-medium shadow-2xs"
+              className="w-full sm:w-auto px-5 h-8 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium shadow-2xs"
             >
               Close through {targetLabel}
             </Button>
@@ -254,7 +254,7 @@ export default function PeriodCloseSection({
                     <td className="py-3 px-3">
                       {m.status === "Closed" ? (
                         <div>
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-[#fef08a] text-[#854d0e] border border-[#fef08a]">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30">
                             <Lock className="h-2.5 w-2.5" /> Closed
                           </span>
                           {m.closedBy && (
@@ -291,8 +291,8 @@ export default function PeriodCloseSection({
                         }}
                         className={`text-xs hover:underline ${
                           isSelected
-                            ? "font-bold text-emerald-800 dark:text-emerald-400"
-                            : "text-blue-600 hover:text-blue-800"
+                            ? "font-bold text-primary"
+                            : "text-primary/80 hover:text-primary"
                         }`}
                       >
                         Posting
