@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { LoanMemberSelect } from "../../loans/LoanMemberSelect";
@@ -13,6 +14,7 @@ import type { StatementPeriod } from "../../members/types";
 import type { getReportMemberChoices } from "../../server/member-reports";
 import { channelLabels } from "../../transactions/entries";
 import { CashEvidenceDialog } from "./CashEvidenceDialog";
+import { DocumentPreviewDialog, type DocumentPreviewTarget } from "./DocumentPreviewDialog";
 import { monthPeriod } from "./report-dates";
 import {
   FilterField, ReportBlocked, ReportErrorAlert, ReportEvidencePanel, ReportExportFeedback, ReportFacts, ReportFactsSkeleton,
@@ -20,7 +22,7 @@ import {
 } from "./report-components";
 import { reportHeroIcon } from "./report-ui";
 import {
-  reportLoanStatuses, reportRecordTypes, sectionPageParams, type CashEvidenceContext, type ReportKey, type ReportPage,
+  reportLoanStatuses, reportRecordTypes, sectionPageParams, type CashEvidenceContext, type ReportKey, type ReportPage, type ReportRow,
 } from "./types";
 
 const endpoint = "/api/fm/cooperative/reports";
@@ -146,6 +148,7 @@ function ReportView({ report }: { report: ReportKey }) {
   const [member, setMember] = useState<Choices["members"][number]>();
   const [month, setMonth] = useState(lastMonth);
   const [editingEvidence, setEditingEvidence] = useState<CashEvidenceContext>();
+  const [documentPreview, setDocumentPreview] = useState<DocumentPreviewTarget>();
   const [savedEvidence, setSavedEvidence] = useState("");
   const [period, setPeriod] = useState<StatementPeriod>(defaultPeriod);
   const [preset, setPreset] = useState("");
@@ -190,6 +193,18 @@ function ReportView({ report }: { report: ReportKey }) {
   const periodChanged = hasPeriod && (period.from !== defaultPeriod.from || period.to !== defaultPeriod.to);
   const hasFilters = Boolean(q.trim() || department || status || product || channel || recordType || actorId || action
     || periodChanged || (monthEnd && month !== lastMonth));
+  const documentRowAction = report === "docs" ? {
+    label: "Files",
+    render: (row: ReportRow) => {
+      const [rowType, rowId] = String(row.id).split(":");
+      const onFile = Number(String(row.cells[4] ?? "0").split(" of ")[0]);
+      if (!rowType || !rowId || !onFile) return <span className="text-xs text-muted-foreground">—</span>;
+      return <Button type="button" size="sm" variant="outline" onClick={() => setDocumentPreview({
+        recordType: rowType, recordId: rowId,
+        reference: String(row.cells[1] ?? ""), memberName: String(row.cells[2] ?? ""),
+      })}>View files</Button>;
+    },
+  } : undefined;
 
   useEffect(() => () => abortExport.current?.abort(), [path]);
 
@@ -399,7 +414,7 @@ function ReportView({ report }: { report: ReportKey }) {
       {data.notices?.map(notice => <ReportNoticeAlert key={notice.label} notice={notice} onRetry={refreshReport} />)}
       {monthEnd && !!data.cashEvidence?.length && <ReportEvidencePanel rows={data.cashEvidence} saved={savedEvidence}
         onEdit={evidence => { setSavedEvidence(""); setEditingEvidence(evidence); }} />}
-      <ReportTable data={data} title={statement ? "Savings" : undefined} onPage={setPage}
+      <ReportTable data={data} title={statement ? "Savings" : undefined} onPage={setPage} rowAction={documentRowAction}
         emptyMessage={statement ? "No savings activity in this period." : emptyMessageFor(report)} />
       {data.sections?.map(section => <ReportTable key={section.key} data={section} title={section.label}
         onPage={page => setDetailPages(current => ({ ...current, [section.key]: page }))}
@@ -411,5 +426,6 @@ function ReportView({ report }: { report: ReportKey }) {
       onClose={() => setEditingEvidence(undefined)}
       onSave={() => { setEditingEvidence(undefined); setSavedEvidence("Evidence saved."); refreshReport(); }}
       onRefresh={() => { setEditingEvidence(undefined); refreshReport(); }} />}
+    {documentPreview && <DocumentPreviewDialog {...documentPreview} onClose={() => setDocumentPreview(undefined)} />}
   </div>;
 }

@@ -344,11 +344,12 @@ export function ReportTableSkeleton({ rows = 8, title }: { rows?: number; title?
   </section>;
 }
 
-export function ReportTable({ data, title, emptyMessage, onPage }: {
+export function ReportTable({ data, title, emptyMessage, onPage, rowAction }: {
   data: ReportTablePage;
   title?: string;
   emptyMessage: string;
   onPage: (page: number) => void;
+  rowAction?: { label: string; render: (row: ReportRow) => ReactNode };
 }) {
   const first = data.count ? (data.page - 1) * data.pageSize + 1 : 0;
   const last = first ? first + data.rows.length - 1 : 0;
@@ -395,18 +396,22 @@ export function ReportTable({ data, title, emptyMessage, onPage }: {
     <div className="overflow-x-auto rounded-xl border" role="region" aria-label={title ? title + " table" : "Report table"} tabIndex={0}>
       <Table aria-label={title ?? "Report data"}>
         <TableHeader><TableRow className="bg-muted/40 hover:bg-muted/40">{data.columns.map((column, index) =>
-          <TableHead className={cn(classFor(index), "whitespace-nowrap", index === 0 && "lg:sticky lg:left-0 lg:z-20 border-r bg-muted")} scope="col" key={column.label}>{column.label}</TableHead>)}</TableRow></TableHeader>
+          <TableHead className={cn(classFor(index), "whitespace-nowrap", index === 0 && "lg:sticky lg:left-0 lg:z-20 border-r bg-muted")} scope="col" key={column.label}>{column.label}</TableHead>)}
+          {rowAction && <TableHead className="whitespace-nowrap text-right" scope="col">{rowAction.label}</TableHead>}
+        </TableRow></TableHeader>
         <TableBody>
-          {data.opening && <TableRow className="group bg-muted/40 hover:bg-muted/40">{cells(data.opening, "opening")}</TableRow>}
-          {!data.rows.length && <TableRow className="hover:bg-transparent"><TableCell colSpan={data.columns.length}>
+          {data.opening && <TableRow className="group bg-muted/40 hover:bg-muted/40">{cells(data.opening, "opening")}{rowAction && <TableCell />}</TableRow>}
+          {!data.rows.length && <TableRow className="hover:bg-transparent"><TableCell colSpan={data.columns.length + (rowAction ? 1 : 0)}>
             <div className="flex flex-col items-center gap-2 py-10 text-center">
               <span className="grid size-11 place-items-center rounded-full bg-muted text-muted-foreground"><SearchX className="size-5" /></span>
               <p className="text-sm font-medium">{emptyMessage}</p>
             </div>
           </TableCell></TableRow>}
-          {data.rows.map(row => <TableRow key={row.id} className="group">{cells(row.cells, "body", row.changes)}</TableRow>)}
+          {data.rows.map(row => <TableRow key={row.id} className="group">{cells(row.cells, "body", row.changes)}
+            {rowAction && <TableCell className="text-right">{rowAction.render(row)}</TableCell>}
+          </TableRow>)}
         </TableBody>
-        {!!data.totals.length && <TableFooter><TableRow className="group bg-muted/30 hover:bg-muted/30">{cells(data.totals, "totals")}</TableRow></TableFooter>}
+        {!!data.totals.length && <TableFooter><TableRow className="group bg-muted/30 hover:bg-muted/30">{cells(data.totals, "totals")}{rowAction && <TableCell />}</TableRow></TableFooter>}
       </Table>
     </div>
     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
