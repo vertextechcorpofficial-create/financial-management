@@ -118,7 +118,7 @@ export default async function Page() {
             </header>
 
             {/* ✅ Only content scrolls inside RIGHT column */}
-            <main className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
+            <main className="min-h-0 min-w-0 flex-1 overflow-hidden">
                 <BarangayAssetModule initialTab="Transfers" standalone />
             </main>
         </div>

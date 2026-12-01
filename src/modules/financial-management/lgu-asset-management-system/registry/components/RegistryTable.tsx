@@ -37,9 +37,6 @@ interface RegistryTableProps {
   /** Only rendered when a real handler exists, so the menu never offers a dead item. */
   onRetire?: (asset: LguAsset) => void;
   /** Docx module 12: row selection with a count. Absent means no checkboxes. */
-  selected?: Set<number>;
-  onToggleRow?: (id: number) => void;
-  onToggleAll?: () => void;
 }
 
 function SortHead({
@@ -110,8 +107,7 @@ function Thumb({ fileId, alt }: { fileId: string | null; alt: string }) {
   );
 }
 
-export function RegistryTable({ assets, lookups, loading, sort, dir, onSort, onEdit, onHistory, onView, onRetire, selected, onToggleRow, onToggleAll }: RegistryTableProps) {
-  const allSelected = assets.length > 0 && assets.every((a) => selected?.has(a.id) === true);
+export function RegistryTable({ assets, lookups, loading, sort, dir, onSort, onEdit, onHistory, onView, onRetire }: RegistryTableProps) {
   const className = React.useMemo(() => {
     const map = new Map<number, string>();
     for (const c of lookups.classes) map.set(c.id, c.name);
@@ -149,19 +145,8 @@ export function RegistryTable({ assets, lookups, loading, sort, dir, onSort, onE
 
   return (
     <Table>
-      <TableHeader>
+      <TableHeader className="sticky top-0 z-10 bg-background">
         <TableRow>
-          {onToggleAll ? (
-            <TableHead className="w-10">
-              <input
-                type="checkbox"
-                className="h-4 w-4 align-middle"
-                checked={allSelected}
-                onChange={onToggleAll}
-                aria-label="Select every row on this page"
-              />
-            </TableHead>
-          ) : null}
           <SortHead label="Asset" sortKey="description" sort={sort} dir={dir} onSort={onSort} />
           <TableHead>Property No.</TableHead>
           <SortHead label="Classification" sortKey="class" sort={sort} dir={dir} onSort={onSort} />
@@ -181,17 +166,6 @@ export function RegistryTable({ assets, lookups, loading, sort, dir, onSort, onE
           const projected = projectedValueAt(asset, today);
           return (
             <TableRow key={asset.id}>
-              {onToggleRow ? (
-                <TableCell className="w-10">
-                  <input
-                    type="checkbox"
-                    className="h-4 w-4 align-middle"
-                    checked={selected?.has(asset.id) === true}
-                    onChange={() => onToggleRow(asset.id)}
-                    aria-label={"Select " + asset.property_no}
-                  />
-                </TableCell>
-              ) : null}
               <TableCell>
                 <div className="flex items-center gap-3">
                   <Thumb fileId={asset.item_image ?? null} alt={asset.description} />

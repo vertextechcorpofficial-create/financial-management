@@ -353,7 +353,7 @@ export async function createCountSession(input: CountSessionInput): Promise<Coun
   return fetchCountSession(session.id);
 }
 
-const SHEET_PAGE_SIZE = 100;
+const SHEET_PAGE_SIZE = 50;
 
 export interface CountSheetPage {
   rows: CountLineRow[];

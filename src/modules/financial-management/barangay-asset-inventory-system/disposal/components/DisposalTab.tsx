@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { TableFooter } from "../../shared/TableFooter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { BrgyAsset, BrgyDisposal } from "../../types";
@@ -51,7 +52,8 @@ export function DisposalTab({
   }
 
   return (
-    <div className="rounded-md border">
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <div className="mt-1 min-h-0 flex-1 overflow-auto rounded-xl border border-border/70 bg-card/40">
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b bg-muted/40 text-left">
@@ -98,6 +100,8 @@ export function DisposalTab({
           {rows.length === 0 ? <tr><td colSpan={6} className="p-6 text-center text-sm text-muted-foreground">No disposal request yet. Send an unserviceable asset for disposal from its asset card.</td></tr> : null}
         </tbody>
       </table>
+      </div>
+      <TableFooter page={1} pageSize={50} total={rows.length} onPageChange={() => undefined} noun="request" />
     </div>
   );
 }

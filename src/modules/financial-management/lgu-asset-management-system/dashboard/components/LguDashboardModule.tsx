@@ -84,7 +84,7 @@ export default function LguDashboardModule() {
   const k = data?.kpis;
 
   return (
-    <div className={styles.scope + " flex flex-col gap-5 p-6"}>
+    <div className={styles.scope + " flex flex-col gap-5 p-4"}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-center gap-3">
           <span className="flex h-11 w-11 items-center justify-center rounded-xl border bg-muted">

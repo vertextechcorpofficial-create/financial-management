@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { Activity, Building2, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, FileSpreadsheet, Layers, Plus, RefreshCw, Search, X } from "lucide-react";
+import { TableFooter } from "../shared/TableFooter";
+import { Activity, Building2, FileSpreadsheet, Layers, Plus, RefreshCw, Search, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,30 +32,7 @@ export default function RegistryModule() {
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [bulkOpen, setBulkOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<LguAsset | null>(null);
-  const [selected, setSelected] = React.useState<Set<number>>(new Set());
   const [viewing, setViewing] = React.useState<LguAsset | null>(null);
-
-  // a filter or page change starts a new selection, so a hidden row is never acted on
-  React.useEffect(() => {
-    setSelected(new Set());
-  }, [query.q, query.classId, query.officeId, query.recordStatus, query.page, query.pageSize]);
-
-  function toggleRow(id: number) {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }
-
-  function toggleAll() {
-    setSelected((prev) => {
-      const everySelected = data.assets.length > 0 && data.assets.every((a) => prev.has(a.id));
-      if (everySelected) return new Set();
-      return new Set(data.assets.map((a) => a.id));
-    });
-  }
 
   // a disposed asset leaves custody, so its papers have to stay reachable from here
   async function openHistory(asset: LguAsset) {
@@ -72,7 +50,6 @@ export default function RegistryModule() {
     [data.lookups.offices]
   );
 
-  const totalPages = Math.max(1, Math.ceil(data.total / (query.pageSize ?? 10)));
 
   function openCreate() {
     setEditing(null);
@@ -93,7 +70,7 @@ export default function RegistryModule() {
   }
 
   return (
-    <div className="flex flex-col gap-4 p-6">
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-hidden p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Property Register</h1>
@@ -207,7 +184,7 @@ export default function RegistryModule() {
         </div>
       ) : null}
 
-      <div className="overflow-hidden rounded-xl border border-border/70 bg-card/40">
+      <div className="min-h-0 flex-1 overflow-hidden rounded-xl border border-border/70 bg-card/40 [&>div]:h-full [&>div]:overflow-auto">
         <RegistryTable
           assets={data.assets}
           lookups={data.lookups}
@@ -222,75 +199,16 @@ export default function RegistryModule() {
           onHistory={(asset) => void openHistory(asset)}
           onView={(asset) => setViewing(asset)}
           onRetire={undefined}
-          selected={selected}
-          onToggleRow={toggleRow}
-          onToggleAll={toggleAll}
         />
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">
-          {selected.size} of {data.total} row(s) selected.
-        </p>
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-muted-foreground">Rows per page</span>
-            <select
-              className="h-8 rounded-md border bg-background px-2 text-sm"
-              value={String(query.pageSize ?? 10)}
-              onChange={(e) => patchQuery({ pageSize: Number(e.target.value), page: 1 })}
-              aria-label="Rows per page"
-            >
-              {[10, 25, 50, 100].map((n) => (
-                <option key={n} value={String(n)}>
-                  {n}
-                </option>
-              ))}
-            </select>
-          </div>
-          <p className="text-sm">
-            Page {data.page} of {totalPages}
-          </p>
-          <div className="flex gap-1">
-            <Button
-              variant="outline"
-              size="icon"
-              disabled={(query.page ?? 1) <= 1}
-              onClick={() => patchQuery({ page: 1 })}
-              aria-label="First page"
-            >
-              <ChevronsLeft className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="outline"
-              size="icon"
-              disabled={(query.page ?? 1) <= 1}
-              onClick={() => patchQuery({ page: Math.max(1, (query.page ?? 1) - 1) })}
-              aria-label="Previous page"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="outline"
-              size="icon"
-              disabled={(query.page ?? 1) >= totalPages}
-              onClick={() => patchQuery({ page: (query.page ?? 1) + 1 })}
-              aria-label="Next page"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="outline"
-              size="icon"
-              disabled={(query.page ?? 1) >= totalPages}
-              onClick={() => patchQuery({ page: totalPages })}
-              aria-label="Last page"
-            >
-              <ChevronsRight className="h-4 w-4" />
-            </Button>
-          </div>
-        </div>
-      </div>
+      <TableFooter
+        page={data.page}
+        pageSize={data.pageSize}
+        total={data.total}
+        onPageChange={(p) => patchQuery({ page: p })}
+        noun="asset"
+      />
 
       <BulkAssetDialog
         open={bulkOpen}

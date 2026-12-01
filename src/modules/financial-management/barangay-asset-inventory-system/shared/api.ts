@@ -73,7 +73,7 @@ export async function memo<T>(key: string, ttlMs: number, load: () => Promise<T>
 
 /** A write that changes what a cached read would return calls this. */
 export function forget(prefix: string): void {
-  for (const key of [...memoStore.keys()]) if (key.startsWith(prefix)) memoStore.delete(key);
+  for (const key of memoStore.keys()) if (key.startsWith(prefix)) memoStore.delete(key);
 }
 
 export function text(v: unknown): string {

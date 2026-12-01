@@ -63,7 +63,7 @@ export default function ReportsModule() {
   }, [data, q]);
 
   return (
-    <div className="flex flex-col gap-4 p-6">
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-hidden p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Reports</h1>
@@ -110,9 +110,9 @@ export default function ReportsModule() {
       ) : !data ? (
         <div className="rounded-lg border p-8 text-sm text-muted-foreground">Nothing to report.</div>
       ) : tab === "ledger" ? (
-        <div className="rounded-lg border">
+        <div className="min-h-0 flex-1 overflow-hidden rounded-xl border border-border/70 bg-card/40 [&>div]:h-full [&>div]:overflow-auto">
           <Table>
-            <TableHeader>
+            <TableHeader className="sticky top-0 z-10 bg-background">
               <TableRow>
                 <TableHead>Asset class</TableHead>
                 <TableHead className="text-right">Assets</TableHead>
@@ -155,9 +155,9 @@ export default function ReportsModule() {
             <Badge variant="outline">{schedule.length} assets as of {data.asOf}</Badge>
           </div>
 
-          <div className="rounded-lg border">
+          <div className="min-h-0 flex-1 overflow-hidden rounded-xl border border-border/70 bg-card/40 [&>div]:h-full [&>div]:overflow-auto">
             <Table>
-              <TableHeader>
+              <TableHeader className="sticky top-0 z-10 bg-background">
                 <TableRow>
                   <TableHead>Property No.</TableHead>
                   <TableHead>Description</TableHead>
