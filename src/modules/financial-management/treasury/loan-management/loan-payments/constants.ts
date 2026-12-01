@@ -89,13 +89,10 @@ export const LOAN_STATUS_TONE: Record<string, Tone> = {
 };
 
 /**
- * The statuses this filter offers. PENDING_RELEASE is retired as a stage (approval now posts
- * the release), so it stays out of the options, but LOAN_STATUS_LABEL keeps the entry above so
- * an older row still prints "Awaiting release" instead of the raw key.
+ * Approved loan statuses shown in Loan Payments. Unapproved statuses (PENDING_APPROVAL, DRAFT,
+ * REJECTED, PENDING_RELEASE) are excluded from the payments directory and filter options.
  */
 export const LOAN_STATUSES = [
-  "PENDING_APPROVAL",
-  "REJECTED",
   "CURRENT",
   "OVERDUE",
   "PAID_OFF",

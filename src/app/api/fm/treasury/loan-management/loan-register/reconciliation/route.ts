@@ -39,6 +39,7 @@ export async function POST(request: NextRequest) {
         periodStart: parsed.data.periodStart,
         periodEnd: parsed.data.periodEnd,
         remarks: parsed.data.remarks,
+        closeBooks: parsed.data.closeBooks,
       },
       actorId,
     );

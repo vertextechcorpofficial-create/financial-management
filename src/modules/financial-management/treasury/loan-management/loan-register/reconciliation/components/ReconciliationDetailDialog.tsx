@@ -45,7 +45,7 @@ function money(value: number) {
 /** A blank or missing value has to say so: an empty cell reads as "nothing here", not "unknown". */
 function text(value: string | null | undefined): string {
   const trimmed = (value ?? "").trim();
-  return trimmed === "" ? "not recorded" : trimmed;
+  return trimmed === "" ? "—" : trimmed;
 }
 
 /** `children` is typed as text on purpose: a truncated node would have no title to read it by. */
@@ -103,23 +103,21 @@ export function ReconciliationDetailDialog({ row, open, onOpenChange }: Props) {
             </DialogTitle>
             <div className="flex flex-wrap items-center gap-2">
               <StatusBadge tone={RESULT_TONE[row.result]}>{RESULT_LABEL[row.result]}</StatusBadge>
-              {row.signedAt ? <StatusBadge tone="success">Signed off</StatusBadge> : null}
             </div>
           </div>
           <DialogDescription>
             {ties
               ? row.stale
-                ? "The roll-forward and the ledger agreed when this period was saved; later postings have moved the ledger."
-                : "The roll-forward and the ledger closed at the same figure."
-              : `The roll-forward and the ledger disagree by ${money(row.difference)}.`}
+                ? "Matched the ledger when saved, but later postings have changed this period."
+                : "Roll-forward matches the general ledger."
+              : `Variance of ${money(row.difference)} against the general ledger.`}
           </DialogDescription>
         </DialogHeader>
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4">
           {row.stale ? (
             <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-foreground">
-              Postings dated inside this period were recorded after it was saved. Rebuild the period to
-              refresh these figures; a sign-off would freeze the older ones.
+              New entries were posted for this period after it was saved.
             </p>
           ) : null}
 
@@ -145,13 +143,14 @@ export function ReconciliationDetailDialog({ row, open, onOpenChange }: Props) {
             </Row>
           </Group>
 
-          <Group title="Sign-off">
-            <Row label="Signed by">{text(row.signedByName)}</Row>
-            <Row label="Signed at">
-              {row.signedAt ? phtDisplayStamp(row.signedAt) : "Not signed"}
-            </Row>
-            <Row label="Recorded">
-              {row.createdAt ? phtDisplayStamp(row.createdAt) : "not recorded"}
+          <Group title="Record">
+            <Row label="Saved by">{text(row.signedByName)}</Row>
+            <Row label="Saved at">
+              {row.signedAt
+                ? phtDisplayStamp(row.signedAt)
+                : row.createdAt
+                  ? phtDisplayStamp(row.createdAt)
+                  : "—"}
             </Row>
           </Group>
 

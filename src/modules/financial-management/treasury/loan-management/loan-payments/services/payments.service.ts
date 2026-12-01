@@ -277,6 +277,9 @@ interface DirectoryDbRow {
  * payable date has passed, which is the same rule the record-payment dialog allocates by. The
  * schedules are read one query per distinct schedule version rather than one per loan.
  */
+const APPROVED_LOAN_STATUSES = ["CURRENT", "OVERDUE", "PAID_OFF", "PREPAID"] as const;
+const APPROVED_STATUS_SET = new Set<string>(APPROVED_LOAN_STATUSES);
+
 export async function listLoanDirectory(filters: {
   q?: string;
   status?: string;
@@ -286,7 +289,14 @@ export async function listLoanDirectory(filters: {
   pageSize: number;
 }): Promise<{ rows: PaymentLoanRow[]; total: number }> {
   const filter: Record<string, unknown> = {};
-  if (filters.status) filter.status = { _eq: filters.status };
+  if (filters.status) {
+    if (!APPROVED_STATUS_SET.has(filters.status)) {
+      return { rows: [], total: 0 };
+    }
+    filter.status = { _eq: filters.status };
+  } else {
+    filter.status = { _in: [...APPROVED_LOAN_STATUSES] };
+  }
   if (filters.lenderType) filter.lender_type = { _eq: filters.lenderType };
   if (filters.method) filter.repayment_method = { _eq: filters.method };
   if (filters.q) {
@@ -611,6 +621,11 @@ async function assertNotLocked(paymentDate: string): Promise<void> {
 
 export async function recordPayment(body: PaymentBody, actorId: number | null): Promise<LoanPaymentRow> {
   const loan = await getLoanRow(body.loanId);
+  if (!APPROVED_STATUS_SET.has(loan.status)) {
+    throw new LoanConflictError(
+      `Loan ${loan.loan_no} has not been approved (${loan.status.replace(/_/g, " ").toLowerCase()}), so a payment cannot be recorded against it.`,
+    );
+  }
   if (!["CURRENT", "OVERDUE"].includes(loan.status)) {
     throw new LoanConflictError(
       `This loan is ${loan.status.replace(/_/g, " ").toLowerCase()}, so a payment cannot be recorded against it.`,
