@@ -169,8 +169,8 @@ export function BarangayAssetModule({
 
   return (
     // the fm layout is a fixed height column with overflow hidden, so the screen owns its scroll
-    <div className={styles.scope + " flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto overflow-x-hidden p-6"}>
-      <div className="-mx-2 -mt-2 flex flex-wrap items-start justify-between gap-3 bg-background/95 px-2 pt-2 pb-2 backdrop-blur supports-[backdrop-filter]:bg-background/80 sticky top-0 z-30">
+    <div className={styles.scope + " flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col gap-4 overflow-hidden p-4 sm:h-[calc(100dvh-4rem)]"}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-2xl font-semibold tracking-tight">Barangay Asset Inventory</h1>

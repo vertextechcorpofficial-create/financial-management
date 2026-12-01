@@ -1,9 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { ArrowDown, ArrowUp, ArrowLeftRight, ChevronsUpDown, History, Undo2, UserPlus } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import {
   Table,
   TableBody,
@@ -14,6 +13,7 @@ import {
 } from "@/components/ui/table";
 import type { CustodyRow, LguOffice } from "../../types";
 import type { CustodySortKey } from "../services/assetCustody";
+import { CustodyRowActions } from "./CustodyRowActions";
 
 interface CustodyTableProps {
   rows: CustodyRow[];
@@ -86,9 +86,8 @@ export function CustodyTable({ rows, offices, loading, sort, dir, onSort, onIssu
   }
 
   return (
-    <div className="overflow-x-auto">
-      <Table>
-        <TableHeader>
+    <Table>
+        <TableHeader className="sticky top-0 z-10 bg-background">
           <TableRow>
             <SortHeader label="Property No." sortKey="property_no" sort={sort} dir={dir} onSort={onSort} />
             <TableHead>Description</TableHead>
@@ -97,7 +96,7 @@ export function CustodyTable({ rows, offices, loading, sort, dir, onSort, onIssu
             <TableHead>Office</TableHead>
             <TableHead>Documents</TableHead>
             <TableHead>Last movement</TableHead>
-            <TableHead className="w-[170px] text-right">Actions</TableHead>
+            <TableHead className="w-[130px] text-right">Actions</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -123,25 +122,13 @@ export function CustodyTable({ rows, offices, loading, sort, dir, onSort, onIssu
               <TableCell className="text-sm">{row.documentCount}</TableCell>
               <TableCell className="whitespace-nowrap text-sm">{row.lastMovementDate ?? "-"}</TableCell>
               <TableCell className="text-right">
-                <div className="flex justify-end gap-1">
-                  <Button variant="ghost" size="icon" aria-label="Issue" onClick={() => onIssue(row)}>
-                    <UserPlus className="h-4 w-4" />
-                  </Button>
-                  <Button variant="ghost" size="icon" aria-label="Transfer" onClick={() => onTransfer(row)}>
-                    <ArrowLeftRight className="h-4 w-4" />
-                  </Button>
-                  <Button variant="ghost" size="icon" aria-label="Return" onClick={() => onReturn(row)}>
-                    <Undo2 className="h-4 w-4" />
-                  </Button>
-                  <Button variant="ghost" size="icon" aria-label="History" onClick={() => onHistory(row)}>
-                    <History className="h-4 w-4" />
-                  </Button>
+                <div className="flex justify-end">
+                  <CustodyRowActions row={row} onIssue={onIssue} onTransfer={onTransfer} onReturn={onReturn} onHistory={onHistory} />
                 </div>
               </TableCell>
             </TableRow>
           ))}
         </TableBody>
       </Table>
-    </div>
   );
 }

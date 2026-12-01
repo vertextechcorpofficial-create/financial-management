@@ -68,7 +68,7 @@ export function ReportsTab({ barangayId, setError }: { barangayId: number; setEr
     (kind === "count" && countId ? "&countId=" + countId : "");
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto rounded-xl border border-border/70 bg-card/40 p-3">
       <div className="flex flex-wrap items-center gap-2">
         {(Object.keys(REPORT_LABELS) as (keyof typeof REPORT_LABELS)[]).map((k) => (
           <Button key={k} size="sm" variant={kind === k ? "default" : "outline"} onClick={() => setKind(k)}>

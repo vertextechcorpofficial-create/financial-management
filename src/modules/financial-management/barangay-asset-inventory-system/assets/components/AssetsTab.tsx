@@ -16,7 +16,7 @@ import type { BrgyAsset, BrgyCondition, BrgyHistoryEntry, BrgySettings, BrgyStat
 import { BRGY_CONDITIONS, BRGY_STATUSES, projectedTotal, projectedValue } from "../../types";
 import { call, Field, money, offerable, peso, today, type Lookups } from "../../shared/ui";
 import { printAssetLabel } from "../../shared/brgyLabel";
-import { Pager } from "../../shared/Pager";
+import { TableFooter } from "../../shared/TableFooter";
 
 /* ---------------------------------------------------------------- assets */
 
@@ -46,7 +46,7 @@ export function AssetsTab({
   const [condition, setCondition] = React.useState("all");
   const [loading, setLoading] = React.useState(false);
   const [page, setPage] = React.useState(1);
-  const PAGE_SIZE = 25;
+  const PAGE_SIZE = 50;
   const [addOpen, setAddOpen] = React.useState(false);
   const [editTarget, setEditTarget] = React.useState<BrgyAsset | null>(null);
   const [detail, setDetail] = React.useState<{ asset: BrgyAsset; history: BrgyHistoryEntry[]; projected: number; projectedTotalValue: number } | null>(null);
@@ -98,7 +98,7 @@ export function AssetsTab({
   const officeName = (id: number | null) => lookups.offices.find((o) => o.id === id)?.name ?? "";
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, code, barcode, serial..." className="w-full max-w-sm" />
         <select className="cursor-pointer h-9 rounded-md border bg-background px-3 text-sm" value={status} onChange={(e) => setStatus(e.target.value)}>
@@ -139,8 +139,8 @@ export function AssetsTab({
         </div>
       </div>
 
-      <div className="rounded-md border">
-        <div className="overflow-x-auto">
+      <div className="mt-1 min-h-0 flex-1 overflow-hidden rounded-xl border border-border/70 bg-card/40">
+        <div className="h-full w-full overflow-auto">
         <table className="w-full min-w-[70rem] text-sm">
           <thead className="sticky top-0 z-10 bg-background">
             <tr className="border-b bg-muted/40 text-left">
@@ -191,7 +191,7 @@ export function AssetsTab({
         </div>
       </div>
 
-      <Pager page={page} pageSize={PAGE_SIZE} total={total} onChange={setPage} />
+      <TableFooter page={page} pageSize={PAGE_SIZE} total={total} onPageChange={setPage} noun="asset" />
 
       <AddAssetDialog
         open={addOpen}
