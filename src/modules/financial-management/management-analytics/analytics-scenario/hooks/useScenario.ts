@@ -26,7 +26,7 @@ export function useScenario() {
         setLoaded(true);
       }
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "The planner could not be read.");
+      setError(loadError instanceof Error ? loadError.message : "Failed to load scenarios.");
     } finally {
       setIsLoading(false);
     }

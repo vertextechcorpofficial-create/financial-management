@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { TableFooter } from "../../shared/TableFooter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -75,6 +76,8 @@ function AccountsCard({ setNotice, setError }: { setNotice: (v: string | null) =
   const [query, setQuery] = React.useState("");
   const [roleFilter, setRoleFilter] = React.useState("");
   const [drafts, setDrafts] = React.useState<Record<string, string>>({});
+  const [page, setPage] = React.useState(1);
+  const PAGE_SIZE = 50;
   const [busy, setBusy] = React.useState(false);
 
   const load = React.useCallback(async () => {
@@ -144,7 +147,7 @@ function AccountsCard({ setNotice, setError }: { setNotice: (v: string | null) =
   }
 
   return (
-    <div className="rounded-md border p-4">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/70 bg-card/40 p-4">
       <div className="text-sm font-medium">Accounts and roles</div>
       <div className="mt-1 text-sm text-muted-foreground">
         The two roles that may use this module, Municipal and System Admin. Turning a role off keeps it on record for audit.
@@ -179,7 +182,7 @@ function AccountsCard({ setNotice, setError }: { setNotice: (v: string | null) =
         <span className="text-xs text-muted-foreground">{rows.length} account(s)</span>
       </div>
 
-      <div className="mt-3 overflow-x-auto">
+      <div className="mt-3 min-h-0 flex-1 overflow-auto">
         <table className="w-full text-sm">
           <thead className="sticky top-0 z-10 bg-background">
             <tr className="border-b text-left">
@@ -191,7 +194,7 @@ function AccountsCard({ setNotice, setError }: { setNotice: (v: string | null) =
             </tr>
           </thead>
           <tbody>
-            {rows.slice(0, 50).map((account) => {
+            {rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((account) => {
               const held = heldBy.get(account.email.toLowerCase()) ?? [];
               return (
                 <tr key={account.email} className="border-b last:border-0">
@@ -251,7 +254,14 @@ function AccountsCard({ setNotice, setError }: { setNotice: (v: string | null) =
           </tbody>
         </table>
       </div>
-      {rows.length > 50 ? <div className="mt-2 text-xs text-muted-foreground">Showing the first 50 of {rows.length}. Use the filter to narrow it.</div> : null}
+      <TableFooter
+        page={page}
+        pageSize={PAGE_SIZE}
+        total={rows.length}
+        onPageChange={setPage}
+        noun="account"
+        pageSizes={[20, 50, 100]}
+      />
     </div>
   );
 }
@@ -338,7 +348,7 @@ function ListCard({
   }
 
   return (
-    <div className="rounded-md border p-4">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/70 bg-card/40 p-4">
       <div className="text-sm font-medium">{title}</div>
       <div className="mt-1 text-sm text-muted-foreground">{hint}</div>
 
@@ -375,7 +385,7 @@ function ListCard({
         </Button>
       </div>
 
-      <div className="mt-3 overflow-x-auto">
+      <div className="mt-3 min-h-0 flex-1 overflow-auto">
         <table className="w-full text-sm">
           <thead className="sticky top-0 z-10 bg-background">
             <tr className="border-b text-left">
@@ -389,7 +399,7 @@ function ListCard({
           </thead>
           <tbody>
             {rows.map((row) => {
-              const values = { ...row.values, ...(edits[row.id] ?? {}) };
+              const values = { ...row.values, ...edits[row.id] };
               return (
                 <tr key={row.id} className="border-b last:border-0">
                   {columns.map((column) => (
@@ -398,7 +408,7 @@ function ListCard({
                         <select
                           className="cursor-pointer h-9 rounded-md border bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
                           value={valueOf(values, column.field)}
-                          onChange={(e) => setEdits({ ...edits, [row.id]: { ...(edits[row.id] ?? {}), [column.field]: e.target.value } })}
+                          onChange={(e) => setEdits({ ...edits, [row.id]: { ...edits[row.id], [column.field]: e.target.value } })}
                         >
                           <option value="">choose</option>
                           {(column.options ?? []).map((option) => (
@@ -410,7 +420,7 @@ function ListCard({
                       ) : (
                         <Input
                           value={valueOf(values, column.field)}
-                          onChange={(e) => setEdits({ ...edits, [row.id]: { ...(edits[row.id] ?? {}), [column.field]: e.target.value } })}
+                          onChange={(e) => setEdits({ ...edits, [row.id]: { ...edits[row.id], [column.field]: e.target.value } })}
                         />
                       )}
                     </td>
@@ -511,7 +521,7 @@ export function LguSystemAdminScreen({ email }: { email: string | null }) {
   const active = specs.find((spec) => spec.kind === tab) ?? specs[0];
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-6">
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-hidden p-4">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="text-2xl font-semibold tracking-tight">LGU Asset Management, System Admin</h1>
         <Badge variant="outline">System Admin</Badge>

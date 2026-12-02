@@ -4,7 +4,7 @@ export type FundDecision = { status: "APPROVED" | "REJECTED"; decidedBy: FundRef
 export type FundRecord = {
   id: string; docNo: string; name: string; status: string; imprestAmount: string; perVoucherLimit: string; approvalThreshold: string; expectedCash: string;
   version: number; createdAt: string; branch: FundReference | null; department: FundReference | null; division: FundReference | null;
-  custodian: FundReference | null; requestedBy: FundReference | null; fundAccount: FundReference | null;
+  custodian: FundReference | null; requestedBy: FundReference | null; fundAccount: FundReference | null; company: FundReference | null;
   approvedAmount: string | null; approvedAt: string | null; approvedBy: FundReference | null; decision: FundDecision | null;
 };
 export type FundDetails = {

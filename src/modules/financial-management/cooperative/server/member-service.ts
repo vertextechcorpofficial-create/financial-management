@@ -20,6 +20,7 @@ import {
   membershipDocumentStatus,
   percentOfCents,
   readPostedPayroll,
+  readMembershipPosting,
   readSavingsEntries,
   readStatementMember,
   signedCentsToAmount,
@@ -462,23 +463,6 @@ export async function submitMembership(payload: unknown, actor: { actorId: numbe
   return { ...result, check };
 }
 
-async function readPosting(journalId: number | null) {
-  if (!journalId) return { journalNo: null, orNo: null };
-  const journalQuery = new URLSearchParams({
-    fields: "journal_no", limit: "1", filter: JSON.stringify({ id: { _eq: journalId } }),
-  });
-  const receiptQuery = new URLSearchParams({
-    fields: "or_no", limit: "1", filter: JSON.stringify({ journal_id: { _eq: journalId } }),
-  });
-  const [journal, receipt] = await Promise.all([
-    readDirectusItems("cooperative_journals", journalQuery),
-    readDirectusItems("cooperative_official_receipts", receiptQuery),
-  ]);
-  const journals = z.object({ data: z.array(z.object({ journal_no: z.string() })) }).parse(journal).data;
-  const receipts = z.object({ data: z.array(z.object({ or_no: z.string() })) }).parse(receipt).data;
-  return { journalNo: journals[0]?.journal_no ?? null, orNo: receipts[0]?.or_no ?? null };
-}
-
 export async function getMemberDetail(userId: number): Promise<MemberDetail> {
   const dataset = await loadMemberDataset();
   const item = itemForEmployee(dataset, userId);
@@ -489,7 +473,7 @@ export async function getMemberDetail(userId: number): Promise<MemberDetail> {
   const [payroll, savingsEntries, posting, loanViews, withdrawalSource] = await Promise.all([
     latestPayrollReference(userId, asOf),
     current ? readSavingsEntries(current.id) : [],
-    readPosting(current?.journal_id ?? null),
+    readMembershipPosting(current?.journal_id ?? null),
     current ? readMemberLoans([current.id], asOf, true) : null,
     current ? readWithdrawalBalances([current.id]) : null,
   ]);

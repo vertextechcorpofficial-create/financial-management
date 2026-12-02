@@ -36,6 +36,7 @@ function peso(value: number): string {
 export function BulkAssetDialog({ open, lookups, busy, onClose, onSubmit }: BulkAssetDialogProps) {
   const [description, setDescription] = React.useState("");
   const [classId, setClassId] = React.useState("");
+  const [itemTypeId, setItemTypeId] = React.useState("");
   const [quantity, setQuantity] = React.useState("2");
   const [batchTotal, setBatchTotal] = React.useState("");
   const [acquisitionDate, setAcquisitionDate] = React.useState(today());
@@ -57,6 +58,7 @@ export function BulkAssetDialog({ open, lookups, busy, onClose, onSubmit }: Bulk
     setError(null);
     setDescription("");
     setClassId("");
+    setItemTypeId("");
     setQuantity("2");
     setBatchTotal("");
     setAcquisitionDate(today());
@@ -105,6 +107,7 @@ export function BulkAssetDialog({ open, lookups, busy, onClose, onSubmit }: Bulk
       await onSubmit({
         description: description.trim(),
         class_id: Number(classId),
+        item_type_id: itemTypeId ? Number(itemTypeId) : null,
         quantity: qty,
         batch_total: total,
         acquisition_date: acquisitionDate,
@@ -145,6 +148,16 @@ export function BulkAssetDialog({ open, lookups, busy, onClose, onSubmit }: Bulk
           <div className="grid gap-2">
             <Label>Asset class</Label>
             <SearchableSelect options={classOptions} value={classId} onChange={pickClass} placeholder="Select class" />
+          </div>
+
+          <div className="grid gap-2">
+            <Label>Item type</Label>
+            <SearchableSelect
+              options={lookups.itemTypes.map((t) => ({ label: t.name, value: String(t.id) }))}
+              value={itemTypeId}
+              onChange={setItemTypeId}
+              placeholder={lookups.itemTypes.length ? "Select item type" : "No item types yet"}
+            />
           </div>
 
           <div className="grid gap-2">
@@ -237,6 +250,10 @@ export function BulkAssetDialog({ open, lookups, busy, onClose, onSubmit }: Bulk
                 Classification: <span className="font-medium">{semi ? "Semi-expendable, ICS" : "PPE, PAR"}</span>
               </span>
             </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Each unit keeps the same voucher, class and office. Tags are per unit, so the barcode, RFID
+              code, security tag and photo are added to each asset afterwards from Edit Details.
+            </p>
             <p className="mt-1 text-xs text-muted-foreground">
               {peso(unitCost)} x {qty} = {peso(unitCost * qty)}
               {remainder !== 0 ? " plus " + peso(remainder) + " unallocated, kept on the batch" : ", which matches the voucher exactly"}

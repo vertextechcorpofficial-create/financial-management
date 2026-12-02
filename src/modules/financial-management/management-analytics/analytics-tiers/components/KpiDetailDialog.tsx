@@ -63,12 +63,41 @@ export function KpiDetailDialog({
   detail,
   open,
   onOpenChange,
+  loading = false,
+  error = null,
+  companyCode = "ALL",
 }: {
   detail: CatalogDetail | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  loading?: boolean;
+  error?: string | null;
+  companyCode?: string;
 }) {
-  if (!detail) return null;
+  if (!open && !detail) return null;
+
+  if (!detail) {
+    return (
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent showCloseButton={false} className="w-[95vw] rounded-2xl p-6 sm:max-w-[480px]">
+          <DialogHeader>
+            <DialogTitle className="text-base">{error ? "Unable to load KPI" : "Loading KPI details…"}</DialogTitle>
+            <DialogDescription className="text-xs">
+              {error ?? (loading ? "Fetching readings, targets, and forecast data." : "No KPI selected.")}
+            </DialogDescription>
+          </DialogHeader>
+          <footer className="mt-4 flex justify-end">
+            <DialogClose asChild>
+              <Button variant="outline" size="sm">
+                Close
+              </Button>
+            </DialogClose>
+          </footer>
+        </DialogContent>
+      </Dialog>
+    );
+  }
+
   const { row, points, status, forecast } = detail;
   const meta = STATUS_META[status.code];
   const recent = points.slice(-6).reverse();
@@ -110,9 +139,9 @@ export function KpiDetailDialog({
             <header className="flex items-center justify-between border-b border-border/60 bg-muted/20 px-4 py-2">
               <span className="text-[11px] uppercase tracking-wide text-muted-foreground">Readings against target</span>
               <span className="mt-0.5 text-xs text-muted-foreground">
-                breach odds{" "}
+                Breach probability:{" "}
                 {forecast?.breachProbability === null || forecast?.breachProbability === undefined
-                  ? "not modelled yet"
+                  ? "Not modeled"
                   : `${Math.round(forecast.breachProbability * 100)}%`}
               </span>
             </header>
@@ -132,6 +161,7 @@ export function KpiDetailDialog({
             kpiKey={row.kpi.kpi_key}
             period={row.period ?? phtToday().slice(0, 7)}
             sourceCodes={row.kpi.source_codes}
+            companyCode={companyCode}
           />
 
           <div className="grid gap-4 md:grid-cols-2">

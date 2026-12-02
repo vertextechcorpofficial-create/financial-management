@@ -14,6 +14,21 @@ import { dividendActionDetails, dividendInputs, type DividendBasis, type Dividen
 import { useDividendRead } from "./useDividendRead";
 
 const empty: DividendInputs = { netSurplus: "", reservePercent: "", educationPercent: "", savingsSharePercent: "" };
+
+function cleanSurplus(value: string) {
+  const plain = value.replace(/,/g, "").replace(/[^\d.]/g, "");
+  if (!plain) return "";
+  const [whole = "", ...fraction] = plain.split(".");
+  return `${(whole || "0").slice(0, 10)}${fraction.length ? "." + fraction.join("").slice(0, 2) : ""}`;
+}
+
+function formatSurplus(value: string) {
+  const cleaned = cleanSurplus(value);
+  if (!cleaned) return "";
+  const [whole, fraction = ""] = cleaned.split(".");
+  return `${Number(whole || "0").toLocaleString("en-US")}.${(fraction + "00").slice(0, 2)}`;
+}
+
 const fields = [
   ["netSurplus", "Net operating surplus (₱)"],
   ["reservePercent", "Reserve fund (%)"],
@@ -35,10 +50,12 @@ export default function DividendsModule({ currentYear }: { currentYear: number }
   const posted = result.data?.posted;
   const basis = useDividendRead<DividendBasis>(result.data && !posted ? endpoint + "/basis" : null);
   const draft = result.data?.draft;
-  const saved = draft?.values ?? empty;
+  const saved = draft ? { ...draft.values, netSurplus: formatSurplus(draft.values.netSurplus) } : empty;
   const values = { ...saved, ...edits };
-  const parsed = dividendInputs.safeParse(values);
-  const dirty = fields.some(([key]) => values[key] !== saved[key]);
+  const normalized = { ...values, netSurplus: cleanSurplus(values.netSurplus) };
+  const savedNormalized = { ...saved, netSurplus: cleanSurplus(saved.netSurplus) };
+  const parsed = dividendInputs.safeParse(normalized);
+  const dirty = fields.some(([key]) => normalized[key] !== savedNormalized[key]);
   const editable = !posted && Boolean(result.data) && !result.loading && !result.error && !saving;
   const preview = posted ? readDividendAllocation(posted.allocation) :
     !result.loading && !result.error && !basis.loading && !basis.error && basis.data && parsed.success
@@ -142,18 +159,30 @@ export default function DividendsModule({ currentYear }: { currentYear: number }
               return <div key={key} className="space-y-1">
                 <label htmlFor={`dividend-${key}`} className="block text-sm font-medium">{label}</label>
                 <Input id={`dividend-${key}`} inputMode="decimal" value={values[key]} disabled={!editable}
+                  placeholder={key === "netSurplus" ? "0.00" : undefined}
+                  maxLength={key === "netSurplus" ? 17 : undefined}
                   aria-invalid={Boolean(error)} aria-describedby={error ? `dividend-${key}-error` : undefined}
                   onChange={event => {
-                    const value = event.target.value;
+                    const value = key === "netSurplus" ? cleanSurplus(event.target.value) : event.target.value;
                     setEdits(previous => {
                       const next = { ...previous };
-                      if (value === saved[key]) delete next[key];
+                      const savedValue = key === "netSurplus" ? cleanSurplus(saved[key]) : saved[key];
+                      if (value === savedValue) delete next[key];
                       else next[key] = value;
                       return next;
                     });
                     setFieldErrors(previous => ({ ...previous, [key]: undefined }));
                     setFeedback(previous => previous?.conflict ? previous : undefined);
-                  }} />
+                  }}
+                  onBlur={key === "netSurplus" ? event => {
+                    const formatted = formatSurplus(event.target.value);
+                    setEdits(previous => {
+                      const next = { ...previous };
+                      if (cleanSurplus(formatted) === cleanSurplus(saved[key])) delete next[key];
+                      else next[key] = formatted;
+                      return next;
+                    });
+                  } : undefined} />
                 {error && <span id={`dividend-${key}-error`} className="block text-sm text-destructive">{error}</span>}
               </div>;
             })}

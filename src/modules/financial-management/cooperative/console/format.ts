@@ -36,6 +36,43 @@ export const formatDateTime = (value: string) => {
 export const percent = (value: number) => `${Number(value.toFixed(2))}%`;
 export const round2 = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
 
+// Amount inputs keep up to 10 whole digits and 2 decimals while the user types,
+// then render with US grouping on blur.
+export function cleanAmount(value: string) {
+  const plain = value.replace(/,/g, "").replace(/[^\d.]/g, "");
+  if (!plain) return "";
+  const [whole = "", ...fraction] = plain.split(".");
+  return `${(whole || "0").slice(0, 10)}${fraction.length ? "." + fraction.join("").slice(0, 2) : ""}`;
+}
+
+export function cleanSignedAmount(value: string) {
+  const negative = value.trimStart().startsWith("-");
+  const cleaned = cleanAmount(value);
+  if (!cleaned) return negative ? "-" : "";
+  return negative ? "-" + cleaned : cleaned;
+}
+
+export function formatAmountInput(value: string) {
+  const cleaned = cleanAmount(value);
+  if (!cleaned) return "";
+  const [whole, fraction = ""] = cleaned.split(".");
+  return `${Number(whole || "0").toLocaleString("en-US")}.${(fraction + "00").slice(0, 2)}`;
+}
+
+export function formatSignedAmountInput(value: string) {
+  const cleaned = cleanSignedAmount(value).replace(/\.$/, "");
+  if (!cleaned || cleaned === "-") return "";
+  const negative = cleaned.startsWith("-");
+  const [whole, fraction = ""] = (negative ? cleaned.slice(1) : cleaned).split(".");
+  const formatted = `${Number(whole || "0").toLocaleString("en-US")}.${(fraction + "00").slice(0, 2)}`;
+  return negative ? "-" + formatted : formatted;
+}
+
+export function amountPayload(value: string) {
+  const cleaned = cleanAmount(value).replace(/\.$/, "");
+  return cleaned || null;
+}
+
 export const today = () => {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Manila",

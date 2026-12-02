@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { TableFooter } from "../../shared/TableFooter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -115,7 +116,7 @@ export function LguConsole({ barangays, barangayId }: { barangays: Brgy[]; baran
   }
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
       <p className="text-sm text-muted-foreground">
         Municipal assets that can be handed to a barangay. Choose the receiving barangay first, then send a row.
       </p>
@@ -139,7 +140,7 @@ export function LguConsole({ barangays, barangayId }: { barangays: Brgy[]; baran
 
       {feedError ? <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{feedError}</div> : null}
 
-      <div className="rounded-md border">
+      <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-border/70 bg-card/40">
         <div className="flex flex-wrap items-center gap-2 border-b bg-muted/40 p-2 text-sm font-medium">
           LGU assets available
           {target ? (
@@ -185,11 +186,13 @@ export function LguConsole({ barangays, barangayId }: { barangays: Brgy[]; baran
         </table>
       </div>
 
+      <TableFooter page={1} pageSize={50} total={assets.length} onPageChange={() => undefined} noun="asset" />
+
         </>
       ) : null}
 
       {pane === "returns" ? (
-      <div className="rounded-md border">
+      <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-border/70 bg-card/40">
         <div className="border-b bg-muted/40 p-2 text-sm font-medium">Incoming returns from barangays</div>
         <table className="w-full text-sm">
           <tbody>

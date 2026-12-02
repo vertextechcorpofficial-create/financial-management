@@ -6,8 +6,6 @@ import { COOKIE_NAME } from "@/lib/auth-utils";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const DEFAULT_ERP_BASE = "http://goatedcodoer:8076";
-
 const ALLOWED_ENDPOINTS = new Set([
   "financial-summary",
   "org/units",
@@ -34,6 +32,10 @@ const ALLOWED_QUERY_KEYS = new Set([
   "year",
   "country",
   "unitCode",
+  "site",
+  "driverCode",
+  "search",
+  "sort",
   "page",
   "size",
   "limit",
@@ -43,30 +45,9 @@ const ALLOWED_QUERY_KEYS = new Set([
   "companyCode",
 ]);
 
-async function resolveErpBaseUrl(): Promise<string> {
-  const directusBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim().replace(/\/+$/, "");
-  const directusToken = (process.env.DIRECTUS_STATIC_TOKEN || "").trim();
-  if (directusBase) {
-    try {
-      const filter = encodeURIComponent(
-        JSON.stringify({ company_code: { _eq: "MEN2" }, status: { _eq: "ACTIVE" } }),
-      );
-      const url = `${directusBase}/items/company_list?filter=${filter}&fields=company_code,springboot&limit=1`;
-      const res = await fetch(url, {
-        headers: directusToken ? { Authorization: `Bearer ${directusToken}` } : {},
-        signal: AbortSignal.timeout(5000),
-        cache: "no-store",
-      });
-      if (res.ok) {
-        const body = (await res.json()) as { data?: Array<{ springboot?: string | null }> };
-        const springboot = body.data?.[0]?.springboot?.trim().replace(/\/+$/, "");
-        if (springboot) return springboot;
-      }
-    } catch {
-      // Fall back to configured Spring URL if company_list cannot be read right now.
-    }
-  }
-  return (process.env.SPRING_API_BASE_URL || DEFAULT_ERP_BASE).trim().replace(/\/+$/, "");
+function resolveErpBaseUrl(): string | null {
+  const configured = (process.env.SPRING_API_BASE_URL || "").trim().replace(/\/+$/, "");
+  return configured || null;
 }
 
 export async function GET(request: Request) {
@@ -95,7 +76,13 @@ export async function GET(request: Request) {
     if (value !== "") forwarded.set(key, value);
   }
 
-  const baseUrl = await resolveErpBaseUrl();
+  const baseUrl = resolveErpBaseUrl();
+  if (!baseUrl) {
+    return NextResponse.json(
+      { success: false, error: "SPRING_API_BASE_URL is not configured." },
+      { status: 500 },
+    );
+  }
   const qs = forwarded.toString();
   const targetUrl = `${baseUrl}/api/management-analytics/${endpoint}${qs ? `?${qs}` : ""}`;
 

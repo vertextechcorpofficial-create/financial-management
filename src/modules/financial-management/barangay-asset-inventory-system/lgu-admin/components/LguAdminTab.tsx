@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { TableFooter } from "../../shared/TableFooter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { ReferenceKind } from "../../admin/services/brgyAdmin";
@@ -98,11 +99,11 @@ function ReferenceCard({
   const [busy, setBusy] = React.useState(false);
 
   function valuesFor(row: ReferenceRow): Record<string, string> {
-    return { ...row.values, ...(edits[row.id] ?? {}) };
+    return { ...row.values, ...edits[row.id] };
   }
 
   function setEdit(id: number, field: string, value: string) {
-    setEdits((prev) => ({ ...prev, [id]: { ...(prev[id] ?? {}), [field]: value } }));
+    setEdits((prev) => ({ ...prev, [id]: { ...prev[id], [field]: value } }));
   }
 
   async function act(row: ReferenceRow, action: "retire" | "restore" | "delete") {
@@ -159,7 +160,7 @@ function ReferenceCard({
   }
 
   return (
-    <div className="rounded-md border p-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-4">
       <div className="text-sm font-medium">{title}</div>
       {hint ? <div className="mt-1 text-sm text-muted-foreground">{hint}</div> : null}
       {canEdit ? null : (
@@ -201,7 +202,8 @@ function ReferenceCard({
         </div>
       ) : null}
 
-      <div className="mt-3 overflow-x-auto">
+      {rows.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">Nothing here yet.</p> : null}
+      <div className="mt-3 min-h-0 flex-1 overflow-auto rounded-xl border border-border/70 bg-card/40">
         <table className="w-full text-sm">
           <thead className="sticky top-0 z-10 bg-background">
             <tr className="border-b text-left">
@@ -267,7 +269,8 @@ function ReferenceCard({
           </tbody>
         </table>
       </div>
-      {rows.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">Nothing here yet.</p> : null}
+
+      <TableFooter page={1} pageSize={50} total={rows.length} onPageChange={() => undefined} noun="row" />
     </div>
   );
 }
@@ -386,7 +389,7 @@ export function LguAdminTab({
   }, [lists]);
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="text-sm font-medium">Reference lists</div>

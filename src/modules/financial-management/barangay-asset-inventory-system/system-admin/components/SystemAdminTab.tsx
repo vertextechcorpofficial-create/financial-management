@@ -4,7 +4,7 @@ import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { call } from "../../shared/ui";
-import { Pager } from "../../shared/Pager";
+import { TableFooter } from "../../shared/TableFooter";
 import { BARANGAY_ROLES, JSON_HEADERS, keyOf, messageOf, ROLE_LABEL, ROLES } from "../../admin/shared/adminCommon";
 
 /**
@@ -59,7 +59,7 @@ export function SystemAdminTab({
   const [roleFilter, setRoleFilter] = React.useState("");
   const [barangayFilter, setBarangayFilter] = React.useState("");
   const [page, setPage] = React.useState(1);
-  const PAGE_SIZE = 25;
+  const PAGE_SIZE = 50;
   const [busyKey, setBusyKey] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(true);
 
@@ -188,8 +188,8 @@ export function SystemAdminTab({
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="rounded-md border p-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/70 bg-card/40 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="text-sm font-medium">Users and roles</div>
           <Button size="sm" variant="outline" disabled={busyKey !== null || loading} onClick={() => void load()}>
@@ -251,7 +251,7 @@ export function SystemAdminTab({
           </span>
         </div>
 
-        <div className="mt-3 overflow-x-auto">
+        <div className="mt-3 min-h-0 flex-1 overflow-auto rounded-xl border border-border/70 bg-card/40">
           <table className="w-full text-sm">
             <thead className="sticky top-0 z-10 bg-background">
               <tr className="border-b text-left">
@@ -353,7 +353,7 @@ export function SystemAdminTab({
           </table>
         </div>
         <div className="mt-2">
-          <Pager page={page} pageSize={PAGE_SIZE} total={filteredUsers.length} onChange={setPage} noun="account" />
+          <TableFooter page={page} pageSize={PAGE_SIZE} total={filteredUsers.length} onPageChange={setPage} noun="account" />
         </div>
       </div>
     </div>

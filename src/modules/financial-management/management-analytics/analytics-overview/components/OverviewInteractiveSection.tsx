@@ -282,8 +282,8 @@ export function OverviewInteractiveSection({
             </div>
             <p className="mt-0.5 text-xs text-muted-foreground">
               {isGroupView
-                ? `Consolidated summary across ${payload.companies.length} active entities in company_list for ${shortMonth(payload.asOf)}.`
-                : `${payload.company?.industry ?? "Operating Entity"} · As of ${shortMonth(payload.asOf)}. Click any KPI to drill across all four analytics tiers.`}
+                ? `Consolidated summary across ${payload.companies.length} active entities for ${shortMonth(payload.asOf)}.`
+                : `${payload.company?.industry ?? "Operating Entity"} · As of ${shortMonth(payload.asOf)}. Select a KPI to view details.`}
             </p>
           </div>
           <span className="rounded-lg border border-border/70 bg-muted/40 px-2.5 py-1 font-mono text-xs font-medium tabular-nums text-muted-foreground">
@@ -671,7 +671,7 @@ export function OverviewInteractiveSection({
         <Panel>
           <PanelHead
             title="Group Entity Scorecard"
-            description="Every active entity registered in company_list. Click any row to isolate that company's KPIs and diagnostics."
+            description="Active entities in the group. Select a row to view that company's KPIs and diagnostics."
             count={`${entitySummaries.length} entities`}
           />
           <div className="overflow-x-auto">
@@ -824,9 +824,8 @@ export function OverviewInteractiveSection({
 
           {rows.length === 0 ? (
             <Callout tone="info" title={`No live ERP KPIs returned for ${payload.company?.name ?? activeSelection}`}>
-              This entity is active in <code className="font-mono text-[11px]">company_list</code>, but its ERP server
-              is not yet publishing Management Analytics readings. Switch to <strong>All Companies</strong> or{" "}
-              <strong>MEN2</strong> to view live metrics.
+              This entity is active, but its ERP server is not yet publishing Management Analytics readings. Switch to{" "}
+              <strong>All Companies</strong> or <strong>MEN2</strong> to view live metrics.
             </Callout>
           ) : filteredCards.length === 0 ? (
             <Panel className="p-8 text-center text-sm text-muted-foreground">
@@ -920,7 +919,10 @@ export function OverviewInteractiveSection({
         </div>
 
         <aside className="space-y-4 xl:col-span-4">
-          <OverviewFinancialBento asOf={payload.asOf} />
+          <OverviewFinancialBento
+          asOf={payload.asOf}
+          companyCode={isGroupView ? "ALL" : (payload.company?.code ?? activeSelection)}
+        />
 
           <Panel>
             <PanelHead
@@ -1050,6 +1052,7 @@ export function OverviewInteractiveSection({
 
       <KpiDetailDrawer
         row={drawerRow}
+        companyCode={isGroupView ? "ALL" : (payload.company?.code ?? activeSelection)}
         companyName={isGroupView ? "Group (Consolidated)" : (payload.company?.name ?? activeSelection)}
         asOf={payload.asOf}
         currency={currency}
