@@ -181,7 +181,7 @@ export function ReadingDialog({
                 <SelectTrigger className="h-9 w-full">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent className="min-w-[200px] [&_[data-slot=select-item]]:whitespace-nowrap">
+                <SelectContent position="popper" sideOffset={4} className="max-h-60 min-w-[200px] [&_[data-slot=select-item]]:whitespace-nowrap">
                   <SelectItem value="ACTUAL">Actual</SelectItem>
                   <SelectItem value="PROVISIONAL">Provisional</SelectItem>
                 </SelectContent>
@@ -193,7 +193,7 @@ export function ReadingDialog({
                 <SelectTrigger className="h-9 w-full">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent className="max-h-60 min-w-[200px] [&_[data-slot=select-item]]:whitespace-nowrap">
+                <SelectContent position="popper" sideOffset={4} className="max-h-60 min-w-[200px] [&_[data-slot=select-item]]:whitespace-nowrap">
                   <SelectItem value="MANUAL">Typed in</SelectItem>
                   {sources
                     .filter((code) => code !== "MANUAL")

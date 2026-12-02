@@ -5,21 +5,25 @@ import { useSearchParams } from "next/navigation";
 import { cn } from "@/lib/utils";
 
 import { CURRENCY_PARAM, FX_PHP_PER_USD, type CurrencyCode } from "./analytics-screens";
-import { MicroLabel, Panel, PanelHead, SampleBadge } from "./BoardKit";
+import { MicroLabel, Panel, PanelHead } from "./BoardKit";
 import { useErpEndpoint } from "./useErpEndpoint";
 import { formatNumber } from "../services/engine";
 
+interface OpexCategory {
+  code: string;
+  label: string;
+  actual: number;
+  budget?: number | null;
+  priorMonth?: number | null;
+}
+
 interface OpexBreakdownPayload {
   sample?: boolean;
+  companyCode?: string;
   totalActual?: number;
   totalBudget?: number | null;
-  categories?: Array<{
-    code: string;
-    label: string;
-    actual: number;
-    budget?: number | null;
-    priorMonth?: number | null;
-  }>;
+  categories?: OpexCategory[];
+  companies?: OpexBreakdownPayload[];
 }
 
 interface AgingBucket {
@@ -30,9 +34,77 @@ interface AgingBucket {
 
 interface WorkingCapitalAgingPayload {
   sample?: boolean;
+  companyCode?: string;
   arAging?: AgingBucket[];
   apAging?: AgingBucket[];
   inventoryAging?: AgingBucket[];
+  companies?: WorkingCapitalAgingPayload[];
+}
+
+function aggregateAgingBuckets(lists: Array<AgingBucket[] | undefined>): AgingBucket[] {
+  const byBucket = new Map<string, number>();
+  for (const list of lists) {
+    if (!list) continue;
+    for (const item of list) {
+      byBucket.set(item.bucket, (byBucket.get(item.bucket) ?? 0) + (item.amount || 0));
+    }
+  }
+  const total = Array.from(byBucket.values()).reduce((sum, amt) => sum + amt, 0);
+  return Array.from(byBucket.entries()).map(([bucket, amount]) => ({
+    bucket,
+    amount,
+    sharePct: total > 0 ? (amount / total) * 100 : 0,
+  }));
+}
+
+function normalizeAgingPayload(data: WorkingCapitalAgingPayload | null): WorkingCapitalAgingPayload | null {
+  if (!data) return null;
+  if (!data.companies?.length) return data;
+  return {
+    sample: data.sample,
+    companyCode: data.companyCode,
+    arAging: aggregateAgingBuckets(data.companies.map((c) => c.arAging)),
+    apAging: aggregateAgingBuckets(data.companies.map((c) => c.apAging)),
+    inventoryAging: aggregateAgingBuckets(data.companies.map((c) => c.inventoryAging)),
+  };
+}
+
+function normalizeOpexPayload(data: OpexBreakdownPayload | null): OpexBreakdownPayload | null {
+  if (!data) return null;
+  if (!data.companies?.length) return data;
+  const byCode = new Map<string, { code: string; label: string; actual: number; budget: number | null }>();
+  let totalActual = 0;
+  let totalBudget: number | null = null;
+
+  for (const comp of data.companies) {
+    const compActual =
+      comp.totalActual ?? (comp.categories?.reduce((sum, c) => sum + (c.actual || 0), 0) ?? 0);
+    totalActual += compActual;
+    if (comp.totalBudget !== null && comp.totalBudget !== undefined) {
+      totalBudget = (totalBudget ?? 0) + comp.totalBudget;
+    }
+    for (const cat of comp.categories ?? []) {
+      const existing = byCode.get(cat.code);
+      const nextBudget =
+        cat.budget !== null && cat.budget !== undefined
+          ? (existing?.budget ?? 0) + cat.budget
+          : (existing?.budget ?? null);
+      byCode.set(cat.code, {
+        code: cat.code,
+        label: existing?.label ?? cat.label,
+        actual: (existing?.actual ?? 0) + (cat.actual || 0),
+        budget: nextBudget,
+      });
+    }
+  }
+
+  return {
+    sample: data.sample,
+    companyCode: data.companyCode,
+    totalActual,
+    totalBudget,
+    categories: Array.from(byCode.values()),
+  };
 }
 
 const BUCKET_LABEL: Record<string, string> = {
@@ -100,31 +172,46 @@ function AgingBarRow({
   );
 }
 
-export function OverviewFinancialBento({ asOf, companyCode }: { asOf: string; companyCode: string }) {
+export function OverviewFinancialBento({
+  asOf,
+  companyCode,
+  layout = "vertical",
+}: {
+  asOf: string;
+  companyCode: string;
+  layout?: "vertical" | "horizontal";
+}) {
   const search = useSearchParams();
   const currency: CurrencyCode = search.get(CURRENCY_PARAM) === "USD" ? "USD" : "PHP";
   const scale = currency === "USD" ? 1 / FX_PHP_PER_USD : 1;
   const symbol = currency === "USD" ? "$" : "₱";
 
-  const opex = useErpEndpoint<OpexBreakdownPayload>("financial/opex-breakdown", { period: asOf, companyCode });
+  const opexSupported = companyCode.toUpperCase() !== "RSM";
+  const opex = useErpEndpoint<OpexBreakdownPayload>(
+    opexSupported ? "financial/opex-breakdown" : null,
+    { period: asOf, companyCode },
+  );
   const aging = useErpEndpoint<WorkingCapitalAgingPayload>("financial/working-capital-aging", { period: asOf, companyCode });
 
   if (!opex.loading && !aging.loading && !opex.available && !aging.available) {
     return null;
   }
 
+  const opexData = normalizeOpexPayload(opex.data);
+  const agingData = normalizeAgingPayload(aging.data);
+
   const maxCat = Math.max(
     1,
-    ...(opex.data?.categories?.flatMap((c) => [c.actual, c.budget ?? 0]) ?? [1]),
+    ...(opexData?.categories?.flatMap((c) => [c.actual, c.budget ?? 0]) ?? [1]),
   );
-  const totalActual = opex.data?.totalActual ?? 0;
-  const totalBudget = opex.data?.totalBudget ?? null;
+  const totalActual = opexData?.totalActual ?? 0;
+  const totalBudget = opexData?.totalBudget ?? null;
   const hasTotalBudget = totalBudget !== null && totalBudget > 0;
 
-  return (
-    <div className="space-y-4">
+  const cards = (
+    <>
       {/* Opex Spend Composition */}
-      <Panel>
+      <Panel className="flex flex-col">
         <PanelHead
           title="Opex Spend Composition"
           description={
@@ -132,14 +219,18 @@ export function OverviewFinancialBento({ asOf, companyCode }: { asOf: string; co
               ? "ERP expense accounts vs monthly budget."
               : "ERP expense accounts by share (no budget entered)."
           }
-          right={opex.sample ? <SampleBadge /> : null}
+          right={null}
         />
-        <div className="p-4">
-          {opex.loading ? (
-            <p className="py-5 text-center text-xs text-muted-foreground">Loading Opex breakdown…</p>
-          ) : !opex.available || !opex.data?.categories?.length ? (
+        <div className="flex-1 p-4">
+          {!opexSupported ? (
             <p className="py-5 text-center text-xs text-muted-foreground">
-              Opex breakdown endpoint not available yet.
+              No Opex breakdown configured for Holdings ({companyCode.toUpperCase()}).
+            </p>
+          ) : opex.loading ? (
+            <p className="py-5 text-center text-xs text-muted-foreground">Loading Opex breakdown…</p>
+          ) : !opex.available || !opexData?.categories?.length ? (
+            <p className="py-5 text-center text-xs text-muted-foreground">
+              No Opex data for this period.
             </p>
           ) : (
             <div className="space-y-3">
@@ -169,7 +260,7 @@ export function OverviewFinancialBento({ asOf, companyCode }: { asOf: string; co
               </div>
 
               <div className="space-y-2.5">
-                {opex.data.categories.map((cat) => {
+                {opexData.categories.map((cat) => {
                   const catBudget = cat.budget ?? null;
                   const hasCatBudget = catBudget !== null && catBudget > 0;
                   const over = hasCatBudget && cat.actual > catBudget;
@@ -228,34 +319,40 @@ export function OverviewFinancialBento({ asOf, companyCode }: { asOf: string; co
       </Panel>
 
       {/* Working Capital & Aging Velocity */}
-      <Panel>
+      <Panel className="flex flex-col">
         <PanelHead
           title="Working Capital & Aging"
           description="AR, AP, and Inventory aging profile."
-          right={aging.sample ? <SampleBadge /> : null}
+          right={null}
         />
-        <div className="p-4">
+        <div className="flex-1 p-4">
           {aging.loading ? (
             <p className="py-5 text-center text-xs text-muted-foreground">Loading aging velocity…</p>
-          ) : !aging.available || !aging.data ? (
+          ) : !aging.available || !agingData ? (
             <p className="py-5 text-center text-xs text-muted-foreground">
               Working capital aging endpoint not available yet.
             </p>
           ) : (
             <div className="space-y-4">
-              {aging.data.arAging?.length ? (
-                <AgingBarRow title="Accounts Receivable" buckets={aging.data.arAging} symbol={symbol} scale={scale} />
+              {agingData.arAging?.length ? (
+                <AgingBarRow title="Accounts Receivable" buckets={agingData.arAging} symbol={symbol} scale={scale} />
               ) : null}
-              {aging.data.apAging?.length ? (
-                <AgingBarRow title="Accounts Payable" buckets={aging.data.apAging} symbol={symbol} scale={scale} />
+              {agingData.apAging?.length ? (
+                <AgingBarRow title="Accounts Payable" buckets={agingData.apAging} symbol={symbol} scale={scale} />
               ) : null}
-              {aging.data.inventoryAging?.length ? (
-                <AgingBarRow title="Inventory Aging" buckets={aging.data.inventoryAging} symbol={symbol} scale={scale} />
+              {agingData.inventoryAging?.length ? (
+                <AgingBarRow title="Inventory Aging" buckets={agingData.inventoryAging} symbol={symbol} scale={scale} />
               ) : null}
             </div>
           )}
         </div>
       </Panel>
-    </div>
+    </>
   );
+
+  if (layout === "horizontal") {
+    return cards;
+  }
+
+  return <div className="space-y-4">{cards}</div>;
 }

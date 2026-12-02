@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -70,10 +70,87 @@ export function Legend({ items }: { items: Array<{ label: string; className: str
   );
 }
 
+const TONE_HEX: Record<Tone, string> = {
+  success: "#059669",
+  info: "#0284c7",
+  warning: "#d97706",
+  primary: "#0d9488",
+  danger: "#e11d48",
+  muted: "#64748b",
+};
+
 /** Twelve-month trend with gradient area fill and target line. */
-export function Sparkline({ points, tone = "primary" }: { points: ChartPoint[]; tone?: Tone }) {
+export function Sparkline({
+  points,
+  tone = "primary",
+  width = 124,
+  height = 40,
+  className,
+  showLabels = false,
+}: {
+  points: ChartPoint[];
+  tone?: Tone;
+  width?: number;
+  height?: number;
+  className?: string;
+  showLabels?: boolean;
+}) {
+  const gradientId = useId();
   const series = points.slice(-12).filter((point) => point.actual !== null);
-  if (series.length < 2) return <span className="font-mono text-[11px] text-muted-foreground">—</span>;
+  if (series.length === 0) return <span className="font-mono text-[11px] text-muted-foreground">—</span>;
+
+  const color = TONE_HEX[tone];
+  const padX = 4;
+  const padTop = 5;
+  const padBottom = 4;
+  const baselineY = height - padBottom;
+  const plotHeight = Math.max(1, height - padTop - padBottom);
+
+  if (series.length === 1) {
+    const pt = series[0];
+    const val = pt.actual as number;
+    const tgt = pt.target;
+    const hasDiff = tgt !== null && tgt !== val;
+    const min = hasDiff ? Math.min(val, tgt) : val;
+    const max = hasDiff ? Math.max(val, tgt) : val;
+    const span = max - min || 1;
+    const ySingle = (v: number) =>
+      hasDiff ? baselineY - ((v - min) / span) * plotHeight : padTop + plotHeight / 2;
+    const dotX = width - padX - 2;
+    const dotY = ySingle(val);
+    const tgtY = tgt !== null ? ySingle(tgt) : null;
+
+    return (
+      <div className={cn("min-w-0", showLabels ? "w-full" : "inline-block")}>
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          className={cn("overflow-visible", className ?? "h-[40px] w-[124px]")}
+          aria-hidden
+        >
+          {tgtY !== null ? (
+            <line
+              x1={padX}
+              x2={width - padX}
+              y1={tgtY}
+              y2={tgtY}
+              stroke="currentColor"
+              strokeWidth={1}
+              strokeDasharray="3 2"
+              className="text-muted-foreground/50"
+            />
+          ) : null}
+          <circle cx={dotX} cy={dotY} r={5.5} fill={color} fillOpacity={0.2} />
+          <circle cx={dotX} cy={dotY} r={2.5} fill={color} />
+        </svg>
+        {showLabels ? (
+          <div className="mt-0.5 flex items-center justify-between font-mono text-[9.5px] tabular-nums text-muted-foreground/80">
+            <span>{shortMonth(pt.period)}</span>
+            <span>1 mo</span>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
 
   const values = series.map((point) => point.actual as number);
   const targets = series.map((point) => point.target).filter((value): value is number => value !== null);
@@ -81,34 +158,52 @@ export function Sparkline({ points, tone = "primary" }: { points: ChartPoint[]; 
   const min = Math.min(...all);
   const max = Math.max(...all);
   const span = max - min || Math.abs(max) || 1;
-  const width = 124;
-  const height = 40;
-  const x = (index: number) => 2 + (index / Math.max(1, series.length - 1)) * (width - 6);
-  const y = (value: number) => height - 4 - ((value - min) / span) * (height - 10);
+  const x = (index: number) => padX + (index / Math.max(1, series.length - 1)) * (width - padX * 2);
+  const y = (value: number) => baselineY - ((value - min) / span) * plotHeight;
   const path = values.map((value, index) => `${index === 0 ? "M" : "L"}${x(index).toFixed(1)} ${y(value).toFixed(1)}`).join(" ");
-  const area = `${path} L${x(values.length - 1).toFixed(1)} ${height} L${x(0).toFixed(1)} ${height} Z`;
+  const area = `${path} L${x(values.length - 1).toFixed(1)} ${baselineY.toFixed(1)} L${x(0).toFixed(1)} ${baselineY.toFixed(1)} Z`;
   const lastX = x(values.length - 1);
   const lastY = y(values[values.length - 1]);
+  const firstPeriod = series[0]?.period;
+  const lastPeriod = series[series.length - 1]?.period;
 
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} className="h-[40px] w-[124px] overflow-visible" aria-hidden>
-      <path d={area} fill="currentColor" className={cn(TONE_TEXT[tone], "opacity-[0.12]")} />
-      {targets.length > 0 ? (
-        <path
-          d={series
-            .map((point, index) => `${index === 0 ? "M" : "L"}${x(index).toFixed(1)} ${y(point.target ?? values[index]).toFixed(1)}`)
-            .join(" ")}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={1}
-          strokeDasharray="3 2"
-          className="text-muted-foreground/50"
-        />
+    <div className={cn("min-w-0", showLabels ? "w-full" : "inline-block")}>
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className={cn("overflow-visible", className ?? "h-[40px] w-[124px]")}
+        aria-hidden
+      >
+        <defs>
+          <linearGradient id={gradientId} gradientUnits="userSpaceOnUse" x1="0" y1={padTop} x2="0" y2={baselineY}>
+            <stop offset="0%" stopColor={color} stopOpacity={0.18} />
+            <stop offset="100%" stopColor={color} stopOpacity={0} />
+          </linearGradient>
+        </defs>
+        <path d={area} fill={`url(#${gradientId})`} />
+        {targets.length > 0 ? (
+          <path
+            d={series
+              .map((point, index) => `${index === 0 ? "M" : "L"}${x(index).toFixed(1)} ${y(point.target ?? values[index]).toFixed(1)}`)
+              .join(" ")}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1}
+            strokeDasharray="3 2"
+            className="text-muted-foreground/50"
+          />
+        ) : null}
+        <path d={path} fill="none" stroke={color} strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx={lastX} cy={lastY} r={4.5} fill={color} fillOpacity={0.2} />
+        <circle cx={lastX} cy={lastY} r={2.2} fill={color} />
+      </svg>
+      {showLabels && firstPeriod && lastPeriod ? (
+        <div className="mt-0.5 flex items-center justify-between font-mono text-[9.5px] tabular-nums text-muted-foreground/80">
+          <span>{shortMonth(firstPeriod)}</span>
+          <span>{shortMonth(lastPeriod)}</span>
+        </div>
       ) : null}
-      <path d={path} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={TONE_TEXT[tone]} />
-      <circle cx={lastX} cy={lastY} r={5} fill="currentColor" className={cn(TONE_TEXT[tone], "opacity-20")} />
-      <circle cx={lastX} cy={lastY} r={2.5} fill="currentColor" className={TONE_TEXT[tone]} />
-    </svg>
+    </div>
   );
 }
 

@@ -289,7 +289,7 @@ export function AnalyticsChrome({ children }: { children: ReactNode }) {
               <SelectTrigger className="h-6 w-[88px] border-0 bg-transparent px-1 font-mono text-xs font-semibold tabular-nums shadow-none focus:ring-0">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent className="max-h-60">
+              <SelectContent position="popper" sideOffset={4} className="max-h-60 [&_[data-slot=select-item]]:whitespace-nowrap">
                 {periodOptions.map((month) => (
                   <SelectItem key={month} value={month} className="font-mono tabular-nums">
                     {month}
@@ -306,7 +306,7 @@ export function AnalyticsChrome({ children }: { children: ReactNode }) {
               <SelectTrigger className="h-6 w-[126px] border-0 bg-transparent px-1 text-xs font-medium shadow-none focus:ring-0">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent className="max-h-60">
+              <SelectContent position="popper" sideOffset={4} className="max-h-60 [&_[data-slot=select-item]]:whitespace-nowrap">
                 {COMPARE_OPTIONS.map((opt) => (
                   <SelectItem key={opt.value} value={opt.value}>
                     {opt.label}

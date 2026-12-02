@@ -56,7 +56,7 @@ export function ExceptionTable({
   if (rows.length === 0) {
     return (
       <div className="px-4 py-10 text-center text-sm text-muted-foreground">
-        No exception matches these filters. Run a scan for the month, or clear the filters.
+        No exceptions match these filters.
       </div>
     );
   }

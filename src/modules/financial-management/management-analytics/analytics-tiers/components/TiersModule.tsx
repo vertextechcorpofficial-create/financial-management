@@ -74,13 +74,8 @@ export function TiersModule() {
         title="Analytics Taxonomy & KPI Catalogue"
         subtitle={
           catalog.period
-            ? `Descriptive, Diagnostic, Predictive, and Prescriptive KPI taxonomy as of ${catalog.period}.`
-            : "Descriptive, Diagnostic, Predictive, and Prescriptive KPI taxonomy."
-        }
-        meta={
-          <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium tabular-nums text-muted-foreground">
-            {formatNumber(catalog.total, 0)} {catalog.total === 1 ? "measure" : "measures"}
-          </span>
+            ? `Four-tier analytics taxonomy and KPI catalogue · ${catalog.period}`
+            : "Four-tier analytics taxonomy and KPI catalogue."
         }
       />
 
@@ -93,7 +88,7 @@ export function TiersModule() {
       <Panel>
         <PanelHead
           title="Measure Catalogue"
-          description={`Grouped by measure category · newest reading month${catalog.period ? ` ${catalog.period}` : ""}`}
+          description={catalog.period ? `Latest reading ${catalog.period}` : undefined}
           count={`${formatNumber(catalog.total, 0)} KPI${catalog.total === 1 ? "" : "s"}`}
         />
 
@@ -153,7 +148,7 @@ export function TiersModule() {
               <SelectTrigger className="h-9 w-full" aria-label="Filter by domain">
                 <SelectValue placeholder="Every domain" />
               </SelectTrigger>
-              <SelectContent className="max-h-60 min-w-[200px] [&_[data-slot=select-item]]:whitespace-nowrap">
+              <SelectContent position="popper" sideOffset={4} className="max-h-60 min-w-[200px] [&_[data-slot=select-item]]:whitespace-nowrap">
                 <SelectItem value="ALL">Every domain</SelectItem>
                 {catalog.domains.map((domain) => (
                   <SelectItem key={domain} value={domain}>

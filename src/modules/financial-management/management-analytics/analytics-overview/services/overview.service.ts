@@ -20,9 +20,29 @@ const MONTHS = 24;
 
 interface LiveErpReading {
   kpiKey: string;
+  companyCode?: string;
+  companyId?: number;
   period: string;
   value: number | null;
   basis?: string;
+  sample?: boolean;
+  sourceCode?: string;
+}
+
+interface LiveErpRangePoint {
+  period: string;
+  value: number | null;
+  target?: number | null;
+  basis?: string;
+}
+
+interface LiveErpRangeSeries {
+  kpiKey: string;
+  companyCode?: string;
+  companyId?: number;
+  sourceCode?: string;
+  sample?: boolean;
+  points?: LiveErpRangePoint[];
 }
 
 interface ActiveCompanyInfo {
@@ -77,6 +97,35 @@ async function fetchLiveErpReadings(
       data?: { readings?: LiveErpReading[] };
     } | null;
     return body?.success ? (body.data?.readings ?? []) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchLiveErpRange(
+  fromPeriod: string,
+  toPeriod: string,
+  springboot: string,
+  companyCode: string,
+): Promise<LiveErpRangeSeries[] | null> {
+  if (!springboot) return null;
+  try {
+    const cookieStore = await cookies();
+    const token = cookieStore.get(COOKIE_NAME)?.value;
+    if (!token) return null;
+    const qs = new URLSearchParams({ from: fromPeriod, to: toPeriod, companyCode });
+    const res = await fetch(`${springboot}/api/management-analytics/kpi-readings/range?${qs.toString()}`, {
+      method: "GET",
+      headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(8000),
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const body = (await res.json().catch(() => null)) as {
+      success?: boolean;
+      data?: { series?: LiveErpRangeSeries[] };
+    } | null;
+    return body?.success ? (body.data?.series ?? []) : null;
   } catch {
     return null;
   }
@@ -237,27 +286,33 @@ export async function loadOverview(params: { company?: string; asOf?: string }):
   const kpis = isGroupView
     ? allActiveKpis.filter((kpi) => !distTemplate || kpi.company_id === distTemplate.id)
     : allActiveKpis.filter((kpi) => company && kpi.company_id === company.id);
-  const liveKpiIds = kpis.map((k) => k.id);
+  const scorecardKpiIds = (isGroupView ? allActiveKpis : kpis).map((k) => k.id);
   const policy = loadPolicy(settingRows.rows.map((row) => ({ setting_key: asString(row.setting_key), value: asString(row.value) })));
   const erpBase = (process.env.SPRING_API_BASE_URL || "").trim().replace(/\/+$/, "");
 
-  const [targetRows, actualRows, liveErpReadings] = await Promise.all([
-    liveKpiIds.length > 0
+  const rangeFrom = periods[Math.max(0, periods.length - 12)];
+  const liveCompanyCode = isGroupView ? "ALL" : (company?.code ?? "ALL");
+
+  const [targetRows, actualRows, liveErpReadings, liveErpRange] = await Promise.all([
+    scorecardKpiIds.length > 0
       ? listItems<Record<string, unknown>>("ma_kpi_target", {
           fields: ["kpi_id", "period", "target"],
-          filter: { period: { _in: periods }, kpi_id: { _in: liveKpiIds } },
+          filter: { period: { _in: periods }, kpi_id: { _in: scorecardKpiIds } },
           limit: 6000,
         })
       : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
-    liveKpiIds.length > 0
+    scorecardKpiIds.length > 0
       ? listItems<Record<string, unknown>>("ma_kpi_actual", {
           fields: ["kpi_id", "period", "value", "basis"],
-          filter: { period: { _in: periods }, source_code: { _eq: "ERP" }, kpi_id: { _in: liveKpiIds } },
+          filter: { period: { _in: periods }, source_code: { _eq: "ERP" }, kpi_id: { _in: scorecardKpiIds } },
           limit: 6000,
         })
       : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
     erpBase
-      ? fetchLiveErpReadings(asOf, erpBase, isGroupView ? "ALL" : (company?.code ?? "ALL"))
+      ? fetchLiveErpReadings(asOf, erpBase, liveCompanyCode)
+      : Promise.resolve(null),
+    erpBase
+      ? fetchLiveErpRange(rangeFrom, asOf, erpBase, liveCompanyCode)
       : Promise.resolve(null),
   ]);
 
@@ -271,17 +326,38 @@ export async function loadOverview(params: { company?: string; asOf?: string }):
     });
   }
 
-  // Overlay live ERP API readings for `asOf` so the screen always matches ERP_SERVER directly
+  // Overlay live/sample ERP API historical range (12 months) and `asOf` readings across all active KPIs
+  const sampleCompanyIds = new Set<number>();
+  const kpiByKey = new Map(allActiveKpis.map((k) => [k.kpi_key, k]));
+  const matchKpiByKey = (key: string): KpiRow | undefined =>
+    kpiByKey.get(key) ?? (key.startsWith("dist.") ? kpiByKey.get(`men2.${key.slice(5)}`) : undefined);
+
+  if (liveErpRange) {
+    for (const series of liveErpRange) {
+      const kpi = matchKpiByKey(series.kpiKey);
+      if (!kpi || !Array.isArray(series.points)) continue;
+      let hasNumericPoint = false;
+      for (const pt of series.points) {
+        if (!pt.period) continue;
+        if (typeof pt.value === "number" && Number.isFinite(pt.value)) {
+          actuals.set(`${kpi.id}|${pt.period}`, { value: pt.value, basis: pt.basis || "ACTUAL" });
+          hasNumericPoint = true;
+        }
+      }
+      if (hasNumericPoint && (series.sample || series.sourceCode === "SAMPLE")) {
+        sampleCompanyIds.add(kpi.company_id);
+      }
+    }
+  }
+
   if (liveErpReadings) {
-    const kpiByKey = new Map(kpis.map((k) => [k.kpi_key, k]));
     for (const reading of liveErpReadings) {
-      const kpi =
-        kpiByKey.get(reading.kpiKey) ??
-        (reading.kpiKey.startsWith("dist.") ? kpiByKey.get(`men2.${reading.kpiKey.slice(5)}`) : undefined);
+      const kpi = matchKpiByKey(reading.kpiKey);
       if (!kpi) continue;
       const cellKey = `${kpi.id}|${asOf}`;
       if (typeof reading.value === "number" && Number.isFinite(reading.value)) {
         actuals.set(cellKey, { value: reading.value, basis: reading.basis || "ACTUAL" });
+        if (reading.sample || reading.sourceCode === "SAMPLE") sampleCompanyIds.add(kpi.company_id);
       } else {
         actuals.delete(cellKey);
       }
@@ -344,23 +420,42 @@ export async function loadOverview(params: { company?: string; asOf?: string }):
       };
     });
 
-  const companyScorecard = company
-    ? [
-        {
-          id: company.id,
-          code: company.code,
-          name: company.name,
-          industry: company.industry ?? "Operating Entity",
-          revenueWeight: company.revenue_weight,
-          health,
-          onTrack: counts.ON_TRACK + counts.FAVORABLE,
-          watch: counts.WATCH + counts.PROVISIONAL,
-          breach: counts.CONFIRMED,
-          escalated: exceptions.filter((ex) => ex.status === "ESCALATED").length,
-          topIssue: null,
-        },
-      ]
-    : [];
+  const allExceptions = exceptionRows.rows.map(mapException);
+  const scorecardCompanies = company ? [company] : companies;
+  const companyScorecard = scorecardCompanies.map((c) => {
+    const cKpis = allActiveKpis.filter((k) => k.company_id === c.id);
+    const cStatuses = cKpis.map((k) => ({ kpi: k, ...statusFor(k) }));
+    const cCounts: Record<StatusCode, number> = { ON_TRACK: 0, WATCH: 0, PROVISIONAL: 0, CONFIRMED: 0, FAVORABLE: 0, NO_DATA: 0 };
+    for (const item of cStatuses) cCounts[item.status.code] += 1;
+    const scoredCount = cStatuses.filter((item) => item.status.code !== "NO_DATA").length;
+    const cHealth = scoredCount > 0 ? healthScore(cStatuses.map((item) => item.status)) : null;
+    const historyStart = Math.max(0, periods.length - 12);
+    const healthHistory = periods.slice(historyStart).map((period, offset) => {
+      const idx = historyStart + offset;
+      const monthStatuses = cStatuses.map((item) => statusOf(item.kpi, item.points, idx, policy));
+      const hasReadings = monthStatuses.some((s) => s.code !== "NO_DATA");
+      return { period, value: hasReadings ? healthScore(monthStatuses) : null };
+    });
+    const worst = cStatuses
+      .filter((item) => item.status.deviation?.unfavorable)
+      .sort((a, b) => Math.abs(b.status.deviation?.ratio ?? 0) - Math.abs(a.status.deviation?.ratio ?? 0))[0];
+    return {
+      id: c.id,
+      code: c.code,
+      name: c.name,
+      industry: c.industry ?? "Operating Entity",
+      revenueWeight: c.revenue_weight,
+      kpiCount: cKpis.length,
+      hasSample: sampleCompanyIds.has(c.id),
+      health: cHealth,
+      healthHistory,
+      onTrack: cCounts.ON_TRACK + cCounts.FAVORABLE,
+      watch: cCounts.WATCH + cCounts.PROVISIONAL,
+      breach: cCounts.CONFIRMED,
+      escalated: allExceptions.filter((ex) => ex.company_id === c.id && ex.status === "ESCALATED").length,
+      topIssue: worst ? { kpiName: worst.kpi.name, varianceText: worst.status.deviation?.text ?? "" } : null,
+    };
+  });
 
   const now = Date.now();
   const sources = sourceRows.rows

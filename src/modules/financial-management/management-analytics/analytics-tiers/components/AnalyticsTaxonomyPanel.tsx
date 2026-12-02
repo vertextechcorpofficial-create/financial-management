@@ -322,7 +322,7 @@ export function AnalyticsTaxonomyPanel({
                 />
                 {kpi.domain === "WORKFORCE" ? (
                   <Callout tone="info" title="Data Privacy Act (RA 10173)">
-                    WorkSync attendance records are aggregated to unit and company level to protect employee personal data.
+                    Aggregated to unit and company level to protect personal data.
                   </Callout>
                 ) : null}
               </div>
@@ -376,7 +376,7 @@ export function AnalyticsTaxonomyPanel({
                     </div>
                     {(fc.breachProbability ?? 0) > 0.6 ? (
                       <Callout tone="danger" title="High breach probability (>60%)">
-                        Consider initiating preventive action before the variance confirms.
+                        Initiate preventive action before variance confirms.
                       </Callout>
                     ) : null}
                   </>
@@ -388,15 +388,15 @@ export function AnalyticsTaxonomyPanel({
               <div className="space-y-4">
                 <Callout tone="primary" title={`Owner: ${kpi.owner_position ?? "Company General Manager"}`}>
                   {detail.status.memoRequired
-                    ? "KPI is in breach. File a root-cause memo in Variance Protocol and track remediation until closed."
-                    : "KPI is within tolerance. Adjust the slider below to model sensitivity."}
+                    ? "In breach — file a root-cause memo in Variance Protocol."
+                    : "Within tolerance. Adjust slider to model recovery."}
                 </Callout>
                 <div className="rounded-lg border border-border/60 p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <div>
-                      <p className="text-sm font-semibold">Scenario: sensitivity analysis</p>
+                      <p className="text-sm font-semibold">Sensitivity Analysis</p>
                       <p className="text-xs text-muted-foreground">
-                        Drag to model what percentage of the variance gap is removed by remediation.
+                        Share of variance gap removed by remediation.
                       </p>
                     </div>
                     <Badge variant="outline" className="font-mono tabular-nums">

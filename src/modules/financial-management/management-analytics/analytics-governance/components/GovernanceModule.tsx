@@ -101,19 +101,18 @@ function BaselinesPanel({ data, onSave, busy }: { data: GovernancePayload; busy:
 
   return (
     <div className="space-y-4">
-      <Callout tone="info" title="Variance & notification rules live on Alerts & Policy">
-        To edit confirmation windows, sustained-breach rules, spike overrides, memo deadlines, or channel delivery,
-        open{" "}
+      <Callout tone="info" title="Variance & notification rules">
+        Edit confirmation, spike, memo, and delivery rules in{" "}
         <Link href="/fm/management-analytics/analytics-alerts?tab=policy" className="font-medium underline">
-          Alerts &amp; Policy → Policy &amp; Delivery
+          Alerts &amp; Policy
         </Link>
-        . Changes logged there automatically enter the Governance Sign-off audit trail.
+        .
       </Callout>
 
       <Panel>
         <PanelHead
           title="Scenario Baselines"
-          description="Annual revenue, imported COGS share, and USD share assumptions used by Scenario Planner."
+          description="Annual assumptions for Scenario Planner."
           count={baselines.length}
         />
         <SettingRows rows={baselines} draft={draft} setDraft={setDraft} busy={busy} onSave={onSave} />
@@ -157,7 +156,7 @@ function GrantDialog({
       <DialogContent showCloseButton={false} className="flex max-h-[85vh] w-[95vw] flex-col overflow-hidden rounded-2xl p-0 sm:max-w-[560px]">
         <DialogHeader className="space-y-1 border-b border-border px-6 py-4">
           <DialogTitle className="text-base font-semibold">Grant access</DialogTitle>
-          <p className="text-xs text-muted-foreground">A person can hold more than one role, and one role can be granted per company.</p>
+          <p className="text-xs text-muted-foreground">Assign a role and company scope.</p>
         </DialogHeader>
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4">
           <div className="space-y-1.5">
@@ -175,7 +174,7 @@ function GrantDialog({
             <label className="text-xs font-medium text-muted-foreground">Role</label>
             <Select value={roleId} onValueChange={setRoleId}>
               <SelectTrigger className="h-9 w-full"><SelectValue placeholder="Choose a role" /></SelectTrigger>
-              <SelectContent className="max-h-60 min-w-[200px] [&_[data-slot=select-item]]:whitespace-nowrap">
+              <SelectContent position="popper" sideOffset={4} className="max-h-60 min-w-[200px] [&_[data-slot=select-item]]:whitespace-nowrap">
                 {data.roles.map((role) => (
                   <SelectItem key={role.id} value={String(role.id)}>{role.name}</SelectItem>
                 ))}
@@ -186,7 +185,7 @@ function GrantDialog({
             <label className="text-xs font-medium text-muted-foreground">Company</label>
             <Select value={companyId} onValueChange={setCompanyId}>
               <SelectTrigger className="h-9 w-full"><SelectValue /></SelectTrigger>
-              <SelectContent className="max-h-60 min-w-[220px] [&_[data-slot=select-item]]:whitespace-nowrap">
+              <SelectContent position="popper" sideOffset={4} className="max-h-60 min-w-[220px] [&_[data-slot=select-item]]:whitespace-nowrap">
                 <SelectItem value="0">Every company</SelectItem>
                 {data.companies.filter((row) => row.kind === "OPERATING").map((row) => (
                   <SelectItem key={row.id} value={String(row.id)}>{row.name}</SelectItem>
@@ -234,8 +233,8 @@ function EditCompanyDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent showCloseButton={false} className="flex max-h-[85vh] w-[95vw] flex-col overflow-hidden rounded-2xl p-0 sm:max-w-[460px]">
         <DialogHeader className="space-y-1 border-b border-border px-6 py-4">
-          <DialogTitle className="text-base font-semibold">Edit Company Registry · {row.code}</DialogTitle>
-          <p className="text-xs text-muted-foreground">Updates display name and reporting currency across roll-ups.</p>
+          <DialogTitle className="text-base font-semibold">Edit Company · {row.code}</DialogTitle>
+          <p className="text-xs text-muted-foreground">Display name and reporting currency.</p>
         </DialogHeader>
         <div className="space-y-4 px-6 py-4">
           <div className="space-y-1.5">
@@ -274,7 +273,7 @@ function RemoveAccessDialog({
       <DialogContent showCloseButton={false} className="flex max-h-[85vh] w-[95vw] flex-col overflow-hidden rounded-2xl p-0 sm:max-w-[425px]">
         <DialogHeader className="space-y-1 border-b border-border px-6 py-4">
           <DialogTitle className="text-base font-semibold">Remove access</DialogTitle>
-          <p className="text-xs text-muted-foreground">The grant is deleted; the person keeps their other roles.</p>
+          <p className="text-xs text-muted-foreground">Other roles remain unchanged.</p>
         </DialogHeader>
         <div className="space-y-2 px-6 py-4 text-sm">
           <p>{row ? `${row.name} loses ${row.roleName} for ${row.companyLabel}.` : null}</p>
@@ -334,14 +333,14 @@ function RaiseChangeDialog({
       <DialogContent showCloseButton={false} className="flex max-h-[85vh] w-[95vw] flex-col overflow-hidden rounded-2xl p-0 sm:max-w-[560px]">
         <DialogHeader className="space-y-1 border-b border-border px-6 py-4">
           <DialogTitle className="text-base font-semibold">Raise a change</DialogTitle>
-          <p className="text-xs text-muted-foreground">Method and threshold changes require approval before taking effect.</p>
+          <p className="text-xs text-muted-foreground">Requires sign-off before taking effect.</p>
         </DialogHeader>
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4">
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-muted-foreground">Change type</label>
             <Select value={changeType} onValueChange={setChangeType}>
               <SelectTrigger className="h-9 w-full"><SelectValue /></SelectTrigger>
-              <SelectContent>
+              <SelectContent position="popper" sideOffset={4} className="max-h-60 [&_[data-slot=select-item]]:whitespace-nowrap">
                 {CHANGE_TYPES.map((ct) => (
                   <SelectItem key={ct.value} value={ct.value}>{ct.label}</SelectItem>
                 ))}
@@ -588,9 +587,8 @@ export function GovernanceModule() {
   return (
     <div className="space-y-4">
       <BoardHeader
-        eyebrow="Management Analytics · Controls & Directory"
         title="Access & Governance"
-        subtitle="Role access matrix, operating entities and accountability positions, KPI threshold catalog, scenario baselines, and formal change sign-off."
+        subtitle="Roles, entities, KPI rules, baselines, and change sign-offs."
         meta={
           <>
             <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium tabular-nums text-muted-foreground">
@@ -631,7 +629,6 @@ export function GovernanceModule() {
             <Panel>
               <PanelHead
                 title="Access grants"
-                description="Role determines domain visibility; assignment fixes company scope."
                 count={assignments.length}
                 right={
                   <Button size="sm" className="h-8 gap-1.5" onClick={() => setGrantOpen(true)} disabled={!data || data.users.length === 0}>
@@ -703,8 +700,7 @@ export function GovernanceModule() {
 
             <Panel>
               <PanelHead
-                title="Role Capabilities & Domain Matrix"
-                description="Explicit capabilities by role code and scope."
+                title="Role Matrix"
                 count={data?.roles.length ?? 0}
               />
               <AccessMatrix roles={data?.roles ?? []} companies={data?.companies ?? []} />
@@ -717,7 +713,7 @@ export function GovernanceModule() {
             <Panel>
               <PanelHead
                 title="Company Registry"
-                description="Operating and holding entities included in consolidation roll-ups."
+                description="Consolidation entities and reporting currencies."
                 count={`${data?.companies.length ?? 0} entities`}
               />
               <div className="overflow-x-auto border-t border-border/60">
@@ -766,7 +762,7 @@ export function GovernanceModule() {
             <Panel>
               <PanelHead
                 title="Positions per Company"
-                description="Accountable KPI owner positions mapped per entity."
+                description="KPI owner positions by entity."
                 count={`${positionsByCompany.length} entities`}
               />
               <div className="grid gap-3 border-t border-border/60 p-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -795,7 +791,7 @@ export function GovernanceModule() {
             <Panel>
               <PanelHead
                 title="KPI Catalog & Threshold Rules"
-                description="Active KPI definitions, thresholds, and owner positions. Raise a governance change request for any threshold or formula edit."
+                description="Active thresholds and owners. Raise a change to edit."
                 count={`${filteredKpis.length} measures`}
               />
               <div className="flex flex-wrap items-center gap-2 border-t border-border/60 px-4 py-3">
@@ -810,7 +806,7 @@ export function GovernanceModule() {
                 </div>
                 <Select value={kpiCompany} onValueChange={setKpiCompany}>
                   <SelectTrigger className="h-9 w-[190px] text-xs"><SelectValue placeholder="Every company" /></SelectTrigger>
-                  <SelectContent>
+                  <SelectContent position="popper" sideOffset={4} className="max-h-60 [&_[data-slot=select-item]]:whitespace-nowrap">
                     <SelectItem value="ALL">Every company</SelectItem>
                     {(data?.companies ?? []).map((c) => (
                       <SelectItem key={c.code} value={c.code}>{c.code} · {c.name}</SelectItem>
@@ -862,6 +858,13 @@ export function GovernanceModule() {
                         </td>
                       </tr>
                     ))}
+                    {filteredKpis.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-8 text-center text-sm text-muted-foreground">
+                          No matching KPIs.
+                        </td>
+                      </tr>
+                    ) : null}
                   </tbody>
                 </table>
               </div>
@@ -877,8 +880,8 @@ export function GovernanceModule() {
           <TabsContent value="changes" className="space-y-4">
             <Panel>
               <PanelHead
-                title="Changes raised for sign-off"
-                description="Method, threshold, and policy changes recorded with executive decision audit."
+                title="Change requests"
+                description="Pending and decided governance changes."
                 count={`${pendingChanges.length} pending`}
                 right={
                   <Button
