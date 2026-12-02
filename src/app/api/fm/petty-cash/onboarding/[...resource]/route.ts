@@ -5,7 +5,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ resource: string[] }> };
 const lists = new Set(["settings", "companies", "alerts", "master-links", "funds", "payees", "payee-account-options", "tax-rules", "readiness"]);
-const lookup = new Set(["accounts", "suppliers", "personnel", "departments", "branches", "companies"]);
+const lookup = new Set(["accounts", "personnel", "departments", "branches", "companies"]);
 async function forward(request: NextRequest, context: Context) {
   const { resource } = await context.params;
   const valid = resource.length === 1 && lists.has(resource[0])
