@@ -58,7 +58,7 @@ function LedgerWorkspace({ view }: { view: LedgerPage }) {
   const [selectedScheduleAsset, setScheduleAsset] = useState(() => params.get("property") ? `property:${params.get("property")}` : "");
   const [fromYear, setFromYear] = useState<number | null>(null);
   const [toYear, setToYear] = useState<number | null>(null);
-  const [breakdown, setBreakdown] = useState<"totals" | "asset">("totals");
+  const [breakdown, setBreakdown] = useState<"totals" | "asset">(() => params.get("property") ? "asset" : "totals");
   const [editing, setEditing] = useState<Asset | null>(null);
   const [selectedId, setSelectedId] = useState("");
   const [importing, setImporting] = useState(false);
