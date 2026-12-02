@@ -119,6 +119,11 @@ export interface CashIssuanceSummaryItem {
   dateApproved?: string;
   dateReleased?: string;
   datePosted?: string;
+  linkedExpense?: {
+    id: number;
+    status: string;
+    approvalTimeline?: ApprovalTimelineEntry[];
+  };
 }
 export interface CashIssuanceSalesmanGroup {
   encoderId: number;

@@ -278,11 +278,12 @@ export const ExpenseSummaryV2Module: React.FC = () => {
       const encoderId = Number(item.encoderId || 0);
       const encoderName = item.encoderName || (encoderId ? `Salesman #${encoderId}` : "Unassigned salesman");
       const current = groups.get(encoderId) || { encoderId, encoderName, items: [] };
-      current.items.push(item);
+      const linkedExpense = expenses.find((expense) => Number(expense.disbursement_id) === Number(item.id));
+      current.items.push(linkedExpense ? { ...item, linkedExpense: { id: linkedExpense.id, status: linkedExpense.status, approvalTimeline: linkedExpense.approval_timeline } } : item);
       groups.set(encoderId, current);
     });
     return [...groups.values()].sort((a, b) => a.encoderName.localeCompare(b.encoderName));
-  }, [cashIssuances]);
+  }, [cashIssuances, expenses]);
 
   // Selected encoder raw items (unfiltered by screen 2 filters, but scoped to encoder)
   const selectedEncoderExpenses = useMemo(() => {
@@ -419,17 +420,6 @@ export const ExpenseSummaryV2Module: React.FC = () => {
             cashEncoder={cashEncoder}
             onCashSortChange={setCashSort}
            onCashEncoderChange={setCashEncoder}
-           globalFilters={!selectedEncoderId ? <SummaryFiltersBar
-             filters={filters}
-             divisions={divisions}
-             departments={departments}
-             coas={coas}
-             encoders={allEncoders}
-             isEncoderSelected={false}
-             embedded
-             onFilterChange={handleFilterChange}
-             onResetFilters={handleResetFilters}
-           /> : null}
            onSelectEncoder={(userId, weekLabel) => {
              setSelectedEncoderId(userId);
              setSelectedWeekLabel(weekLabel || null);
