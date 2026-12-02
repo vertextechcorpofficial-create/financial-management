@@ -2,7 +2,7 @@
 
 import { Calendar, Users } from "lucide-react";
 
-import { Panel, SampleBadge } from "./BoardKit";
+import { Panel } from "./BoardKit";
 import { useErpEndpoint } from "./useErpEndpoint";
 
 interface HolidaysPayload {
@@ -12,7 +12,9 @@ interface HolidaysPayload {
 
 interface PositionsPayload {
   sample?: boolean;
+  companyCode?: string;
   positions?: Array<{ positionCode: string; title: string; isVacant?: boolean }>;
+  companies?: PositionsPayload[];
 }
 
 export function ErpSlaContextStrip({ period, companyCode = "ALL" }: { period: string; companyCode?: string }) {
@@ -24,8 +26,11 @@ export function ErpSlaContextStrip({ period, companyCode = "ALL" }: { period: st
   if (holidays.loading && positions.loading) return null;
 
   const upcomingHolidays = (holidays.data?.holidays ?? []).filter((h) => h.date >= `${period}-01`).slice(0, 3);
-  const vacantCount = (positions.data?.positions ?? []).filter((p) => p.isVacant).length;
-  const totalPositions = positions.data?.positions?.length ?? 0;
+  const allPositions = positions.data?.companies?.length
+    ? positions.data.companies.flatMap((c) => c.positions ?? [])
+    : (positions.data?.positions ?? []);
+  const vacantCount = allPositions.filter((p) => p.isVacant).length;
+  const totalPositions = allPositions.length;
 
   return (
     <Panel className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs">
@@ -46,7 +51,7 @@ export function ErpSlaContextStrip({ period, companyCode = "ALL" }: { period: st
           </span>
         ) : null}
       </div>
-      {holidays.sample || positions.sample ? <SampleBadge /> : null}
+      {null}
     </Panel>
   );
 }

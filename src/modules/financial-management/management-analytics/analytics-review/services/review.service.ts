@@ -14,6 +14,16 @@ import type {
 
 const OPEN_STATUSES = ["OPEN", "MONITORING", "ESCALATED", "RECURRENCE"];
 const ERP_LIVE_KEYS = new Set([
+  "men2.opex",
+  "men2.ncr",
+  "men2.capa",
+  "men2.abs",
+  "men2.tardy",
+  "men2.ot",
+  "men2.fill",
+  "men2.otif",
+  "men2.pick",
+  "men2.freight",
   "dist.opex",
   "dist.ncr",
   "dist.capa",
@@ -221,7 +231,7 @@ async function loadContext() {
 
   const companies = companyRows.rows
     .map(mapCompany)
-    .filter((row) => row.is_active && row.code === "dist")
+    .filter((row) => row.is_active && (row.code === "men2" || row.code === "dist"))
     .map((row) => ({ ...row, name: men2Name, industry: "Distribution" }));
   const distCompany = companies[0] ?? null;
 
