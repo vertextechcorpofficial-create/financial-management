@@ -8,9 +8,8 @@ export const ACCOUNT_ROLES = {
 } as const;
 export type AccountRole = keyof typeof ACCOUNT_ROLES;
 export type Settings = {
-  companyId: number | null; signatoryUserId: number | null; signatoryTitle: string; signatoryTin: string;
   usageWarning: number; usageCritical: number; staleDays: number; accounts: Record<AccountRole, number[]>;
-  resolvedAccounts: Record<AccountRole, Choice[]>; company: Choice | null; signatory: Choice | null; readiness: Record<string, Readiness>;
+  resolvedAccounts: Record<AccountRole, Choice[]>; readiness: Record<string, Readiness>;
 };
 export type Profile = { id: number; version: number; payeeName: string; tin: string | null; payeeKind: "INDIVIDUAL" | "CORPORATION"; vatRegistered: boolean;
   taxAddress: string; postalCode: string; defaultExpenseCoaId: number | null; active: boolean; payee: Choice; defaultExpenseAccount: Choice | null; readiness: Readiness };

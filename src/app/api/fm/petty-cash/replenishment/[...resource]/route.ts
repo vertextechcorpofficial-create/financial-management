@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { readPettyCash } from "../../_spring";
+import { readPrintCompany } from "../../_company";
 import { fileError, readVoucherFile, removeVoucherFile, uploadVoucherFile } from "../../disbursement/_files";
 import { replenishmentPdf } from "../_print";
 import type { ReplenishmentPreview, ReplenishmentRequest } from "@/modules/financial-management/petty-cash/replenishment-types";
@@ -31,7 +32,11 @@ async function forward(request: NextRequest, { params }: Context) {
       document = (await draft.json()).record;
       for (const cookie of draft.headers.getSetCookie()) upstream.headers.append("Set-Cookie", cookie);
     }
-    const bytes = replenishmentPdf(record ? (data as ReplenishmentRequest).snapshot! : data as ReplenishmentPreview, document);
+    const preview = record ? (data as ReplenishmentRequest).snapshot! : data as ReplenishmentPreview;
+    const company = await readPrintCompany({ workspace: "replenishment", fundId: record ? (data as ReplenishmentRequest).fundId : Number(p[1]) });
+    if (company instanceof Response) return company;
+    preview.company = company;
+    const bytes = replenishmentPdf(preview, document);
     const response = new Response(Buffer.from(bytes), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${record ? (data as ReplenishmentRequest).docNo || "Draft" : "Draft"}-replenishment.pdf"`, "Cache-Control": "no-store" } });
     for (const cookie of upstream.headers.getSetCookie()) response.headers.append("Set-Cookie", cookie);
     return response;
