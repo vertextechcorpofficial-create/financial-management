@@ -17,6 +17,16 @@ const cashStageIndex = (status: string) => {
 };
 const cashStageDate = (item: CashIssuanceSalesmanGroup["items"][number]) => item.status === "Posted" ? item.datePosted || item.dateReleased || item.dateApproved || item.dateSubmitted || item.dateCreated : item.status === "Released" ? item.dateReleased || item.dateApproved || item.dateSubmitted || item.dateCreated : item.status === "Approved" ? item.dateApproved || item.dateSubmitted || item.dateCreated : item.status === "Submitted" ? item.dateSubmitted || item.dateCreated : item.dateCreated;
 const daysSince = (value?: string) => value ? Math.max(0, Math.floor((Date.now() - Date.parse(value)) / 86_400_000)) : 0;
+const cashAgingLabel = (status: string, days: number) => {
+  if (status === "Draft") return `Draft - ${days} days old`;
+  if (status === "Submitted") return `Submitted - ${days} days awaiting approval`;
+  if (status === "Approved") return `Approved - ${days} days awaiting release`;
+  if (status === "Partially Released") return `Partially Released - ${days} days awaiting completion`;
+  if (status === "Released") return `Released - ${days} days awaiting posting`;
+  if (status === "Posted") return `Posted - ${days} days ago`;
+  if (status === "Returned for Revision") return `Returned for Revision - ${days} days awaiting correction`;
+  return `${status} - ${days} days in current stage`;
+};
 const elapsedHours = (from?: string | null, to = new Date().toISOString()) => from ? Math.max(0, (Date.parse(to) - Date.parse(from)) / 3_600_000) : undefined;
 const formatDuration = (hours?: number) => hours === undefined ? "Not recorded" : hours < 1 ? `${Math.max(1, Math.round(hours * 60))} minutes` : hours < 24 ? `${Math.round(hours * 10) / 10} hours` : `${Math.floor(hours / 24)} days${Math.round(hours % 24) ? ` ${Math.round(hours % 24)} hours` : ""}`;
 type LifecycleStage = { label: string; approverName: string; date?: string | null; durationDays?: number };
