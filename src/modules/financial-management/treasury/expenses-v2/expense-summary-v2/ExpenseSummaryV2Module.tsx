@@ -42,6 +42,7 @@ export const ExpenseSummaryV2Module: React.FC = () => {
   // Navigation state: null = Encoders List (Screen 1), number = Selected Encoder ID (Screen 2)
   const [selectedEncoderId, setSelectedEncoderId] = useState<number | null>(null);
   const [selectedWeekLabel, setSelectedWeekLabel] = useState<string | null>(null);
+  const [selectedExpenseId, setSelectedExpenseId] = useState<number | null>(null);
 
   const fetchCashPage = async (page: number, docNo = cashSearch, status = cashStatus, disbursementId?: number | null) => {
     const pageSize = 100;
@@ -425,6 +426,13 @@ export const ExpenseSummaryV2Module: React.FC = () => {
               setSelectedEncoderId(userId);
               setSelectedWeekLabel(weekLabel || null);
             }}
+            onViewDetails={(item) => {
+              const userId = typeof item.created_by === "object" && item.created_by ? item.created_by.user_id : Number(item.created_by || 0);
+              const week = unfinishedWeekGroups.find((group) => group.items.some((candidate) => candidate.id === item.id));
+              setSelectedEncoderId(userId);
+              setSelectedWeekLabel(week?.weekLabel || null);
+              setSelectedExpenseId(item.id);
+            }}
         />
       ) : (
          <ExpenseSummaryTable
@@ -436,6 +444,7 @@ export const ExpenseSummaryV2Module: React.FC = () => {
           departments={departments}
            approvers={approvers}
            initialGroupKey={selectedWeekLabel || undefined}
+           initialExpenseId={selectedExpenseId || undefined}
           selectedEncoderName={
             selectedEncoderUser
               ? `${selectedEncoderUser.user_fname} ${selectedEncoderUser.user_lname}`
@@ -444,6 +453,7 @@ export const ExpenseSummaryV2Module: React.FC = () => {
            onBackToEncoders={() => {
              setSelectedEncoderId(null);
              setSelectedWeekLabel(null);
+             setSelectedExpenseId(null);
            }}
           onViewDetails={(item) => setActiveItem(item)}
         />

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useCallback } from "react";
+import React, { useState, useMemo, useCallback, useEffect } from "react";
 import {
   Table,
   TableBody,
@@ -53,6 +53,7 @@ interface ExpenseSummaryTableProps {
   selectedEncoderName?: string;
   onBackToEncoders?: () => void;
   initialGroupKey?: string;
+  initialExpenseId?: number;
   onViewDetails: (item: ExpenseSummaryItem) => void;
 }
 
@@ -66,11 +67,16 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
   selectedEncoderName,
   onBackToEncoders,
   initialGroupKey,
+  initialExpenseId,
   onViewDetails,
 }) => {
   const [groupBy, setGroupBy] = useState<"receipt" | "day" | "week">("week");
   const [selectedGroupKey, setSelectedGroupKey] = useState<string>(initialGroupKey || "");
   const [selectedHistoryItem, setSelectedHistoryItem] = useState<ExpenseSummaryItem | null>(null);
+  useEffect(() => {
+    if (!initialExpenseId) return;
+    requestAnimationFrame(() => document.getElementById(`expense-row-${initialExpenseId}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
+  }, [initialExpenseId, selectedGroupKey]);
 
   const getSupplierName = useCallback(
     (id: number) => {
@@ -601,7 +607,11 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
                       return (
                         <TableRow
                           key={item.id}
+                          id={`expense-row-${item.id}`}
                           className={`border-b border-border/60 dark:border-zinc-700/70 transition-colors ${
+                            initialExpenseId === item.id
+                              ? "bg-primary/10 ring-2 ring-inset ring-primary"
+                              :
                             hasConcern
                               ? "bg-amber-100/90 dark:bg-amber-950/70 border-l-4 border-l-amber-500 hover:bg-amber-200/90 dark:hover:bg-amber-900/80"
                               : "hover:bg-muted/50 dark:hover:bg-zinc-800/60"
