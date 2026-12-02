@@ -43,10 +43,11 @@ export const ExpenseSummaryV2Module: React.FC = () => {
   const [selectedEncoderId, setSelectedEncoderId] = useState<number | null>(null);
   const [selectedWeekLabel, setSelectedWeekLabel] = useState<string | null>(null);
 
-  const fetchCashPage = async (page: number, docNo = cashSearch, status = cashStatus) => {
+  const fetchCashPage = async (page: number, docNo = cashSearch, status = cashStatus, disbursementId?: number | null) => {
     const pageSize = 100;
     const params = new URLSearchParams({ page: String(page), size: String(pageSize), type: "All", status });
     if (docNo.trim()) params.set("docNo", docNo.trim());
+    if (disbursementId) params.set("disbursementId", String(disbursementId));
     const response = await fetch(`/api/fm/treasury/disbursements?${params.toString()}`, { cache: "no-store" });
     if (!response.ok) throw new Error("Failed to fetch cash issuance records");
     const result = await response.json() as { content?: CashIssuanceSummaryItem[]; totalPages?: number; totalElements?: number };
@@ -279,7 +280,7 @@ export const ExpenseSummaryV2Module: React.FC = () => {
       const encoderName = item.encoderName || (encoderId ? `Salesman #${encoderId}` : "Unassigned salesman");
       const current = groups.get(encoderId) || { encoderId, encoderName, items: [] };
       const linkedExpense = expenses.find((expense) => Number(expense.disbursement_id) === Number(item.id));
-      current.items.push(linkedExpense ? { ...item, linkedExpense: { id: linkedExpense.id, status: linkedExpense.status, approvalTimeline: linkedExpense.approval_timeline } } : item);
+      current.items.push(linkedExpense ? { ...item, linkedExpense: { id: linkedExpense.id, docNo: linkedExpense.doc_no, status: linkedExpense.status, approvalTimeline: linkedExpense.approval_timeline } } : item);
       groups.set(encoderId, current);
     });
     return [...groups.values()].sort((a, b) => a.encoderName.localeCompare(b.encoderName));
@@ -407,7 +408,7 @@ export const ExpenseSummaryV2Module: React.FC = () => {
             cashTotalPages={cashTotalPages}
             cashSearch={cashSearch}
             cashStatus={cashStatus}
-            onCashSearchChange={(value) => { setCashSearch(value); void fetchCashPage(0, value, cashStatus); }}
+            onCashSearchChange={(value) => { const linkedExpense = expenses.find((expense) => expense.doc_no?.toLowerCase().includes(value.trim().toLowerCase()) && expense.disbursement_id); setCashSearch(value); void fetchCashPage(0, linkedExpense ? "" : value, cashStatus, linkedExpense?.disbursement_id); }}
             onCashStatusChange={(value) => { setCashStatus(value); void fetchCashPage(0, cashSearch, value); }}
             onCashPageChange={(page) => { void fetchCashPage(page, cashSearch, cashStatus); }}
             unfinishedSearch={unfinishedSearch}
@@ -420,10 +421,10 @@ export const ExpenseSummaryV2Module: React.FC = () => {
             cashEncoder={cashEncoder}
             onCashSortChange={setCashSort}
            onCashEncoderChange={setCashEncoder}
-           onSelectEncoder={(userId, weekLabel) => {
-             setSelectedEncoderId(userId);
-             setSelectedWeekLabel(weekLabel || null);
-           }}
+            onSelectEncoder={(userId, weekLabel) => {
+              setSelectedEncoderId(userId);
+              setSelectedWeekLabel(weekLabel || null);
+            }}
         />
       ) : (
          <ExpenseSummaryTable

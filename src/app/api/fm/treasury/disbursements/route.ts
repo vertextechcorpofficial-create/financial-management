@@ -457,6 +457,7 @@ function buildDisbursementParams(
     const divisionId = searchParams.get("divisionId") || "";
     const departmentId = searchParams.get("departmentId") || "";
     const docNo = searchParams.get("docNo") || "";
+    const disbursementId = searchParams.get("disbursementId") || "";
     const source = searchParams.get("source") || "";
     const isPosted = searchParams.get("isPosted") || "";
     const params = new URLSearchParams();
@@ -534,6 +535,9 @@ function buildDisbursementParams(
     }
     if (docNo) {
         appendFilter(params, filterIndex, "doc_no", "_contains", docNo);
+    }
+    if (disbursementId) {
+        appendFilter(params, filterIndex, "id", "_eq", disbursementId);
     }
 
     return { page, size, params };

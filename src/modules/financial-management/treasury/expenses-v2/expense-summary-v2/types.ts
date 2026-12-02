@@ -121,6 +121,7 @@ export interface CashIssuanceSummaryItem {
   datePosted?: string;
   linkedExpense?: {
     id: number;
+    docNo?: string;
     status: string;
     approvalTimeline?: ApprovalTimelineEntry[];
   };
