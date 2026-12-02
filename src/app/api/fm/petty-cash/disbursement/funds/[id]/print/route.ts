@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { readPettyCash } from "../../../../_spring";
+import { readPrintCompany } from "../../../../_company";
 import { voucherListPdf, type VoucherPrintList } from "../../../_print";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -9,6 +10,9 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   const source = await readPettyCash(`disbursement/print-list?fundId=${id}`);
   if (!source.ok) return source;
   const data = await source.json() as VoucherPrintList, headers = new Headers(source.headers);
+  const company = await readPrintCompany({ workspace: "disbursement", fundId: Number(id) });
+  if (company instanceof Response) return company;
+  data.company = company;
   headers.set("Content-Type", "application/pdf"); headers.set("Content-Disposition", `inline; filename="${data.fund.docNo.replace(/[^a-zA-Z0-9_-]/g, "_")}-voucher-list.pdf"`); headers.set("Cache-Control", "private, no-store"); headers.set("X-Content-Type-Options", "nosniff"); headers.delete("Content-Length");
   return new NextResponse(Buffer.from(voucherListPdf(data)), { headers });
 }

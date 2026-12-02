@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useFundRead, useFundDecision } from "./hooks/useFunds";
 import { fundApi } from "./providers/funds.api";
 import type { Choice, Page } from "./onboarding-types";
-import type { FundInfo, Denomination, CountInput, CountPreview, CashCount } from "./master-types";
+import type { FundInfo, Denomination, CountInput, CountPreview, CashCount, PendingCashCountView } from "./master-types";
 import { COUNT_TYPES, cashCountStatus } from "./master-types";
 import { MasterTable, MasterError, MasterChoice } from "./components/MasterCommon";
 import { Field, OnboardingFeedback } from "./components/OnboardingCommon";
@@ -51,17 +51,24 @@ export default function PettyCashCashCountModule({ actorName }: { actorId: numbe
   const funds = useFundRead<FundInfo[]>("cash-count/funds"), denominations = useFundRead<Denomination[]>("cash-count/denominations");
   const [selected, setSelected] = useState<number | null>(null), [revision, setRevision] = useState(0), [historyRevision, setHistoryRevision] = useState(0);
   const fund = funds.data?.find(item => item.id === selected) ?? funds.data?.[0];
+  const pendingRead = useFundRead<PendingCashCountView>(fund ? `cash-count/pending?fundId=${fund.id}` : null);
+  const pendingCurrent = pendingRead.data != null && pendingRead.data.fundId === fund?.id;
+  const pending = pendingCurrent ? pendingRead.data?.pending ?? null : null;
+  const pendingLoading = Boolean(fund) && !pendingCurrent && !pendingRead.error;
   function saved(count: CashCount) {
     const variance = voucherCents(count.snapshot.variance);
     toast.success(`${count.docNo} submitted for approval. ${variance === 0n ? "The count is balanced." : `Variance ${money(count.snapshot.variance)} recorded.`}`);
-    funds.refresh(); setRevision(value => value + 1); setHistoryRevision(value => value + 1);
+    funds.refresh(); pendingRead.refresh(); setRevision(value => value + 1); setHistoryRevision(value => value + 1);
   }
   return <section className="space-y-5"><PettyCashPageHeader title="Cash Count" description="Count physical cash by denomination, with a witness and the custodian present. Compare physical cash with current operational cash. Approved variances remain separately tracked until they post at replenishment or closure." />
     <MasterError error={funds.error || denominations.error} retry={() => { funds.refresh(); denominations.refresh(); }} title="Unable to load cash count setup" />
     {funds.loading && <><div className="max-w-xl"><FormSkeleton label="Loading cash count setup" fields={1} /></div><StatsSkeleton label="Loading fund position" /></>}
     {!funds.loading && !funds.error && !funds.data?.length && <OnboardingFeedback tone="info" title="No active funds available">Create and approve an Active fund in Onboarding before recording a cash count.</OnboardingFeedback>}
     {fund && <div className="max-w-xl"><FundSelect label="Fund" funds={funds.data || []} value={fund.id} onChange={value => { if (value !== null) setSelected(value); }} /></div>}
-    {fund && denominations.data ? <CountEditor key={`${fund.id}:${revision}`} fund={fund} denominations={denominations.data} actorName={actorName} onSaved={saved} reloadFund={funds.refresh} /> : fund && denominations.loading && <TableSkeleton label="Loading denominations" rows={5} columns={3} />}
+    {fund && pendingRead.error && <MasterError error={pendingRead.error} retry={pendingRead.refresh} title="Unable to check pending cash counts" />}
+    {fund && pendingLoading && <FormSkeleton label="Checking for a pending cash count" fields={1} />}
+    {fund && pendingCurrent && !pendingRead.error && pending && <OnboardingFeedback tone="warning" title="A cash count is pending approval" action={{ label: "Refresh status", onClick: pendingRead.refresh }}><p>A cash count ({pending.docNo}) for {fund.docNo} - {fund.name} is currently pending approval. Please approve or reject it before recording a new count.</p><p className="text-xs">Recorded {dateTime(pending.recordedAt)}.</p></OnboardingFeedback>}
+    {fund && pendingCurrent && !pendingRead.error && !pending && (denominations.data ? <CountEditor key={`${fund.id}:${revision}`} fund={fund} denominations={denominations.data} actorName={actorName} onSaved={saved} reloadFund={funds.refresh} /> : denominations.loading && <TableSkeleton label="Loading denominations" rows={5} columns={3} />)}
     <CountHistory funds={funds.data} refreshToken={historyRevision} />
   </section>;
 }
