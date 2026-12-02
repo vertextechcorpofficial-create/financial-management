@@ -1,376 +1,558 @@
 "use client";
 
 import * as React from "react";
-import { Loader2, RotateCcw, Save, Trash2 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { RotateCcw, Save, Trash2 } from "lucide-react";
+
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+
+import {
+  BoardHeader,
+  Callout,
+  LiveBadge,
+  MicroLabel,
+  Panel,
+  PanelHead,
+  SampleBadge,
+  Stat,
+} from "./BoardKit";
+import {
+  COMPANY_PARAM,
+  CURRENCY_PARAM,
+  FX_PHP_PER_USD,
+  PERIOD_PARAM,
+  isPeriod,
+  recentPeriods,
+  type CurrencyCode,
+} from "./analytics-screens";
+import { useErpEndpoint } from "./useErpEndpoint";
 import { useScenario } from "../hooks/useScenario";
-import { computeScenario } from "../services/model";
-import { ACCENT, type Tone } from "../constants";
 import { Notice } from "./Notice";
 import { RemoveScenarioDialog } from "./RemoveScenarioDialog";
-import type { Levers, ScenarioRow } from "../types";
+import type { ScenarioRow } from "../types";
 
-const MONEY = new Intl.NumberFormat("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const PERCENT = new Intl.NumberFormat("en-PH", { maximumFractionDigits: 2 });
-
-/** Tile figures carry the tone in their colour only; the card itself stays neutral. */
-/** Zero is not a gain, so a figure with no movement keeps the neutral tone. */
-function sign(value: number): -1 | 0 | 1 {
-  if (Math.abs(value) < 0.005) return 0;
-  return value > 0 ? 1 : -1;
+interface FinancialSummaryPayload {
+  sample?: boolean;
+  companyCode?: string;
+  companyName?: string;
+  period?: string;
+  monthly?: {
+    netRevenue?: number;
+    contributionMarginPct?: number;
+    operatingExpenses?: number;
+    ebitda?: number;
+  };
+  workingCapitalAndCash?: {
+    cashAndEquivalents?: number;
+    cashConversionCycleDays?: number;
+    daysCashOnHand?: number;
+  };
+  scenarioAssumptions?: {
+    annualBudgetRevenue?: number;
+    budgetContributionMarginPct?: number;
+    budgetEbitdaMarginPct?: number;
+    importedVariableCostShare?: number;
+    usdRevenueShare?: number;
+    assumptionVersion?: string;
+  };
 }
 
-const FIGURE_TONE: Record<Tone, string> = {
-  neutral: "",
-  success: "text-emerald-600 dark:text-emerald-400",
-  warning: "text-amber-600 dark:text-amber-400",
-  danger: "text-destructive",
-  info: "text-sky-600 dark:text-sky-400",
-  accent: "text-primary",
-};
+interface FxRatesPayload {
+  sample?: boolean;
+  source?: string;
+  annualBudgetRate?: number;
+  rates?: Array<{ period: string; monthlyAverage: number; monthEndClose: number }>;
+}
 
-const MONEY_PLAIN = (value: number) => MONEY.format(Math.abs(Number.isFinite(value) ? value : 0));
-const money = (value: number) => {
-  const safe = Number.isFinite(value) ? value : 0;
-  return `${safe < 0 ? "−" : ""}₱${MONEY_PLAIN(safe)}M`;
-};
-const pct = (value: number) => `${PERCENT.format(Number.isFinite(value) ? value : 0)}%`;
+const MONEY = new Intl.NumberFormat("en-PH", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const PCT = new Intl.NumberFormat("en-PH", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
-const LEVER_FIELDS: Array<{ key: keyof Omit<Levers, "code">; label: string; step: string }> = [
-  { key: "revenuePct", label: "Revenue", step: "0.5" },
-  { key: "cmPoints", label: "Margin", step: "0.1" },
-  { key: "fixedPct", label: "Fixed cost", step: "0.5" },
-  { key: "cccDays", label: "Cycle", step: "1" },
+interface Levers {
+  revPct: number;
+  marginPp: number;
+  fixedPct: number;
+  cccDays: number;
+  fxPct: number;
+}
+
+const DEFAULT_LEVERS: Levers = { revPct: 0, marginPp: 0, fixedPct: 0, cccDays: 0, fxPct: 0 };
+
+const PRESETS: Array<{ label: string; levers: Levers }> = [
+  { label: "Base Run-Rate", levers: DEFAULT_LEVERS },
+  { label: "Margin −2 pp", levers: { ...DEFAULT_LEVERS, marginPp: -2 } },
+  { label: "Peso Weakens 5%", levers: { ...DEFAULT_LEVERS, fxPct: 5 } },
+  { label: "Volume −10%", levers: { ...DEFAULT_LEVERS, revPct: -10 } },
+  { label: "Collections +15d", levers: { ...DEFAULT_LEVERS, cccDays: 15 } },
+  { label: "Fixed Cost −5%", levers: { ...DEFAULT_LEVERS, fixedPct: -5 } },
 ];
 
 export function ScenarioModule() {
+  const searchParams = useSearchParams();
+  const companyCode = searchParams.get(COMPANY_PARAM)?.trim() || "ALL";
+  const currency: CurrencyCode = searchParams.get(CURRENCY_PARAM) === "USD" ? "USD" : "PHP";
+  const periodParam = searchParams.get(PERIOD_PARAM);
+  const period = isPeriod(periodParam) ? periodParam : recentPeriods(1)[0];
+
   const scenario = useScenario();
-  const [name, setName] = React.useState("");
-  const [basePeriod, setBasePeriod] = React.useState(() => new Date().toISOString().slice(0, 7));
-  const [note, setNote] = React.useState("");
-  const [removing, setRemoving] = React.useState<ScenarioRow | null>(null);
+  const fin = useErpEndpoint<FinancialSummaryPayload>("financial-summary", { period, companyCode });
+  const fx = useErpEndpoint<FxRatesPayload>("fx-rates", {
+    from: period,
+    to: period,
+    base: "PHP",
+    quote: "USD",
+    companyCode,
+  });
 
-  const live = React.useMemo(() => {
-    const companies = scenario.data?.companies ?? [];
-    return companies.length > 0 ? computeScenario(companies, scenario.levers, scenario.fxPct) : null;
-  }, [scenario.data, scenario.levers, scenario.fxPct]);
+  const [levers, setLevers] = React.useState<Levers>(DEFAULT_LEVERS);
+  const [scenarioName, setScenarioName] = React.useState("");
+  const [scenarioNote, setScenarioNote] = React.useState("");
+  const [removeTarget, setRemoveTarget] = React.useState<ScenarioRow | null>(null);
 
-  const moved = scenario.levers.some(
-    (lever) => lever.revenuePct !== 0 || lever.cmPoints !== 0 || lever.fixedPct !== 0 || lever.cccDays !== 0,
-  );
+  const fxRate = fx.data?.rates?.[0]?.monthlyAverage ?? fx.data?.annualBudgetRate ?? FX_PHP_PER_USD;
+  const scale = currency === "USD" ? 1 / fxRate : 1;
+  const symbol = currency === "USD" ? "$" : "₱";
 
-  const tiles: Array<{ label: string; value: string; hint: string; tone?: Tone }> = live
-    ? [
-        { label: "Revenue", value: money(live.totals.revenueScenario), hint: `run-rate ${money(live.totals.revenue)}` },
-        {
-          label: "EBITDA",
-          value: money(live.totals.ebitdaScenario),
-          hint: `${live.totals.ebitdaDelta >= 0 ? "+" : ""}${money(live.totals.ebitdaDelta)} against run-rate`,
-          tone: sign( live.totals.ebitdaDelta ) === 1 ? "success" : sign( live.totals.ebitdaDelta ) === -1 ? "danger" : "neutral",
-        },
-        { label: "Margin", value: pct(live.totals.ebitdaMargin), hint: "EBITDA over revenue" },
-        {
-          label: "Cash effect",
-          value: money(live.totals.cashEffect),
-          hint: `after tax and ${live.totals.workingCapitalDelta >= 0 ? "working capital" : "released capital"}`,
-          tone: sign( live.totals.cashEffect ) === 1 ? "success" : sign( live.totals.cashEffect ) === -1 ? "danger" : "neutral",
-        },
-      ]
-    : [];
+  const baselines = React.useMemo(() => scenario.data?.companies ?? [], [scenario.data]);
+  const men2 = baselines[0] ?? null;
 
-  const submit = async () => {    if (!name.trim()) return;
-    const created = await scenario.save({ name: name.trim(), basePeriod, note: note.trim() || null });
+  const fmtM = (phpM: number | null) => {
+    if (phpM === null || !Number.isFinite(phpM)) return "—";
+    const v = phpM * scale;
+    return `${v < 0 ? "−" : ""}${symbol}${MONEY.format(Math.abs(v))}M`;
+  };
+
+  const hasFinancialModel = fin.available && Boolean(fin.data?.scenarioAssumptions?.annualBudgetRevenue);
+
+  const model = React.useMemo(() => {
+    if (!hasFinancialModel || !fin.data) return null;
+    const a = fin.data.scenarioAssumptions!;
+    const revBase = (a.annualBudgetRevenue ?? 0) / 1_000_000;
+    const cmBudget = a.budgetContributionMarginPct ?? 18;
+    const cmRun = fin.data.monthly?.contributionMarginPct ?? cmBudget;
+    const ebitdaBudgetPct = a.budgetEbitdaMarginPct ?? 7;
+    const fixedBase = revBase * Math.max(0.01, (cmBudget - ebitdaBudgetPct) / 100);
+    const cccRun = fin.data.workingCapitalAndCash?.cashConversionCycleDays ?? 60;
+    const importedShare = a.importedVariableCostShare ?? 0.5;
+    const usdRevShare = a.usdRevenueShare ?? 0;
+
+    const runEbitda = revBase * (cmRun / 100) - fixedBase;
+    const runMargin = revBase > 0 ? (runEbitda / revBase) * 100 : 0;
+    const runWc = (revBase * cccRun) / 365;
+    const runCashCost = Math.max(1, revBase - runEbitda);
+    const runDaysCash = fin.data.workingCapitalAndCash?.daysCashOnHand ?? 90;
+    const runCash = (runCashCost / 365) * runDaysCash;
+
+    const evaluate = (l: Levers) => {
+      const fxFactor = l.fxPct / 100;
+      const rev = revBase * (1 + l.revPct / 100) * (1 + usdRevShare * fxFactor);
+      const varCostRatio = (1 - (cmRun + l.marginPp) / 100) * (1 + importedShare * fxFactor);
+      const cmAmt = rev * (1 - varCostRatio);
+      const fixed = fixedBase * (1 + l.fixedPct / 100);
+      const ebitda = cmAmt - fixed;
+      const margin = rev > 0 ? (ebitda / rev) * 100 : 0;
+      const ccc = Math.max(0, cccRun + l.cccDays);
+      const wc = (rev * ccc) / 365;
+      const deltaEbitda = ebitda - runEbitda;
+      const deltaWc = wc - runWc;
+      const cash = runCash + deltaEbitda * 0.75 - deltaWc;
+      const scenCashCost = Math.max(1, rev - ebitda);
+      const daysCash = cash / (scenCashCost / 365);
+      return { rev, ebitda, margin, wc, daysCash, deltaEbitda, deltaWc };
+    };
+
+    const current = evaluate(levers);
+    const revImpact = evaluate({ ...DEFAULT_LEVERS, revPct: levers.revPct }).deltaEbitda;
+    const marginImpact = evaluate({ ...DEFAULT_LEVERS, marginPp: levers.marginPp }).deltaEbitda;
+    const fixedImpact = evaluate({ ...DEFAULT_LEVERS, fixedPct: levers.fixedPct }).deltaEbitda;
+    const fxImpact = evaluate({ ...DEFAULT_LEVERS, fxPct: levers.fxPct }).deltaEbitda;
+
+    const shocks = [
+      { label: "Revenue +5%", delta: evaluate({ ...levers, revPct: levers.revPct + 5 }).ebitda - current.ebitda },
+      { label: "Contribution Margin −1 pp", delta: evaluate({ ...levers, marginPp: levers.marginPp - 1 }).ebitda - current.ebitda },
+      { label: "Fixed Costs +5%", delta: evaluate({ ...levers, fixedPct: levers.fixedPct + 5 }).ebitda - current.ebitda },
+      { label: "Peso Weakens +5%", delta: evaluate({ ...levers, fxPct: levers.fxPct + 5 }).ebitda - current.ebitda },
+    ].sort((x, y) => Math.abs(y.delta) - Math.abs(x.delta));
+
+    return {
+      revBase,
+      runEbitda,
+      runMargin,
+      runWc,
+      runDaysCash,
+      current,
+      bridge: [
+        { label: "Volume / Revenue", delta: revImpact },
+        { label: "Margin Shift", delta: marginImpact },
+        { label: "Fixed Cost Change", delta: fixedImpact },
+        { label: "FX Pass-Through", delta: fxImpact },
+      ].filter((b) => Math.abs(b.delta) >= 0.05),
+      shocks,
+      version: a.assumptionVersion ?? "FY2026",
+    };
+  }, [hasFinancialModel, fin.data, levers]);
+
+  if (scenario.error) {
+    return (
+      <Notice tone="danger" title="Failed to load scenarios">
+        {scenario.error}
+      </Notice>
+    );
+  }
+
+  const isDirty = Object.values(levers).some((v) => v !== 0);
+  const savedScenarios = scenario.data?.scenarios ?? [];
+
+  const handleSaveScenario = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const trimmed = scenarioName.trim();
+    if (!trimmed) return;
+    const created = await scenario.save({
+      name: trimmed,
+      basePeriod: period,
+      note: scenarioNote.trim() || null,
+    });
     if (created) {
-      setName("");
-      setNote("");
+      setScenarioName("");
+      setScenarioNote("");
     }
   };
 
-  if (scenario.error) {
-    return <Notice tone="danger" title="The planner could not be read">{scenario.error}</Notice>;
-  }
-
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="space-y-1">
-          <h1 className="text-lg font-semibold">Scenario Planner</h1>
-          <p className="text-sm text-muted-foreground">Levers move the run-rate in the table. Nothing is stored until you name the scenario.</p>
-        </div>
-      </div>
+    <div className="space-y-5">
+      <BoardHeader
+        eyebrow="Management Analytics · What-If Modeling"
+        title={`Scenario Planner · ${fin.data?.companyName ?? men2?.name ?? (companyCode === "ALL" ? "Group" : companyCode)}`}
+        subtitle="Model revenue, contribution margin, fixed costs, cash conversion cycle, and FX impacts on EBITDA and liquidity."
+        meta={
+          <div className="flex flex-wrap items-center gap-2">
+            {fin.sample ? <SampleBadge label="Sample financial baseline" /> : hasFinancialModel ? <LiveBadge /> : null}
+            <span className="rounded-md border border-border/70 bg-muted/40 px-2.5 py-1 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
+              {currency === "USD" ? `USD @ ₱${fxRate.toFixed(2)}` : `PHP · ${period}`}
+            </span>
+          </div>
+        }
+      />
 
-      <Card className={cn("overflow-hidden", ACCENT.rail)}>
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0 border-b border-border/60 px-4 py-3">
-          <div>
-            <CardTitle className="text-sm font-semibold">Levers</CardTitle>
-            <p className="text-xs text-muted-foreground">Each row moves one company against its run-rate.</p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Badge variant="secondary" className="h-5 rounded-full px-2 text-[11px] font-medium">
-              {scenario.data?.scenarios.length ?? 0} saved
-            </Badge>
-            <div className="flex items-center gap-1.5">
-              <Label htmlFor="fx" className="text-xs text-muted-foreground">
-                Peso move
-              </Label>
-              <Input
-                id="fx"
-                type="number"
-                step="0.5"
-                value={scenario.fxPct}
-                onChange={(event) => scenario.setFxPct(Number(event.target.value))}
-                className="h-9 w-[92px] text-right tabular-nums"
-              />
-              <span className="text-xs text-muted-foreground">%</span>
-            </div>
-            <Button variant="ghost" size="sm" className="h-9 gap-1" onClick={scenario.reset} disabled={!moved && scenario.fxPct === 0}>
-              <RotateCcw className="h-3.5 w-3.5" /> Reset
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-4 px-4 py-4">
-          {scenario.isLoading ? (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" /> Reading the run-rate…
-            </div>
+      {fin.forbidden ? (
+        <Callout tone="warning" title="Access restricted">
+          {fin.error ?? "Your role does not have permission to view the financial summary baseline."}
+        </Callout>
+      ) : fin.error && !fin.loading ? (
+        <Callout tone="danger" title="Financial baseline unavailable">
+          {fin.error}
+        </Callout>
+      ) : !hasFinancialModel && !fin.loading ? (
+        <>
+          <Callout tone="warning" title="Financial baseline unavailable">
+            Financial summary data is not yet available for this scope. Revenue, contribution margin, and cash
+            conversion cycle inputs are disabled until baseline figures are returned.{" "}
+            <Link href="/fm/management-analytics/analytics-data" className="font-medium underline">
+              Check ERP data status →
+            </Link>
+          </Callout>
+          {men2 ? (
+            <Panel>
+              <PanelHead title={`${men2.name} · Available Inputs`} description="Verified ERP figures." />
+              <div className="grid grid-cols-2 gap-4 p-4 sm:grid-cols-4">
+                <Stat label="Annual Opex Run-rate" value={fmtM(men2.fixed)} note={men2.kpiBasis} />
+                <Stat label="Annual Revenue" value="—" note="Awaiting ERP baseline" />
+                <Stat label="Contribution Margin" value="—" note="Awaiting ERP baseline" />
+                <Stat label="Cash Conversion Cycle" value="—" note="Awaiting ERP baseline" />
+              </div>
+            </Panel>
+          ) : null}
+        </>
+      ) : fin.loading || !model ? (
+        <Panel className="p-8 text-center text-sm text-muted-foreground">Loading financial baseline…</Panel>
+      ) : (
+        <>
+          {fin.sample ? (
+            <Callout tone="warning" title="Sample baseline active">
+              Showing sample ERP financial summary figures for modeling. Live COGS and inventory valuation are pending.
+            </Callout>
           ) : null}
 
-          {live ? (
-            <>
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                {tiles.map((tile) => (
-                  <div key={tile.label} className="rounded-lg border border-border/60 bg-card px-4 py-3">
-                    <p className="text-[11px] uppercase tracking-wide text-muted-foreground">{tile.label}</p>
-                    <p className={`mt-1 text-xl font-semibold tabular-nums ${FIGURE_TONE[tile.tone ?? "neutral"]}`}>{tile.value}</p>
-                    <p className="mt-0.5 text-xs text-muted-foreground">{tile.hint}</p>
+          {/* Preset Shock Strip */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <MicroLabel className="mr-1">Presets</MicroLabel>
+            {PRESETS.map((p) => (
+              <Button
+                key={p.label}
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 text-xs"
+                onClick={() => setLevers(p.levers)}
+              >
+                {p.label}
+              </Button>
+            ))}
+            {isDirty ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="ml-auto h-8 text-xs text-muted-foreground"
+                onClick={() => setLevers(DEFAULT_LEVERS)}
+              >
+                <RotateCcw className="mr-1.5 h-3.5 w-3.5" aria-hidden />
+                Reset levers
+              </Button>
+            ) : null}
+          </div>
+
+          {/* 5 Executive Outcome Tiles */}
+          <Panel className="grid grid-cols-2 divide-y divide-border/60 lg:grid-cols-5 lg:divide-x lg:divide-y-0">
+            <div className="p-4">
+              <Stat
+                label="Scenario Revenue"
+                value={fmtM(model.current.rev)}
+                note={`Run-rate ${fmtM(model.revBase)}`}
+              />
+            </div>
+            <div className="p-4">
+              <Stat
+                label="Scenario EBITDA"
+                value={fmtM(model.current.ebitda)}
+                tone={model.current.deltaEbitda >= 0 ? "success" : "danger"}
+                note={`${model.current.deltaEbitda >= 0 ? "+" : ""}${fmtM(model.current.deltaEbitda)} vs run-rate`}
+              />
+            </div>
+            <div className="p-4">
+              <Stat
+                label="EBITDA Margin"
+                value={`${PCT.format(model.current.margin)}%`}
+                tone={model.current.margin >= model.runMargin ? "success" : "warning"}
+                note={`Run-rate ${PCT.format(model.runMargin)}%`}
+              />
+            </div>
+            <div className="p-4">
+              <Stat
+                label="Working Capital"
+                value={fmtM(model.current.wc)}
+                tone={model.current.deltaWc <= 0 ? "success" : "warning"}
+                note={`${model.current.deltaWc >= 0 ? "+" : ""}${fmtM(model.current.deltaWc)} tied up`}
+              />
+            </div>
+            <div className="col-span-2 p-4 lg:col-span-1">
+              <Stat
+                label="Days Cash on Hand"
+                value={`${Math.round(model.current.daysCash)}d`}
+                tone={model.current.daysCash >= 75 ? "success" : model.current.daysCash >= 45 ? "warning" : "danger"}
+                note={`Run-rate ${Math.round(model.runDaysCash)}d`}
+              />
+            </div>
+          </Panel>
+
+          {/* 2-Column Workbench: Sliders + Bridge/Sensitivity */}
+          <div className="grid gap-4 lg:grid-cols-12">
+            <Panel className="lg:col-span-5">
+              <PanelHead
+                title="Operating & Macro Levers"
+                description={`Assumption set ${model.version} · Annualised linear sensitivity`}
+              />
+              <div className="space-y-4 p-4">
+                {[
+                  { key: "revPct" as const, label: "Revenue / Volume", min: -30, max: 30, step: 1, fmt: (v: number) => `${v >= 0 ? "+" : ""}${v}%` },
+                  { key: "marginPp" as const, label: "Contribution Margin", min: -10, max: 10, step: 0.5, fmt: (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(1)} pp` },
+                  { key: "fixedPct" as const, label: "Fixed Operating Costs", min: -20, max: 20, step: 1, fmt: (v: number) => `${v >= 0 ? "+" : ""}${v}%` },
+                  { key: "cccDays" as const, label: "Cash Conversion Cycle", min: -30, max: 30, step: 1, fmt: (v: number) => `${v >= 0 ? "+" : ""}${v} days` },
+                  { key: "fxPct" as const, label: "USD / PHP Exchange Rate", min: -10, max: 10, step: 0.5, fmt: (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}%` },
+                ].map((ctrl) => {
+                  const val = levers[ctrl.key];
+                  return (
+                    <div key={ctrl.key} className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className={cn("font-medium", val !== 0 && "text-teal-700 dark:text-teal-400")}>
+                          {ctrl.label}
+                        </span>
+                        <span className="font-mono font-semibold tabular-nums">{ctrl.fmt(val)}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={ctrl.min}
+                        max={ctrl.max}
+                        step={ctrl.step}
+                        value={val}
+                        onChange={(e) => setLevers((prev) => ({ ...prev, [ctrl.key]: Number(e.target.value) }))}
+                        className="w-full accent-teal-700"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </Panel>
+
+            <div className="space-y-4 lg:col-span-7">
+              {/* EBITDA Bridge Waterfall */}
+              <Panel>
+                <PanelHead
+                  title="EBITDA Bridge Waterfall"
+                  description="Impact of each active lever from run-rate EBITDA to scenario EBITDA."
+                />
+                <div className="space-y-2.5 p-4">
+                  <div className="flex items-center justify-between rounded-lg bg-muted/30 px-3 py-2 text-xs">
+                    <span className="font-semibold">Run-Rate EBITDA</span>
+                    <span className="font-mono text-sm font-semibold tabular-nums">{fmtM(model.runEbitda)}</span>
                   </div>
-                ))}
-              </div>
-
-              {scenario.data?.notices.length ? (
-                <p className="text-xs leading-5 text-muted-foreground">{scenario.data.notices.join(" ")}</p>
-              ) : null}
-
-              <div className="overflow-x-auto rounded-lg border border-border/60">
-                <Table className="min-w-[720px] [&_th:first-child]:pl-4 [&_td:first-child]:pl-4 [&_th:last-child]:pr-4 [&_td:last-child]:pr-4 [&_th]:py-2.5 [&_td]:py-3">
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Company</TableHead>
-                      {LEVER_FIELDS.map((field) => (
-                        <TableHead key={field.key} className="text-right">
-                          {field.label}
-                          <span className="ml-1 text-[11px] font-normal text-muted-foreground">
-                            {field.key === "cccDays" ? "days" : field.key === "cmPoints" ? "pp" : "%"}
-                          </span>
-                        </TableHead>
-                      ))}
-                      <TableHead className="text-right">EBITDA after</TableHead>
-                      <TableHead className="text-right">Change</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {live.companies.map((row) => {
-                      const lever = scenario.levers.find((item) => item.code === row.code);
+                  {model.bridge.length === 0 ? (
+                    <p className="py-3 text-center text-xs text-muted-foreground">
+                      Move any lever or pick a preset above to plot EBITDA variance rows.
+                    </p>
+                  ) : (
+                    model.bridge.map((step) => {
+                      const pos = step.delta >= 0;
+                      const pctWidth = Math.min(100, (Math.abs(step.delta) / Math.max(1, Math.abs(model.runEbitda))) * 100);
                       return (
-                        <TableRow key={row.code}>
-                          <TableCell className="font-medium">
-                            <span className="block truncate" title={row.name}>{row.name}</span>
-                            <span className="mt-0.5 text-xs text-muted-foreground">
-                              {money(row.revenue)} revenue · {pct(row.cmPct)} margin · {money(row.fixed)} fixed
-                            </span>
-                          </TableCell>
-                          {LEVER_FIELDS.map((field) => (
-                            <TableCell key={field.key} className="text-right">
-                              <Input
-                                type="number"
-                                step={field.step}
-                                value={lever ? lever[field.key] : 0}
-                                onChange={(event) => scenario.setLever(row.code, field.key, Number(event.target.value))}
-                                className="ml-auto h-8 w-[84px] text-right tabular-nums"
-                                aria-label={`${row.name} ${field.label}`}
-                              />
-                            </TableCell>
-                          ))}
-                          <TableCell className="text-right tabular-nums">{money(row.ebitdaScenario)}</TableCell>
-                          <TableCell
-                            className={`text-right tabular-nums ${row.ebitdaDelta > 0 ? "text-emerald-600 dark:text-emerald-500" : row.ebitdaDelta < 0 ? "text-destructive" : ""}`}
-                          >
-                            {row.ebitdaDelta > 0 ? "+" : ""}
-                            {money(row.ebitdaDelta)}
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </div>
-
-              <div className="grid gap-2 sm:grid-cols-3">
-                <div className="rounded-lg border border-border/60 bg-card px-4 py-3">
-                  <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Working capital</p>
-                  <p className="mt-1 text-xl font-semibold tabular-nums">
-                    {live.totals.workingCapitalDelta >= 0 ? "+" : ""}
-                    {money(live.totals.workingCapitalDelta)}
-                  </p>
-                  <p className="mt-0.5 text-xs text-muted-foreground">a rise absorbs cash</p>
-                </div>
-                <div className="rounded-lg border border-border/60 bg-card px-4 py-3">
-                  <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Cash today</p>
-                  <p className="mt-1 text-xl font-semibold tabular-nums">{money(live.totals.cashRunRate)}</p>
-                  <p className="mt-0.5 text-xs text-muted-foreground">96 days of fixed cost</p>
-                </div>
-                <div className="rounded-lg border border-border/60 bg-card px-4 py-3">
-                  <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Cash after</p>
-                  <p className="mt-1 text-xl font-semibold tabular-nums">{money(live.totals.cashScenario)}</p>
-                  <p className="mt-0.5 text-xs text-muted-foreground">tax at 25% on the EBITDA change</p>
-                </div>
-              </div>
-
-              {live.notes.length ? (
-                <p className="text-xs leading-5 text-muted-foreground">{live.notes.join(" ")}</p>
-              ) : null}
-            </>
-          ) : null}
-        </CardContent>
-      </Card>
-
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-        <Card className="overflow-hidden">
-          <CardHeader className="border-b border-border px-4 py-3">
-            <CardTitle className="text-sm font-semibold">Save this scenario</CardTitle>
-            <p className="text-xs text-muted-foreground">The saved scenario becomes the live one the planner opens with.</p>
-          </CardHeader>
-          <CardContent className="space-y-3 px-4 py-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="scenario-name" className="text-xs">Name</Label>
-              <Input
-                id="scenario-name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="Freight shock, Q1 2027"
-                className="h-9"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="scenario-period" className="text-xs">Base period</Label>
-              <Input
-                id="scenario-period"
-                type="month"
-                value={basePeriod}
-                onChange={(event) => setBasePeriod(event.target.value)}
-                className="h-9 w-full sm:w-[180px]"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="scenario-note" className="text-xs">Note</Label>
-              <Input
-                id="scenario-note"
-                value={note}
-                onChange={(event) => setNote(event.target.value)}
-                placeholder="What this case assumes"
-                className="h-9"
-              />
-            </div>
-            <Button
-                  className="h-9 gap-1"
-                  onClick={submit}
-                  disabled={scenario.isSaving || !name.trim()}
-                  title={name.trim() ? undefined : "Give the scenario a name first."}
-                >
-              {scenario.isSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-              Save scenario
-            </Button>
-          </CardContent>
-        </Card>
-
-        <Card className="overflow-hidden">
-          <CardHeader className="border-b border-border px-4 py-3">
-            <CardTitle className="text-sm font-semibold">Saved scenarios</CardTitle>
-            <p className="text-xs text-muted-foreground">One is live. Activating another replaces the levers on open.</p>
-          </CardHeader>
-          <CardContent className="px-0 py-0">
-            {(scenario.data?.scenarios.length ?? 0) === 0 ? (
-              <p className="px-4 py-6 text-sm text-muted-foreground">No scenario is saved yet.</p>
-            ) : (
-              <div className="overflow-x-auto">
-              <Table className="min-w-[520px] [&_th:first-child]:pl-4 [&_td:first-child]:pl-4 [&_th:last-child]:pr-4 [&_td:last-child]:pr-4 [&_th]:py-2.5 [&_td]:py-3">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Name</TableHead>
-                    <TableHead>Base</TableHead>
-                    <TableHead className="text-right">Peso</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {scenario.data?.scenarios.map((row) => (
-                    <TableRow key={row.id}>
-                      <TableCell className="max-w-[240px]">
-                        <span className="block truncate font-medium" title={row.name}>{row.name}</span>
-                        {row.note ? (
-                          <span className="block truncate mt-0.5 text-xs text-muted-foreground" title={row.note}>{row.note}</span>
-                        ) : null}
-                      </TableCell>
-                      <TableCell className="tabular-nums">{row.base_period}</TableCell>
-                      <TableCell className="text-right tabular-nums">{pct(row.fx_pct)}</TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          {row.is_active ? (
-                            <Badge variant="secondary" className="h-5 rounded-full px-2 text-[11px]">Live</Badge>
-                          ) : (
-                            <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => scenario.activate(row.id)}>
-                              Activate
-                            </Button>
-                          )}
-                          <span
-                            className="inline-flex"
-                            title={row.is_active ? "This scenario is live. Activate another one first, then remove it." : undefined}
-                          >
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8 text-muted-foreground hover:text-destructive disabled:opacity-40"
-                              onClick={() => setRemoving(row)}
-                              disabled={Boolean(row.is_active) || scenario.isSaving}
-                              aria-label={row.is_active ? `Remove ${row.name} (not while it is live)` : `Remove ${row.name}`}
+                        <div key={step.label} className="space-y-1 px-1">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-muted-foreground">{step.label}</span>
+                            <span
+                              className={cn(
+                                "font-mono font-semibold tabular-nums",
+                                pos ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400",
+                              )}
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
-                          </span>
+                              {pos ? "+" : ""}
+                              {fmtM(step.delta)}
+                            </span>
+                          </div>
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                            <div
+                              className={cn("h-full rounded-full", pos ? "bg-emerald-500" : "bg-rose-500")}
+                              style={{ width: `${Math.max(4, pctWidth)}%` }}
+                            />
+                          </div>
                         </div>
-                      </TableCell>
-                    </TableRow>
+                      );
+                    })
+                  )}
+                  <div className="flex items-center justify-between rounded-lg border border-teal-700/30 bg-teal-700/8 px-3 py-2 text-xs">
+                    <span className="font-semibold text-foreground">Scenario EBITDA</span>
+                    <span className="font-mono text-sm font-semibold tabular-nums text-foreground">
+                      {fmtM(model.current.ebitda)}
+                    </span>
+                  </div>
+                </div>
+              </Panel>
+
+              {/* Sensitivity Ranking */}
+              <Panel>
+                <PanelHead
+                  title="Top Sensitivity Shocks"
+                  description="Incremental EBITDA impact of standard shocks layered on top of current scenario."
+                />
+                <div className="divide-y divide-border/50 px-4">
+                  {model.shocks.map((s) => (
+                    <div key={s.label} className="flex items-center justify-between py-2.5 text-xs">
+                      <span className="font-medium">{s.label}</span>
+                      <span
+                        className={cn(
+                          "font-mono font-semibold tabular-nums",
+                          s.delta >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400",
+                        )}
+                      >
+                        {s.delta >= 0 ? "+" : ""}
+                        {fmtM(s.delta)}
+                      </span>
+                    </div>
                   ))}
-                </TableBody>
-              </Table>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+                </div>
+                <div className="border-t border-border/60 bg-muted/20 px-4 py-2 text-[11px] text-muted-foreground">
+                  Model limitations: annualised static run-rate, linear FX pass-through, 25% effective tax approximation,
+                  no intra-year cash flow timing.
+                </div>
+              </Panel>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Saved Scenarios */}
+      <Panel>
+        <PanelHead
+          title="Saved Scenarios"
+          description="Save, activate, or remove named scenario presets."
+          count={`${savedScenarios.length} saved`}
+        />
+        <form onSubmit={(e) => void handleSaveScenario(e)} className="flex flex-wrap items-center gap-2 border-b border-border/60 px-4 py-3">
+          <Input
+            value={scenarioName}
+            onChange={(e) => setScenarioName(e.target.value)}
+            placeholder="Scenario name (e.g. FY26 Downside)"
+            aria-label="Scenario name"
+            className="h-8 w-full sm:w-[240px]"
+          />
+          <Input
+            value={scenarioNote}
+            onChange={(e) => setScenarioNote(e.target.value)}
+            placeholder="Optional note"
+            aria-label="Scenario note"
+            className="h-8 w-full sm:w-[260px]"
+          />
+          <Button type="submit" size="sm" className="h-8 gap-1.5" disabled={scenario.isSaving || !scenarioName.trim()}>
+            <Save className="h-3.5 w-3.5" aria-hidden />
+            {scenario.isSaving ? "Saving…" : "Save scenario"}
+          </Button>
+        </form>
+        {savedScenarios.length === 0 ? (
+          <p className="px-4 py-5 text-xs text-muted-foreground">No saved scenarios yet.</p>
+        ) : (
+          <ul className="divide-y divide-border/50">
+            {savedScenarios.map((row) => (
+              <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-foreground">{row.name}</span>
+                    {row.is_active ? (
+                      <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+                        Active
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="text-muted-foreground">
+                    Base {row.base_period}
+                    {row.note ? ` · ${row.note}` : ""}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {!row.is_active ? (
+                    <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => void scenario.activate(row.id)}>
+                      Activate
+                    </Button>
+                  ) : null}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-2 text-xs text-muted-foreground hover:text-destructive"
+                    disabled={Boolean(row.is_active)}
+                    title={row.is_active ? "Activate another scenario before removing this one." : "Remove scenario"}
+                    onClick={() => setRemoveTarget(row)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+
       <RemoveScenarioDialog
-        row={removing}
-        open={Boolean(removing)}
-        onOpenChange={(next) => {
-          if (!next) setRemoving(null);
-        }}
+        row={removeTarget}
+        open={removeTarget !== null}
         busy={scenario.isSaving}
+        onOpenChange={(open) => {
+          if (!open) setRemoveTarget(null);
+        }}
         onConfirm={async (id) => {
-          await scenario.remove(id, removing?.name ?? "this scenario");
-          setRemoving(null);
+          const target = removeTarget;
+          setRemoveTarget(null);
+          await scenario.remove(id, target?.name ?? "scenario");
         }}
       />
     </div>

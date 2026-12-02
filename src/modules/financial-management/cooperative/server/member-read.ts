@@ -307,10 +307,28 @@ export function documentsToView(dataset: MemberDataset, membershipId: number): M
 }
 
 export async function readStatementMember(userId: number) {
-  const [member] = await rows("cooperative_memberships", "id,employee_name,department_name,status", membershipSchema.pick({
+  const [member] = await rows("cooperative_memberships", "id,employee_name,department_name,status,membership_fee,fee_channel,journal_id", membershipSchema.pick({
     id: true, employee_name: true, department_name: true, status: true,
+    membership_fee: true, fee_channel: true, journal_id: true,
   }), { filter: { user_id: { _eq: userId } }, limit: 1 });
   return member;
+}
+
+export async function readMembershipPosting(journalId: number | null) {
+  if (!journalId) return { journalNo: null, orNo: null };
+  const journalQuery = new URLSearchParams({
+    fields: "journal_no", limit: "1", filter: JSON.stringify({ id: { _eq: journalId } }),
+  });
+  const receiptQuery = new URLSearchParams({
+    fields: "or_no", limit: "1", filter: JSON.stringify({ journal_id: { _eq: journalId } }),
+  });
+  const [journal, receipt] = await Promise.all([
+    readDirectusItems("cooperative_journals", journalQuery),
+    readDirectusItems("cooperative_official_receipts", receiptQuery),
+  ]);
+  const journals = z.object({ data: z.array(z.object({ journal_no: z.string() })) }).parse(journal).data;
+  const receipts = z.object({ data: z.array(z.object({ or_no: z.string() })) }).parse(receipt).data;
+  return { journalNo: journals[0]?.journal_no ?? null, orNo: receipts[0]?.or_no ?? null };
 }
 
 export async function readAgreementNumber(membershipId: number) {
@@ -435,8 +453,8 @@ export async function latestPayrollReference(userId: number, assessmentDate: str
 }
 
 export async function readCooperativePayrollDeductions(userId: number, reference: Extract<PayrollReference, { state: "verified" }>) {
-  const [row] = await rows("payroll_run_employee", "coop_savings,coop_loan,breakdown_json", z.object({
-    coop_savings: z.unknown(), coop_loan: z.unknown(), breakdown_json: z.unknown(),
+  const [row] = await rows("payroll_run_employee", "coop_savings,coop_loan,loan_coop,breakdown_json", z.object({
+    coop_savings: z.unknown(), coop_loan: z.unknown(), loan_coop: z.unknown(), breakdown_json: z.unknown(),
   }), {
     filter: {
       id: { _eq: reference.resultId }, user_id: { _eq: userId },
@@ -448,7 +466,7 @@ export async function readCooperativePayrollDeductions(userId: number, reference
 }
 
 const payrollDeductionFields = payrollResultSchema.extend({
-  coop_savings: z.unknown(), coop_loan: z.unknown(), breakdown_json: z.unknown(),
+  coop_savings: z.unknown(), coop_loan: z.unknown(), loan_coop: z.unknown(), breakdown_json: z.unknown(),
 });
 
 export async function readPostedPayrollRun(runId: number) {

@@ -2,8 +2,15 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { fetchAlerts, generateAlerts, setAlertPolicy, setAlertState } from "../providers/alertsApi";
-import type { AlertState, AlertsPayload } from "../types";
+import {
+  fetchAlerts,
+  generateAlerts,
+  markAllAlertsRead,
+  saveVariancePolicy,
+  setAlertPolicy,
+  setAlertState,
+} from "../providers/alertsApi";
+import type { AlertState, AlertsPayload, Policy } from "../types";
 
 /** The filter a shared link names, so a copied alerts link shows what it says. */
 function readUrl(): { state: string; type: string } {
@@ -14,9 +21,11 @@ function readUrl(): { state: string; type: string } {
 
 function writeUrl(state: string, type: string) {
   if (typeof window === "undefined") return;
-  const params = new URLSearchParams();
-  if (state !== "ALL") params.set("state", state);
-  if (type !== "ALL") params.set("type", type);
+  const params = new URLSearchParams(window.location.search);
+  if (state === "ALL") params.delete("state");
+  else params.set("state", state);
+  if (type === "ALL") params.delete("type");
+  else params.set("type", type);
   const query = params.toString();
   window.history.replaceState(null, "", query ? `${window.location.pathname}?${query}` : window.location.pathname);
 }
@@ -57,7 +66,7 @@ export function useAlerts() {
       setError(null);
     } catch (cause) {
       if (mine !== seq.current) return;
-      setError(cause instanceof Error ? cause.message : "The alerts could not be read.");
+      setError(cause instanceof Error ? cause.message : "Failed to load alerts.");
     } finally {
       if (mine === seq.current) setIsLoading(false);
     }
@@ -110,6 +119,11 @@ export function useAlerts() {
     reload: () => load(state, type, page, size),
     generate: () => run(generateAlerts),
     mark: (id: number, next: AlertState) => run(() => setAlertState(id, next)),
-    togglePolicy: (id: number, isEnabled: boolean) => run(() => setAlertPolicy(id, { isEnabled })),
+    markAllRead: () => run(markAllAlertsRead),
+    updatePolicyRule: (
+      id: number,
+      patch: { isEnabled?: boolean; channel?: string; leadDays?: number; recipients?: string | null },
+    ) => run(() => setAlertPolicy(id, patch)),
+    applyPolicy: (policy: Policy) => run(() => saveVariancePolicy(policy)),
   };
 }

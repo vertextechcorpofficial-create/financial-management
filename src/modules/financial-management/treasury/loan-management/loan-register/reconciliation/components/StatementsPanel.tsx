@@ -48,10 +48,10 @@ export function StatementsPanel({ loans, today, statements }: Props) {
           <h2 className="text-sm font-semibold">Lender statements</h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
             {statements.total === 0
-              ? "No statement recorded yet."
-              : `${statements.total} statement${statements.total === 1 ? "" : "s"} on file · ${formatCurrency(
+              ? "No statements recorded"
+              : `${statements.total} statement${statements.total === 1 ? "" : "s"} · ${formatCurrency(
                   principalVariance,
-                )} net principal variance on this page`}
+                )} net principal variance`}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -76,10 +76,10 @@ export function StatementsPanel({ loans, today, statements }: Props) {
 
       {statements.error ? (
         <div className="px-4 pt-3">
-          <Notice tone="danger" title="The statements could not be read">
+          <Notice tone="danger" title="Unable to load statements">
             {statements.error}{" "}
             <button type="button" className="underline" onClick={() => void statements.reload()}>
-              Try again
+              Retry
             </button>
           </Notice>
         </div>

@@ -4,7 +4,7 @@ import { z } from "zod";
 const dateOnly = z
   .string()
   .trim()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-02-28.");
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Pick the date on the calendar.");
 
 const money = z.coerce
   .number({ error: "Enter an amount." })
@@ -26,9 +26,10 @@ export const saveReconciliationSchema = z
     periodStart: dateOnly,
     periodEnd: dateOnly,
     remarks: z.string().trim().max(1000).optional().or(z.literal("")),
+    closeBooks: z.boolean().optional(),
   })
   .refine((value) => value.periodStart <= value.periodEnd, {
-    message: "The period ends before it starts.",
+    message: "End date must be on or after start date.",
     path: ["periodEnd"],
   });
 

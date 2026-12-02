@@ -110,7 +110,7 @@ export default function PhysicalCountModule() {
 
         <Button
           onClick={() => setIsNewOpen(true)}
-          className="bg-blue-600 hover:bg-blue-700 text-white font-medium text-xs h-9 px-4 shrink-0"
+          className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium text-xs h-9 px-4 shrink-0"
         >
           <Plus className="mr-1.5 h-4 w-4" /> New count
         </Button>
@@ -200,7 +200,7 @@ export default function PhysicalCountModule() {
                       type="checkbox"
                       checked={selectedDepts.includes(d.department_id)}
                       onChange={() => toggleDept(d.department_id)}
-                      className="rounded border-muted-foreground/30 text-blue-600 focus:ring-blue-500 h-3.5 w-3.5"
+                      className="rounded border-muted-foreground/30 accent-primary focus:ring-primary h-3.5 w-3.5"
                     />
                     <span>{d.department_name}</span>
                   </label>
@@ -212,7 +212,7 @@ export default function PhysicalCountModule() {
               <Button
                 type="submit"
                 disabled={creating}
-                className="bg-emerald-800 hover:bg-emerald-900 text-white text-xs h-8 px-4 font-medium"
+                className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs h-8 px-4 font-medium"
               >
                 {creating && (
                   <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />

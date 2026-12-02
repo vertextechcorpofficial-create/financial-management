@@ -1,30 +1,38 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Download, Plus, RefreshCw } from "lucide-react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { ChevronDown, ChevronRight, Download, Loader2, Plus, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { cn } from "@/lib/utils";
 import { formatNumber } from "../services/engine";
 import { useData } from "../hooks/useData";
 import { Notice } from "./Notice";
 import { ReadingDialog } from "./ReadingDialog";
+import { ErpDataHealthPanel } from "./ErpDataHealthPanel";
+import {
+  BoardHeader,
+  Callout,
+  Dot,
+  ErpTags,
+  Panel,
+  PanelHead,
+  Stat,
+} from "./BoardKit";
+import { BarList, Meter, StackBar } from "./Charts";
 import { StatusBadge } from "./StatusBadge";
+import { COMPANY_PARAM, ERP_INPUT_LABELS, isPeriod, PERIOD_PARAM } from "./analytics-screens";
 import { exportUrl } from "../providers/dataApi";
-import { phtDisplayShort } from "../pht";
+import type { SourceRow } from "../types";
+import { phtDisplayStamp, phtToday } from "../pht";
 
 const CADENCE_LABEL: Record<string, string> = {
   DAILY: "Daily",
   WEEKLY: "Weekly",
   MONTHLY: "Monthly",
   QUARTERLY: "Quarterly",
-};
-
-const STATE_TONE: Record<string, "success" | "warning" | "neutral"> = {
-  CONNECTED: "success",
-  MANUAL: "warning",
-  OFFLINE: "neutral",
 };
 
 const GATE_LABEL: Record<string, string> = {
@@ -43,316 +51,682 @@ const GATE_TONE: Record<string, "success" | "danger" | "neutral"> = {
   NOT_RUN: "neutral",
 };
 
+const PHASES = [
+  { name: "Ingestion & Extraction", note: "ERP & subsidiary pipelines" },
+  { name: "Transformation & QA", note: "Validation & orphan gates" },
+  { name: "Storage & Modeling", note: "Single curated reading per KPI" },
+  { name: "Presentation & Action", note: "Decision packs & alerts" },
+] as const;
+
+type DiagTab = "coverage" | "latency" | "runs";
+
+interface ErpPreviewReading {
+  kpiKey: string;
+  label?: string;
+  period: string;
+  value: number | null;
+  unit?: string | null;
+  basis?: string;
+  inputs?: Record<string, unknown> | null;
+}
+
+const PESO_INPUT_KEYS = new Set([
+  "actualOpex",
+  "fromPostedDisbursements",
+  "fromAdjustingEntries",
+  "fromCollections",
+  "releasedNotPosted",
+  "otherUnposted",
+  "asInIncomeStatement",
+  "approvedBudget",
+  "tripCost",
+]);
+
+function count(n: number, one: string, many = `${one}s`): string {
+  return `${formatNumber(n, 0)} ${n === 1 ? one : many}`;
+}
+
+function formatInputVal(key: string, val: unknown): string {
+  if (val === null || val === undefined || val === "") return "—";
+  if (typeof val === "number") {
+    if (PESO_INPUT_KEYS.has(key)) {
+      return `₱${val.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    }
+    if (key.toLowerCase().includes("percent") || key.toLowerCase().includes("rate")) {
+      return `${val.toFixed(2)}%`;
+    }
+    return Number.isInteger(val) ? val.toLocaleString("en-PH") : val.toLocaleString("en-PH", { maximumFractionDigits: 2 });
+  }
+  return String(val);
+}
+
 export function DataModule() {
-  const data = useData();
+  const searchParams = useSearchParams();
+  const companyCode = searchParams.get(COMPANY_PARAM)?.trim() || "ALL";
+  const requestedPeriod = searchParams.get(PERIOD_PARAM);
+  const period = isPeriod(requestedPeriod) ? requestedPeriod : phtToday().slice(0, 7);
+
+  const data = useData(period);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [prefillCompany, setPrefillCompany] = useState<string | undefined>();
+  const [phase, setPhase] = useState(0);
+  const [diagTab, setDiagTab] = useState<DiagTab>("coverage");
+  const [pulling, setPulling] = useState<string | null>(null);
+
+  const [erpLoading, setErpLoading] = useState(false);
+  const [erpError, setErpError] = useState<string | null>(null);
+  const [erpReadings, setErpReadings] = useState<ErpPreviewReading[]>([]);
+  const [expandedErpKey, setExpandedErpKey] = useState<string | null>(null);
 
   const payload = data.data;
   const coverage = payload?.coverage;
+
+  const loadErpPreview = useCallback(async (targetPeriod: string, targetCompany: string) => {
+    setErpLoading(true);
+    setErpError(null);
+    try {
+      const response = await fetch(
+        `/api/fm/management-analytics/erp-readings?period=${encodeURIComponent(targetPeriod)}&companyCode=${encodeURIComponent(targetCompany)}`,
+        { cache: "no-store" },
+      );
+      const json = (await response.json().catch(() => ({}))) as {
+        success?: boolean;
+        data?: { readings?: ErpPreviewReading[] };
+        error?: string;
+      };
+      if (!response.ok || json.success === false) {
+        throw new Error(json.error ?? `ERP endpoint returned HTTP ${response.status}.`);
+      }
+      setErpReadings(json.data?.readings ?? []);
+    } catch (cause) {
+      setErpReadings([]);
+      setErpError(cause instanceof Error ? cause.message : "Could not reach ERP endpoint.");
+    } finally {
+      setErpLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadErpPreview(period, companyCode);
+  }, [period, companyCode, loadErpPreview]);
+
+  async function pullSource(code: string, name: string) {
+    setPulling(code);
+    try {
+      const result = await data.pullSource(code);
+      if (result.saved !== undefined) {
+        toast.success(
+          `${name} synced for ${period}: ${count(result.saved, "reading")} saved${
+            result.skipped ? `, ${result.skipped} skipped` : ""
+          }.`,
+        );
+      } else {
+        toast.success(`${name} re-read: ${count(result.readings, "reading")}.`);
+      }
+      if (code.toUpperCase() === "ERP") void loadErpPreview(period, companyCode);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "Failed to refresh source.";
+      toast.error(message);
+    } finally {
+      setPulling(null);
+    }
+  }
 
   const tiles = useMemo(
     () => [
       {
         label: "Readings this month",
         value: coverage ? `${formatNumber(coverage.readings, 0)} / ${formatNumber(coverage.expected, 0)}` : "—",
-        hint: coverage && coverage.expected > 0 ? `${formatNumber((coverage.readings / coverage.expected) * 100, 0)}% of the catalog` : "Nothing to read",
+        hint: coverage && coverage.expected > 0 ? `${formatNumber((coverage.readings / coverage.expected) * 100, 0)}% of the catalog` : "—",
       },
       {
         label: "Missing",
         value: coverage ? formatNumber(coverage.missing, 0) : "—",
-        hint: "Measures with no reading for the month",
+        hint: "Measures without a reading",
       },
       {
         label: "Provisional",
         value: coverage ? formatNumber(coverage.provisional, 0) : "—",
-        hint: "Readings still open to revision",
+        hint: "Still open to revision",
       },
       {
         label: "Duplicates",
         value: coverage ? formatNumber(coverage.duplicates, 0) : "—",
-        hint: "Extra rows for the same measure and month",
+        hint: "Extra rows in the month",
       },
     ],
     [coverage],
   );
 
+  const freshFeeds = payload ? payload.sources.filter((source) => source.fresh).length : 0;
+  const passedGates = payload ? payload.gates.filter((gate) => gate.status === "PASS").length : 0;
+  const lastRun = payload?.runs[0] ?? null;
+  const measuredFeeds = payload
+    ? payload.sources.filter((source): source is SourceRow & { ageMinutes: number } => source.ageMinutes !== null)
+    : [];
+  const unmeasuredFeeds = payload ? payload.sources.filter((source) => source.ageMinutes === null) : [];
+  const failedGates = payload?.gates.filter((gate) => gate.status !== "PASS") ?? [];
+  const showOrphanGuidance = failedGates.length > 0 || (coverage?.missing ?? 0) > 0;
+
+  const phaseItems = useMemo(() => {
+    if (!payload || !coverage) return [];
+    if (phase === 0) {
+      return payload.sources.map((source) => ({
+        label: source.name,
+        value: CADENCE_LABEL[source.cadence] ?? source.cadence,
+      }));
+    }
+    if (phase === 1) {
+      return payload.gates.map((gate) => ({
+        label: GATE_LABEL[gate.gate] ?? gate.gate,
+        value: RESULT_LABEL[gate.status] ?? gate.status,
+      }));
+    }
+    if (phase === 2) {
+      return [
+        { label: "Measures read", value: `${formatNumber(coverage.readings, 0)} of ${formatNumber(coverage.expected, 0)}` },
+        { label: "Missing", value: formatNumber(coverage.missing, 0) },
+        { label: "Provisional", value: formatNumber(coverage.provisional, 0) },
+        { label: "Duplicates", value: formatNumber(coverage.duplicates, 0) },
+      ];
+    }
+    return [
+      { label: "Checks passing", value: `${formatNumber(passedGates, 0)} of ${formatNumber(payload.gates.length, 0)}` },
+      { label: "Gaps to close", value: count(coverage.missingKpis.length, "measure") },
+      { label: "Check runs logged", value: formatNumber(payload.runs.length, 0) },
+    ];
+  }, [payload, coverage, phase, passedGates]);
+
+  const phaseStatus = [
+    `${formatNumber(freshFeeds, 0)} of ${formatNumber(payload?.sources.length ?? 0, 0)} feeds fresh`,
+    `${formatNumber(passedGates, 0)} of ${formatNumber(payload?.gates.length ?? 0, 0)} gates pass`,
+    `${formatNumber(coverage?.readings ?? 0, 0)} of ${formatNumber(coverage?.expected ?? 0, 0)} stored`,
+    `${count(coverage?.missingKpis.length ?? 0, "gap")} to close`,
+  ];
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="space-y-1">
-          <h1 className="text-lg font-semibold">Data Life Cycle</h1>
-          <p className="text-xs text-muted-foreground">
-            Where every figure comes from, whether it arrived, and what the checks said about it.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Select value={data.period || undefined} onValueChange={(value) => void data.changePeriod(value)}>
-            <SelectTrigger className="h-9 w-full sm:w-[150px]">
-              <SelectValue placeholder="Month" />
-            </SelectTrigger>
-            <SelectContent className="max-h-60 min-w-[200px] [&_[data-slot=select-item]]:whitespace-nowrap">
-              {(payload?.periods ?? []).map((period) => (
-                <SelectItem key={period} value={period}>
-                  {period}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button
-            variant="outline"
-            size="sm"
-            className="gap-1.5"
-            onClick={() =>
-              void data
-                .checks()
-                .then((result) => {
-                  const failed = result.gates.filter((gate) => gate.status !== "PASS");
-                  if (failed.length === 0) {
-                    toast.success(`All ${result.gates.length} checks pass for ${result.period}.`);
-                    return;
-                  }
-                  // A gate that failed is the news; a green tick would hide it.
-                  toast.warning(
-                    `${failed.length} of ${result.gates.length} checks need attention for ${result.period}: ${failed.map((gate) => GATE_LABEL[gate.gate] ?? gate.gate).join(", ")}.`,
-                  );
-                })
-                .catch((cause: unknown) => toast.error(cause instanceof Error ? cause.message : "The checks did not run."))
-            }
-            disabled={data.isSaving || !payload}
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${data.isSaving ? "animate-spin" : ""}`} />
-            Run checks
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="gap-1.5"
-            disabled={!payload}
-            onClick={() => {
-              if (!payload) return;
-              window.open(exportUrl(payload.period), "_blank", "noopener");
-            }}
-          >
-            <Download className="h-3.5 w-3.5" />
-            Export the month
-          </Button>
-          <Button
-            size="sm"
-            className="gap-1.5"
-            onClick={() => {
-              setPrefillCompany(undefined);
-              setDialogOpen(true);
-            }}
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Record a reading
-          </Button>
-        </div>
-      </div>
+      <BoardHeader
+        eyebrow="Management Analytics · Data Pipeline"
+        title="Data Life Cycle & Feeds"
+        subtitle="ERP and operating source pipeline, QA validation gates, and monthly KPI reading coverage."
+        meta={
+          <span className="rounded-full bg-muted px-2.5 py-1 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
+            {period}
+          </span>
+        }
+        right={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              disabled={!payload}
+              onClick={() => {
+                if (!payload) return;
+                window.open(exportUrl(payload.period), "_blank", "noopener");
+              }}
+            >
+              <Download className="h-3.5 w-3.5" />
+              Export month CSV
+            </Button>
+            <Button
+              size="sm"
+              className="gap-1.5"
+              onClick={() => {
+                setPrefillCompany(undefined);
+                setDialogOpen(true);
+              }}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Record reading
+            </Button>
+          </div>
+        }
+      />
 
       {data.error ? (
-        <Notice tone="danger" title="The data desk could not be read">
+        <Notice tone="danger" title="Failed to load data pipeline">
           {data.error}
         </Notice>
       ) : null}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {tiles.map((tile) => (
-          <div key={tile.label} className="rounded-lg border border-border/60 bg-card px-4 py-3">
-            <p className="text-[11px] uppercase tracking-wide text-muted-foreground">{tile.label}</p>
-            <p className="mt-1 text-xl font-semibold tabular-nums">{tile.value}</p>
-            <p className="mt-0.5 text-xs text-muted-foreground">{tile.hint}</p>
-          </div>
-        ))}
+      <ErpDataHealthPanel period={period} companyCode={companyCode} />
+
+      {/* Band 1: 4-phase Pipeline Strip */}
+      <div className="grid grid-cols-1 overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm sm:grid-cols-2 xl:grid-cols-4 xl:divide-x xl:divide-border/60">
+        {PHASES.map((item, index) => {
+          const active = phase === index;
+          return (
+            <button
+              key={item.name}
+              type="button"
+              aria-pressed={active}
+              onClick={() => setPhase(index)}
+              className={cn(
+                "p-4 text-left transition-colors",
+                active
+                  ? "bg-teal-800 text-white dark:bg-teal-400 dark:text-slate-950"
+                  : "bg-card hover:bg-muted/40",
+              )}
+            >
+              <span
+                className={cn(
+                  "font-mono text-[11px] uppercase tracking-wider",
+                  active ? "opacity-80" : "text-muted-foreground",
+                )}
+              >
+                Phase {index + 1} →
+              </span>
+              <p className="mt-1 text-sm font-semibold leading-tight">{item.name}</p>
+              <p className={cn("mt-0.5 text-xs", active ? "opacity-85" : "text-muted-foreground")}>{item.note}</p>
+              <p
+                className={cn(
+                  "mt-2 border-t pt-2 font-mono text-[11.5px] tabular-nums",
+                  active ? "border-white/25 opacity-95 dark:border-slate-950/20" : "border-dashed border-border text-muted-foreground",
+                )}
+              >
+                {phaseStatus[index]}
+              </p>
+            </button>
+          );
+        })}
       </div>
 
-      <section className="overflow-hidden rounded-xl border border-border bg-card">
-        <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
+      {/* Band 2: [Stage Inspector & Map Orphans | Validation Gates] */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Panel className="space-y-3 p-4">
           <div>
-            <p className="text-sm font-medium">Sources</p>
-            <p className="text-xs text-muted-foreground">Cadence, steward and how long ago each feed last answered.</p>
+            <h2 className="text-sm font-semibold leading-tight">
+              Phase {phase + 1}: {PHASES[phase].name}
+            </h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {phase === 0
+                ? "Registered upstream systems and expected reporting cadence."
+                : phase === 1
+                  ? "Automated QA gates evaluated against stored monthly readings."
+                  : phase === 2
+                    ? "Stored reading coverage, provisional flags, and duplicate guard."
+                    : "Downstream scorecards and remediation items driven by this month."}
+            </p>
           </div>
-          <span className="rounded-md bg-muted px-2 py-0.5 text-[11px] tabular-nums text-muted-foreground">
-            {payload ? formatNumber(payload.sources.length, 0) : "—"} {payload?.sources.length === 1 ? "feed" : "feeds"}
-          </span>
-        </header>
-        <div className="hidden overflow-x-auto min-[1300px]:block">
-          <table className="w-full min-w-[720px] text-sm">
-            <thead className="bg-muted/40 text-xs text-muted-foreground">
-              <tr>
-                <th className="px-4 py-2.5 text-left font-medium">Source</th>
-                <th className="px-4 py-2.5 text-left font-medium">Cadence</th>
-                <th className="px-4 py-2.5 text-left font-medium">Steward</th>
-                <th className="px-4 py-2.5 text-left font-medium">State</th>
-                <th className="px-4 py-2.5 text-right font-medium">Freshness</th>
-              </tr>
-            </thead>
+          <table className="w-full text-sm">
             <tbody className="divide-y divide-border/50">
-              {!payload && data.isLoading
-                ? Array.from({ length: 4 }).map((_, index) => (
-                    <tr key={`loading-${index}`}>
-                      <td colSpan={5} className="px-4 py-3">
-                        <div className="h-4 w-full animate-pulse rounded bg-muted" />
-                      </td>
-                    </tr>
-                  ))
-                : null}
-              {(payload?.sources ?? []).map((source) => (
-                <tr key={source.code}>
-                  <td className="px-4 py-2.5">
-                    <span className="font-medium">{source.name}</span>
-                    {source.name.toUpperCase() === source.code ? null : (
-                      <span className="ml-2 text-xs text-muted-foreground">{source.code}</span>
-                    )}
-                  </td>
-                  <td className="px-4 py-2.5 text-muted-foreground">{CADENCE_LABEL[source.cadence] ?? source.cadence}</td>
-                  <td className="max-w-[220px] truncate px-4 py-2.5 text-muted-foreground" title={source.steward ?? undefined}>
-                    {source.steward}
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <StatusBadge tone={STATE_TONE[source.state] ?? "neutral"}>{source.state}</StatusBadge>
-                  </td>
-                  <td className="px-4 py-2.5 text-right tabular-nums">
-                    {source.last_sync_at ? (
-                      <span title={source.last_sync_at}>{source.fresh ? "Fresh" : "Stale"}</span>
-                    ) : (
-                      /* Nothing has recorded a sync for this feed since the module started, so there is no date to print. */
-                      <span className="text-muted-foreground">No sync recorded</span>
-                    )}
-                  </td>
+              {phaseItems.map((item) => (
+                <tr key={item.label}>
+                  <td className="py-1.5 pr-3 text-xs font-medium">{item.label}</td>
+                  <td className="py-1.5 text-right font-mono text-xs text-muted-foreground">{item.value}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
-        <ul className="divide-y divide-border min-[1300px]:hidden">
-          {!payload && data.isLoading
-            ? Array.from({ length: 4 }).map((_, index) => (
-                <li key={`loading-${index}`} className="px-4 py-3">
-                  <div className="h-4 w-full animate-pulse rounded bg-muted" />
-                </li>
-              ))
-            : null}
-          {(payload?.sources ?? []).map((source) => (
-            <li key={source.code} className="space-y-1.5 px-4 py-3">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium" title={source.name}>{source.name}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {source.code} · {CADENCE_LABEL[source.cadence] ?? source.cadence}
-                  </p>
-                </div>
-                <StatusBadge tone={STATE_TONE[source.state] ?? "neutral"}>{source.state}</StatusBadge>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                <span className="truncate" title={source.steward ?? undefined}>
-                  {source.steward}
-                </span>
-                <span className="tabular-nums" title={source.last_sync_at ?? undefined}>
-                  {source.last_sync_at ? (source.fresh ? "Fresh" : "Stale") : "No sync recorded"}
-                </span>
-              </div>
-            </li>
-          ))}
-        </ul>
-      </section>
+          {phaseItems.length === 0 ? <p className="text-xs text-muted-foreground">—</p> : null}
 
-      <section className="overflow-hidden rounded-xl border border-border bg-card">
-        <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
-          <div>
-            <p className="text-sm font-medium">Checks for {payload?.period ?? "the month"}</p>
-            <p className="text-xs text-muted-foreground">
-              Two checks need the ERP mapped to measures, so they report as not run instead of pretending to pass.
-            </p>
-          </div>
-        </header>
-        <ul className="divide-y divide-border/50">
-          {(payload?.gates ?? []).map((gate) => (
-            <li key={gate.gate} className="flex flex-wrap items-start justify-between gap-3 px-4 py-2.5 text-sm">
-              <div className="min-w-0">
-                <p className="font-medium">{gate.gate.replace(/_/g, " ").toLowerCase()}</p>
-                <p className="text-xs text-muted-foreground">{gate.detail}</p>
-              </div>
-              <div className="flex items-center gap-3">
-                <span className="text-xs tabular-nums text-muted-foreground">
-                  {formatNumber(gate.rowsOk, 0)} ok · {formatNumber(gate.rowsFailed, 0)} failed
-                </span>
-                <StatusBadge tone={GATE_TONE[gate.status] ?? "neutral"}>{RESULT_LABEL[gate.status] ?? gate.status}</StatusBadge>
-              </div>
-            </li>
-          ))}
-        </ul>
-      </section>
+          {showOrphanGuidance ? (
+            <Callout tone="warning" title="Map unlinked codes & close missing measures">
+              If an ERP or subsystem feed fails Referential Integrity or leaves expected KPIs blank, verify the
+              measure’s <code className="font-mono text-[11px]">kpi_key</code> and source mapping in{" "}
+              <strong className="font-medium">Governance → KPI Catalog &amp; Rules</strong>, or log a curated manual
+              reading via <strong className="font-medium">Record reading</strong>.
+            </Callout>
+          ) : null}
+        </Panel>
 
-      {coverage && coverage.missingKpis.length > 0 ? (
-        <section className="overflow-hidden rounded-xl border border-border bg-card">
-          <header className="border-b border-border px-4 py-3">
-            <p className="text-sm font-medium">Still missing</p>
-            <p className="text-xs text-muted-foreground">Measures with no reading for this month. Recording one closes the gap.</p>
-          </header>
+        <Panel>
+          <PanelHead
+            title="Validation Gates"
+            description={
+              lastRun?.run_at
+                ? `Last run ${phtDisplayStamp(lastRun.run_at)} · ${formatNumber(passedGates, 0)} of ${formatNumber(payload?.gates.length ?? 0, 0)} passed`
+                : "No gate run recorded for this month yet"
+            }
+            right={
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-1.5"
+                onClick={() =>
+                  void data
+                    .checks()
+                    .then((result) => {
+                      const failed = result.gates.filter((gate) => gate.status !== "PASS");
+                      if (failed.length === 0) {
+                        toast.success(`All ${result.gates.length} checks pass for ${result.period}.`);
+                        return;
+                      }
+                      toast.warning(
+                        `${failed.length} of ${result.gates.length} checks need attention: ${failed.map((gate) => GATE_LABEL[gate.gate] ?? gate.gate).join(", ")}.`,
+                      );
+                    })
+                    .catch((cause: unknown) => toast.error(cause instanceof Error ? cause.message : "Checks did not run."))
+                }
+                disabled={data.isSaving || !payload}
+              >
+                <RefreshCw className={cn("h-3.5 w-3.5", data.isSaving && "animate-spin")} />
+                Run checks
+              </Button>
+            }
+          />
           <ul className="divide-y divide-border/50">
-            {coverage.missingKpis.map((kpi) => (
-              <li key={`${kpi.companyCode}-${kpi.kpi_key}`} className="flex items-center justify-between gap-3 px-4 py-2 text-sm">
-                <div className="min-w-0">
-                  <span className="font-medium">{kpi.name}</span>
-                  <span className="ml-2 text-[11px] uppercase text-muted-foreground">{kpi.companyCode}</span>
-                  <p className="truncate mt-0.5 text-xs text-muted-foreground" title={kpi.kpi_key}>{kpi.kpi_key}</p>
+            {(payload?.gates ?? []).map((gate) => (
+              <li key={gate.gate} className="flex items-start gap-3 px-4 py-2.5">
+                <span className="mt-1.5 shrink-0">
+                  <Dot tone={GATE_TONE[gate.status] === "success" ? "success" : GATE_TONE[gate.status] === "danger" ? "danger" : "muted"} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium">{GATE_LABEL[gate.gate] ?? gate.gate}</p>
+                  <p className="text-xs text-muted-foreground">{gate.detail}</p>
                 </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-8 gap-1 px-2 text-xs"
-                  onClick={() => {
-                    setPrefillCompany(kpi.companyCode);
-                    setDialogOpen(true);
-                  }}
+                <div className="flex shrink-0 items-center gap-3">
+                  <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                    {formatNumber(gate.rowsOk, 0)} ok · {formatNumber(gate.rowsFailed, 0)} fail
+                  </span>
+                  <StatusBadge tone={GATE_TONE[gate.status] ?? "neutral"}>{RESULT_LABEL[gate.status] ?? gate.status}</StatusBadge>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <div className="px-4 py-3">
+            {payload ? (
+              failedGates.length === 0 ? (
+                <Callout tone="success" title="All validation gates passed">
+                  Stored readings reconcile cleanly for {payload.period}.
+                </Callout>
+              ) : (
+                <Callout
+                  tone="warning"
+                  title={`${count(failedGates.length, "gate")} open: ${failedGates.map((gate) => GATE_LABEL[gate.gate] ?? gate.gate).join(", ")}.`}
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  Add
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
+                  Downstream figures carry provisional flags until resolved.
+                </Callout>
+              )
+            ) : null}
+          </div>
+        </Panel>
+      </div>
 
-      <section className="overflow-hidden rounded-xl border border-border bg-card">
-        <header className="border-b border-border px-4 py-3">
-          <p className="text-sm font-medium">Recent runs</p>
-          <p className="text-xs text-muted-foreground">Every check run is kept, so a month can be shown as it was judged.</p>
-        </header>
-        {payload && payload.runs.length > 0 ? (
-          <ul className="divide-y divide-border/50">
-            {payload.runs.map((run) => (
-              <li key={run.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm">
-                <div className="min-w-0">
-                  <span className="font-medium">{run.gate ? GATE_LABEL[run.gate] ?? run.gate : run.kind === "VALIDATION" ? "Validation" : run.kind}</span>
-                  <span className="ml-2 text-[11px] tabular-nums text-muted-foreground">{run.period ?? "—"}</span>
-                  <p className="truncate mt-0.5 text-xs text-muted-foreground" title={run.detail ?? undefined}>
-                    {run.detail}
-                  </p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="text-[11px] tabular-nums text-muted-foreground" title={run.run_at ?? undefined}>
-                        {run.run_at ? phtDisplayShort(run.run_at) : "—"}
-                      </span>
-                  <StatusBadge tone={GATE_TONE[run.status ?? ""] ?? "neutral"}>{RESULT_LABEL[run.status ?? ""] ?? run.status ?? "—"}</StatusBadge>
-                </div>
-              </li>
-            ))}
-          </ul>
+      {/* Live ERP Readings Preview */}
+      <Panel>
+        <PanelHead
+          title="Live ERP Readings Preview"
+          description={`Live ERP KPI readings for ${period}.`}
+          count={`${erpReadings.length} metrics`}
+          right={
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8 gap-1.5"
+                disabled={erpLoading}
+                onClick={() => void loadErpPreview(period, companyCode)}
+              >
+                <RefreshCw className={cn("h-3.5 w-3.5", erpLoading && "animate-spin")} />
+                Refresh preview
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="h-8 gap-1.5"
+                disabled={pulling !== null}
+                onClick={() => void pullSource("ERP", "ERP Server")}
+              >
+                <RefreshCw className={cn("h-3.5 w-3.5", pulling === "ERP" && "animate-spin")} />
+                {pulling === "ERP" ? "Syncing ERP…" : `Pull ERP into ${period}`}
+              </Button>
+            </div>
+          }
+        />
+        {erpLoading ? (
+          <div className="flex items-center gap-2 border-t border-border/60 px-4 py-6 text-xs text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" /> Querying ERP Server for {period}…
+          </div>
+        ) : erpError ? (
+          <div className="border-t border-border/60 p-4">
+            <Callout tone="warning" title="ERP preview unavailable">
+              {erpError}
+            </Callout>
+          </div>
+        ) : erpReadings.length === 0 ? (
+          <p className="border-t border-border/60 px-4 py-6 text-xs text-muted-foreground">
+            No ERP readings returned for {period}.
+          </p>
         ) : (
-          <p className="px-4 py-6 text-sm text-muted-foreground">No checks have run yet for this month.</p>
+          <div className="overflow-x-auto border-t border-border/60">
+            <table className="w-full min-w-[720px] text-sm">
+              <thead className="bg-muted/35 text-xs text-muted-foreground">
+                <tr>
+                  <th className="w-8 px-2 py-2" />
+                  <th className="px-3 py-2 text-left font-medium">KPI Key</th>
+                  <th className="px-3 py-2 text-left font-medium">Qualifiers</th>
+                  <th className="px-3 py-2 text-right font-medium">Live Value</th>
+                  <th className="px-3 py-2 text-left font-medium">Basis</th>
+                  <th className="px-3 py-2 text-left font-medium">Period</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/50">
+                {erpReadings.map((reading) => {
+                  const isOpen = expandedErpKey === reading.kpiKey;
+                  const inputs = reading.inputs ?? null;
+                  const formula = typeof inputs?.formula === "string" ? inputs.formula : null;
+                  const detailPairs = inputs
+                    ? Object.entries(inputs).filter(([k]) => k !== "formula")
+                    : [];
+                  return (
+                    <Fragment key={reading.kpiKey}>
+                      <tr
+                        className="cursor-pointer hover:bg-muted/35"
+                        onClick={() => setExpandedErpKey(isOpen ? null : reading.kpiKey)}
+                      >
+                        <td className="px-2 py-2.5 text-center text-muted-foreground">
+                          {detailPairs.length > 0 || formula ? (
+                            isOpen ? <ChevronDown className="inline h-3.5 w-3.5" /> : <ChevronRight className="inline h-3.5 w-3.5" />
+                          ) : null}
+                        </td>
+                        <td className="px-3 py-2.5 font-mono text-xs font-medium">{reading.kpiKey}</td>
+                        <td className="px-3 py-2.5">
+                          <ErpTags kpiKey={reading.kpiKey} sourceCodes="ERP" basis={reading.basis} compact />
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono text-xs font-semibold tabular-nums">
+                          {reading.value === null ? "—" : `${reading.value.toLocaleString("en-PH", { maximumFractionDigits: 2 })}${reading.unit ? ` ${reading.unit}` : ""}`}
+                        </td>
+                        <td className="px-3 py-2.5 text-xs text-muted-foreground">{reading.basis ?? "—"}</td>
+                        <td className="px-3 py-2.5 font-mono text-xs text-muted-foreground">{reading.period}</td>
+                      </tr>
+                      {isOpen && (formula || detailPairs.length > 0) ? (
+                        <tr className="bg-muted/20">
+                          <td colSpan={6} className="px-6 py-3">
+                            {formula ? (
+                              <p className="mb-2 text-xs text-muted-foreground">
+                                <span className="font-medium text-foreground">Formula:</span> {formula}
+                              </p>
+                            ) : null}
+                            <div className="grid grid-cols-2 gap-x-6 gap-y-1 sm:grid-cols-3 lg:grid-cols-4">
+                              {detailPairs.map(([k, v]) => (
+                                <div key={k} className="flex items-baseline justify-between gap-2 text-[11px]">
+                                  <span className="truncate text-muted-foreground" title={ERP_INPUT_LABELS[k] ?? k}>
+                                    {ERP_INPUT_LABELS[k] ?? k}
+                                  </span>
+                                  <span className="font-mono font-medium tabular-nums">{formatInputVal(k, v)}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </td>
+                        </tr>
+                      ) : null}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
-      </section>
+      </Panel>
+
+      {/* Compact Tabbed Diagnostics Panel */}
+      <Panel>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
+          <div>
+            <p className="text-sm font-semibold">Diagnostics &amp; Audit History</p>
+            <p className="text-xs text-muted-foreground">Coverage gaps, feed latency, and validation run log for {period}.</p>
+          </div>
+          <div className="flex flex-wrap gap-1 rounded-lg bg-muted/60 p-1">
+            {(
+              [
+                { id: "coverage", label: `Coverage & Gaps (${coverage?.missing ?? 0})` },
+                { id: "latency", label: `Feed Latency (${payload?.sources.length ?? 0})` },
+                { id: "runs", label: `Check Runs (${payload?.runs.length ?? 0})` },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setDiagTab(t.id)}
+                className={cn(
+                  "rounded-md px-3 py-1 text-xs font-medium transition-colors",
+                  diagTab === t.id ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="p-4">
+          {diagTab === "coverage" ? (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+                {tiles.map((tile) => (
+                  <Stat key={tile.label} label={tile.label} value={tile.value} note={tile.hint} />
+                ))}
+              </div>
+              {coverage ? (
+                <div className="space-y-2 border-t border-border/60 pt-3">
+                  <Meter
+                    value={coverage.expected > 0 ? (coverage.readings / coverage.expected) * 100 : 0}
+                    tone={coverage.missing > 0 ? "warning" : "success"}
+                    height={8}
+                  />
+                  <StackBar
+                    height={8}
+                    legend
+                    segments={[
+                      { label: "Read", value: coverage.readings, tone: "success" },
+                      { label: "Provisional", value: coverage.provisional, tone: "primary" },
+                      { label: "Missing", value: coverage.missing, tone: "warning" },
+                      { label: "Duplicates", value: coverage.duplicates, tone: "danger" },
+                    ]}
+                  />
+                </div>
+              ) : null}
+              {coverage && coverage.missingKpis.length > 0 ? (
+                <div className="overflow-x-auto rounded-lg border border-border/60">
+                  <table className="w-full text-sm">
+                    <thead className="bg-muted/30 text-xs text-muted-foreground">
+                      <tr>
+                        <th className="px-3 py-2 text-left font-medium">Missing Measure</th>
+                        <th className="px-3 py-2 text-left font-medium">Company</th>
+                        <th className="px-3 py-2 text-left font-medium">Key</th>
+                        <th className="px-3 py-2 text-right font-medium">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/50">
+                      {coverage.missingKpis.map((kpi) => (
+                        <tr key={`${kpi.companyCode}-${kpi.kpi_key}`}>
+                          <td className="px-3 py-2 text-xs font-medium">{kpi.name}</td>
+                          <td className="px-3 py-2 font-mono text-xs text-muted-foreground">{kpi.companyCode}</td>
+                          <td className="px-3 py-2 font-mono text-xs text-muted-foreground">{kpi.kpi_key}</td>
+                          <td className="px-3 py-2 text-right">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 gap-1 px-2 text-xs"
+                              onClick={() => {
+                                setPrefillCompany(kpi.companyCode);
+                                setDialogOpen(true);
+                              }}
+                            >
+                              <Plus className="h-3.5 w-3.5" /> Add
+                            </Button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">No missing measures remaining for {period}.</p>
+              )}
+            </div>
+          ) : null}
+
+          {diagTab === "latency" ? (
+            measuredFeeds.length > 0 ? (
+              <div className="space-y-3">
+                <BarList
+                  rows={measuredFeeds.map((source) => ({
+                    label: source.code,
+                    value: source.ageMinutes,
+                    note: source.fresh ? "fresh" : "stale",
+                    tone: source.fresh ? "success" : "warning",
+                  }))}
+                  dp={0}
+                  unit=" min"
+                />
+                {unmeasuredFeeds.length > 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    Never synced yet: {unmeasuredFeeds.map((s) => s.code).join(", ")}.
+                  </p>
+                ) : null}
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                No feed has recorded a sync yet. Run a Re-pull above to timestamp the first sync.
+              </p>
+            )
+          ) : null}
+
+          {diagTab === "runs" ? (
+            payload && payload.runs.length > 0 ? (
+              <ul className="divide-y divide-border/50">
+                {payload.runs.map((run) => (
+                  <li key={run.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                    <div className="min-w-0">
+                      <span className="text-xs font-medium">
+                        {run.gate ? GATE_LABEL[run.gate] ?? run.gate : run.kind === "VALIDATION" ? "Validation" : run.kind}
+                      </span>
+                      <span className="ml-2 font-mono text-[11px] tabular-nums text-muted-foreground">
+                        {run.period ?? "—"}
+                      </span>
+                      <p className="mt-0.5 truncate text-xs text-muted-foreground" title={run.detail ?? undefined}>
+                        {run.detail}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                        {run.run_at ? phtDisplayStamp(run.run_at) : "—"}
+                      </span>
+                      <StatusBadge tone={GATE_TONE[run.status ?? ""] ?? "neutral"}>
+                        {RESULT_LABEL[run.status ?? ""] ?? run.status ?? "Not run"}
+                      </StatusBadge>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-muted-foreground">No check runs logged yet for {period}.</p>
+            )
+          ) : null}
+        </div>
+      </Panel>
 
       <ReadingDialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         data={payload}
         defaultCompanyCode={prefillCompany ?? undefined}
-        defaultPeriod={payload?.period ?? ""}
+        defaultPeriod={payload?.period ?? period}
         onSaved={() => void data.reload()}
       />
     </div>

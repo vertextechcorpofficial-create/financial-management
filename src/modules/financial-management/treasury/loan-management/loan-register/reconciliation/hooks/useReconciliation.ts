@@ -8,7 +8,6 @@ import {
   fetchReconciliations,
   fetchRollForward,
   saveRollForward,
-  signOffReconciliation,
   type ReconciliationContext,
   type ReconciliationPage,
 } from "../providers/reconciliationApi";
@@ -53,7 +52,7 @@ export function useReconciliation() {
         setState({ rows: data.rows, total: data.total, page: data.page, pageSize: data.pageSize });
       } catch (caught) {
         if (seq !== requestSeq.current) return;
-        setError(caught instanceof Error ? caught.message : "The reconciliations could not be read.");
+        setError(caught instanceof Error ? caught.message : "Failed to load reconciliations.");
       } finally {
         if (seq === requestSeq.current) setIsLoading(false);
       }
@@ -68,7 +67,7 @@ export function useReconciliation() {
         setContext(loaded);
         setPeriod(loaded.defaultPeriod);
       } catch (caught) {
-        setError(caught instanceof Error ? caught.message : "The loan list could not be read.");
+        setError(caught instanceof Error ? caught.message : "Failed to load loan list.");
       }
       await load(1, RECONCILIATION_PAGE_SIZE, "ALL");
     })();
@@ -83,47 +82,39 @@ export function useReconciliation() {
       setRollForward(next);
     } catch (caught) {
       setRollForward(null);
-      setError(caught instanceof Error ? caught.message : "The roll-forward could not be built.");
+      setError(caught instanceof Error ? caught.message : "Failed to build roll-forward.");
     } finally {
       setIsBuilding(false);
     }
   }, [period]);
 
   const save = useCallback(
-    async (remarks: string) => {
+    async (remarks: string, closeBooks = false) => {
       setIsSaving(true);
       setError(null);
       setNotice(null);
       try {
-        const saved = await saveRollForward({ ...period, remarks });
-        setNotice(`Roll-forward saved for ${saved.periodStart} to ${saved.periodEnd}.`);
+        const saved = await saveRollForward({ ...period, remarks, closeBooks });
+        setNotice(
+          closeBooks
+            ? `Saved roll-forward and closed books through ${saved.periodEnd}.`
+            : `Roll-forward saved for ${saved.periodStart} to ${saved.periodEnd}.`,
+        );
+        const refreshed = await fetchContext().catch(() => null);
+        if (refreshed) {
+          setContext(refreshed);
+          setPeriod(refreshed.defaultPeriod);
+        }
         await load(state.page, state.pageSize, resultFilter);
         return saved;
       } catch (caught) {
-        setError(caught instanceof Error ? caught.message : "The roll-forward could not be saved.");
+        setError(caught instanceof Error ? caught.message : "Failed to save roll-forward.");
         return null;
       } finally {
         setIsSaving(false);
       }
     },
     [period, load, state.page, state.pageSize, resultFilter],
-  );
-
-  const signOff = useCallback(
-    async (id: number, remarks?: string) => {
-      setError(null);
-      setNotice(null);
-      try {
-        const signed = await signOffReconciliation(id, remarks);
-        setNotice(`Signed off by ${signed.signedByName ?? "you"} on ${signed.signedAt ?? "this period"}.`);
-        await load(state.page, state.pageSize, resultFilter);
-        return signed;
-      } catch (caught) {
-        setError(caught instanceof Error ? caught.message : "The period could not be signed off.");
-        return null;
-      }
-    },
-    [load, state.page, state.pageSize, resultFilter],
   );
 
   return {
@@ -140,7 +131,6 @@ export function useReconciliation() {
     notice,
     build,
     save,
-    signOff,
     reload: () => load(state.page, state.pageSize, resultFilter),
     setPage: (page: number) => {
       setState((prev) => ({ ...prev, page }));

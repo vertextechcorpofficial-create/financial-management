@@ -6,6 +6,14 @@ import type {
   StatementVariance,
 } from "../types";
 
+const REQUEST_TIMEOUT_MS = 20000;
+
+// A dropped connection must not leave the screen on skeletons forever.
+function fetchWithTimeout(url: string, init: RequestInit = {}): Promise<Response> {
+  return fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+}
+
+
 const BASE = "/api/fm/treasury/loan-management/loan-register/reconciliation";
 
 async function readError(response: Response): Promise<string> {
@@ -24,14 +32,14 @@ async function readError(response: Response): Promise<string> {
 }
 
 async function getJson<T>(path: string): Promise<T> {
-  const response = await fetch(path, { cache: "no-store" });
+  const response = await fetchWithTimeout(path, { cache: "no-store" });
   if (!response.ok) throw new Error(await readError(response));
   const body = (await response.json()) as { success: boolean; data: T };
   return body.data;
 }
 
 async function sendJson<T>(path: string, method: "POST", payload: unknown): Promise<T> {
-  const response = await fetch(path, {
+  const response = await fetchWithTimeout(path, {
     method,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -46,6 +54,8 @@ export type ReconciliationContext = {
   lockedThrough: string | null;
   lockNote: string | null;
   today: string;
+  lockedPeriodStart: string | null;
+  lastReconciliationEnd: string | null;
   defaultPeriod: { periodStart: string; periodEnd: string };
 };
 
@@ -82,12 +92,20 @@ export function saveRollForward(input: {
   periodStart: string;
   periodEnd: string;
   remarks?: string;
+  closeBooks?: boolean;
 }): Promise<ReconciliationRow> {
   return sendJson<ReconciliationRow>(BASE, "POST", input);
 }
 
-export function signOffReconciliation(id: number, remarks?: string): Promise<ReconciliationRow> {
-  return sendJson<ReconciliationRow>(`${BASE}/${id}/sign-off`, "POST", { remarks: remarks ?? "" });
+export function signOffReconciliation(
+  id: number,
+  remarks?: string,
+  closeBooks = false,
+): Promise<ReconciliationRow> {
+  return sendJson<ReconciliationRow>(`${BASE}/${id}/sign-off`, "POST", {
+    remarks: remarks ?? "",
+    closeBooks,
+  });
 }
 
 export type StatementPage = {

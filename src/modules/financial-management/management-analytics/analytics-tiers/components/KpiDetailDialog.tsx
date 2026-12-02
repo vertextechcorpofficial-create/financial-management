@@ -12,8 +12,21 @@ import {
 } from "@/components/ui/dialog";
 import { DOMAIN_LABEL, STATUS_META, TIER_LABEL, toneClass, type Tone } from "../constants";
 import { formatValue, ruleText, signedMagnitude } from "../services/engine";
-import type { CatalogDetail, PeriodPoint } from "../types";
+import { phtToday } from "../pht";
+import { TrendChart, type Tone as ChartTone } from "./Charts";
+import { ErpTags } from "./BoardKit";
+import { ErpFormulaPanel } from "./ErpFormulaPanel";
+import type { CatalogDetail } from "../types";
 import { StatusBadge } from "./StatusBadge";
+
+const CHART_TONE: Record<Tone, ChartTone> = {
+  neutral: "muted",
+  success: "success",
+  warning: "warning",
+  danger: "danger",
+  info: "info",
+  accent: "primary",
+};
 
 function Tile({ label, value, tone }: { label: string; value: string; tone?: Tone }) {
   return (
@@ -46,41 +59,45 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
   );
 }
 
-/** Two lines on one scale: the readings solid, the targets dashed behind them. */
-function Spark({ points }: { points: PeriodPoint[] }) {
-  const values = points.flatMap((point) => [point.actual, point.target]).filter((value): value is number => value !== null);
-  if (values.length < 2) {
-    return <p className="px-4 py-6 text-sm text-muted-foreground">Not enough months to draw a line yet.</p>;
-  }
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const span = max - min || 1;
-  const x = (index: number) => (points.length === 1 ? 0 : (index / (points.length - 1)) * 300) + 10;
-  const y = (value: number) => 70 - ((value - min) / span) * 60;
-  const path = (key: "actual" | "target") =>
-    points
-      .map((point, index) => (point[key] === null ? null : `${x(index)},${y(point[key] as number)}`))
-      .filter((value): value is string => value !== null)
-      .join(" ");
-
-  return (
-    <svg viewBox="0 0 320 80" className="h-24 w-full" role="img" aria-label="Twelve months of readings against target">
-      <polyline points={path("target")} fill="none" stroke="currentColor" strokeDasharray="3 3" className="text-muted-foreground/50" strokeWidth={1.5} />
-      <polyline points={path("actual")} fill="none" stroke="currentColor" className="text-primary" strokeWidth={2} />
-    </svg>
-  );
-}
-
 export function KpiDetailDialog({
   detail,
   open,
   onOpenChange,
+  loading = false,
+  error = null,
+  companyCode = "ALL",
 }: {
   detail: CatalogDetail | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  loading?: boolean;
+  error?: string | null;
+  companyCode?: string;
 }) {
-  if (!detail) return null;
+  if (!open && !detail) return null;
+
+  if (!detail) {
+    return (
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent showCloseButton={false} className="w-[95vw] rounded-2xl p-6 sm:max-w-[480px]">
+          <DialogHeader>
+            <DialogTitle className="text-base">{error ? "Unable to load KPI" : "Loading KPI details…"}</DialogTitle>
+            <DialogDescription className="text-xs">
+              {error ?? (loading ? "Fetching readings, targets, and forecast data." : "No KPI selected.")}
+            </DialogDescription>
+          </DialogHeader>
+          <footer className="mt-4 flex justify-end">
+            <DialogClose asChild>
+              <Button variant="outline" size="sm">
+                Close
+              </Button>
+            </DialogClose>
+          </footer>
+        </DialogContent>
+      </Dialog>
+    );
+  }
+
   const { row, points, status, forecast } = detail;
   const meta = STATUS_META[status.code];
   const recent = points.slice(-6).reverse();
@@ -91,10 +108,13 @@ export function KpiDetailDialog({
         <DialogHeader className="space-y-2 border-b px-6 py-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
-              <DialogTitle className="truncate text-base">{row.kpi.name}</DialogTitle>
+              <div className="flex flex-wrap items-center gap-2">
+                <DialogTitle className="truncate text-base">{row.kpi.name}</DialogTitle>
+                <ErpTags kpiKey={row.kpi.kpi_key} sourceCodes={row.kpi.source_codes} />
+              </div>
               <DialogDescription className="mt-1 text-xs">
                 {row.companyName} · {TIER_LABEL[row.kpi.tier] ?? row.kpi.tier} · {DOMAIN_LABEL[row.kpi.domain] ?? row.kpi.domain} ·{" "}
-                {row.period ?? "no readings"}
+                {row.period ?? "—"}
               </DialogDescription>
             </div>
             <StatusBadge tone={meta.tone} title={status.label}>
@@ -119,24 +139,41 @@ export function KpiDetailDialog({
             <header className="flex items-center justify-between border-b border-border/60 bg-muted/20 px-4 py-2">
               <span className="text-[11px] uppercase tracking-wide text-muted-foreground">Readings against target</span>
               <span className="mt-0.5 text-xs text-muted-foreground">
-                breach odds {forecast?.breachProbability === null || forecast?.breachProbability === undefined ? "—" : `${Math.round(forecast.breachProbability * 100)}%`}
+                Breach probability:{" "}
+                {forecast?.breachProbability === null || forecast?.breachProbability === undefined
+                  ? "Not modeled"
+                  : `${Math.round(forecast.breachProbability * 100)}%`}
               </span>
             </header>
             <div className="px-2 py-3">
-              <Spark points={points} />
+              <TrendChart
+                points={points}
+                dp={row.kpi.dp}
+                height={200}
+                tone={CHART_TONE[meta.tone]}
+                bandPct={row.kpi.rule_type === "PCT" && row.kpi.threshold !== null ? Math.abs(row.kpi.threshold) / 100 : undefined}
+                forecast={forecast}
+              />
             </div>
           </section>
 
+          <ErpFormulaPanel
+            kpiKey={row.kpi.kpi_key}
+            period={row.period ?? phtToday().slice(0, 7)}
+            sourceCodes={row.kpi.source_codes}
+            companyCode={companyCode}
+          />
+
           <div className="grid gap-4 md:grid-cols-2">
             <Group title="Rule">
-              <Row label="Measure" value={row.kpi.definition ?? "No definition recorded."} />
+              <Row label="Measure" value={row.kpi.definition ?? "—"} />
               <Row label="Rule" value={ruleText(row.kpi)} />
               <Row label="Direction" value={row.kpi.polarity === "HIGH" ? "Higher is better" : "Lower is better"} />
               <Row label="Precision" value={`${row.kpi.dp} decimal${row.kpi.dp === 1 ? "" : "s"}`} />
               <Row label="Roll-up" value={row.kpi.rollup} />
             </Group>
             <Group title="Ownership">
-              <Row label="Owner position" value={row.kpi.owner_position ?? "—"} />
+              <Row label="Owner position" value={row.kpi.owner_position ?? "Unassigned"} />
               <Row label="Sources" value={row.kpi.source_codes ?? "—"} />
               <Row label="Key" value={row.kpi.kpi_key} />
               <Row label="Memo required" value={row.memoRequired ? "Yes" : "No"} />

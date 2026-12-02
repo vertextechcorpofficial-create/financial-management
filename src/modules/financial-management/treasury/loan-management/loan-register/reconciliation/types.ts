@@ -13,6 +13,74 @@ export type RollForwardLine = {
   count: number;
 };
 
+export type SubLedgerLoanRow = {
+  loanId: number;
+  loanNo: string;
+  lenderName: string;
+  lenderType: string;
+  status: string;
+  daysOverdue: number;
+  principalPayable: number;
+  accruedInterest: number;
+  unamortizedCosts: number;
+  carryingAmount: number;
+  currentPortion: number;
+  nonCurrentPortion: number;
+  advanceWithLender: number;
+};
+
+export type SubLedgerTotals = {
+  principalPayable: number;
+  accruedInterest: number;
+  unamortizedCosts: number;
+  carryingAmount: number;
+  currentPortion: number;
+  nonCurrentPortion: number;
+  advanceWithLender: number;
+};
+
+export type RollForwardMatrixRow = {
+  key: string;
+  label: string;
+  kind: "opening" | "movement" | "closing" | "subledger" | "variance";
+  count: number;
+  principalPayable: number;
+  accruedInterest: number;
+  unamortizedCosts: number;
+  carryingAmount: number;
+  advanceWithLender: number;
+};
+
+export type CashAccountMovementRow = {
+  accountId: number;
+  accountName: string;
+  accountType: string;
+  coaId: number;
+  opening: number;
+  loanProceeds: number;
+  costsAndDst: number;
+  paymentsToLenders: number;
+  partialPrepayments: number;
+  earlyPayoffs: number;
+  checksEncashed: number;
+  investmentIncome: number;
+  otherMovements: number;
+  closing: number;
+};
+
+export type CashMovementTotals = {
+  opening: number;
+  loanProceeds: number;
+  costsAndDst: number;
+  paymentsToLenders: number;
+  partialPrepayments: number;
+  earlyPayoffs: number;
+  checksEncashed: number;
+  investmentIncome: number;
+  otherMovements: number;
+  closing: number;
+};
+
 export type RollForward = {
   periodStart: string;
   periodEnd: string;
@@ -33,6 +101,14 @@ export type RollForward = {
   /** Extra facts worth showing, e.g. a release that was never posted. */
   notes: string[];
   lines: RollForwardLine[];
+  /** Multi-column period roll-forward broken out by liability component & advance with lender. */
+  matrix: RollForwardMatrixRow[];
+  /** Approved loan sub-ledger balances & current/non-current split as of period_end. */
+  subLedger: SubLedgerLoanRow[];
+  subLedgerTotals: SubLedgerTotals;
+  /** Loan-related cash/bank/e-wallet inflows & outflows per payment account for the period. */
+  cashMovements: CashAccountMovementRow[];
+  cashMovementTotals: CashMovementTotals;
   lockedThrough: string | null;
   readOnly: boolean;
   /** The GL accounts the ledger side was built from. */
@@ -58,6 +134,12 @@ export type ReconciliationRow = {
   signedByName: string | null;
   signedAt: string | null;
   createdAt: string | null;
+  /**
+   * A saved period is a snapshot. If a posting dated inside (or before) the period was
+   * recorded after the snapshot, the stored figures no longer describe the ledger, so the
+   * row says so instead of presenting an out-of-date close as current.
+   */
+  stale: boolean;
 };
 
 export type StatementRow = {

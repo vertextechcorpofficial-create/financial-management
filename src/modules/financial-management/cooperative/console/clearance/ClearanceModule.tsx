@@ -39,19 +39,19 @@ export default function ClearanceModule() {
   const cards = counts ? [
     {
       key: "", label: "Total clearances", value: counts.draft + counts.completed + counts.cancelled,
-      detail: "All stages", icon: ClipboardList, tone: "slate" as const, ring: "ring-slate-500/40", alert: false,
+      detail: "All stages", icon: ClipboardList, tone: "slate" as const, alert: false,
     },
     {
       key: "DRAFT", label: "Settlement review", value: counts.draft,
-      detail: "Draft clearances", icon: FileClock, tone: "amber" as const, ring: "ring-amber-500/40", alert: false,
+      detail: "Draft clearances", icon: FileClock, tone: "amber" as const, alert: false,
     },
     {
       key: "COMPLETED", label: "Settled & closed", value: counts.completed,
-      detail: "Memberships closed", icon: CheckCircle2, tone: "emerald" as const, ring: "ring-emerald-500/40", alert: false,
+      detail: "Memberships closed", icon: CheckCircle2, tone: "emerald" as const, alert: false,
     },
     {
       key: "CANCELLED", label: "Cancelled", value: counts.cancelled,
-      detail: "Closed without settlement", icon: Ban, tone: "rose" as const, ring: "ring-rose-500/40", alert: false,
+      detail: "Closed without settlement", icon: Ban, tone: "rose" as const, alert: false,
     },
   ] : [];
 
@@ -68,11 +68,6 @@ export default function ClearanceModule() {
 
   function changeFilter(setter: (value: string) => void, value: string) {
     setter(value);
-    setPage(1);
-  }
-
-  function toggleStatus(value: string) {
-    setStatus(current => current === value ? "" : value);
     setPage(1);
   }
 
@@ -146,16 +141,7 @@ export default function ClearanceModule() {
     {counts && (
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {cards.map(card => (
-          <button
-            key={card.key || "all"}
-            type="button"
-            aria-pressed={status === card.key}
-            className={cn(
-              "rounded-xl text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40",
-              status === card.key && `ring-2 ring-offset-2 ring-offset-background ${card.ring}`,
-            )}
-            onClick={() => toggleStatus(card.key)}
-          >
+          <div key={card.key || "all"}>
             <MetricCard
               icon={card.icon}
               label={card.label}
@@ -164,7 +150,7 @@ export default function ClearanceModule() {
               tone={card.tone}
               alert={card.alert}
             />
-          </button>
+          </div>
         ))}
       </div>
     )}

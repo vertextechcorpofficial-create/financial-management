@@ -319,7 +319,7 @@ export default function TransferModal({
             <Button
               type="submit"
               disabled={loading}
-              className="h-10 text-xs px-6 bg-blue-600 hover:bg-blue-700 text-white font-medium"
+              className="h-10 text-xs px-6 bg-primary hover:bg-primary/90 text-primary-foreground font-medium"
             >
               {loading && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
               Record Transfer

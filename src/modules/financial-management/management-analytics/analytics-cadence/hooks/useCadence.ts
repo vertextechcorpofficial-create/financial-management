@@ -6,31 +6,32 @@ import { fetchCadence } from "../providers/cadenceApi";
 import type { CadencePayload } from "../types";
 
 export function useCadence(initial?: string) {
-  const [period, setPeriod] = useState<string | undefined>(initial);
   const [data, setData] = useState<CadencePayload | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
 
-  const load = useCallback(async (next?: string) => {
+  const load = useCallback(async (next?: string): Promise<boolean> => {
     const mine = ++seq.current;
     setIsLoading(true);
     try {
       const payload = await fetchCadence(next);
-      if (mine !== seq.current) return;
+      if (mine !== seq.current) return false;
       setData(payload);
       setError(null);
+      return true;
     } catch (cause) {
-      if (mine !== seq.current) return;
-      setError(cause instanceof Error ? cause.message : "The pack could not be read.");
+      if (mine !== seq.current) return false;
+      setError(cause instanceof Error ? cause.message : "Failed to load reporting cadence.");
+      return false;
     } finally {
       if (mine === seq.current) setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void load(period);
-  }, [load, period]);
+    void load(initial);
+  }, [load, initial]);
 
-  return { data, isLoading, error, period, setPeriod, reload: () => load(period) };
+  return { data, isLoading, error, period: data?.period ?? initial ?? "", reload: () => load(initial) };
 }

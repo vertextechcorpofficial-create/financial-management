@@ -20,6 +20,7 @@ export interface RawCashBucket {
 export interface RawAllocation {
     amountApplied?: number;
     allocationType?: string;
+    paymentMethodName?: string;
     customerCode?: string;
     customerName?: string;
     invoiceNo?: string;
@@ -61,7 +62,10 @@ export interface SettlementPrintableWalletItem {
     balanceTypeId?: number;
     isLocal?: boolean;
     invoiceId?: number;
+    overageSourceId?: string;
 }
+
+export const invoiceOveragePrefix = "adj-overage:";
 
 export interface SettlementPrintableData {
     wallet: SettlementPrintableWalletItem[];
@@ -81,15 +85,19 @@ export function mapRawPouchToSettlementPrintableData(
 
         let type: SettlementPrintableWalletItem["type"] = "ADJUSTMENT";
         const isCash = Number(bucket.coaId) === 1
-            || Number(bucket.paymentMethodId) === 1
             || tempId.startsWith("cash")
             || referenceNo.includes(" x ")
             || referenceNo === "cash_summary"
             || referenceNo === "physical cash";
 
-        if (isCash) type = "CASH";
-        else if (tempId.startsWith("chk") || bucket.paymentMethodId === 2) type = "CHECK";
-        else if (tempId.startsWith("ewt") || bucket.paymentMethodId === 10 || bucket.coaId === 11) type = "EWT";
+        const overageSourceId = bucket.tempId?.startsWith(invoiceOveragePrefix)
+            ? bucket.tempId.split(":").slice(2).join(":") : undefined;
+        const methodId = Number(bucket.paymentMethodId);
+        if (overageSourceId) type = "ADJUSTMENT";
+        else if (methodId > 0) type = methodId === 1 ? "CASH" : methodId === 10 ? "EWT" : "CHECK";
+        else if (isCash) type = "CASH";
+        else if (tempId.startsWith("chk")) type = "CHECK";
+        else if (tempId.startsWith("ewt") || bucket.coaId === 11) type = "EWT";
         else if (bucket.paymentMethodId == null && bucket.coaId != null) type = "ADJUSTMENT";
         else type = "CHECK";
 
@@ -115,7 +123,8 @@ export function mapRawPouchToSettlementPrintableData(
             wallet.push({
                 id,
                 type,
-                label: bucket.referenceNo || "Adjustment",
+                label: overageSourceId ? "Overage" : bucket.referenceNo || "Adjustment",
+                overageSourceId,
                 originalAmount: safeAmount,
                 customerName: bucket.customerName,
                 balanceTypeId: bucket.balanceTypeId || 1,
@@ -154,6 +163,7 @@ export function mapRawPouchToSettlementPrintableData(
         customerName: allocation.customerName || "",
         amountApplied: Math.abs(allocation.amountApplied || 0),
         allocationType: allocation.allocationType || "CASH",
+        paymentMethodName: allocation.paymentMethodName,
         sourceTempId: allocation.sourceTempId || "CASH_SUMMARY",
         originalAmount: allocation.originalAmount || 0,
         remainingBalance: allocation.remainingBalance || 0,

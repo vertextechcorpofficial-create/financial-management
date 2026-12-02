@@ -2,6 +2,8 @@ import "server-only";
 
 import { asNumber, asNumberOrNull, asString, createItem, listItems, updateItem } from "./directus";
 import { DEFAULT_POLICY, forecast, statusOf } from "./engine";
+import { POLICY_FIELDS } from "../constants";
+import { phtStamp } from "../pht";
 import type {
   AlertPolicyRow,
   AlertRow,
@@ -15,6 +17,33 @@ import type {
 } from "../types";
 
 type Json = Record<string, unknown>;
+
+const ERP_LIVE_KEYS = new Set([
+  "dist.opex",
+  "dist.ncr",
+  "dist.capa",
+  "dist.abs",
+  "dist.tardy",
+  "dist.ot",
+  "dist.fill",
+  "dist.otif",
+  "dist.pick",
+  "dist.freight",
+]);
+
+async function resolveMen2Name(): Promise<string> {
+  try {
+    const res = await listItems<Json>("company_list", {
+      fields: ["company_name"],
+      filter: { company_code: { _eq: "MEN2" }, status: { _eq: "ACTIVE" } },
+      limit: 1,
+    });
+    const name = res.rows[0] ? asString(res.rows[0].company_name) : "";
+    return name || "MEN2";
+  } catch {
+    return "MEN2";
+  }
+}
 
 const KPI_FIELDS = [
   "id",
@@ -85,7 +114,7 @@ function mapAlert(row: Json, companyCodes: Map<number, string>, kpiNames: Map<nu
   };
 }
 
-async function loadPolicy(): Promise<Policy> {
+export async function loadPolicy(): Promise<Policy> {
   const rows = await listItems<Json>("ma_setting", { fields: ["setting_key", "value"], limit: 200 });
   const map = new Map<string, string>();
   for (const row of rows.rows) map.set(asString(row.setting_key), asString(row.value));
@@ -109,19 +138,30 @@ async function loadPolicy(): Promise<Policy> {
 }
 
 export async function loadAlerts(params: { state?: string; type?: string; page?: number; size?: number } = {}): Promise<AlertsPayload> {
-  const [alertRows, policyRows, companyRows, kpiRows] = await Promise.all([
+  const [alertRows, policyRows, companyRows, kpiRows, men2Name] = await Promise.all([
     listItems<Json>("ma_alert", { fields: ["*"], sort: "-created_at", limit: 500 }),
     listItems<Json>("ma_alert_policy", { fields: ["*"], sort: "type", limit: 50 }),
     listItems<Json>("ma_company", { fields: ["id", "code"], limit: 50 }),
-    listItems<Json>("ma_kpi", { fields: ["id", "name"], limit: 2000 }),
+    listItems<Json>("ma_kpi", { fields: ["id", "kpi_key", "name"], limit: 2000 }),
+    resolveMen2Name(),
   ]);
 
   const companyCodes = new Map<number, string>();
-  for (const row of companyRows.rows) companyCodes.set(asNumber(row.id), asString(row.code));
+  for (const row of companyRows.rows) {
+    if (asString(row.code) === "dist") companyCodes.set(asNumber(row.id), men2Name);
+  }
   const kpiNames = new Map<number, string>();
-  for (const row of kpiRows.rows) kpiNames.set(asNumber(row.id), asString(row.name));
+  for (const row of kpiRows.rows) {
+    if (ERP_LIVE_KEYS.has(asString(row.kpi_key))) kpiNames.set(asNumber(row.id), asString(row.name));
+  }
 
-  const all = alertRows.rows.map((row) => mapAlert(row, companyCodes, kpiNames));
+  const all = alertRows.rows
+    .map((row) => mapAlert(row, companyCodes, kpiNames))
+    .filter((row) => {
+      if (row.kpi_id !== null && !kpiNames.has(row.kpi_id)) return false;
+      if (row.company_id !== null && !companyCodes.has(row.company_id)) return false;
+      return true;
+    });
   const counts = {
     unread: all.filter((row) => row.state === "UNREAD").length,
     read: all.filter((row) => row.state === "READ").length,
@@ -158,6 +198,7 @@ export async function loadAlerts(params: { state?: string; type?: string; page?:
     pageCount,
     counts,
     policies,
+    policy: await loadPolicy(),
     types: [...new Set(all.map((row) => row.type))].sort(),
     generatedAt: new Date().toISOString(),
   };
@@ -178,19 +219,20 @@ export async function generateAlerts(actorId: number | null) {
     await Promise.all([
       loadPolicy(),
       listItems<Json>("ma_kpi", { fields: KPI_FIELDS, limit: 2000 }),
-      listItems<Json>("ma_kpi_actual", { fields: ["kpi_id", "period", "value"], sort: "period", limit: 20000 }),
+      listItems<Json>("ma_kpi_actual", { fields: ["kpi_id", "period", "value"], filter: { source_code: { _eq: "ERP" } }, sort: "period", limit: 20000 }),
       listItems<Json>("ma_kpi_target", { fields: ["kpi_id", "period", "target"], limit: 20000 }),
       listItems<Json>("ma_exception", {
         fields: ["id", "company_id", "kpi_id", "status", "period_end", "escalated_level", "memo_due_date"],
         limit: 2000,
       }),
-      listItems<Json>("ma_source", { fields: ["code", "name", "steward", "state", "last_sync_at", "sla_minutes"], limit: 50 }),
+      listItems<Json>("ma_source", { fields: ["code", "name", "steward", "state", "last_sync_at", "sla_minutes"], filter: { code: { _eq: "ERP" } }, limit: 50 }),
       listItems<Json>("ma_change_request", { fields: ["id", "summary", "status"], limit: 200 }),
       listItems<Json>("ma_alert", { fields: ["dedupe_key"], limit: 5000 }),
     ]);
 
   const seen = new Set(existing.rows.map((row) => asString(row.dedupe_key)));
-  const kpis = kpiRows.rows.map(mapKpi).filter((row) => row.is_active);
+  const kpis = kpiRows.rows.map(mapKpi).filter((row) => row.is_active && ERP_LIVE_KEYS.has(row.kpi_key));
+  const liveKpiIds = new Set(kpis.map((k) => k.id));
   const targets = new Map<string, number>();
   for (const row of targetRows.rows) {
     targets.set(`${asNumber(row.kpi_id)}|${asString(row.period)}`, asNumber(row.target));
@@ -253,6 +295,7 @@ export async function generateAlerts(actorId: number | null) {
   }
 
   for (const row of exceptionRows.rows) {
+    if (!liveKpiIds.has(asNumber(row.kpi_id))) continue;
     const level = asNumber(row.escalated_level);
     if (level >= 1) {
       drafts.push({
@@ -273,7 +316,7 @@ export async function generateAlerts(actorId: number | null) {
         companyId: asNumberOrNull(row.company_id),
         kpiId: asNumberOrNull(row.kpi_id),
         exceptionId: asNumber(row.id),
-        message: `Exception ${asNumber(row.id)} closed after the readings came back inside tolerance.`,
+        message: `Exception ${asNumber(row.id)} closed; readings returned within tolerance.`,
       });
     }
   }
@@ -336,6 +379,7 @@ export async function generateAlerts(actorId: number | null) {
       skipped += 1;
       continue;
     }
+    const now = phtStamp();
     await createItem<Json>("ma_alert", {
       dedupe_key: draft.key,
       type: draft.type,
@@ -347,12 +391,12 @@ export async function generateAlerts(actorId: number | null) {
       channel: rule?.channel ?? "IN_APP",
       recipients: rule?.recipients ?? null,
       state: "UNREAD",
-      sent_at: new Date().toISOString().slice(0, 19),
+      sent_at: now,
       acked_at: null,
       acked_by: null,
-      created_at: new Date().toISOString().slice(0, 19),
+      created_at: now,
       created_by: actorId,
-      updated_at: new Date().toISOString().slice(0, 19),
+      updated_at: now,
       updated_by: actorId,
     });
     seen.add(draft.key);
@@ -364,7 +408,7 @@ export async function generateAlerts(actorId: number | null) {
 }
 
 export async function setAlertState(id: number, state: AlertState, actorId: number | null) {
-  const now = new Date().toISOString().slice(0, 19);
+  const now = phtStamp();
   const payload: Json = { state, updated_at: now, updated_by: actorId };
   if (state === "ACKED") {
     payload.acked_at = now;
@@ -374,10 +418,87 @@ export async function setAlertState(id: number, state: AlertState, actorId: numb
   return { id, state };
 }
 
-export async function setAlertPolicy(id: number, body: { isEnabled?: boolean; channel?: string }, actorId: number | null) {
-  const payload: Json = { updated_at: new Date().toISOString().slice(0, 19), updated_by: actorId };
+export async function markAllAlertsRead(actorId: number | null) {
+  const { rows } = await listItems<Json>("ma_alert", {
+    fields: ["id"],
+    filter: { state: { _eq: "UNREAD" } },
+    limit: 500,
+  });
+  const now = phtStamp();
+  for (const row of rows) {
+    await updateItem<Json>("ma_alert", asNumber(row.id), {
+      state: "READ",
+      updated_at: now,
+      updated_by: actorId,
+    });
+  }
+  return { updated: rows.length };
+}
+
+export async function setAlertPolicy(
+  id: number,
+  body: { isEnabled?: boolean; channel?: string; leadDays?: number; recipients?: string | null },
+  actorId: number | null,
+) {
+  const payload: Json = { updated_at: phtStamp(), updated_by: actorId };
   if (typeof body.isEnabled === "boolean") payload.is_enabled = body.isEnabled;
   if (body.channel) payload.channel = body.channel;
+  if (typeof body.leadDays === "number" && Number.isFinite(body.leadDays)) payload.lead_days = body.leadDays;
+  if (body.recipients !== undefined) payload.recipients = body.recipients;
   await updateItem<Json>("ma_alert_policy", id, payload);
   return { id };
+}
+
+export interface PolicyChange {
+  setting: string;
+  label: string;
+  from: string;
+  to: string;
+}
+
+/**
+ * Writes the six variance settings the sweep reads, then records the edit on the governance change
+ * board. A policy change that leaves no row behind cannot be audited later, so the row is written
+ * in the same call and the response names it.
+ */
+export async function saveVariancePolicy(input: Policy, actorId: number | null) {
+  const rows = await listItems<Json>("ma_setting", { fields: ["id", "setting_key", "value"], limit: 200 });
+  const stored = new Map<string, { id: number; value: string }>();
+  for (const row of rows.rows) stored.set(asString(row.setting_key), { id: asNumber(row.id), value: asString(row.value) });
+
+  const now = phtStamp();
+  const changed: PolicyChange[] = [];
+  const missing: string[] = [];
+  for (const field of POLICY_FIELDS) {
+    const current = stored.get(field.setting);
+    if (!current) {
+      missing.push(field.setting);
+      continue;
+    }
+    const next = field.kind === "switch" ? (input[field.key] ? "on" : "off") : String(input[field.key]);
+    if (current.value === next) continue;
+    await updateItem<Json>("ma_setting", current.id, { value: next, updated_at: now, updated_by: actorId });
+    changed.push({ setting: field.setting, label: field.label, from: current.value, to: next });
+  }
+
+  let changeRequestId: number | null = null;
+  if (changed.length > 0) {
+    const created = await createItem<Json>("ma_change_request", {
+      entity: "ma_setting",
+      entity_id: null,
+      summary: `Variance policy: ${changed.map((item) => `${item.label} ${item.from || "unset"} to ${item.to}`).join("; ")}.`,
+      status: "APPROVED",
+      requested_by: actorId,
+      decided_by: actorId,
+      decided_at: now,
+      note: "Applied from the Alerts variance policy card.",
+      created_at: now,
+      created_by: actorId,
+      updated_at: now,
+      updated_by: actorId,
+    });
+    changeRequestId = asNumber(created.id);
+  }
+
+  return { changed, missing, changeRequestId, policy: await loadPolicy() };
 }

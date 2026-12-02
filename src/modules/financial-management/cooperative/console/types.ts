@@ -263,14 +263,14 @@ export const LOAN_STATUS_LABEL: Record<LoanStatus, string> = {
   APPROVED: "For release",
   ACTIVE: "Active",
   FULLY_PAID: "Fully paid",
-  REJECTED: "Rejected",
+  REJECTED: "For revision",
   DEFAULTED: "Defaulted",
 };
 
 export const WITHDRAWAL_STATUS_LABEL: Record<WithdrawalStatus, string> = {
   PENDING: "Pending",
   RELEASED: "Released",
-  REJECTED: "Rejected",
+  REJECTED: "For revision",
   CANCELLED: "Cancelled",
 };
 

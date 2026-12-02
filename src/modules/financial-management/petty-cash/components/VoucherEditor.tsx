@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { Choice } from "../onboarding-types";
 import { VOUCHER_DOCUMENTS, type Voucher, type VoucherAmounts, type VoucherAttachment, type VoucherFund, type VoucherInput, type VoucherLine, type VoucherLineInput, type VoucherOperations } from "../voucher-types";
@@ -14,12 +14,13 @@ import { ErrorBox, Field, NativeSelect, OnboardingFeedback } from "./OnboardingC
 import { TotalsSkeleton, VoucherEditorSkeleton } from "./PettyCashSkeletons";
 import { useFundDecision } from "../hooks/useFunds";
 import { VoucherChoice } from "./VoucherChoice";
+import { VoucherPayeeRegister } from "./VoucherPayeeRegister";
 import { voucherCents, voucherMoney as money } from "../utils/voucherMoney";
 import { vatEligibility } from "../utils/voucherVat";
 import { onboardingFieldError } from "../utils/onboardingFeedback";
 
 type EditorLine = VoucherLineInput & { account: Choice | null; vatChoice: Choice | null; ewtChoice: Choice | null };
-type QueuedFile = { requestId: string; key: string; file: File; version?: number; error?: string; uploaded?: boolean };
+type QueuedFile = { requestId: string; key: string; file: File; version?: number; error?: string };
 type RejectedFile = { requestId: string; key: string; name: string; size: number; message: string };
 type Confirmation = { review: VoucherOperations; current: Voucher; needsApproval: boolean; requiresCash: boolean; cashAfter: string; fundVersion: number };
 const newLine = (): EditorLine => ({ key: onboardingRequestId(), documentType: "INVOICE", receiptNo: "", expenseCoaId: null, gross: "", vatIncluded: false, vatRuleId: null, ewtRuleId: null, account: null, vatChoice: null, ewtChoice: null });
@@ -62,10 +63,10 @@ function EditorForm({ initial, fund, canEdit, onClose, onBusy, operational, onFi
   const [payee, setPayee] = useState<Choice | null>(initial ? { ...initial.saved.payee, id: initial.saved.payeeProfileId } : null), [particulars, setParticulars] = useState(initial?.saved.particulars || "");
   const [lines, setLines] = useState<EditorLine[]>(() => initial ? initial.saved.lines.map(fromLine) : [newLine()]);
   const [queued, setQueued] = useState<QueuedFile[]>([]), [rejected, setRejected] = useState<RejectedFile[]>([]), [fileError, setFileError] = useState<Error | null>(null), [saving, setSaving] = useState(false);
-  const [discardConfirm, setDiscardConfirm] = useState(false), [viewFile, setViewFile] = useState<VoucherAttachment | null>(null), [confirmation, setConfirmation] = useState<Confirmation | null>(null), [cashConfirmed, setCashConfirmed] = useState(false);
+  const [discardConfirm, setDiscardConfirm] = useState(false), [viewFile, setViewFile] = useState<VoucherAttachment | null>(null), [confirmation, setConfirmation] = useState<Confirmation | null>(null), [cashConfirmed, setCashConfirmed] = useState(false), [registerOpen, setRegisterOpen] = useState(false);
   const command = useVoucherCommand(), decision = useFundDecision<VoucherOperations>();
   const feedbackRef = useRef<HTMLDivElement>(null), uploadErrorRef = useRef<HTMLDivElement>(null), discardRef = useRef<HTMLDivElement>(null);
-  const uploadError = queued.find(file => !file.uploaded && file.error)?.error;
+  const uploadError = queued.find(file => file.error)?.error;
   useEffect(() => { if (command.error || fileError) feedbackRef.current?.scrollIntoView({ block: "nearest" }); }, [command.error, fileError]);
   useEffect(() => { if (uploadError) uploadErrorRef.current?.scrollIntoView({ block: "nearest" }); }, [uploadError]);
   useEffect(() => { if (discardConfirm) discardRef.current?.scrollIntoView({ block: "nearest" }); }, [discardConfirm]);
@@ -78,6 +79,10 @@ function EditorForm({ initial, fund, canEdit, onClose, onBusy, operational, onFi
   const savedContent = useRef(initial ? content : ""), saveLock = useRef(false);
   const willNeedApproval = Boolean(preview.data && voucherCents(preview.data.totals.gross) > voucherCents(fund.approvalThreshold));
   function clearFeedback() { setFileError(null); command.clearError(); decision.clearError(); }
+  function selectPayee(choice: Choice | null) {
+    setPayee(choice); setCashConfirmed(false); clearFeedback();
+    setLines(current => current.map(line => ({ ...line, ...(!choice?.details.vatRegistered || !choice?.details.tin ? { vatIncluded: false, vatRuleId: null, vatChoice: null } : {}), ...(payee?.classification !== choice?.classification ? { ewtRuleId: null, ewtChoice: null } : {}) })));
+  }
   function changeLine(key: string, updates: Partial<EditorLine>) { setLines(current => current.map(line => line.key === key ? { ...line, ...updates } : line)); setCashConfirmed(false); clearFeedback(); }
   function queueFiles(key: string, files: FileList | null) {
     if (!files) return; const selected = Array.from(files), accepted: QueuedFile[] = [], rejectedFiles: RejectedFile[] = [];
@@ -95,16 +100,31 @@ function EditorForm({ initial, fund, canEdit, onClose, onBusy, operational, onFi
         const result = await command.run<Voucher>(current ? `vouchers/${current.id}/draft` : "vouchers/drafts", current ? "PUT" : "POST", { ...input, previewToken: preview.data.token });
         if (!result) return null; current = result; setRecord(result); savedContent.current = content; onDataChanged?.();
       }
-      for (const entry of queued.filter(file => !file.uploaded)) {
-        const line = current.saved.lines.find(line => line.key === entry.key); if (!line) continue;
+      for (const entry of queued) {
+        const line = current.saved.lines.find(line => line.key === entry.key);
+        if (!line) {
+          const receipt = lines.find(line => line.key === entry.key)?.receiptNo;
+          setFileError(new Error(`Could not link ${entry.file.name} to ${receipt ? `receipt ${receipt}` : "its receipt line"}. Complete the receipt line or remove the queued file.`));
+          return null;
+        }
         const version = entry.version ?? current.version;
         setQueued(files => files.map(file => file.requestId === entry.requestId ? { ...file, version, error: undefined } : file));
         const form = new FormData(); form.append("file", entry.file); form.append("requestId", entry.requestId); form.append("version", String(version)); form.append("lineId", String(line.id));
-        let failed = false;
-        try { await voucherApi<VoucherAttachment>(`vouchers/${current.id}/attachments`, { method: "POST", body: form }); onDataChanged?.(); setQueued(files => files.map(file => file.requestId === entry.requestId ? { ...file, version, uploaded: true, error: undefined } : file)); }
-        catch (cause) { failed = true; setQueued(files => files.map(file => file.requestId === entry.requestId ? { ...file, version, error: cause instanceof Error ? cause.message : "Upload failed. Retry this file." } : file)); }
-        current = await voucherApi<Voucher>(`vouchers/${current.id}`); setRecord(current);
-        if (failed) return null;
+        try {
+          const uploaded = await voucherApi<VoucherAttachment>(`vouchers/${current.id}/attachments`, { method: "POST", body: form });
+          current = await voucherApi<Voucher>(`vouchers/${current.id}`);
+          setRecord(current);
+          if (!current.attachments.some(file => file.id === uploaded.id && file.lineId === line.id && file.state === "READY" && file.stored)) {
+            throw new Error("The attachment could not be verified on this receipt. Retry the file or remove it.");
+          }
+          setQueued(files => files.filter(file => file.requestId !== entry.requestId));
+          onDataChanged?.();
+        } catch (cause) {
+          const error = cause instanceof Error ? cause.message : "Upload failed. Retry this file.";
+          setQueued(files => files.map(file => file.requestId === entry.requestId ? { ...file, version, error } : file));
+          setRecord(await voucherApi<Voucher>(`vouchers/${current.id}`));
+          return null;
+        }
       }
       return current;
     } catch (cause) { setFileError(cause instanceof Error ? cause : new Error("The draft may be saved. Reopen it before retrying.")); return null; }
@@ -118,6 +138,10 @@ function EditorForm({ initial, fund, canEdit, onClose, onBusy, operational, onFi
   }
   async function prepareFinalize(event: Pick<FormEvent, "preventDefault">) {
     event.preventDefault(); if (!operational) { await saveDraft(event); return; }
+    if (rejected.length) {
+      setFileError(new Error("Replace or dismiss the rejected supporting files before reviewing the voucher."));
+      return;
+    }
     const current = await persistDraft(); if (!current) return;
     setSaving(true);
     try {
@@ -157,16 +181,14 @@ function EditorForm({ initial, fund, canEdit, onClose, onBusy, operational, onFi
   const voucherGrossError = onboardingFieldError(preview.error || command.error, "voucherGross");
   const previewError = preview.error instanceof OnboardingError ? preview.error : null;
   const previewErrorTitle = previewError?.code === "UPSTREAM_TIMEOUT" ? "Voucher calculation timed out" : previewError?.code === "UPSTREAM_UNAVAILABLE" ? "Voucher calculation service unavailable" : previewError?.code === "UPSTREAM_ERROR" ? "Voucher calculation failed" : voucherGrossError ? "Voucher exceeds the fund limit" : "Voucher calculation needs attention";
-  return <form onSubmit={event => void (operational ? prepareFinalize(event) : saveDraft(event))} noValidate className="flex min-h-0 min-w-0 flex-1 flex-col" onChange={clearFeedback}>
+  return <><form onSubmit={event => void (operational ? prepareFinalize(event) : saveDraft(event))} noValidate className="flex min-h-0 min-w-0 flex-1 flex-col" onChange={clearFeedback}>
     <div role="region" aria-label="Voucher details" className="relative min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
     <div className="rounded-lg border p-3 text-sm"><strong>{record?.docNo || "New draft"} · {fund.docNo} · {fund.name}</strong><p className="mt-1 text-muted-foreground">Gross hard limit {money(fund.perVoucherLimit)} · Approval above {money(fund.approvalThreshold)} · Cash on hand {money(fund.expectedCash)}</p></div>
     {record && <details className="space-y-2 rounded-lg border p-3 text-sm"><summary className="cursor-pointer font-medium">Saved draft snapshot</summary><p className="mt-2">{record.saved.date} · {record.saved.payee.name} · {record.saved.particulars}</p><Totals value={record.saved.totals} /></details>}
     <fieldset disabled={busy || !canEdit} className="min-w-0 space-y-4"><div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4"><Field label="Voucher date" id="voucher-date" type="date" value={date} onChange={setDate} required error={onboardingFieldError(preview.error || command.error, "date")} />
-      <VoucherChoice label="Payee" path={lookup("payees")} selected={payee} onSelect={choice => {
-        setPayee(choice); setCashConfirmed(false); clearFeedback();
-        const defaultAccount = choice?.details.defaultExpenseAccount as Choice | undefined;
-        setLines(current => current.map(line => ({ ...line, ...(!line.gross.trim() && defaultAccount?.eligible ? { account: defaultAccount, expenseCoaId: defaultAccount.id } : {}), ...(!choice?.details.vatRegistered || !choice?.details.tin ? { vatIncluded: false, vatRuleId: null, vatChoice: null } : {}), ...(payee?.classification !== choice?.classification ? { ewtRuleId: null, ewtChoice: null } : {}) })));
-      }} disabled={busy || !canEdit} error={onboardingFieldError(preview.error || command.error, "payeeProfileId")} /><div className="space-y-2"><label htmlFor="voucher-tin" className="text-sm font-medium">Supplier TIN</label><Input id="voucher-tin" readOnly value={String(payee?.details.tin || "")} placeholder="Filled from payee" /></div><Field label="Particulars / Purpose" id="voucher-particulars" value={particulars} onChange={setParticulars} maxLength={1000} required error={onboardingFieldError(preview.error || command.error, "particulars")} /></div>
+      <VoucherChoice label="Payee" path={lookup("payees")} selected={payee} onSelect={selectPayee} required
+        footerAction={close => <Button type="button" size="sm" variant="ghost" disabled={busy || !canEdit} onClick={() => { close(); setRegisterOpen(true); }}><Plus aria-hidden="true" className="size-4" />Register payee</Button>}
+        disabled={busy || !canEdit} error={onboardingFieldError(preview.error || command.error, "payeeProfileId")} /><div className="space-y-2"><span id="voucher-tin-label" className="text-sm font-medium">Payee TIN</span><div aria-labelledby="voucher-tin-label" className="flex h-9 min-w-0 cursor-default select-none items-center rounded-md border border-input bg-muted/40 px-3 text-sm text-muted-foreground"><span className={payee?.details.tin ? "truncate font-mono text-foreground" : "truncate"}>{String(payee?.details.tin || "Filled from payee")}</span></div></div><Field label="Particulars / Purpose" id="voucher-particulars" value={particulars} onChange={setParticulars} maxLength={1000} required error={onboardingFieldError(preview.error || command.error, "particulars")} /></div>
       {payee && <p className="text-xs text-muted-foreground">TIN: {String(payee.details.tin || "Not supplied")} · {String(payee.details.vatRegistered ? "VAT registered" : "Non-VAT")} · {payee.classification}. Missing TIN is not a tax exemption.</p>}
       <p className="text-xs text-muted-foreground">Cash advances, IOUs, loans, salaries/payroll and personal cheque encashment are prohibited.</p>
       <div className="space-y-3">{lines.map((line, index) => {
@@ -185,10 +207,10 @@ function EditorForm({ initial, fund, canEdit, onClose, onBusy, operational, onFi
         </div>
         {!vat.eligible && <p className={`text-xs ${line.vatIncluded ? "font-medium text-destructive" : "text-muted-foreground"}`}>{vat.reason}{line.vatIncluded ? " Clear VAT or correct this line." : ""}</p>}
         {preview.data?.lines[index] && <Totals value={preview.data.lines[index].amounts} />}
-        <div className="space-y-2 border-t pt-3"><label htmlFor={`files-${line.key}`} className="text-sm font-medium">Supporting files</label><p className="text-xs text-muted-foreground">{VOUCHER_FILE_GUIDANCE} Files are optional and upload after the draft is saved.</p>
+        <div className="space-y-2 border-t pt-3"><label htmlFor={`files-${line.key}`} className="text-sm font-medium">Supporting files</label><p className="text-xs text-muted-foreground">{VOUCHER_FILE_GUIDANCE} Selected files upload when you save or review the voucher.</p>
           <input id={`files-${line.key}`} type="file" className="sr-only" accept={VOUCHER_FILE_ACCEPT} multiple onChange={event => { queueFiles(line.key, event.target.files); event.target.value = ""; }} />
           {rejected.filter(item => item.key === line.key).map(item => <div key={item.requestId} role="alert" className="flex flex-wrap items-center gap-2 rounded border border-destructive/40 bg-destructive/5 p-2 text-xs"><span className="min-w-0 flex-1 break-words"><strong>{item.name}</strong> · {(item.size / 1024).toFixed(1)} KB · {item.message}</span><Button type="button" size="sm" variant="ghost" aria-label={`Dismiss rejected file ${item.name}`} onClick={() => setRejected(current => current.filter(entry => entry.requestId !== item.requestId))}>Dismiss</Button></div>)}
-          {queued.filter(file => file.key === line.key && !file.uploaded).map(file => <div key={file.requestId} ref={file.error ? uploadErrorRef : undefined} className="flex flex-wrap items-center gap-2 rounded border p-2 text-xs"><span className="min-w-0 flex-1 break-words">{file.file.name} · {(file.file.size / 1024).toFixed(1)} KB · {file.error || "Ready to upload on Save draft"}</span><Button type="button" size="sm" variant="ghost" onClick={() => setQueued(current => current.filter(item => item.requestId !== file.requestId))}>Remove queued file</Button></div>)}
+          {queued.filter(file => file.key === line.key).map(file => <div key={file.requestId} ref={file.error ? uploadErrorRef : undefined} className="flex flex-wrap items-center gap-2 rounded border p-2 text-xs"><span className="min-w-0 flex-1 break-words">{file.file.name} · {(file.file.size / 1024).toFixed(1)} KB · {file.error || (operational ? "Waiting to upload" : "Ready to upload on Save draft")}</span><Button type="button" size="sm" variant="ghost" onClick={() => setQueued(current => current.filter(item => item.requestId !== file.requestId))}>Remove queued file</Button></div>)}
           {record?.attachments.filter(file => file.lineId === record.saved.lines.find(saved => saved.key === line.key)?.id).map(file => <div key={file.id} className="flex flex-wrap items-center gap-2 rounded border p-2 text-xs"><span className="min-w-0 flex-1 break-words">{file.filename} · {(file.fileSize / 1024).toFixed(1)} KB · {file.state === "READY" ? "Ready" : "Upload incomplete — retry the queued file or remove"}</span>{file.state === "READY" && <><Button type="button" size="sm" variant="outline" onClick={() => setViewFile(file)}>Preview</Button><Button type="button" size="sm" variant="outline" asChild><a href={`${VOUCHER_API}/vouchers/${record.id}/attachments/${file.id}`}>Download</a></Button></>}<Button type="button" size="sm" variant="ghost" onClick={() => void removeFile(file)}>Remove file</Button></div>)}
         </div>
       </section>;
@@ -203,7 +225,7 @@ function EditorForm({ initial, fund, canEdit, onClose, onBusy, operational, onFi
     {decision.uncertain && !confirmation && <OnboardingFeedback tone="warning" title="Payment outcome is unconfirmed"><p>Retry the same action to check its status safely.</p></OnboardingFeedback>}
     {discardConfirm && <div ref={discardRef} role="alert" className="space-y-2 rounded-lg border p-3 text-sm"><p>Discard this unpaid draft and release its receipt reservations? Its audit history will be retained.</p><Button type="button" variant="destructive" disabled={busy} onClick={() => void discard()}>Confirm discard</Button></div>}
     </div>
-    <div role="group" aria-label="Voucher actions" className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t bg-background px-4 py-3 sm:px-6">{record?.state === "DRAFT" && canEdit && <Button type="button" variant="outline" disabled={busy} onClick={() => setDiscardConfirm(value => !value)}>Discard draft</Button>}<Button type="button" variant="outline" disabled={busy} onClick={onClose}>Close</Button>{operational && canEdit && <Button type="button" variant="outline" disabled={busy || !preview.data} onClick={event => void saveDraft(event)}>Save draft</Button>}{canEdit && <Button type="submit" disabled={busy || !preview.data}>{busy ? "Saving..." : queued.some(file => file.error && !file.uploaded) ? "Save draft / retry files" : primaryLabel}</Button>}</div>
+    <div role="group" aria-label="Voucher actions" className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t bg-background px-4 py-3 sm:px-6">{record?.state === "DRAFT" && canEdit && <Button type="button" variant="outline" disabled={busy} onClick={() => setDiscardConfirm(value => !value)}>Discard draft</Button>}<Button type="button" variant="outline" disabled={busy} onClick={onClose}>Close</Button>{operational && canEdit && <Button type="button" variant="outline" disabled={busy || !preview.data} onClick={event => void saveDraft(event)}>Save draft</Button>}{canEdit && <Button type="submit" disabled={busy || !preview.data}>{busy ? "Saving..." : uploadError ? operational ? "Retry files" : "Save draft / retry files" : primaryLabel}</Button>}</div>
     {confirmation && <VoucherConfirmation confirmation={confirmation} fund={fund} busy={busy} cashConfirmed={cashConfirmed} onCashConfirmed={setCashConfirmed} onConfirm={() => void confirmFinalize()} onClose={() => { if (!busy) { setConfirmation(null); setCashConfirmed(false); } }} onRetry={() => void retryFinalize()} uncertain={decision.uncertain} error={decision.error} />}
     {viewFile && record && <Dialog open onOpenChange={open => { if (!open) setViewFile(null); }}><DialogContent className="max-h-[90dvh] w-[calc(100vw-2rem)] overflow-auto sm:max-w-4xl"><DialogHeader><DialogTitle>{viewFile.filename}</DialogTitle><DialogDescription>Authenticated supporting file preview.</DialogDescription></DialogHeader>
       {viewFile.mimeType === "application/pdf" ? typeof navigator !== "undefined" && navigator.pdfViewerEnabled ? <iframe title={viewFile.filename} className="h-[65dvh] w-full" src={`${VOUCHER_API}/vouchers/${record.id}/attachments/${viewFile.id}?view=preview`} /> : <p role="status" className="rounded-lg border p-4 text-sm">This browser cannot display PDF previews. Download the file to view it.</p>
@@ -211,5 +233,8 @@ function EditorForm({ initial, fund, canEdit, onClose, onBusy, operational, onFi
         : <img alt={viewFile.filename} className="max-h-[65dvh] w-full object-contain" src={`${VOUCHER_API}/vouchers/${record.id}/attachments/${viewFile.id}?view=preview`} />}
       <Button type="button" variant="outline" asChild><a href={`${VOUCHER_API}/vouchers/${record.id}/attachments/${viewFile.id}`}>Download file if preview is unavailable</a></Button><Button type="button" variant="outline" onClick={() => setViewFile(null)}>Close preview</Button>
     </DialogContent></Dialog>}
-  </form>;
+  </form>{registerOpen && <VoucherPayeeRegister onClose={() => setRegisterOpen(false)} onRegistered={profile => {
+    setRegisterOpen(false);
+    selectPayee({ id: profile.id, code: profile.payee?.code || `PC-${profile.id}`, name: profile.payeeName, status: profile.active ? "ACTIVE" : "INACTIVE", classification: profile.payeeKind, eligible: profile.active, reason: null, details: { ...profile.payee?.details, profileId: profile.id, version: profile.version, tin: profile.tin, vatRegistered: profile.vatRegistered } });
+  }} />}</>;
 }

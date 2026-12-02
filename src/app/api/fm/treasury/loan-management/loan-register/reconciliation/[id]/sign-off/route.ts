@@ -7,7 +7,7 @@ import { currentUserId, fail, handleRouteError, ok, readJson, toId } from "../..
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-type SignOffBody = { remarks?: string };
+type SignOffBody = { remarks?: string; closeBooks?: boolean };
 
 /** Sign-off writes the actor and the PHT wall clock once; a locked, already-signed or unreconciled period is a 409. */
 export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
@@ -18,9 +18,10 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
 
     const body = (await readJson(request)) as SignOffBody | undefined;
     const remarks = typeof body?.remarks === "string" ? body.remarks : undefined;
+    const closeBooks = body?.closeBooks === true;
 
     const actorId = await currentUserId();
-    const row = await signOffReconciliation(rowId, actorId, remarks);
+    const row = await signOffReconciliation(rowId, actorId, remarks, closeBooks);
     return ok(row);
   } catch (error) {
     return handleRouteError(error, "POST loan reconciliation sign-off", "The period could not be signed off.");

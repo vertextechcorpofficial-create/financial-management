@@ -153,7 +153,7 @@ export function AddMemberDialog({
       title="Add member"
       description="Enroll an active employee and record the signed membership agreement in one posting."
       wide
-      footerClassName="sticky bottom-0 z-20 -mx-6 -mb-6 mt-4 border-t bg-background/95 px-6 py-3 backdrop-blur"
+      footerClassName="backdrop-blur"
       footer={(
         <>
           <p className="mr-auto hidden max-w-xs text-left text-[11px] leading-4 text-muted-foreground sm:block">
@@ -196,14 +196,14 @@ export function AddMemberDialog({
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 <label className="space-y-1.5 text-xs font-medium text-muted-foreground">
                   Date signed
-                  <Input type="date" value={signedAt} onChange={event => { setSignedAt(event.target.value); changed(); }} />
+                  <Input type="date" className="text-foreground" value={signedAt} onChange={event => { setSignedAt(event.target.value); changed(); }} />
                   {fields.signedAt && <span className="block text-xs font-normal text-destructive">{fields.signedAt}</span>}
                 </label>
                 <div className="space-y-1.5">
                   <label htmlFor="cooperative-agreement-preview" className="text-xs font-medium text-muted-foreground">Agreement no. (preview)</label>
                   <Input
                     id="cooperative-agreement-preview"
-                    className="font-mono"
+                    className="font-mono bg-muted/40 text-muted-foreground dark:bg-muted/40"
                     value={agreementPreview?.state === "available" ? agreementPreview.number : ""}
                     placeholder={checking ? "Checking…" : "Unavailable"}
                     aria-describedby="cooperative-agreement-preview-status"
@@ -228,7 +228,7 @@ export function AddMemberDialog({
                       type="number" min={0} step={1} value={savingsPerCutoff}
                       onChange={event => { setSavingsPerCutoff(event.target.value); changed(); }}
                       placeholder={check?.policy.minimumSavings}
-                      className="pl-7"
+                      className="pl-7 text-foreground"
                     />
                   </div>
                   {fields.savingsPerCutoff && <span className="block text-xs font-normal text-destructive">{fields.savingsPerCutoff}</span>}
@@ -241,14 +241,14 @@ export function AddMemberDialog({
                     <Input
                       type="number" min={0} step="0.01" value={openingDeposit}
                       onChange={event => { setOpeningDeposit(event.target.value); changed(); }}
-                      className="pl-7"
+                      className="pl-7 text-foreground"
                     />
                   </div>
                   {fields.openingDeposit && <span className="block text-xs font-normal text-destructive">{fields.openingDeposit}</span>}
                 </label>
                 <label className="space-y-1.5 text-xs font-medium text-muted-foreground">
                   Membership fee channel
-                  <NativeSelect value={feeChannel} onChange={event => { setFeeChannel(event.target.value); changed(); }} className="w-full">
+                  <NativeSelect value={feeChannel} onChange={event => { setFeeChannel(event.target.value); changed(); }} className="w-full text-foreground">
                     <option value="COUNTER">Over the counter</option>
                     <option value="PAYROLL">Payroll deduction</option>
                   </NativeSelect>
@@ -260,6 +260,7 @@ export function AddMemberDialog({
                     value={beneficiary}
                     onChange={event => { setBeneficiary(event.target.value); changed(); }}
                     placeholder="Name and relationship"
+                    className="text-foreground"
                   />
                   {fields.beneficiary && <span className="block text-xs font-normal text-destructive">{fields.beneficiary}</span>}
                 </label>
@@ -298,7 +299,9 @@ export function AddMemberDialog({
                           {check.values.netPay ? peso(check.values.netPay) : "Unavailable"}
                         </p>
                         <p className="text-xs text-muted-foreground">
-                          {check.payroll.state === "verified" ? `Posted cutoff ${date(check.payroll.cutoffDate)}` : "Posted VOS payroll unavailable"}
+                          {check.payroll.state === "verified"
+                            ? `Assessment uses the posted VOS Payroll cutoff of ${date(check.payroll.cutoffDate)}.`
+                            : "Posted VOS payroll unavailable"}
                         </p>
                       </div>
                       <span className="grid size-9 place-items-center rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">

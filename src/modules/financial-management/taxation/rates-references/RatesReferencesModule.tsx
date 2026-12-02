@@ -10,6 +10,7 @@ import { OptionCombobox } from "./components/OptionCombobox";
 import { RateConfigPanel } from "./components/RateConfigPanel";
 import { useRateConfig } from "./hooks/useRateConfig";
 import { ratesInForce, withLiveRates } from "./liveRates";
+import { phtDisplayDate } from "./pht";
 import { REFERENCE_GROUPS, type ReferenceEntry } from "./reference.data";
 
 function matches(entry: ReferenceEntry, needle: string, groupTitle: string): boolean {
@@ -39,13 +40,20 @@ export function RatesReferencesModule() {
   const year = new Date().getFullYear();
   const live = useMemo(() => ratesInForce(rates.config, year), [rates.config, year]);
 
+  const vatRegistered = rates.config?.vatRegistered ?? null;
   const groups = useMemo(() => {
     const resolved = withLiveRates(REFERENCE_GROUPS, live);
     return resolved.map((group) => ({
       ...group,
-      entries: group.entries.filter((entry) => matches(entry, needle, group.title)),
+      entries: group.entries.filter((entry) => {
+        if (group.key === "forms" && vatRegistered !== null) {
+          if (vatRegistered && entry.key.toLowerCase() === "2551q") return false;
+          if (!vatRegistered && entry.key.toLowerCase() === "2550q") return false;
+        }
+        return matches(entry, needle, group.title);
+      }),
     }));
-  }, [live, needle]);
+  }, [live, needle, vatRegistered]);
 
   const total = groups.reduce((sum, group) => sum + group.entries.length, 0);
   const firstWithEntries = groups.find((group) => group.entries.length > 0)?.key ?? REFERENCE_GROUPS[0].key;
@@ -59,7 +67,7 @@ export function RatesReferencesModule() {
         : firstWithEntries;
 
   const scope = live?.row
-    ? `Rates for ${live.companyCode}, in force from ${live.row.effectiveFrom}.`
+    ? `Rates for ${live.companyCode}, in force from ${phtDisplayDate(live.row.effectiveFrom)}.`
     : rates.isLoading
       ? "Reading the rate tables."
       : `No rate version is in force for ${year}, so this page shows the statutory defaults.`;

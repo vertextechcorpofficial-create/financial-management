@@ -146,6 +146,8 @@ test("Cooperative member reports share savings dates and produce one full result
 
   const roster = await getMemberReport(query("roster", { department: "Finance" }));
   assert.equal(roster.rows.length, 54);
+  assert.equal(roster.columns.some(column => column.label === "Employee no."), false);
+  assert(roster.rows.every(row => row.cells.length === roster.columns.length));
   const first = reportPage(roster);
   const second = reportPage(await getMemberReport(query("roster", { department: "Finance", page: "2" })));
   assert.equal(first.rows.length, 50);

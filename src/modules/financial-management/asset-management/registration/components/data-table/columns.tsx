@@ -170,7 +170,7 @@ export const columns: ColumnDef<AssetTableData>[] = [
     accessorKey: "projected_value",
     header: ({ column }) => <DataTableColumnHeader column={column} label="Projected Value" />,
     cell: ({ row }) => (
-      <span className="text-sm font-mono font-bold text-blue-600 dark:text-blue-400">
+      <span className="text-sm font-mono font-bold text-primary">
         {formatPHP(row.getValue("projected_value") ?? row.original.cost_per_item)}
       </span>
     ),

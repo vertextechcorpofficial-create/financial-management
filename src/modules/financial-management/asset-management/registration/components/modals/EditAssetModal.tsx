@@ -1054,7 +1054,7 @@ export default function EditAssetModal({
               <CollapsibleTrigger asChild>
                 <button
                   type="button"
-                  className="flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline select-none"
+                  className="flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline select-none"
                 >
                   {journalOpen ? "▼" : "▶"} Journal entry on save
                 </button>
@@ -1087,7 +1087,7 @@ export default function EditAssetModal({
               <Button
                 type="submit"
                 disabled={loading || requiredCount > 0}
-                className="h-9 text-xs px-5 bg-blue-600 hover:bg-blue-700 text-white font-medium"
+                className="h-9 text-xs px-5 bg-primary hover:bg-primary/90 text-primary-foreground font-medium"
               >
                 {loading && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
                 Save Asset

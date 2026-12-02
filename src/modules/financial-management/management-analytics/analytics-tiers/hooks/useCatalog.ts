@@ -88,7 +88,7 @@ export function useCatalog() {
       setError(null);
     } catch (cause) {
       if (requestSeq.current !== seq) return;
-      setError(cause instanceof Error ? cause.message : "The catalogue could not be read.");
+      setError(cause instanceof Error ? cause.message : "Failed to load KPI catalogue.");
     } finally {
       if (requestSeq.current === seq) setLoading(false);
     }
@@ -109,6 +109,7 @@ export function useCatalog() {
 
   return {
     rows: data?.rows ?? [],
+    allOptions: data?.allOptions ?? [],
     total: data?.total ?? 0,
     counts: data?.counts ?? { CORE: 0, WORKFORCE: 0, INDUSTRY: 0, HOLDINGS: 0 },
     companies: data?.companies ?? [],

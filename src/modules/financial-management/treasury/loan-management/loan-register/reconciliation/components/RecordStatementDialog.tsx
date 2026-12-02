@@ -80,12 +80,12 @@ export function RecordStatementDialog({ open, onOpenChange, loans, today, isSavi
   };
 
   const blockers: Record<string, string> = {};
-  if (!form.loanId) blockers.loanId = "Choose the loan this statement is for.";
-  if (!form.statementDate) blockers.statementDate = "Pick the statement date.";
-  if (amounts.principal === null) blockers.lenderPrincipal = "Enter the lender's principal, even if it is 0.";
-  if (amounts.interest === null) blockers.lenderInterest = "Enter the lender's interest, even if it is 0.";
-  if (amounts.penalties === null) blockers.lenderPenalties = "Enter the lender's penalties, even if it is 0.";
-  if (amounts.advances === null) blockers.lenderAdvances = "Enter the lender's advances, even if it is 0.";
+  if (!form.loanId) blockers.loanId = "Select a loan.";
+  if (!form.statementDate) blockers.statementDate = "Select a statement date.";
+  if (amounts.principal === null) blockers.lenderPrincipal = "Enter principal (0 if none).";
+  if (amounts.interest === null) blockers.lenderInterest = "Enter interest (0 if none).";
+  if (amounts.penalties === null) blockers.lenderPenalties = "Enter penalties (0 if none).";
+  if (amounts.advances === null) blockers.lenderAdvances = "Enter advances (0 if none).";
   const blocked = Object.keys(blockers).length > 0;
 
   async function submit() {
@@ -122,10 +122,9 @@ export function RecordStatementDialog({ open, onOpenChange, loans, today, isSavi
         className="flex max-h-[85vh] w-[95vw] flex-col overflow-hidden rounded-2xl p-0 sm:max-w-[600px]"
       >
         <DialogHeader className="border-b px-6 py-4">
-          <DialogTitle>Record a lender statement</DialogTitle>
+          <DialogTitle>Record lender statement</DialogTitle>
           <DialogDescription>
-            Type the four figures the lender sent. Our principal, interest, penalties and advances are computed from
-            the schedule and payments on the statement date.
+            Enter the balances from the lender statement. System balances are calculated as of the statement date.
           </DialogDescription>
         </DialogHeader>
 
@@ -139,9 +138,9 @@ export function RecordStatementDialog({ open, onOpenChange, loans, today, isSavi
               options={options}
               value={form.loanId}
               onChange={(value) => setForm({ ...form, loanId: value })}
-              placeholder="Pick the loan"
-              searchPlaceholder="Search loans…"
-              emptyLabel="No loan matches that search."
+              placeholder="Select a loan"
+              searchPlaceholder="Search loans..."
+              emptyLabel="No matching loans."
               aria-label="Loan"
               aria-invalid={Boolean(errors.loanId)}
             />
@@ -156,7 +155,7 @@ export function RecordStatementDialog({ open, onOpenChange, loans, today, isSavi
               id="statement-date"
               value={form.statementDate}
               onChange={(value) => setForm({ ...form, statementDate: value })}
-              placeholder="Pick the statement date"
+              placeholder="Select date"
               maxDate={today}
               inDialog
               aria-label="Statement date"
@@ -200,7 +199,7 @@ export function RecordStatementDialog({ open, onOpenChange, loans, today, isSavi
               id="statement-remarks"
               value={form.remarks}
               onChange={(event) => setForm({ ...form, remarks: event.target.value })}
-              placeholder="Statement reference or why the two sides differ"
+              placeholder="Optional statement reference or notes"
             />
           </div>
         </div>
@@ -213,7 +212,7 @@ export function RecordStatementDialog({ open, onOpenChange, loans, today, isSavi
           </DialogClose>
           <Button type="button" onClick={() => void submit()} disabled={isSaving || blocked}>
             {isSaving ? <Loader2 className="mr-2 size-4 animate-spin" aria-hidden="true" /> : null}
-            {isSaving ? "Recording" : "Record statement"}
+            {isSaving ? "Saving..." : "Record statement"}
           </Button>
         </DialogFooter>
       </DialogContent>
