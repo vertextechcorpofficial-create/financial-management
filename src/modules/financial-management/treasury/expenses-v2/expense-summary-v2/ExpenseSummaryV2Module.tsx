@@ -29,10 +29,31 @@ export const ExpenseSummaryV2Module: React.FC = () => {
   const [departments, setDepartments] = useState<DepartmentOption[]>([]);
   const [approvers, setApprovers] = useState<ExpenseApproverOption[]>([]);
   const [cashIssuances, setCashIssuances] = useState<CashIssuanceSummaryItem[]>([]);
+  const [cashPage, setCashPage] = useState(0);
+  const [cashTotalPages, setCashTotalPages] = useState(1);
+  const [cashSearch, setCashSearch] = useState("");
+  const [cashStatus, setCashStatus] = useState("All");
+  const [unfinishedSearch, setUnfinishedSearch] = useState("");
+  const [unfinishedStatus, setUnfinishedStatus] = useState("All");
+  const [unfinishedSort, setUnfinishedSort] = useState("latest");
+  const [cashSort, setCashSort] = useState("latest");
+  const [cashEncoder, setCashEncoder] = useState("All");
 
   // Navigation state: null = Encoders List (Screen 1), number = Selected Encoder ID (Screen 2)
   const [selectedEncoderId, setSelectedEncoderId] = useState<number | null>(null);
   const [selectedWeekLabel, setSelectedWeekLabel] = useState<string | null>(null);
+
+  const fetchCashPage = async (page: number, docNo = cashSearch, status = cashStatus) => {
+    const pageSize = 100;
+    const params = new URLSearchParams({ page: String(page), size: String(pageSize), type: "All", status });
+    if (docNo.trim()) params.set("docNo", docNo.trim());
+    const response = await fetch(`/api/fm/treasury/disbursements?${params.toString()}`, { cache: "no-store" });
+    if (!response.ok) throw new Error("Failed to fetch cash issuance records");
+    const result = await response.json() as { content?: CashIssuanceSummaryItem[]; totalPages?: number; totalElements?: number };
+    setCashIssuances(result.content || []);
+    setCashTotalPages(Math.max(1, result.totalElements ? Math.ceil(result.totalElements / pageSize) : Number(result.totalPages || 1)));
+    setCashPage(page);
+  };
 
   // Selected item for details modal
   const [activeItem, setActiveItem] = useState<ExpenseSummaryItem | null>(null);
@@ -59,11 +80,9 @@ export const ExpenseSummaryV2Module: React.FC = () => {
       const summaryJson = await summaryRes.json();
       setExpenses(summaryJson.data || []);
 
-      const cashIssuanceRes = await fetch("/api/fm/treasury/disbursements?page=0&size=1000&type=All&status=All");
-      if (cashIssuanceRes.ok) {
-        const cashIssuanceJson = await cashIssuanceRes.json();
-        setCashIssuances(cashIssuanceJson.content || []);
-      } else {
+      try {
+        await fetchCashPage(0, "", "All");
+      } catch {
         setCashIssuances([]);
       }
 
@@ -366,7 +385,7 @@ export const ExpenseSummaryV2Module: React.FC = () => {
       />
 
       {/* Filter Controls Bar (Adaptive controls for Screen 1 vs Screen 2) */}
-      <SummaryFiltersBar
+       {selectedEncoderId && <SummaryFiltersBar
         filters={filters}
         divisions={divisions}
         departments={departments}
@@ -374,8 +393,8 @@ export const ExpenseSummaryV2Module: React.FC = () => {
         encoders={allEncoders}
         isEncoderSelected={!!selectedEncoderId}
         onFilterChange={handleFilterChange}
-        onResetFilters={handleResetFilters}
-      />
+            onResetFilters={handleResetFilters}
+       />}
 
       {/* VIEW SWITCHING: SCREEN 1 (ENCODER CARDS GRID) vs SCREEN 2 (MASTER-DETAIL GROUP VIEW FOR SELECTED ENCODER) */}
       {!selectedEncoderId ? (
@@ -383,6 +402,34 @@ export const ExpenseSummaryV2Module: React.FC = () => {
            unfinishedWeeks={unfinishedWeekGroups}
            cashIssuanceGroups={cashIssuanceGroups}
            approvers={approvers}
+            cashPage={cashPage}
+            cashTotalPages={cashTotalPages}
+            cashSearch={cashSearch}
+            cashStatus={cashStatus}
+            onCashSearchChange={(value) => { setCashSearch(value); void fetchCashPage(0, value, cashStatus); }}
+            onCashStatusChange={(value) => { setCashStatus(value); void fetchCashPage(0, cashSearch, value); }}
+            onCashPageChange={(page) => { void fetchCashPage(page, cashSearch, cashStatus); }}
+            unfinishedSearch={unfinishedSearch}
+            unfinishedStatus={unfinishedStatus}
+            unfinishedSort={unfinishedSort}
+            onUnfinishedSearchChange={setUnfinishedSearch}
+            onUnfinishedStatusChange={setUnfinishedStatus}
+            onUnfinishedSortChange={setUnfinishedSort}
+            cashSort={cashSort}
+            cashEncoder={cashEncoder}
+            onCashSortChange={setCashSort}
+           onCashEncoderChange={setCashEncoder}
+           globalFilters={!selectedEncoderId ? <SummaryFiltersBar
+             filters={filters}
+             divisions={divisions}
+             departments={departments}
+             coas={coas}
+             encoders={allEncoders}
+             isEncoderSelected={false}
+             embedded
+             onFilterChange={handleFilterChange}
+             onResetFilters={handleResetFilters}
+           /> : null}
            onSelectEncoder={(userId, weekLabel) => {
              setSelectedEncoderId(userId);
              setSelectedWeekLabel(weekLabel || null);
