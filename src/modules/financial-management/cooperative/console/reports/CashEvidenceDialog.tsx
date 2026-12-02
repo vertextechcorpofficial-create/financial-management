@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { date } from "../../members/format";
 import { memberFetch, MemberApiError } from "../../members/client";
+import { cleanSignedAmount, formatSignedAmountInput } from "../format";
 import { ConsoleDialog } from "../components/ui";
 import { cashEvidenceLabels, type CashEvidenceContext } from "./types";
 
@@ -19,13 +20,14 @@ export function CashEvidenceDialog({ evidence, onClose, onSave, onRefresh }: {
   const correcting = evidence.revision > 0;
   const label = cashEvidenceLabels[evidence.purpose].toLowerCase();
   const Icon = evidence.purpose === "CASH_ON_HAND" ? Banknote : Landmark;
-  const [amount, setAmount] = useState(evidence.amount ?? "");
+  const [amount, setAmount] = useState(() => formatSignedAmountInput(evidence.amount ?? ""));
   const [reference, setReference] = useState(evidence.reference ?? "");
   const [reason, setReason] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<{ message: string; stale?: boolean }>();
-  const validAmount = /^-?\d{1,10}(?:\.\d{1,2})?$/.test(amount.trim()) && (evidence.purpose === "CASH_IN_BANK" || Number(amount) >= 0);
+  const cleanedAmount = cleanSignedAmount(amount);
+  const validAmount = /^-?\d{1,10}(?:\.\d{1,2})?$/.test(cleanedAmount) && (evidence.purpose === "CASH_IN_BANK" || Number(cleanedAmount) >= 0);
   const canSave = validAmount && reference.trim() && (!correcting || reason.trim()) && confirmed && !saving && !error?.stale;
 
   async function save() {
@@ -37,7 +39,7 @@ export function CashEvidenceDialog({ evidence, onClose, onSave, onRefresh }: {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           periodEnd: evidence.periodEnd, purpose: evidence.purpose, accountId: evidence.accountId,
-          amount, reference, reason, expectedRevision: evidence.revision,
+          amount: cleanedAmount, reference, reason, expectedRevision: evidence.revision,
         }),
       });
       onSave();
@@ -75,25 +77,31 @@ export function CashEvidenceDialog({ evidence, onClose, onSave, onRefresh }: {
       </div>}
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="block space-y-1.5 text-sm">Verified amount (PHP)
-          <Input value={amount} inputMode="decimal" maxLength={14} required disabled={saving}
-            aria-invalid={Boolean(amount && !validAmount)} onChange={event => { setAmount(event.target.value); setConfirmed(false); }} />
+        <label className="block space-y-1.5 text-sm">
+          <span>Verified amount (PHP)<span className="ml-0.5 text-destructive" aria-hidden="true">*</span></span>
+          <Input value={amount} inputMode="decimal" maxLength={17} placeholder="0.00" required disabled={saving}
+            aria-invalid={Boolean(amount && !validAmount)}
+            onChange={event => { setAmount(cleanSignedAmount(event.target.value)); setConfirmed(false); }}
+            onBlur={() => setAmount(formatSignedAmountInput(amount))} />
           <span className="block text-xs text-muted-foreground">Enter the amount shown on the verified {label}.</span>
         </label>
-        <label className="block space-y-1.5 text-sm">Source reference
+        <label className="block space-y-1.5 text-sm">
+          <span>Source reference<span className="ml-0.5 text-destructive" aria-hidden="true">*</span></span>
           <Input value={reference} maxLength={160} required disabled={saving}
             onChange={event => { setReference(event.target.value); setConfirmed(false); }} />
         </label>
       </div>
 
-      {correcting && <label className="block space-y-1.5 text-sm">Correction reason
+      {correcting && <label className="block space-y-1.5 text-sm">
+        <span>Correction reason<span className="ml-0.5 text-destructive" aria-hidden="true">*</span></span>
         <Textarea value={reason} onChange={event => setReason(event.target.value)} maxLength={500} required rows={2} disabled={saving} />
       </label>}
 
       <label className="flex items-start gap-2 rounded-xl border bg-muted/20 p-3 text-sm">
         <input type="checkbox" className="mt-1 accent-primary" checked={confirmed} disabled={saving}
+          aria-required="true"
           onChange={event => setConfirmed(event.target.checked)} />
-        <span>I verified this amount against the {label} as of the selected month end.</span>
+        <span>I verified this amount against the {label} as of the selected month end.<span className="ml-0.5 text-destructive" aria-hidden="true">*</span></span>
       </label>
     </form>
   </ConsoleDialog>;

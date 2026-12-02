@@ -92,7 +92,7 @@ export function VarianceModule() {
                 As of {board.asOf || "today"}
               </span>
               <span className="rounded-full border border-border/70 bg-muted/50 px-2.5 py-1 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
-                {board.open} {board.open === 1 ? "open" : "open"}
+                {board.open} open
               </span>
               <span className="rounded-full border border-border/70 bg-muted/50 px-2.5 py-1 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
                 {board.overdue} past deadline
@@ -116,14 +116,14 @@ export function VarianceModule() {
         }
       />
 
-      <ErpSlaContextStrip period={period} />
+      <ErpSlaContextStrip period={period} companyCode={searchParams.get("company") || "ALL"} />
 
       {variance.error ? (
-        <Callout tone="danger" title="The board could not be read">
+        <Callout tone="danger" title="Unable to load exception register">
           {variance.error}
           {failedRead
-            ? " Nothing is drawn from that read, because an empty register and a clean month look the same."
-            : " Figures below reflect the last successful read."}
+            ? " Retry to load the register."
+            : " Showing figures from the last successful load."}
         </Callout>
       ) : null}
 
@@ -142,7 +142,7 @@ export function VarianceModule() {
             <Panel>
               <PanelHead
                 title="Remediation pipeline"
-                description="Where every exception on the register stands right now."
+                description="Current status breakdown of all exceptions."
                 count={`${board.total} ${board.total === 1 ? "exception" : "exceptions"}`}
               />
               <div className="grid gap-x-5 gap-y-4 border-t border-border/60 px-4 py-4 sm:grid-cols-3">
@@ -162,7 +162,6 @@ export function VarianceModule() {
                   <div className="mt-1.5">
                     <StackBar
                       height={10}
-                      legend
                       segments={STAGES.map((stage) => ({
                         label: stage.label,
                         tone: stage.tone,

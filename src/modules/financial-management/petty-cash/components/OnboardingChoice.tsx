@@ -8,19 +8,42 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import type { Choice, Page } from "../onboarding-types";
 import { useOnboardingRead } from "../hooks/useOnboarding";
 
-export function OnboardingChoice({ label, resource, role = "EXPENSE", selected, disabled, onSelect, id, error, eligibleOnly = false, placeholder, fundRequest = false, excludeFundId, required = false, wrap = false }: {
-    label: string; resource: string; role?: string; selected: Choice | null; disabled?: boolean; onSelect: (choice: Choice | null) => void; id?: string; error?: string; eligibleOnly?: boolean; placeholder?: string; fundRequest?: boolean; excludeFundId?: number; required?: boolean; wrap?: boolean;
+export function OnboardingChoice({ label, resource, role = "EXPENSE", selected, disabled, onSelect, id, error, eligibleOnly = false, placeholder, fundRequest = false, excludeFundId, required = false, wrap = false, options }: {
+    label: string; resource: string; role?: string; selected: Choice | null; disabled?: boolean; onSelect: (choice: Choice | null) => void; id?: string; error?: string; eligibleOnly?: boolean; placeholder?: string; fundRequest?: boolean; excludeFundId?: number; required?: boolean; wrap?: boolean; options?: Choice[];
 }) {
   const generatedId = useId(); const buttonId = id || `${generatedId}-button`, errorId = error ? `${buttonId}-error` : undefined; const [open, setOpen] = useState(false);
-  return <div className="min-w-0 space-y-2"><label id={`${generatedId}-label`} className="text-sm font-medium">{label}{required && <span className="ml-0.5 text-destructive" aria-hidden="true">*</span>}</label>
+  function select(value: Choice | null) { onSelect(value); setOpen(false); }
+  return <div className="min-w-0 space-y-2"><label htmlFor={buttonId} id={`${generatedId}-label`} className="text-sm font-medium">{label}{required && <span className="ml-0.5 text-destructive" aria-hidden="true">*</span>}</label>
     <Popover modal open={open} onOpenChange={setOpen}><PopoverTrigger asChild>
       <Button id={buttonId} type="button" variant="outline" role="combobox" aria-labelledby={`${generatedId}-label`} aria-expanded={open} aria-required={required} aria-invalid={Boolean(error)} aria-describedby={errorId} disabled={disabled} className={cn("w-full min-w-0 justify-between font-normal", wrap && "h-auto min-h-9 whitespace-normal py-2 text-left")}>
-        <span className={cn("min-w-0", wrap ? "break-words text-left" : "truncate")}>{selected ? `${selected.code} · ${selected.name}` : placeholder || `Select ${label.toLowerCase()}`}</span><ChevronsUpDown className="ml-2 size-4 shrink-0 opacity-50" />
+        <span className={cn("min-w-0", wrap ? "break-words text-left" : "truncate")}>{selected ? formatChoice(selected) : placeholder || `Select ${label.toLowerCase()}`}</span><ChevronsUpDown className="ml-2 size-4 shrink-0 opacity-50" />
       </Button></PopoverTrigger>
       <PopoverContent align="start" className="w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-2rem)] p-0">
-        {open && <Choices label={label} resource={resource} role={role} selected={selected} eligibleOnly={eligibleOnly} fundRequest={fundRequest} excludeFundId={excludeFundId} onSelect={value => { onSelect(value); setOpen(false); }} />}
+        {open && (options
+          ? <Command
+              className="h-auto max-h-[var(--radix-popover-content-available-height)] [&_[data-slot=command-input-wrapper]]:shrink-0"
+              filter={(_value, search, keywords) => {
+                const query = search.trim().toLowerCase();
+                return keywords?.some(keyword => keyword.toLowerCase().includes(query)) ? 1 : 0;
+              }}
+            >
+              <CommandInput aria-label={`Search ${label}`} placeholder="Search by code or name..." />
+              <CommandList className="min-h-0 max-h-64 overscroll-contain">
+                <CommandEmpty>No matching choices.</CommandEmpty>
+                <CommandGroup>
+                  {options.map(choice => <CommandItem key={choice.id} value={String(choice.id)} keywords={[choice.code, choice.name]} onSelect={() => select(choice)}>
+                    <Check aria-hidden="true" className={cn("mr-2 size-4 shrink-0", selected?.id === choice.id ? "opacity-100" : "opacity-0")} />
+                    <span className="min-w-0 whitespace-normal break-words">{formatChoice(choice)}</span>
+                  </CommandItem>)}
+                </CommandGroup>
+              </CommandList>
+            </Command>
+          : <Choices label={label} resource={resource} role={role} selected={selected} eligibleOnly={eligibleOnly} fundRequest={fundRequest} excludeFundId={excludeFundId} onSelect={select} />)}
       </PopoverContent>
     </Popover>{error && <p id={errorId} className="text-xs font-medium text-destructive">{error}</p>}{selected?.reason && <p className="text-xs text-amber-800 dark:text-amber-300">{selected.reason}</p>}</div>;
+}
+function formatChoice(choice: Choice) {
+  return choice.code ? `${choice.code} \u00b7 ${choice.name}` : choice.name;
 }
 function Choices({ label, resource, role, selected, eligibleOnly, fundRequest, excludeFundId, onSelect }: { label: string; resource: string; role: string; selected: Choice | null; eligibleOnly: boolean; fundRequest: boolean; excludeFundId?: number; onSelect: (choice: Choice | null) => void }) {
   const [search, setSearch] = useState(""); const [page, setPage] = useState(1);

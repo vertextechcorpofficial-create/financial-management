@@ -226,7 +226,7 @@ export function CadenceModule() {
     const text = packText(payload.rows);
     try {
       await navigator.clipboard.writeText(text);
-      toast.success("The pack is on the clipboard.");
+      toast.success("Summary copied to clipboard.");
     } catch {
       downloadPack(text, `management-analytics-pack-${payload.period}.csv`);
       toast.success("Clipboard blocked; downloaded pack CSV instead.");
@@ -236,8 +236,10 @@ export function CadenceModule() {
   async function handleRefresh() {
     setRefreshing(true);
     try {
-      await cadence.reload();
-      toast.success(`Rebuilt the pack for ${payload?.period ?? urlPeriod}.`);
+      const ok = await cadence.reload();
+      if (ok) {
+        toast.success(`Pack refreshed for ${payload?.period ?? urlPeriod}.`);
+      }
     } finally {
       setRefreshing(false);
     }
@@ -278,7 +280,7 @@ export function CadenceModule() {
       />
 
       {cadence.error ? (
-        <Notice tone="danger" title={payload ? "Showing last successful pack" : "The pack could not be read"}>
+        <Notice tone="danger" title={payload ? "Showing last loaded pack" : "Failed to load reporting cadence"}>
           {cadence.error}
         </Notice>
       ) : null}

@@ -51,11 +51,20 @@ export interface LguCondition {
   status: string;
 }
 
+export interface LguItemType {
+  id: number;
+  name: string;
+  code: string | null;
+  status: string;
+}
+
 export interface RegistryLookups {
   classes: LguAssetClass[];
   offices: LguOffice[];
   fundSources: LguFundSource[];
   conditions: LguCondition[];
+  /** Docx module 4: item types, the level between an item name and a classification. */
+  itemTypes: LguItemType[];
 }
 
 /* ---------- asset record ---------- */
@@ -103,6 +112,16 @@ export interface LguAsset {
   brand: string | null;
   model: string | null;
   remarks: string | null;
+  /** Docx module 11: printed tag code and RFID, beside the printed property number. */
+  barcode?: string | null;
+  rfid_code?: string | null;
+  /** Deactivated until the security tag is fitted, as the proposal states. */
+  security_tag?: string | null;
+  /** Directus file id of the asset photo, docx module 3. */
+  item_image?: string | null;
+  /** Item type, the third taxonomy level, docx module 4. */
+  item_type_id?: number | null;
+  warranty_until?: string | null;
   record_status: AssetRecordStatus;
   disposed_at: string | null;
   disposal_reason: string | null;
@@ -120,6 +139,7 @@ export interface LguAsset {
 export interface BulkAssetInput {
   description: string;
   class_id: number;
+  item_type_id?: number | null;
   quantity: number;
   batch_total: number;
   acquisition_date: string;
@@ -177,6 +197,12 @@ export interface LguAssetInput {
   model?: string | null;
   remarks?: string | null;
   unit_of_measure?: string | null;
+  barcode?: string | null;
+  rfid_code?: string | null;
+  security_tag?: string | null;
+  item_image?: string | null;
+  item_type_id?: number | null;
+  warranty_until?: string | null;
   /** Legacy numbers from paper records. When given, it is used verbatim. */
   property_no?: string | null;
 }
@@ -192,11 +218,13 @@ export interface AssetRegistryQuery {
   pageSize?: number;
 }
 
-export type AssetSortKey = "property_no" | "description" | "cost" | "acquisition_date";
+export type AssetSortKey = "property_no" | "description" | "class" | "cost" | "acquisition_date";
 
 export const ASSET_SORT_FIELDS: Record<AssetSortKey, string> = {
   property_no: "property_no",
   description: "description",
+  // sorting by class groups equal classifications together, which is what the arrow promises
+  class: "class_id",
   cost: "cost",
   acquisition_date: "acquisition_date",
 };
@@ -583,6 +611,29 @@ export function bookValueAt(asset: Pick<LguAsset, "cost" | "residual_value" | "l
   const elapsed = Math.min(monthsBetween(asset.available_for_use_date ?? asset.acquisition_date, at), Number(asset.life_months ?? 0));
   const value = cost - monthly * elapsed;
   return Math.round(Math.max(residual, value) * 100) / 100;
+}
+
+/** Days per year behind the proposal's projected value. It is a display figure, not an accounting one. */
+const DAYS_PER_YEAR = 365.25;
+
+/**
+ * Docx module 10: cost decayed by elapsed life.
+ * cost * (1 - days / (365.25 * years)), never below zero, and cost itself when no life is recorded.
+ */
+export function projectedValueAt(
+  asset: Pick<LguAsset, "cost" | "life_months" | "available_for_use_date" | "acquisition_date">,
+  at: string
+): number {
+  const cost = Number(asset.cost ?? 0);
+  if (!Number.isFinite(cost) || cost <= 0) return 0;
+  const years = Number(asset.life_months ?? 0) / 12;
+  const start = asset.available_for_use_date ?? asset.acquisition_date;
+  if (!years || years <= 0 || !start) return cost;
+  const from = new Date(start);
+  const to = new Date(at);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return cost;
+  const days = Math.max(0, (to.getTime() - from.getTime()) / 86_400_000);
+  return Math.max(0, Math.round(cost * (1 - days / (DAYS_PER_YEAR * years)) * 100) / 100);
 }
 
 export interface DepreciationRow {

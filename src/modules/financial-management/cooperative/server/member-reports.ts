@@ -5,7 +5,7 @@ import { z } from "zod";
 import { monthPeriod } from "../console/reports/report-dates";
 import { reportLoanStatuses, reportMenu, reportPageSize, reportRecordTypes, sectionPageParams, type ReportColumn, type ReportResult,
   type MemberReportKey, type ReportPage, type ReportRow, type ReportSection } from "../console/reports/types";
-import { isCalendarDate, MEMBER_STATUS_LABEL, savingsKindLabel, statusText } from "../members/format";
+import { isCalendarDate, feeChannelLabel, MEMBER_STATUS_LABEL, peso, savingsKindLabel, statusText } from "../members/format";
 import { loanActivityChannels, loanStatementColumns, statementPeriods } from "../members/statement";
 import type { DocumentRequirement, MemberRegisterStatus, StatementPeriod } from "../members/types";
 import { transactionChannels } from "../transactions/entries";
@@ -18,8 +18,8 @@ import { getLoanReport } from "./loan-reports";
 import { readMemberLoans, type MemberLoanView } from "./loans";
 import { MemberError } from "./member-errors";
 import { memberLoanBalances, readMemberLoanStatement } from "./member-loans";
-import { amountToCents, membershipDocumentStatus, memberRegisterStatus, readMemberPages, readStatementMember, readVosEmployeeDirectory,
-  signedCentsToAmount, todayManila } from "./member-read";
+import { amountToCents, membershipDocumentStatus, memberRegisterStatus, readMemberPages, readMembershipPosting, readStatementMember,
+  readVosEmployeeDirectory, signedCentsToAmount, todayManila } from "./member-read";
 import { readSavingsPeriodTotals, readSavingsStatement, statementPeriod } from "./member-statement";
 import { getMonthEndReport } from "./month-end-report";
 import { reportTotals, type ReportFilters } from "./report-data";
@@ -30,6 +30,7 @@ const decimal = z.union([z.string(), z.number()]).transform(String).pipe(z.strin
 const membership = z.object({
   id, user_id: id, employee_name: z.string(), department_name: z.string().nullable(),
   status: z.enum(["ACTIVE", "SEPARATED"]), joined_at: z.iso.date(), savings_per_cutoff: decimal, savings_balance: decimal,
+  membership_fee: decimal,
 });
 const choice = membership.pick({ user_id: true, employee_name: true, department_name: true });
 const agreement = z.object({ id, membership_id: id, agreement_no: z.string() });
@@ -81,9 +82,10 @@ const columns: Record<Exclude<MemberReportKey, "docs">, ReportColumn[]> = {
   savings: [{ label: "Member" }, { label: "Employee no." }, { label: "Department" }, { label: "Current status" },
     { label: "Per cutoff", kind: "money" }, { label: "Opening", kind: "money" }, { label: "Deposits", kind: "money" },
     { label: "Withdrawals", kind: "money" }, { label: "Closing", kind: "money" }],
-  roster: [{ label: "Employee" }, { label: "Employee no." }, { label: "Department" }, { label: "Status" },
+  roster: [{ label: "Employee" }, { label: "Department" }, { label: "Status" },
     { label: "Agreement" }, { label: "Member since", kind: "date" }, { label: "Months", kind: "number" },
-    { label: "Documents" }, { label: "Posted savings", kind: "money" }, { label: "Loan balance", kind: "money" }],
+    { label: "Documents" }, { label: "Membership fee", kind: "money" }, { label: "Posted savings", kind: "money" },
+    { label: "Loan balance", kind: "money" }],
 };
 
 async function cohort(report: Exclude<MemberReportKey, "soa">, period?: StatementPeriod) {
@@ -155,8 +157,9 @@ function monthsSince(from: string, to: string) {
 async function statement(userId: number, period: StatementPeriod): Promise<ReportResult> {
   const member = await readStatementMember(userId);
   if (!member) throw new MemberError(404, "The selected member is unavailable.");
-  const [result, loans] = await Promise.all([
+  const [result, loans, posting] = await Promise.all([
     readSavingsStatement(userId, member, period), readMemberLoanStatement(member.id, period.from, period.to),
+    Number(member.membership_fee) > 0 ? readMembershipPosting(member.journal_id) : Promise.resolve({ journalNo: null, orNo: null }),
   ]);
   const sections: ReportSection[] = [];
   if (loans.state === "ready") {
@@ -183,7 +186,14 @@ async function statement(userId: number, period: StatementPeriod): Promise<Repor
     columns: columns.soa, departments: [],
     metadata: [
       ["Member", result.member.name], ["Employee no.", result.member.employeeNumber], ["Department", result.member.department ?? "—"],
-      ["Membership agreement", result.member.agreementNo ?? "—"], ["Status", statusText(result.member.status)],
+      ["Membership agreement", result.member.agreementNo ?? "—"],
+      ...(Number(member.membership_fee) > 0 ? [
+        ["Membership fee", peso(member.membership_fee)],
+        ["Fee channel", feeChannelLabel(member.fee_channel)],
+        ["Fee journal", posting.journalNo ?? "—"],
+        ["Fee official receipt", posting.orNo ?? "—"],
+      ] as Array<[string, string]> : []),
+      ["Status", statusText(result.member.status)],
       ["From", result.from], ["To", result.to],
     ],
     opening: [period.from, "Opening balance", null, null, null, result.openingBalance],
@@ -259,10 +269,10 @@ async function memberReport(key: "savings" | "roster", filters: Filters, day: st
     const docs = member ? documents?.get(member.id) : undefined;
     const loanBalance = member && loans.state === "ready" ? memberLoanBalances(byMember.get(member.id) ?? []).loanBalance : null;
     return { id: row.userId, cells: [
-      row.name, String(row.userId), row.department, MEMBER_STATUS_LABEL[row.status],
+      row.name, row.department, MEMBER_STATUS_LABEL[row.status],
       member ? agreements.get(member.id) ?? null : null, member?.joined_at ?? null,
       member ? monthsSince(member.joined_at, day) : null, docs ? docs.onFile + " of " + docs.required : null,
-      member?.savings_balance ?? null, loanBalance,
+      member?.membership_fee ?? null, member?.savings_balance ?? null, loanBalance,
     ] };
   });
   const totals = reportTotals(columns.roster, rows);

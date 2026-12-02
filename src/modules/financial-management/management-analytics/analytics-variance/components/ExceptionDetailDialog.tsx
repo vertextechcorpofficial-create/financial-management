@@ -125,14 +125,14 @@ export function ExceptionDetailDialog({
   const submitMemo = async () => {
     setProblem(null);
     if (memo.trim().length < 20) {
-      setProblem("A memo needs at least 20 characters: what happened and what fixes it.");
+      setProblem("Memo must be at least 20 characters.");
       return;
     }
     try {
       await onMemo(row.id, memo.trim(), activeOwner);
       setMemo("");
     } catch (caught) {
-      setProblem(caught instanceof Error ? caught.message : "The memo could not be filed.");
+      setProblem(caught instanceof Error ? caught.message : "Failed to save memo.");
     }
   };
 
@@ -142,7 +142,7 @@ export function ExceptionDetailDialog({
       await onClose(row.id, note.trim());
       setNote("");
     } catch (caught) {
-      setProblem(caught instanceof Error ? caught.message : "The exception could not be closed.");
+      setProblem(caught instanceof Error ? caught.message : "Failed to close exception.");
     }
   };
 
@@ -152,7 +152,7 @@ export function ExceptionDetailDialog({
       await onReopen(row.id, note.trim() || undefined);
       setNote("");
     } catch (caught) {
-      setProblem(caught instanceof Error ? caught.message : "The exception could not be reopened.");
+      setProblem(caught instanceof Error ? caught.message : "Failed to reopen exception.");
     }
   };
 
@@ -162,14 +162,14 @@ export function ExceptionDetailDialog({
     setProblem(null);
     const value = Number(reading);
     if (!Number.isFinite(value)) {
-      setProblem("Enter a number for the reading.");
+      setProblem("Enter a valid numeric reading.");
       return;
     }
     try {
       await onReading(row.id, readingPeriod, value);
       setReading("");
     } catch (caught) {
-      setProblem(caught instanceof Error ? caught.message : "The reading could not be recorded.");
+      setProblem(caught instanceof Error ? caught.message : "Failed to record reading.");
     }
   };
 
@@ -266,9 +266,10 @@ export function ExceptionDetailDialog({
             kpiKey={row.kpiKey}
             period={row.period_end}
             sourceCodes={detail.kpi?.source_codes}
+            companyCode={row.companyCode}
           />
 
-          <Group title="Why it is on the board">
+          <Group title="Exception details">
             <dl className="divide-y divide-border/50">
               <Row label="Owner position" value={row.ownerPosition ?? suggested} />
               <Row label="Reason" value={row.reason ?? "—"} />

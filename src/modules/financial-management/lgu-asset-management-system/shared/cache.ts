@@ -26,5 +26,5 @@ export async function memo<T>(key: string, ttlMs: number, load: () => Promise<T>
 
 /** Anything that changes a remembered read calls this with its key prefix. */
 export function forget(prefix: string): void {
-  for (const key of [...store.keys()]) if (key.startsWith(prefix)) store.delete(key);
+  for (const key of store.keys()) if (key.startsWith(prefix)) store.delete(key);
 }

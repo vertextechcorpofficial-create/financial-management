@@ -24,7 +24,7 @@ export function useData(initialPeriod?: string) {
         setError(null);
         return payload;
       } catch (cause) {
-        if (requestSeq.current === seq) setError(cause instanceof Error ? cause.message : "The data desk could not be read.");
+        if (requestSeq.current === seq) setError(cause instanceof Error ? cause.message : "Failed to load data pipeline.");
         return null;
       } finally {
         if (requestSeq.current === seq) setLoading(false);

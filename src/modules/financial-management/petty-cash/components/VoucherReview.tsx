@@ -1,14 +1,15 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useFundDecision, useFundRead } from "../hooks/useFunds";
 import { OnboardingError } from "../providers/onboarding.api";
 import { ErrorBox, Field, OnboardingFeedback } from "./OnboardingCommon";
-import { DecisionConfirm } from "./DecisionConfirm";
 import { ReviewActions } from "./ReviewActions";
 import { VoucherReviewSkeleton } from "./PettyCashSkeletons";
+import { VoucherSupportingDocuments } from "./VoucherSupportingDocuments";
 import { onboardingFieldError } from "../utils/onboardingFeedback";
 import { voucherCents, voucherMoney } from "../utils/voucherMoney";
 import type { VoucherOperations, VoucherRevision } from "../voucher-types";
@@ -38,6 +39,9 @@ export function VoucherReview({ id, review, onClose, onEdit, onChanged }: { id: 
   const [reason, setReason] = useState(""), [remarks, setRemarks] = useState(""), [confirmed, setConfirmed] = useState(false), [voiding, setVoiding] = useState(false), [confirming, setConfirming] = useState(false), [pendingAction, setPendingAction] = useState<"approve" | "reject" | "void" | null>(null), [reasonAttempted, setReasonAttempted] = useState(false);
   const data = read.data, target = data ? review && data.proposed ? data.proposed : data.effective : null;
   const locked = command.busy || command.uncertain;
+  const canApprove = !locked && data?.actions.approve && (confirmed || voucherCents(data.cashDelta) === 0n);
+  const approvalInFlight = useRef(false);
+  const retryDecision = useRef<HTMLButtonElement>(null);
   const conflict = command.error instanceof OnboardingError && command.error.status === 409;
   const remarksError = onboardingFieldError(command.error, "remarks") || onboardingFieldError(command.error, "reason");
   const reasonError = reasonAttempted && !reason ? "Select a rejection reason." : undefined;
@@ -55,6 +59,16 @@ export function VoucherReview({ id, review, onClose, onEdit, onChanged }: { id: 
     const payload = action === "approve" ? { version: data.voucher.version, previewToken: data.reviewToken, reason: remarks.trim(), cashConfirmed: confirmed || voucherCents(data.cashDelta) === 0n } : { version: data.voucher.version, previewToken: data.reviewToken, reason: action === "void" ? `${reason}${remarks.trim() ? `: ${remarks.trim()}` : ""}` : `${reason}${remarks.trim() ? `: ${remarks.trim()}` : ""}`, cashConfirmed: action === "void" ? confirmed : confirmed || voucherCents(data.cashDelta) === 0n };
     const result = await command.run(`${resource}/${action}`, payload);
     if (result) { notify(result, action, originalCash); onChanged(result); }
+    return result;
+  }
+  async function confirmApproval() {
+    if (!canApprove || approvalInFlight.current) return;
+    approvalInFlight.current = true;
+    try {
+      if (!await decide("approve")) setConfirming(false);
+    } finally {
+      approvalInFlight.current = false;
+    }
   }
   function startReject() {
     if (!data?.actions.reject) return;
@@ -65,9 +79,9 @@ export function VoucherReview({ id, review, onClose, onEdit, onChanged }: { id: 
   return <Dialog open onOpenChange={open => { if (!open && !locked) onClose(); }}><DialogContent showCloseButton={false} className="flex max-h-[90dvh] flex-col overflow-hidden sm:max-w-[1000px]" onEscapeKeyDown={event => { if (locked) event.preventDefault(); }} onInteractOutside={event => { if (locked) event.preventDefault(); }}><DialogHeader><DialogTitle>{data ? `${data.voucher.docNo} · ${review ? data.proposed ? "Changes after approval" : "Voucher approval" : "Petty cash voucher"}` : "Voucher details"}</DialogTitle><DialogDescription className="flex flex-wrap items-center gap-2">{data && <StatusBadge state={data.voucher.state} />}{data?.proposed ? <span>Changes proposed</span> : null}</DialogDescription></DialogHeader>
     <div role="region" aria-label="Voucher review details" className="min-h-0 flex-1 space-y-4 overflow-y-auto pb-4">
     {read.loading && <VoucherReviewSkeleton />}<ErrorBox error={read.error || null} retry={read.refresh} title="Could not load voucher" /><ErrorBox error={command.error} title={errorTitle} showFields={false} action={conflict ? { label: "Reload review", onClick: () => { setConfirmed(false); setConfirming(false); command.clearError(); read.refresh(); } } : undefined} />
-    {data && target && <><div className="grid gap-4 rounded-lg bg-muted/30 p-4 text-sm sm:grid-cols-4">{[["Fund", `${data.fundDocNo} · ${data.fundName}`], ["Payee", target.saved.payee.name], ["Supplier TIN", String(target.saved.payee.details.tin || "Not set")], ["Voucher date", target.saved.date], ["Prepared by", target.preparedBy], ["Approved by", data.decidedBy || "Not yet decided"], ["Actual cash paid", voucherMoney(data.paidNetCash)]].map(([label, value]) => <div key={label}><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 font-medium">{value}</p></div>)}</div><p className="text-sm"><span className="block text-xs text-muted-foreground">Particulars</span>{target.saved.particulars}</p>
+    {data && target && <><div className="grid gap-4 rounded-lg bg-muted/30 p-4 text-sm sm:grid-cols-4">{[["Fund", `${data.fundDocNo} · ${data.fundName}`], ["Payee", target.saved.payee.name], ["Payee TIN", String(target.saved.payee.details.tin || "Not set")], ["Voucher date", target.saved.date], ["Prepared by", target.preparedBy], ["Approved by", data.decidedBy || "Not yet decided"], ["Actual cash paid", voucherMoney(data.paidNetCash)]].map(([label, value]) => <div key={label}><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 font-medium">{value}</p></div>)}</div><p className="text-sm"><span className="block text-xs text-muted-foreground">Particulars</span>{target.saved.particulars}</p>
       {data.reason && <p className="rounded-lg border p-3 text-sm">{voucherStatus(data.voucher.state)}: {data.reason}</p>}<ReceiptTable revision={target} />
-      {target.attachments.length > 0 && <section className="space-y-2"><h2 className="font-medium">Supporting receipts</h2><div className="flex flex-wrap gap-2">{target.attachments.filter(file => file.state === "READY").map(file => <Button key={file.id} variant="outline" size="sm" asChild><a href={`/api/fm/petty-cash/${resource}/attachments/${file.id}?view=preview`} target="_blank" rel="noreferrer">{file.filename}</a></Button>)}</div></section>}
+      {(review || target.attachments.length > 0) && <VoucherSupportingDocuments key={target.id} revision={target} resource={`/api/fm/petty-cash/${resource}`} />}
       {review && data.proposed && <section className="space-y-2"><h2 className="font-medium">What changed</h2><div className="overflow-x-auto"><table className="w-full text-left text-sm [&_th]:p-2 [&_td]:p-2"><thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead><tbody>{[["Date", data.effective.saved.date, target.saved.date], ["Payee", data.effective.saved.payee.name, target.saved.payee.name], ["Particulars", data.effective.saved.particulars, target.saved.particulars], ["Receipts", data.effective.saved.lines.map(line => line.receiptNo).join(", "), target.saved.lines.map(line => line.receiptNo).join(", ")], ["Gross", voucherMoney(data.effective.saved.totals.gross), voucherMoney(target.saved.totals.gross)], ["Input VAT", voucherMoney(data.effective.saved.totals.inputVat), voucherMoney(target.saved.totals.inputVat)], ["EWT", voucherMoney(data.effective.saved.totals.ewt), voucherMoney(target.saved.totals.ewt)], ["Cash difference", "—", voucherMoney(data.cashDelta)]].map(([label, before, after]) => <tr key={label} className="border-t"><th>{label}</th><td>{before}</td><td className={before === after ? "" : "font-semibold"}>{after}</td></tr>)}</tbody></table></div><p className="text-sm text-muted-foreground">Approved values and cash remain effective until these changes are accepted. Rejecting changes keeps the previous version.</p></section>}
       {data.revisions.length > 1 && <details className="rounded-lg border p-3 text-sm"><summary className="cursor-pointer font-medium">Revision history</summary><div className="mt-2 space-y-2">{data.revisions.map(revision => <div key={revision.id} className="border-t py-2"><strong>Revision {revision.number} · {revision.state}</strong><p>{revision.preparedBy} · {dateTime(revision.preparedAt)}</p><p>{revision.decidedBy} {revision.reason}</p><p>Gross {voucherMoney(revision.saved.totals.gross)} · Net {voucherMoney(revision.saved.totals.netCash)}</p></div>)}</div></details>}
       {review && data.blockers.length > 0 && <OnboardingFeedback tone="warning" title="Approval is blocked">{data.blockers.map((blocker, index) => <p key={index}>{blocker}</p>)}</OnboardingFeedback>}
@@ -78,11 +92,35 @@ export function VoucherReview({ id, review, onClose, onEdit, onChanged }: { id: 
       {!review && !voiding && <p className="text-sm text-muted-foreground">Review this voucher to see available actions, supporting details, and cash status.</p>}
     </>}
     {command.uncertain && <OnboardingFeedback tone="warning" title="Decision outcome is unconfirmed"><p>Retry the same action to check its status safely.</p></OnboardingFeedback>}
-    {review && confirming && data && target && !command.uncertain && <DecisionConfirm title={`${data.proposed ? "Approve changes to" : "Approve"} ${data.voucher.docNo}?`} description={data.proposed ? "Accepting these changes makes the new values and cash difference effective." : "This records the confirmed cash payment. It cannot be undone."} items={[["Fund", `${data.fundDocNo} · ${data.fundName}`], ["Payee", target.saved.payee.name], ["Cash to pay / (return)", voucherMoney(data.cashDelta)], ["Gross", voucherMoney(target.saved.totals.gross)], ["Net cash", voucherMoney(target.saved.totals.netCash)]]} confirmLabel={data.proposed ? "Confirm changes" : "Confirm and pay"} busy={command.busy} onCancel={() => setConfirming(false)} onConfirm={() => { setConfirming(false); void decide("approve"); }} />}
     </div>
+    <AlertDialog open={confirming} onOpenChange={open => { if (locked || approvalInFlight.current) return; if (open) setReasonAttempted(false); setConfirming(open); }}>
     <div className="shrink-0 [&>div]:static [&>div]:mt-0">
-    <ReviewActions>{command.uncertain ? <Button type="button" disabled={command.busy} onClick={() => void retry()}>{command.busy ? "Checking decision..." : "Retry decision"}</Button> : data && <>{review ? !confirming && <><Button type="button" disabled={locked || !data.actions.approve || voucherCents(data.cashDelta) !== 0n && !confirmed} onClick={() => { setReasonAttempted(false); setConfirming(true); }}>{data.proposed ? "Approve changes" : "Approve and pay"}</Button><Button type="button" variant="destructive" disabled={locked || !data.actions.reject} onClick={startReject}>{data.proposed ? "Reject changes" : "Reject"}</Button></> : <>{!voiding && onEdit && data.actions.edit && <Button type="button" variant="outline" disabled={locked} onClick={() => onEdit(data)}>Edit</Button>}{data.actions.void && !voiding && <Button type="button" variant="destructive" disabled={locked} onClick={() => { setVoiding(true); setReason("Wrong amount"); setReasonAttempted(false); setConfirmed(false); }}>Void</Button>}</>}{voiding && <Button type="button" variant="destructive" disabled={locked || voucherCents(data.paidNetCash) > 0n && !confirmed} onClick={() => void decide("void")}>Confirm void</Button>}{!locked && print}</>}
-      <Button type="button" variant="outline" disabled={locked} onClick={onClose}>{review && !confirming ? "Cancel" : "Close"}</Button></ReviewActions>
+    <ReviewActions>{command.uncertain ? <Button ref={retryDecision} type="button" disabled={command.busy} onClick={() => void retry()}>{command.busy ? "Checking decision..." : "Retry decision"}</Button> : data && <>{review ? <><AlertDialogTrigger asChild><Button type="button" disabled={!canApprove}>{data.proposed ? "Approve changes" : "Approve and pay"}</Button></AlertDialogTrigger><Button type="button" variant="destructive" disabled={locked || !data.actions.reject} onClick={startReject}>{data.proposed ? "Reject changes" : "Reject"}</Button></> : <>{!voiding && onEdit && data.actions.edit && <Button type="button" variant="outline" disabled={locked} onClick={() => onEdit(data)}>Edit</Button>}{data.actions.void && !voiding && <Button type="button" variant="destructive" disabled={locked} onClick={() => { setVoiding(true); setReason("Wrong amount"); setReasonAttempted(false); setConfirmed(false); }}>Void</Button>}</>}{voiding && <Button type="button" variant="destructive" disabled={locked || voucherCents(data.paidNetCash) > 0n && !confirmed} onClick={() => void decide("void")}>Confirm void</Button>}{!locked && print}</>}
+      <Button type="button" variant="outline" disabled={locked} onClick={onClose}>{review ? "Cancel" : "Close"}</Button></ReviewActions>
     </div>
+    {review && data && target && <AlertDialogContent
+      className="flex max-h-[90dvh] min-w-0 flex-col gap-3 overflow-hidden p-4 sm:p-6"
+      onEscapeKeyDown={event => { if (locked || approvalInFlight.current) event.preventDefault(); }}
+      onCloseAutoFocus={event => {
+        if (!retryDecision.current) return;
+        event.preventDefault();
+        retryDecision.current.focus({ preventScroll: true });
+      }}
+    >
+      <AlertDialogHeader className="shrink-0">
+        <AlertDialogTitle>{`${data.proposed ? "Approve changes to" : "Approve"} ${data.voucher.docNo}?`}</AlertDialogTitle>
+        <AlertDialogDescription>{data.proposed ? "Accepting these changes makes the new values and cash difference effective." : "This records the confirmed cash payment. It cannot be undone."}</AlertDialogDescription>
+      </AlertDialogHeader>
+      <dl className="grid min-h-0 grid-cols-2 gap-3 overflow-y-auto overscroll-contain text-sm sm:grid-cols-3">
+        {[["Fund", `${data.fundDocNo} · ${data.fundName}`], ["Payee", target.saved.payee.name], ["Cash to pay / (return)", voucherMoney(data.cashDelta)], ["Gross", voucherMoney(target.saved.totals.gross)], ["Net cash", voucherMoney(target.saved.totals.netCash)]].map(([label, value]) => <div key={label} className="min-w-0 break-words"><dt className="text-muted-foreground">{label}</dt><dd className="mt-1 font-medium">{value}</dd></div>)}
+      </dl>
+      <AlertDialogFooter className="shrink-0">
+        <AlertDialogCancel type="button" disabled={locked}>Cancel</AlertDialogCancel>
+        <Button type="button" disabled={!canApprove} onClick={() => void confirmApproval()}>
+          {command.busy ? "Saving..." : data.proposed ? "Confirm changes" : "Confirm and pay"}
+        </Button>
+      </AlertDialogFooter>
+    </AlertDialogContent>}
+    </AlertDialog>
   </DialogContent></Dialog>;
 }

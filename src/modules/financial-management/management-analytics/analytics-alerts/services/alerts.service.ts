@@ -316,7 +316,7 @@ export async function generateAlerts(actorId: number | null) {
         companyId: asNumberOrNull(row.company_id),
         kpiId: asNumberOrNull(row.kpi_id),
         exceptionId: asNumber(row.id),
-        message: `Exception ${asNumber(row.id)} closed after the readings came back inside tolerance.`,
+        message: `Exception ${asNumber(row.id)} closed; readings returned within tolerance.`,
       });
     }
   }
@@ -379,6 +379,7 @@ export async function generateAlerts(actorId: number | null) {
       skipped += 1;
       continue;
     }
+    const now = phtStamp();
     await createItem<Json>("ma_alert", {
       dedupe_key: draft.key,
       type: draft.type,
@@ -390,12 +391,12 @@ export async function generateAlerts(actorId: number | null) {
       channel: rule?.channel ?? "IN_APP",
       recipients: rule?.recipients ?? null,
       state: "UNREAD",
-      sent_at: new Date().toISOString().slice(0, 19),
+      sent_at: now,
       acked_at: null,
       acked_by: null,
-      created_at: new Date().toISOString().slice(0, 19),
+      created_at: now,
       created_by: actorId,
-      updated_at: new Date().toISOString().slice(0, 19),
+      updated_at: now,
       updated_by: actorId,
     });
     seen.add(draft.key);
@@ -407,7 +408,7 @@ export async function generateAlerts(actorId: number | null) {
 }
 
 export async function setAlertState(id: number, state: AlertState, actorId: number | null) {
-  const now = new Date().toISOString().slice(0, 19);
+  const now = phtStamp();
   const payload: Json = { state, updated_at: now, updated_by: actorId };
   if (state === "ACKED") {
     payload.acked_at = now;
@@ -423,7 +424,7 @@ export async function markAllAlertsRead(actorId: number | null) {
     filter: { state: { _eq: "UNREAD" } },
     limit: 500,
   });
-  const now = new Date().toISOString().slice(0, 19);
+  const now = phtStamp();
   for (const row of rows) {
     await updateItem<Json>("ma_alert", asNumber(row.id), {
       state: "READ",
@@ -439,7 +440,7 @@ export async function setAlertPolicy(
   body: { isEnabled?: boolean; channel?: string; leadDays?: number; recipients?: string | null },
   actorId: number | null,
 ) {
-  const payload: Json = { updated_at: new Date().toISOString().slice(0, 19), updated_by: actorId };
+  const payload: Json = { updated_at: phtStamp(), updated_by: actorId };
   if (typeof body.isEnabled === "boolean") payload.is_enabled = body.isEnabled;
   if (body.channel) payload.channel = body.channel;
   if (typeof body.leadDays === "number" && Number.isFinite(body.leadDays)) payload.lead_days = body.leadDays;

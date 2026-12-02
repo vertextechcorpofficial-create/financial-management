@@ -26,7 +26,7 @@ export function useReview(period: string, company: string) {
       setDetail(await fetchReview(period, company));
       setError(null);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "The meeting could not be read.");
+      setError(caught instanceof Error ? caught.message : "Failed to load review meeting.");
     } finally {
       setLoading(false);
     }

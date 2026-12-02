@@ -76,7 +76,7 @@ export async function loadGovernance(): Promise<GovernancePayload> {
 
   const distCompanies = companiesRes.rows.filter((row) => str(row.code) === "dist");
   const companies = new Map<number, { code: string; name: string }>();
-  for (const row of distCompanies) companies.set(num(row.id), { code: str(row.code), name: men2.name });
+  for (const row of distCompanies) companies.set(num(row.id), { code: str(row.code), name: str(row.name).trim() || men2.name });
 
   const unitsPerCompany = new Map<number, number>();
   for (const unit of unitsRes.rows) {
@@ -182,7 +182,7 @@ export async function loadGovernance(): Promise<GovernancePayload> {
   const orgCompanies: OrgCompanyRow[] = distCompanies.map((row) => ({
     id: num(row.id),
     code: str(row.code),
-    name: men2.name,
+    name: str(row.name).trim() || men2.name,
     kind: str(row.kind),
     currency: str(row.currency),
     revenueWeight: num(row.revenue_weight),
@@ -196,14 +196,14 @@ export async function loadGovernance(): Promise<GovernancePayload> {
 }
 
 export async function createAssignment(input: { userId: number; roleId: number; companyId: number }, actorId: number | null) {
-  if (!input.userId) throw new ValidationError("Choose the person this access belongs to.");
-  if (!input.roleId) throw new ValidationError("Choose a role.");
+  if (!input.userId) throw new ValidationError("Select a user.");
+  if (!input.roleId) throw new ValidationError("Select a role.");
   const existing = await listItems<Row>("ma_user_role", {
     fields: ["id"],
     filter: { user_id: { _eq: input.userId }, role_id: { _eq: input.roleId }, company_id: { _eq: input.companyId } },
     limit: 1,
   });
-  if (existing.rows.length > 0) throw new ValidationError("That person already holds this role for that scope.");
+  if (existing.rows.length > 0) throw new ValidationError("User already holds this role for the selected scope.");
   const now = phtStamp();
   const created = await createItem<Row>("ma_user_role", {
     user_id: input.userId,
@@ -220,17 +220,17 @@ export async function createAssignment(input: { userId: number; roleId: number; 
 export async function deleteAssignment(id: number, actorId: number | null) {
   const { rows } = await listItems<Row>("ma_user_role", { fields: ["id"], filter: { id: { _eq: id } }, limit: 1 });
   const row = rows[0];
-  if (!row) throw new NotFoundError("That access grant no longer exists.");
+  if (!row) throw new NotFoundError("Access grant not found.");
   await deleteItem("ma_user_role", id);
   return { id, by: actorId };
 }
 
 export async function savePolicy(key: string, value: string, actorId: number | null) {
   const { rows } = await listItems<Row>("ma_setting", { fields: ["id", "setting_key", "value_type"], filter: { setting_key: { _eq: key } }, limit: 1 });
-  if (rows.length === 0) throw new NotFoundError("That policy setting does not exist.");
+  if (rows.length === 0) throw new NotFoundError("Policy setting not found.");
   const id = num(rows[0].id);
   if (str(rows[0].value_type) === "BOOLEAN" && value !== "on" && value !== "off") {
-    throw new ValidationError("A switch setting is either on or off.");
+    throw new ValidationError("Boolean setting must be 'on' or 'off'.");
   }
   await updateItem("ma_setting", id, { value, updated_at: phtStamp(), updated_by: actorId });
   return { key, value };
@@ -246,7 +246,7 @@ export async function updateCompany(
   if (name.length < 2) throw new ValidationError("Company name must be at least 2 characters.");
   if (!/^[A-Z]{3}$/.test(currency)) throw new ValidationError("Currency must be a 3-letter ISO code (e.g. PHP, USD).");
   const { rows } = await listItems<Row>("ma_company", { fields: ["id"], filter: { id: { _eq: id } }, limit: 1 });
-  if (rows.length === 0) throw new NotFoundError("That company record no longer exists.");
+  if (rows.length === 0) throw new NotFoundError("Company record not found.");
   await updateItem("ma_company", id, {
     name,
     currency,
@@ -261,8 +261,8 @@ export async function raiseChange(input: { summary: string; kpiId: number | null
   const raw = input.summary.trim();
   const prefix = input.changeType?.trim() ? `[${input.changeType.trim()}] ` : "";
   const summary = prefix && !raw.startsWith("[") ? `${prefix}${raw}` : raw;
-  if (raw.length < 10) throw new ValidationError("Say what changes, in at least a sentence.");
-  if (summary.length > 500) throw new ValidationError("Keep the summary under 500 characters.");
+  if (raw.length < 10) throw new ValidationError("Summary must be at least 10 characters.");
+  if (summary.length > 500) throw new ValidationError("Summary must be 500 characters or fewer.");
   const now = phtStamp();
   const created = await createItem<Row>("ma_change_request", {
     entity: "ma_kpi",
@@ -280,12 +280,12 @@ export async function raiseChange(input: { summary: string; kpiId: number | null
 
 export async function decideChange(id: number, status: string, note: string | null, actorId: number | null) {
   if (status !== "APPROVED" && status !== "REJECTED") {
-    throw new ValidationError("A decision is either approved or rejected.");
+    throw new ValidationError("Decision must be APPROVED or REJECTED.");
   }
   const { rows } = await listItems<Row>("ma_change_request", { fields: ["id", "status"], filter: { id: { _eq: id } }, limit: 1 });
   const row = rows[0];
-  if (!row) throw new NotFoundError("That change request no longer exists.");
-  if (str(row.status) !== "PENDING") throw new ValidationError("That change has already been decided.");
+  if (!row) throw new NotFoundError("Change request not found.");
+  if (str(row.status) !== "PENDING") throw new ValidationError("Change request has already been decided.");
   await updateItem("ma_change_request", id, {
     status,
     note,

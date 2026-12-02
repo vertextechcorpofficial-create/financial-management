@@ -32,12 +32,12 @@ export function toQuery(query: BoardQuery): string {
 
 export async function fetchBoard(query: BoardQuery): Promise<ExceptionBoard> {
   const response = await fetch(`${BASE}?${toQuery(query)}`, { cache: "no-store" });
-  return read<ExceptionBoard>(response, "The register could not be read.");
+  return read<ExceptionBoard>(response, "Failed to load exception register.");
 }
 
 export async function fetchDetail(id: number): Promise<ExceptionDetail> {
   const response = await fetch(`${BASE}/${id}`, { cache: "no-store" });
-  return read<ExceptionDetail>(response, "That exception could not be read.");
+  return read<ExceptionDetail>(response, "Failed to load exception details.");
 }
 
 export async function scan(period: string, company: string): Promise<VarianceScanResult> {

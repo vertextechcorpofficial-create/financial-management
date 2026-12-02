@@ -30,7 +30,7 @@ function verdictOf(
     return {
       label: "Favorable, memo required",
       tone: "info",
-      note: `Past the ${threshold}% threshold in the good direction. The register still asks for a memo, because a favorable run needs its driver named too.`,
+      note: `Favorable variance beyond ${threshold}%. A memo is required to document the driver.`,
     };
   }
   if (confirms) {

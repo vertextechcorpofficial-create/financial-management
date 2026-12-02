@@ -31,7 +31,7 @@ export function useGovernance() {
         setError(null);
       }
     } catch (cause) {
-      if (ticket === seq.current) setError(cause instanceof Error ? cause.message : "The access data could not be read.");
+      if (ticket === seq.current) setError(cause instanceof Error ? cause.message : "Failed to load governance data.");
     } finally {
       if (ticket === seq.current) setIsLoading(false);
     }
@@ -50,7 +50,7 @@ export function useGovernance() {
         await load();
         return true;
       } catch (cause) {
-        toast.error(cause instanceof Error ? cause.message : "The change was refused.");
+        toast.error(cause instanceof Error ? cause.message : "Failed to save change.");
         return false;
       } finally {
         setIsSaving(false);
