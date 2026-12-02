@@ -1,6 +1,8 @@
 "use client";
 
 import * as React from "react";
+import { CloudUpload } from "lucide-react";
+import Image from "next/image";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -33,6 +35,7 @@ function today(): string {
 export function AssetFormDialog({ open, onOpenChange, lookups, initial, busy, onSubmit }: AssetFormDialogProps) {
   const [description, setDescription] = React.useState("");
   const [classId, setClassId] = React.useState("");
+  const [itemTypeId, setItemTypeId] = React.useState("");
   const [cost, setCost] = React.useState("");
   const [acquisitionDate, setAcquisitionDate] = React.useState(today());
   const [lifeMonths, setLifeMonths] = React.useState("");
@@ -47,6 +50,13 @@ export function AssetFormDialog({ open, onOpenChange, lookups, initial, busy, on
   const [invoiceNo, setInvoiceNo] = React.useState("");
   const [iarNo, setIarNo] = React.useState("");
   const [serialNo, setSerialNo] = React.useState("");
+  const [barcode, setBarcode] = React.useState("");
+  const [rfidCode, setRfidCode] = React.useState("");
+  const [securityTag, setSecurityTag] = React.useState("Deactivated");
+  const [warrantyUntil, setWarrantyUntil] = React.useState("");
+  const [itemImage, setItemImage] = React.useState<string | null>(null);
+  const [uploading, setUploading] = React.useState(false);
+  const [dragging, setDragging] = React.useState(false);
   const [brand, setBrand] = React.useState("");
   const [model, setModel] = React.useState("");
   const [remarks, setRemarks] = React.useState("");
@@ -59,6 +69,7 @@ export function AssetFormDialog({ open, onOpenChange, lookups, initial, busy, on
     if (initial) {
       setDescription(initial.description);
       setClassId(initial.class_id ? String(initial.class_id) : "");
+      setItemTypeId(initial.item_type_id ? String(initial.item_type_id) : "");
       setCost(initial.cost !== null ? String(initial.cost) : "");
       setAcquisitionDate(initial.acquisition_date ?? today());
       setLifeMonths(initial.life_months !== null ? String(initial.life_months) : "");
@@ -73,6 +84,11 @@ export function AssetFormDialog({ open, onOpenChange, lookups, initial, busy, on
       setInvoiceNo(initial.invoice_no ?? "");
       setIarNo(initial.iar_no ?? "");
       setSerialNo(initial.serial_no ?? "");
+      setBarcode(initial.barcode ?? "");
+      setRfidCode(initial.rfid_code ?? "");
+      setSecurityTag(initial.security_tag ?? "Deactivated");
+      setWarrantyUntil(initial.warranty_until ? String(initial.warranty_until).slice(0, 10) : "");
+      setItemImage(initial.item_image ?? null);
       setBrand(initial.brand ?? "");
       setModel(initial.model ?? "");
       setRemarks(initial.remarks ?? "");
@@ -80,6 +96,7 @@ export function AssetFormDialog({ open, onOpenChange, lookups, initial, busy, on
     } else {
       setDescription("");
       setClassId("");
+      setItemTypeId("");
       setCost("");
       setAcquisitionDate(today());
       setLifeMonths("");
@@ -94,6 +111,11 @@ export function AssetFormDialog({ open, onOpenChange, lookups, initial, busy, on
       setInvoiceNo("");
       setIarNo("");
       setSerialNo("");
+      setBarcode("");
+      setRfidCode("");
+      setSecurityTag("Deactivated");
+      setWarrantyUntil("");
+      setItemImage(null);
       setBrand("");
       setModel("");
       setRemarks("");
@@ -123,16 +145,48 @@ export function AssetFormDialog({ open, onOpenChange, lookups, initial, busy, on
     }
   }
 
+  async function uploadPhoto(file: File) {
+    setError(null);
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      setError("The photo must be a PNG, JPG or WebP image.");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setError("The photo must be 2 MB or smaller.");
+      return;
+    }
+    setUploading(true);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const res = await fetch("/api/fm/lgu-asset-management-system/registry/upload", {
+        method: "POST",
+        body,
+      });
+      const json = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
+      if (!res.ok || !json.id) throw new Error(json.error || "Upload failed");
+      setItemImage(json.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      setUploading(false);
+    }
+  }
+
   async function submit() {
     setError(null);
     if (!description.trim()) return setError("Description is required");
     if (!classId) return setError("Asset class is required");
     if (!acquisitionDate) return setError("Acquisition date is required");
     if (!Number.isFinite(numericCost) || numericCost < 0) return setError("Cost must be a number");
+    if (!initial && !rfidCode.trim()) {
+      return setError("RFID code is required when registering an asset, as the proposal form states.");
+    }
 
     const payload: LguAssetInput = {
       description: description.trim(),
       class_id: Number(classId),
+      item_type_id: itemTypeId ? Number(itemTypeId) : null,
       cost: numericCost,
       acquisition_date: acquisitionDate,
       life_months: numericLife,
@@ -147,6 +201,11 @@ export function AssetFormDialog({ open, onOpenChange, lookups, initial, busy, on
       invoice_no: invoiceNo.trim() || null,
       iar_no: iarNo.trim() || null,
       serial_no: serialNo.trim() || null,
+      barcode: barcode.trim() || null,
+      rfid_code: rfidCode.trim() || null,
+      security_tag: securityTag,
+      item_image: itemImage,
+      warranty_until: warrantyUntil || null,
       brand: brand.trim() || null,
       model: model.trim() || null,
       remarks: remarks.trim() || null,
@@ -165,28 +224,152 @@ export function AssetFormDialog({ open, onOpenChange, lookups, initial, busy, on
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex flex-col gap-0 overflow-hidden p-0 max-h-[92vh] overflow-y-auto sm:max-w-3xl">
         <DialogHeader className="shrink-0 px-6 pt-6 pb-2">
-          <DialogTitle>{initial ? "Edit asset" : "Register asset"}</DialogTitle>
+          <DialogTitle>{initial ? "Edit Asset" : "Create New Asset"}</DialogTitle>
           <DialogDescription>
             {initial
               ? "The property number never changes. Correct the details, not the identity."
-              : "The property number is generated from the class and the year acquired."}
+              : "Fill in the details below to add a new asset to the inventory. The property number is generated from the class and the year acquired."}
           </DialogDescription>
         </DialogHeader>
 
         <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto px-6 pb-2 sm:grid-cols-2">
+          <div className="grid gap-2 sm:col-span-2">
+            <Label>Photo</Label>
+            <label
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragging(false);
+                const file = e.dataTransfer.files && e.dataTransfer.files[0];
+                if (file) void uploadPhoto(file);
+              }}
+              className={
+                "flex min-h-[124px] cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-4 py-6 text-center transition-colors " +
+                (dragging ? "border-primary bg-primary/10" : "border-border/70 bg-muted/20 hover:bg-muted/30")
+              }
+            >
+              {itemImage ? (
+                <>
+                  <Image
+                    src={"/api/fm/lgu-asset-management-system/registry/image/" + itemImage}
+                    alt="Asset photo"
+                    width={80}
+                    height={80}
+                    unoptimized
+                    className="h-20 w-20 rounded object-cover"
+                  />
+                  <span className="text-xs text-muted-foreground">Click or drop to replace</span>
+                </>
+              ) : (
+                <>
+                  <CloudUpload className="h-6 w-6 text-muted-foreground" />
+                  <span className="text-sm font-semibold">
+                    {uploading ? "Uploading..." : "Click to upload or drag and drop"}
+                  </span>
+                  <span className="text-xs text-muted-foreground">PNG, JPG or WebP (max. 2MB)</span>
+                </>
+              )}
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                disabled={uploading}
+                onChange={(e) => {
+                  const file = e.target.files && e.target.files[0];
+                  if (file) void uploadPhoto(file);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+            {itemImage ? (
+              <button
+                type="button"
+                onClick={() => setItemImage(null)}
+                className="self-start text-xs text-muted-foreground underline hover:text-foreground"
+              >
+                Remove photo
+              </button>
+            ) : null}
+          </div>
+
+          <div className="grid gap-2 sm:col-span-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Identity</p>
+          </div>
+
           <div className="sm:col-span-2 grid gap-2">
-            <Label>Description</Label>
+            <Label>Item name <span className="text-destructive">*</span></Label>
             <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="e.g. Monobloc table, steel frame" />
           </div>
 
           <div className="grid gap-2">
-            <Label>Asset class</Label>
-            <SearchableSelect options={classOptions} value={classId} onChange={pickClass} placeholder="Select class" />
+            <Label>Item type <span className="text-destructive">*</span></Label>
+            <SearchableSelect
+              options={lookups.itemTypes.map((t) => ({ label: t.name, value: String(t.id) }))}
+              value={itemTypeId}
+              onChange={setItemTypeId}
+              placeholder={lookups.itemTypes.length ? "Select item type" : "No item types yet"}
+            />
           </div>
 
           <div className="grid gap-2">
-            <Label>Acquisition date</Label>
+            <Label>Classification <span className="text-destructive">*</span></Label>
+            <SearchableSelect options={classOptions} value={classId} onChange={pickClass} placeholder="Select class" />
+          </div>
+
+          <div className="grid gap-2 sm:col-span-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Tracking codes</p>
+          </div>
+
+          <div className="grid gap-2">
+            <Label>Barcode</Label>
+            <Input value={barcode} onChange={(e) => setBarcode(e.target.value)} placeholder="Optional printed code" />
+          </div>
+
+          <div className="grid gap-2">
+            <Label>
+              RFID code
+              {!initial ? <span className="ml-1 text-destructive">*</span> : null}
+            </Label>
+            <Input value={rfidCode} onChange={(e) => setRfidCode(e.target.value)} placeholder="Tag EPC" />
+          </div>
+
+          <div className="grid gap-2">
+            <Label>Security tag</Label>
+            <SearchableSelect
+              options={[
+                { label: "Deactivated", value: "Deactivated" },
+                { label: "Activated", value: "Activated" },
+              ]}
+              value={securityTag}
+              onChange={setSecurityTag}
+            />
+          </div>
+
+          <div className="grid gap-2">
+            <Label>Warranty until</Label>
+            <Input type="date" value={warrantyUntil} onChange={(e) => setWarrantyUntil(e.target.value)} />
+          </div>
+
+          <div className="grid gap-2 sm:col-span-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Custody</p>
+          </div>
+
+          <div className="grid gap-2">
+            <Label>Office <span className="text-destructive">*</span></Label>
+            <SearchableSelect options={officeOptions} value={officeId} onChange={setOfficeId} placeholder="Select office" />
+          </div>
+
+          <div className="grid gap-2">
+            <Label>Date acquired</Label>
             <Input type="date" value={acquisitionDate} onChange={(e) => setAcquisitionDate(e.target.value)} />
+          </div>
+
+          <div className="grid gap-2 sm:col-span-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Value and condition</p>
           </div>
 
           <div className="grid gap-2">
@@ -195,18 +378,17 @@ export function AssetFormDialog({ open, onOpenChange, lookups, initial, busy, on
           </div>
 
           <div className="grid gap-2">
-            <Label>Useful life, months</Label>
+            <Label>Life span, months</Label>
             <Input inputMode="numeric" value={lifeMonths} onChange={(e) => setLifeMonths(e.target.value)} placeholder="e.g. 60" />
-          </div>
-
-          <div className="grid gap-2">
-            <Label>Office</Label>
-            <SearchableSelect options={officeOptions} value={officeId} onChange={setOfficeId} placeholder="Select office" />
           </div>
 
           <div className="grid gap-2">
             <Label>Condition</Label>
             <SearchableSelect options={conditionOptions} value={conditionId} onChange={setConditionId} placeholder="Select condition" />
+          </div>
+
+          <div className="grid gap-2 sm:col-span-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Procurement and accountability</p>
           </div>
 
           <div className="grid gap-2">
@@ -220,7 +402,7 @@ export function AssetFormDialog({ open, onOpenChange, lookups, initial, busy, on
           </div>
 
           <div className="grid gap-2">
-            <Label>Accountable officer</Label>
+            <Label>Assigned To</Label>
             <Input value={officer} onChange={(e) => setOfficer(e.target.value)} placeholder="Name on the PAR or ICS" />
           </div>
 
@@ -266,7 +448,7 @@ export function AssetFormDialog({ open, onOpenChange, lookups, initial, busy, on
 
           {!initial ? (
             <div className="grid gap-2 sm:col-span-2">
-              <Label>Legacy property number, optional</Label>
+              <Label>Legacy property number</Label>
               <Input value={legacyNo} onChange={(e) => setLegacyNo(e.target.value)} placeholder="Only for assets already numbered on paper" />
             </div>
           ) : null}

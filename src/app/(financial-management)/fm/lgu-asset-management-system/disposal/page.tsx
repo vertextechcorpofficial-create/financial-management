@@ -77,7 +77,7 @@ export default async function Page() {
                 </div>
             </header>
 
-            <main className="flex-1 overflow-auto">
+            <main className="min-h-0 min-w-0 flex-1 overflow-hidden">
                 <DisposalModule />
             </main>
         </div>

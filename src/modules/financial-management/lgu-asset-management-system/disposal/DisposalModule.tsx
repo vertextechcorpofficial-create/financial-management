@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { TableFooter } from "../shared/TableFooter";
 import { FileText, RefreshCw, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -43,7 +44,6 @@ export default function DisposalModule() {
   const [remarks, setRemarks] = React.useState("");
   const [formError, setFormError] = React.useState<string | null>(null);
 
-  const totalPages = Math.max(1, Math.ceil(data.total / (data.pageSize || 50)));
 
   function open(candidate: DisposalCandidate, nextMode: "iirup" | "dispose") {
     setTarget(candidate);
@@ -76,7 +76,7 @@ export default function DisposalModule() {
   }
 
   return (
-    <div className="flex flex-col gap-4 p-6">
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-hidden p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Disposal</h1>
@@ -105,7 +105,7 @@ export default function DisposalModule() {
         <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{error}</div>
       ) : null}
 
-      <div className="rounded-lg border">
+      <div className="min-h-0 flex-1 overflow-hidden rounded-xl border border-border/70 bg-card/40 [&>div]:h-full [&>div]:overflow-auto">
         {loading ? (
           <div className="p-8 text-sm text-muted-foreground">Loading candidates...</div>
         ) : data.candidates.length === 0 ? (
@@ -163,19 +163,13 @@ export default function DisposalModule() {
         )}
       </div>
 
-      <div className="flex items-center justify-between">
-        <p className="text-sm text-muted-foreground">
-          Page {data.page} of {totalPages}
-        </p>
-        <div className="flex gap-2">
-          <Button variant="outline" size="sm" disabled={data.page <= 1} onClick={() => patchParams({ page: data.page - 1 })}>
-            Previous
-          </Button>
-          <Button variant="outline" size="sm" disabled={data.page >= totalPages} onClick={() => patchParams({ page: data.page + 1 })}>
-            Next
-          </Button>
-        </div>
-      </div>
+      <TableFooter
+        page={data.page}
+        pageSize={data.pageSize}
+        total={data.total}
+        onPageChange={(p) => patchParams({ page: p })}
+        noun="asset"
+      />
 
       <Dialog open={Boolean(target)} onOpenChange={(next) => (!next ? setTarget(null) : undefined)}>
         <DialogContent className="flex flex-col gap-0 overflow-hidden p-0 max-h-[90vh] overflow-y-auto sm:max-w-lg">

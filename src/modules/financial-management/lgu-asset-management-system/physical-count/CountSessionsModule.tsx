@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { TableFooter } from "../shared/TableFooter";
 import Link from "next/link";
 import { Plus, RefreshCw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -21,6 +22,8 @@ import { useCountSessions } from "./hooks/useCountSessions";
 export default function CountSessionsModule() {
   const { data, loading, error, busy, refresh, create } = useCountSessions();
   const [open, setOpen] = React.useState(false);
+  const [page, setPage] = React.useState(1);
+  const PAGE_SIZE = 50;
 
   const officeName = React.useMemo(() => {
     const map = new Map<number, string>();
@@ -39,7 +42,7 @@ export default function CountSessionsModule() {
   }
 
   return (
-    <div className="flex flex-col gap-4 p-6">
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-hidden p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Physical Count</h1>
@@ -65,7 +68,7 @@ export default function CountSessionsModule() {
         </div>
       ) : null}
 
-      <div className="rounded-lg border">
+      <div className="min-h-0 flex-1 overflow-hidden rounded-xl border border-border/70 bg-card/40 [&>div]:h-full [&>div]:overflow-auto">
         {loading ? (
           <div className="p-8 text-sm text-muted-foreground">Loading count sessions...</div>
         ) : data.sessions.length === 0 ? (
@@ -77,7 +80,7 @@ export default function CountSessionsModule() {
           </div>
         ) : (
           <Table>
-            <TableHeader>
+            <TableHeader className="sticky top-0 z-10 bg-background">
               <TableRow>
                 <TableHead>Count No.</TableHead>
                 <TableHead>As of</TableHead>
@@ -89,7 +92,7 @@ export default function CountSessionsModule() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {data.sessions.map((row) => (
+              {data.sessions.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((row) => (
                 <TableRow key={row.session.id}>
                   <TableCell className="font-mono text-xs">{row.session.count_no}</TableCell>
                   <TableCell className="text-sm">{row.session.as_of_date ?? "-"}</TableCell>
@@ -118,6 +121,7 @@ export default function CountSessionsModule() {
           </Table>
         )}
       </div>
+        <TableFooter page={page} pageSize={PAGE_SIZE} total={data.sessions.length} onPageChange={setPage} noun="session" />
 
       <NewSessionDialog open={open} lookups={data.lookups} busy={busy} onClose={() => setOpen(false)} onSubmit={submit} />
     </div>

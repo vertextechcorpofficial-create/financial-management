@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import type { BrgyTransfer } from "../../types";
 import { call, type Lookups } from "../../shared/ui";
 import { SubTabs } from "../../shared/SubTabs";
-import { Pager } from "../../shared/Pager";
+import { TableFooter } from "../../shared/TableFooter";
 
 /* ------------------------------------------------------------- transfers */
 
@@ -31,7 +31,7 @@ export function TransfersTab({
   const [data, setData] = React.useState<{ incoming: BrgyTransfer[]; outgoing: BrgyTransfer[] }>({ incoming: [], outgoing: [] });
   const [pane, setPane] = React.useState<"incoming" | "outgoing">("incoming");
   const [page, setPage] = React.useState(1);
-  const PAGE_SIZE = 25;
+  const PAGE_SIZE = 50;
 
   const load = React.useCallback(async () => {
     try {
@@ -67,7 +67,11 @@ export function TransfersTab({
   const visible = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   return (
-    <div className="grid gap-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <p className="text-xs text-muted-foreground">
+        LGU staff send assets to this barangay from the LGU module. A barangay can only send back an LGU asset with a reported defect. {lookups.barangays.length} barangay record(s) available.
+      </p>
+
       <SubTabs
         value={pane}
         onChange={setPane}
@@ -77,7 +81,7 @@ export function TransfersTab({
         ]}
       />
 
-      <div className="rounded-md border">
+      <div className="mt-1 min-h-0 flex-1 overflow-auto rounded-xl border border-border/70 bg-card/40">
         {pane === "incoming" ? (
           <table className="w-full text-sm">
             <thead className="sticky top-0 z-10 bg-background">
@@ -159,11 +163,8 @@ export function TransfersTab({
         )}
       </div>
 
-      <Pager page={page} pageSize={PAGE_SIZE} total={rows.length} onChange={setPage} noun="transfer" />
+      <TableFooter page={page} pageSize={PAGE_SIZE} total={rows.length} onPageChange={setPage} noun="transfer" />
 
-      <p className="text-xs text-muted-foreground">
-        LGU staff send assets to this barangay from the LGU module. A barangay can only send back an LGU asset with a reported defect. {lookups.barangays.length} barangay record(s) available.
-      </p>
     </div>
   );
 }

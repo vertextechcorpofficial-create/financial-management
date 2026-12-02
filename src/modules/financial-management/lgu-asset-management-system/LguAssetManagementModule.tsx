@@ -50,6 +50,11 @@ interface FeatureLink {
 
 const FEATURES: FeatureLink[] = [
   {
+    title: "Dashboard",
+    href: "/fm/lgu-asset-management-system/dashboard",
+    description: "One view of what is registered, who holds it, its condition, and what it is worth.",
+  },
+  {
     title: "Property Register",
     href: "/fm/lgu-asset-management-system/registration",
     description: "PPE register with automatic classification and property numbering.",
@@ -76,22 +81,9 @@ const FEATURES: FeatureLink[] = [
   },
 ];
 
-const UPCOMING: FeatureLink[] = [
-  {
-    title: "Attachments",
-    href: "#",
-    description: "Photographs and scanned forms on the asset record.",
-  },
-  {
-    title: "Bulk import",
-    href: "#",
-    description: "Load an existing register from a spreadsheet.",
-  },
-];
-
 export default function LguAssetManagementModule() {
   return (
-    <div className={styles.scope + " flex flex-col gap-6 p-6"}>
+    <div className={styles.scope + " flex flex-col gap-6 p-4"}>
       <div className="flex items-start justify-between gap-4">
         <div className="flex items-center gap-3">
           <span className="flex h-11 w-11 items-center justify-center rounded-xl border bg-muted">
@@ -150,20 +142,6 @@ export default function LguAssetManagementModule() {
           </Link>
         ))}
       </div>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Next to build</CardTitle>
-          <CardDescription>Scoped, not started.</CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-2 text-sm text-muted-foreground">
-          {UPCOMING.map((item) => (
-            <p key={item.title}>
-              <span className="font-medium text-foreground">{item.title}</span>: {item.description}
-            </p>
-          ))}
-        </CardContent>
-      </Card>
 
       <Card>
         <CardHeader>

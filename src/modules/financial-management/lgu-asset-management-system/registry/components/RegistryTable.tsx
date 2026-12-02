@@ -1,9 +1,17 @@
 "use client";
 
 import * as React from "react";
-import { ArrowDown, ArrowUp, ChevronsUpDown, History, Pencil, Trash2 } from "lucide-react";
+import Image from "next/image";
+import { ArrowDown, ArrowUp, ChevronsUpDown, Eye, History, MoreHorizontal, Package, Pencil } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Table,
   TableBody,
@@ -13,7 +21,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import type { AssetSortKey, LguAsset, RegistryLookups } from "../../types";
-import { RECORD_STATUS_LABELS } from "../../types";
+import { RECORD_STATUS_LABELS, projectedValueAt } from "../../types";
 
 interface RegistryTableProps {
   assets: LguAsset[];
@@ -24,7 +32,11 @@ interface RegistryTableProps {
   onSort: (key: AssetSortKey) => void;
   onEdit: (asset: LguAsset) => void;
   onHistory?: (asset: LguAsset) => void;
-  onRetire: (asset: LguAsset) => void;
+  /** Read only record view, docx Screenshot 3 View Details. */
+  onView?: (asset: LguAsset) => void;
+  /** Only rendered when a real handler exists, so the menu never offers a dead item. */
+  onRetire?: (asset: LguAsset) => void;
+  /** Docx module 12: row selection with a count. Absent means no checkboxes. */
 }
 
 function SortHead({
@@ -62,12 +74,40 @@ function SortHead({
   );
 }
 
+/** Docx Screenshot 1 shows condition as a filled pill, not an outline badge. */
+function conditionTone(name: string): string {
+  if (/serviceable|good/i.test(name)) return "border-blue-500 bg-blue-500 text-white";
+  if (/repair/i.test(name)) return "border-amber-500 bg-amber-500 text-slate-900";
+  if (/unservice|damage|condemn/i.test(name)) return "border-rose-500 bg-rose-500 text-white";
+  return "border-slate-500 bg-slate-600 text-white";
+}
+
 function peso(value: number | null): string {
   if (value === null) return "-";
   return "PHP " + value.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-export function RegistryTable({ assets, lookups, loading, sort, dir, onSort, onEdit, onHistory, onRetire }: RegistryTableProps) {
+function Thumb({ fileId, alt }: { fileId: string | null; alt: string }) {
+  if (!fileId) {
+    return (
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded border bg-muted text-muted-foreground">
+        <Package className="h-4 w-4" />
+      </span>
+    );
+  }
+  return (
+    <Image
+      src={"/api/fm/lgu-asset-management-system/registry/image/" + fileId}
+      alt={alt}
+      width={36}
+      height={36}
+      unoptimized
+      className="h-9 w-9 shrink-0 rounded border object-cover"
+    />
+  );
+}
+
+export function RegistryTable({ assets, lookups, loading, sort, dir, onSort, onEdit, onHistory, onView, onRetire }: RegistryTableProps) {
   const className = React.useMemo(() => {
     const map = new Map<number, string>();
     for (const c of lookups.classes) map.set(c.id, c.name);
@@ -86,6 +126,8 @@ export function RegistryTable({ assets, lookups, loading, sort, dir, onSort, onE
     return map;
   }, [lookups.conditions]);
 
+  const today = React.useMemo(() => new Date().toISOString().slice(0, 10), []);
+
   if (loading) {
     return <div className="p-8 text-sm text-muted-foreground">Loading property register...</div>;
   }
@@ -103,67 +145,127 @@ export function RegistryTable({ assets, lookups, loading, sort, dir, onSort, onE
 
   return (
     <Table>
-      <TableHeader>
+      <TableHeader className="sticky top-0 z-10 bg-background">
         <TableRow>
-          <SortHead label="Property No." sortKey="property_no" sort={sort} dir={dir} onSort={onSort} />
-          <SortHead label="Description" sortKey="description" sort={sort} dir={dir} onSort={onSort} />
-          <TableHead>Class</TableHead>
+          <SortHead label="Asset" sortKey="description" sort={sort} dir={dir} onSort={onSort} />
+          <TableHead>Property No.</TableHead>
+          <SortHead label="Classification" sortKey="class" sort={sort} dir={dir} onSort={onSort} />
           <TableHead>Office</TableHead>
+          <TableHead>Assigned To</TableHead>
           <TableHead>Condition</TableHead>
+          <TableHead className="text-right">Qty</TableHead>
           <SortHead label="Cost" sortKey="cost" sort={sort} dir={dir} onSort={onSort} className="text-right" />
-          <TableHead>Status</TableHead>
+          <TableHead className="text-right">Projected Value</TableHead>
+          <SortHead label="Acquired" sortKey="acquisition_date" sort={sort} dir={dir} onSort={onSort} />
+          <TableHead>Tags</TableHead>
           <TableHead className="w-[90px] text-right">Actions</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
-        {assets.map((asset) => (
-          <TableRow key={asset.id}>
-            <TableCell className="font-mono text-xs">{asset.property_no}</TableCell>
-            <TableCell>
-              <div className="font-medium">{asset.description}</div>
-              {asset.accountable_officer_name ? (
-                <div className="text-xs text-muted-foreground">{asset.accountable_officer_name}</div>
-              ) : null}
-            </TableCell>
-            <TableCell className="text-sm">
-              {asset.class_id ? className.get(asset.class_id) ?? "-" : "-"}
-              {asset.is_semi_expendable ? (
-                <Badge variant="outline" className="ml-2 text-[10px]">SE</Badge>
-              ) : null}
-            </TableCell>
-            <TableCell className="text-sm">
-              {asset.office_id ? offices.get(asset.office_id) ?? "-" : "-"}
-            </TableCell>
-            <TableCell className="text-sm">
-              {asset.condition_id ? conditions.get(asset.condition_id) ?? "-" : "-"}
-            </TableCell>
-            <TableCell className="text-right text-sm">{peso(asset.cost)}</TableCell>
-            <TableCell>
-              <Badge variant="secondary">{RECORD_STATUS_LABELS[asset.record_status]}</Badge>
-            </TableCell>
-            <TableCell className="text-right">
-              <div className="flex justify-end gap-1">
-                {onHistory ? (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => onHistory(asset)}
-                    aria-label="Papers and movements"
-                    title="Documents, movements and scans for this asset"
+        {assets.map((asset) => {
+          const projected = projectedValueAt(asset, today);
+          return (
+            <TableRow key={asset.id}>
+              <TableCell>
+                <div className="flex items-center gap-3">
+                  <Thumb fileId={asset.item_image ?? null} alt={asset.description} />
+                  <div className="min-w-0">
+                    <div className="truncate font-medium" title={asset.description}>
+                      {asset.description}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Badge variant="secondary" className="text-[10px]">
+                        {RECORD_STATUS_LABELS[asset.record_status]}
+                      </Badge>
+                      {asset.is_semi_expendable ? (
+                        <Badge variant="outline" className="text-[10px]">SE</Badge>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+              </TableCell>
+              <TableCell className="font-mono text-xs">{asset.property_no}</TableCell>
+              <TableCell className="text-sm">
+                {asset.class_id ? className.get(asset.class_id) ?? "-" : "-"}
+              </TableCell>
+              <TableCell className="text-sm">
+                {asset.office_id ? offices.get(asset.office_id) ?? "-" : "-"}
+              </TableCell>
+              <TableCell className="text-sm">
+                {asset.accountable_officer_name ? (
+                  asset.accountable_officer_name
+                ) : (
+                  <span className="text-muted-foreground">Unassigned</span>
+                )}
+              </TableCell>
+              <TableCell>
+                {asset.condition_id ? (
+                  <span
+                    className={
+                      "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium " +
+                      conditionTone(conditions.get(asset.condition_id) ?? "")
+                    }
                   >
-                    <History className="h-4 w-4" />
-                  </Button>
-                ) : null}
-                <Button variant="ghost" size="icon" onClick={() => onEdit(asset)} aria-label="Edit">
-                  <Pencil className="h-4 w-4" />
-                </Button>
-                <Button variant="ghost" size="icon" onClick={() => onRetire(asset)} aria-label="Retire">
-                  <Trash2 className="h-4 w-4 text-destructive" />
-                </Button>
-              </div>
-            </TableCell>
-          </TableRow>
-        ))}
+                    {conditions.get(asset.condition_id) ?? "-"}
+                  </span>
+                ) : (
+                  "-"
+                )}
+              </TableCell>
+              <TableCell className="text-right text-sm tabular-nums">1</TableCell>
+              <TableCell className="text-right text-sm tabular-nums">{peso(asset.cost)}</TableCell>
+              <TableCell className="text-right text-sm tabular-nums text-blue-400">{peso(projected)}</TableCell>
+              <TableCell className="text-sm text-muted-foreground">
+                {asset.acquisition_date ? asset.acquisition_date.slice(0, 10) : "-"}
+              </TableCell>
+              <TableCell className="text-xs">
+                <div className="font-mono">{asset.barcode ?? "-"}</div>
+                <div className="text-muted-foreground">
+                  {asset.rfid_code ? "RFID " + asset.rfid_code : "no RFID"}
+                  {asset.security_tag && asset.security_tag !== "Deactivated" ? " | " + asset.security_tag : ""}
+                </div>
+              </TableCell>
+              <TableCell className="text-right">
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="icon" variant="ghost" aria-label="Actions" title="Actions for this asset">
+                      <MoreHorizontal className="h-4 w-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-56">
+                    <DropdownMenuItem onSelect={() => onEdit(asset)}>
+                      <Pencil className="mr-2 h-4 w-4" />
+                      Edit Details
+                    </DropdownMenuItem>
+                    {onView ? (
+                      <DropdownMenuItem onSelect={() => onView(asset)}>
+                        <Eye className="mr-2 h-4 w-4" />
+                        View Details
+                      </DropdownMenuItem>
+                    ) : null}
+                    {onHistory ? (
+                      <DropdownMenuItem onSelect={() => onHistory(asset)}>
+                        <History className="mr-2 h-4 w-4" />
+                        Assignment History
+                      </DropdownMenuItem>
+                    ) : null}
+                    {onRetire ? (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          className="text-destructive focus:text-destructive"
+                          onSelect={() => onRetire(asset)}
+                        >
+                          Retire from the register
+                        </DropdownMenuItem>
+                      </>
+                    ) : null}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </TableCell>
+            </TableRow>
+          );
+        })}
       </TableBody>
     </Table>
   );

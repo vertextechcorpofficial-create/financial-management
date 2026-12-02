@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { TableFooter } from "../../shared/TableFooter";
 import { Button } from "@/components/ui/button";
 import type { BrgyAsset, BrgySettings } from "../../types";
 import {   projectedTotal } from "../../types";
@@ -65,10 +66,11 @@ export function CustodyTab(props: {
   const salvage = settings?.salvage_percent ?? 0;
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
       <div className="rounded-md border bg-muted/30 p-3 text-sm">
         Property accountability by custodian. Reassign from the asset card so the previous assignment is closed properly.
       </div>
+      <div className="mt-1 min-h-0 flex-1 overflow-auto rounded-xl border border-border/70 bg-card/40">
       {groups.map(([custodian, items]) => (
         <div key={custodian} className="rounded-md border">
           <div className="flex items-center justify-between border-b bg-muted/40 p-2 text-sm">
@@ -98,6 +100,8 @@ export function CustodyTab(props: {
           </table>
         </div>
       ))}
+      </div>
+      <TableFooter page={1} pageSize={50} total={groups.reduce((n, [, items]) => n + items.length, 0)} onPageChange={() => undefined} noun="asset" />
     </div>
   );
 }
