@@ -5,8 +5,8 @@ export type FeedbackField = { field: string; label: string; message: string };
 
 const FIELD_LABELS: Record<string, string> = {
     name: "Name",
-    supplierName: "Payee name",
-    supplierId: "Registered payee",
+    payeeName: "Payee name",
+    active: "Payee status",
     payeeKind: "Payee classification",
     vatRegistered: "VAT status",
     taxAddress: "Registered tax address",
