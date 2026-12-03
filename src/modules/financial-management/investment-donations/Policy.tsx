@@ -132,7 +132,7 @@ export function Policy({ registers, revision = 0, entries = [], canEdit = true, 
         </form>}
         {tab === "Corporation" && <form key={`corp:${revisions?.corp ?? revision}`} onSubmit={event => save(event, "corp")} className="space-y-3 border-t pt-4">
           <fieldset disabled={!canEdit || saving} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"><legend className="mb-3 font-medium">Articles of incorporation</legend>
-            <label>Corporate name<Input name="name" required maxLength={200} defaultValue={registers.companyBinding?.name ?? registers.corp.name} /></label>
+            <label>Corporate name<Input name="name" required maxLength={200} defaultValue={registers.corp.name} /></label>
             <label>SEC registration no.<Input name="secReg" required maxLength={120} defaultValue={registers.corp.secReg} /></label>
             <label>SEC registration date<Input name="secRegDate" type="date" required defaultValue={registers.corp.secRegDate} /></label>
             <label>Par value per share<Input name="par" type="number" min="0.000001" step="0.000001" required defaultValue={registers.corp.par} disabled={parLocked} />
