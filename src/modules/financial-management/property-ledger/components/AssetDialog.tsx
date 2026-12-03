@@ -42,6 +42,7 @@ const requiredDetailKeys = ["area", "floorArea", "storeys", "yearBuilt"];
 export function AssetDialog({ initial, portfolio, saving, onClose, onSave }: { initial: Asset; portfolio: Portfolio; saving: boolean; onClose: () => void; onSave: (asset: Asset) => Promise<boolean> }) {
   const [asset, setAsset] = useState<Asset>(structuredClone(initial));
   const [tags, setTags] = useState(initial.tags.join(", "));
+  const [editingCosts, setEditingCosts] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saveError, setSaveError] = useState("");
   const { confirm, confirmation } = useConfirmation();
@@ -107,7 +108,7 @@ export function AssetDialog({ initial, portfolio, saving, onClose, onSave }: { i
               {errors.parts && <p className="text-xs text-destructive">{errors.parts}</p>}
                {asset.parts.map((p, index) => <div key={p.id} className="grid items-end gap-3 rounded-md bg-muted/40 p-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_5rem_5rem_minmax(12rem,1.5fr)_2.25rem]">
                  <Field label="Name" labelClassName="min-h-10 flex items-end"><Input name={`parts.${index}.name`} required maxLength={120} value={p.name} onChange={e => updatePart(p.id, { name: e.target.value })} /></Field>
-                 <Field label="Cost" labelClassName="min-h-10 flex items-end"><Input name={`parts.${index}.cost`} required inputMode="decimal" value={moneyInput(p.cost)} onChange={e => updatePart(p.id, { cost: Number(e.target.value.replace(/,/g, "")) })} /></Field>
+                 <Field label="Cost" labelClassName="min-h-10 flex items-end"><Input name={`parts.${index}.cost`} required inputMode="decimal" value={editingCosts[p.id] ?? moneyInput(p.cost)} onFocus={() => setEditingCosts(values => ({ ...values, [p.id]: Number.isFinite(p.cost) ? String(p.cost) : "" }))} onChange={e => { const raw = e.target.value; setEditingCosts(values => ({ ...values, [p.id]: raw })); const parsed = Number(raw.replace(/,/g, "")); if (raw.trim() === "" || Number.isFinite(parsed)) updatePart(p.id, { cost: raw.trim() === "" ? 0 : parsed }); }} onBlur={() => { const parsed = Number((editingCosts[p.id] ?? "").replace(/,/g, "")); updatePart(p.id, { cost: Number.isFinite(parsed) ? parsed : 0 }); setEditingCosts(values => { const next = { ...values }; delete next[p.id]; return next; }); }} /></Field>
                  <Field label="Life (years)" labelClassName="min-h-10 flex items-end"><Input name={`parts.${index}.life`} required type="number" min={1} max={100} value={numericValue(p.life)} onChange={e => updatePart(p.id, { life: e.target.valueAsNumber })} /></Field>
                  <Field label="Salvage (%)" labelClassName="min-h-10 flex items-end"><Input name={`parts.${index}.salvage`} required type="number" min={0} max={100} step="0.01" value={numericValue(p.salvage)} onChange={e => updatePart(p.id, { salvage: e.target.valueAsNumber })} /></Field>
                  <Field label="In-service month" labelClassName="min-h-10 flex items-end"><Input name={`parts.${index}.date`} required className="min-w-[12rem]" type="month" min={asset.acquired} max="2199-12" value={p.date} onChange={e => updatePart(p.id, { date: e.target.value })} /></Field>
