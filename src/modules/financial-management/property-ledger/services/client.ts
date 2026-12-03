@@ -9,5 +9,5 @@ async function request<T>(page: LedgerPage, init?: RequestInit): Promise<T> {
 }
 export const ledgerService = {
   load: (page: LedgerPage = "dashboard", signal?: AbortSignal) => request<LedgerState>(page, { signal }),
-  save: (revision: number, portfolio: Portfolio, page: LedgerPage = "dashboard") => request<{ revision: number }>(page, { method: "POST", body: JSON.stringify({ revision, portfolio }) }),
+  save: (revision: number, portfolio: Portfolio, page: LedgerPage = "dashboard", policyScope?: { entityId: string; group: string }) => request<{ revision: number }>(page, { method: "POST", body: JSON.stringify({ revision, portfolio, policyScope }) }),
 };

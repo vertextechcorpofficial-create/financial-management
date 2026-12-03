@@ -1,13 +1,14 @@
 import "server-only";
 import { cookies } from "next/headers";
 import { COOKIE_NAME, decodeJwtPayload } from "@/lib/auth-utils";
-import { emptyPortfolio, portfolioSchema, readablePortfolioSchema, type Asset, type HistoryEntry, type LedgerEvent, type Part, type Portfolio } from "../types";
+import { emptyPortfolio, portfolioSchema, readablePortfolioSchema, resolveAssetPolicies, type Asset, type HistoryEntry, type LedgerEvent, type Part, type Portfolio } from "../types";
 import { type LedgerPage } from "../navigation";
 import { assetSeries } from "../utils/engine";
 import { ledgerAccess, type ModuleGrant } from "../utils/access";
 import { companyWorkspace, type MasterCompany } from "../utils/companies";
 import { ledgerChanges, visibleAudit } from "../utils/audit";
 import { cents } from "../utils/money";
+import { decodePolicyEnvelope, encodePolicyEnvelope } from "../utils/policies";
 export { describeChange } from "../utils/audit";
 
 export class LedgerError extends Error {
@@ -33,7 +34,7 @@ type PortfolioRow = {
   lock_through?: string | null;
   cap_threshold_centavos: number;
   projection_end_year: number;
-  component_split: Portfolio["policies"]["componentSplit"];
+  component_split: unknown;
 };
 
 type EntityRow = { id: string; name: string };
@@ -170,6 +171,7 @@ function normalizeCentavos(portfolio: Portfolio): Portfolio {
   return portfolioSchema.parse({
     ...portfolio,
     policies: { ...portfolio.policies, capThreshold: cents(portfolio.policies.capThreshold) / 100 },
+    policyScopes: (portfolio.policyScopes ?? []).map(scope => ({ ...scope, policies: { ...scope.policies, capThreshold: cents(scope.policies.capThreshold) / 100 } })),
     assets: portfolio.assets.map(asset => ({
       ...asset,
       cost: cents(asset.cost) / 100,
@@ -182,7 +184,7 @@ function normalizeCentavos(portfolio: Portfolio): Portfolio {
 function assertCalculated(portfolio: Portfolio) {
   const through = `${portfolio.policies.projectionEndYear}-12`;
   for (const asset of portfolio.assets) {
-    for (const row of assetSeries(asset, portfolio.policies, through)) {
+    for (const row of assetSeries(asset, resolveAssetPolicies(portfolio, asset), through)) {
       for (const value of Object.values(row)) if (typeof value === "number" && !Number.isFinite(value)) throw new LedgerError("The calculation engine produced a non-finite value.", 422);
     }
   }
@@ -219,16 +221,18 @@ async function latestRelational() {
       sale: row.sale_date ? { date: row.sale_date, price: pesos(row.sale_price_centavos), note: row.sale_note ?? "" } : null,
     };
   });
+  const decoded = decodePolicyEnvelope(policy.component_split, {
+    currency: policy.currency, fyStart: policy.fy_start, landModel: policy.land_model, buildingModel: policy.building_model,
+    lockThrough: policy.lock_through ?? "", capThreshold: pesos(policy.cap_threshold_centavos), projectionEndYear: policy.projection_end_year,
+    componentSplit: Array.isArray(policy.component_split) ? policy.component_split : [],
+  });
   return {
     revision: policy.revision ?? 0,
     portfolio: readablePortfolioSchema.parse({
       entities: asArray(entities).map(e => ({ id: e.id, name: e.name })),
       assets: resultAssets,
-      policies: {
-        currency: policy.currency, fyStart: policy.fy_start, landModel: policy.land_model, buildingModel: policy.building_model,
-        lockThrough: policy.lock_through ?? "", capThreshold: pesos(policy.cap_threshold_centavos),
-        projectionEndYear: policy.projection_end_year, componentSplit: policy.component_split,
-      },
+      policies: decoded.policies,
+      policyScopes: decoded.scopes,
     }),
   };
 }
@@ -286,7 +290,7 @@ export async function commit(revision: number, portfolio: Portfolio, actor: stri
     await directus("/items/property_ledger_portfolios/1", { method: "PATCH", body: JSON.stringify({
       revision: revision + 1, currency: next.policies.currency, fy_start: next.policies.fyStart, land_model: next.policies.landModel,
       building_model: next.policies.buildingModel, lock_through: next.policies.lockThrough || null, cap_threshold_centavos: cents(next.policies.capThreshold),
-      projection_end_year: next.policies.projectionEndYear, component_split: next.policies.componentSplit,
+      projection_end_year: next.policies.projectionEndYear, component_split: encodePolicyEnvelope(next),
     }) });
     // Directus does not accept a bare DELETE with only a filter. Fetch the
     // current keys and delete each item through the supported item endpoint.

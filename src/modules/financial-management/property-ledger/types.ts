@@ -33,8 +33,10 @@ export const policySchema = z.object({
     .refine(rows => Math.abs(rows.reduce((sum, row) => sum + row.share, 0) - 100) < 0.01, "Component shares must total 100%")
     .default([{ name: "Structure", share: 70, life: 40, salvage: 10 }, { name: "Roof", share: 6, life: 20, salvage: 0 }, { name: "Electrical & plumbing", share: 12, life: 25, salvage: 0 }, { name: "Elevators & HVAC", share: 12, life: 15, salvage: 0 }]),
 });
+export const policyScopeSchema = z.object({ entityId: id, group: z.string().trim().max(40), policies: policySchema });
 const portfolioDataSchema = z.object({
   entities: z.array(z.object({ id, name })).min(1).max(1000), policies: policySchema,
+  policyScopes: z.array(policyScopeSchema).max(200).default([]),
   assets: z.array(assetSchema).max(1000),
 });
 /** Read validation intentionally excludes registration requirements so legacy rows remain viewable. */
@@ -80,9 +82,25 @@ export type Part = z.infer<typeof partSchema>;
 export type LedgerEvent = z.infer<typeof eventSchema>;
 export type Portfolio = z.infer<typeof portfolioSchema>;
 export type Policies = Portfolio["policies"];
+export type PolicyScope = z.infer<typeof policyScopeSchema>;
 export type LedgerState = { revision: number; portfolio: Portfolio; canManage: boolean; history: HistoryEntry[]; allowedPages?: string[]; editPages?: string[] };
 export type HistoryEntry = { id: number; actor: string; created_at: string; summary: string; action?: string; item_name?: string };
 export const INITIAL_ENTITY = "00000000-0000-4000-8000-000000000001";
 export function emptyPortfolio(): Portfolio {
-  return { entities: [{ id: INITIAL_ENTITY, name: "Main company" }], assets: [], policies: policySchema.parse({ currency: "PHP", fyStart: 1, landModel: "cost", buildingModel: "cost", lockThrough: "", capThreshold: 50000 }) };
+  return { entities: [{ id: INITIAL_ENTITY, name: "Main company" }], assets: [], policyScopes: [], policies: policySchema.parse({ currency: "PHP", fyStart: 1, landModel: "cost", buildingModel: "cost", lockThrough: "", capThreshold: 50000 }) };
+}
+export function resolvePolicies(portfolio: Portfolio, entityId: string, group = ""): Policies {
+  const scopes = portfolio.policyScopes ?? [];
+  if (group) {
+    const exact = scopes.find(scope => scope.entityId === entityId && scope.group.toLowerCase() === group.toLowerCase());
+    if (exact) return exact.policies;
+  }
+  return scopes.find(scope => scope.entityId === entityId && !scope.group)?.policies ?? portfolio.policies;
+}
+export function resolveAssetPolicies(portfolio: Portfolio, asset: Asset): Policies {
+  for (const group of asset.tags) {
+    const scoped = portfolio.policyScopes?.find(scope => scope.entityId === asset.entityId && scope.group.toLowerCase() === group.toLowerCase());
+    if (scoped) return scoped.policies;
+  }
+  return resolvePolicies(portfolio, asset.entityId);
 }
