@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { proxySpring } from "@/app/api/fm/financial-statements/adjusting-journal-entries/_spring";
 import { BANK_RECONCILIATION_ROOT, BANK_RECONCILIATION_WORKSPACES } from "@/modules/financial-management/treasury/bank-reconciliation/workspaces";
 import type { BankReconciliationContext, BankReconciliationReferenceResource, BankReconciliationReferences, MemoOffsetSide } from "@/modules/financial-management/treasury/bank-reconciliation/reference-types";
+import { BankReconciliationRequestError } from "@/modules/financial-management/treasury/bank-reconciliation/server/errors";
 
 type Row = Record<string, unknown>;
 type Collection = { data: Row[]; meta?: { filter_count?: number | string } };
@@ -38,7 +39,8 @@ function query(fields: string, filter: Row, limit = "-1") {
 async function context(identity: unknown): Promise<BankReconciliationContext> {
   const actorId = Number(record(identity).id);
   if (!Number.isSafeInteger(actorId) || actorId <= 0) throw new ReferenceError(401, "Please sign in again.");
-  const paths = [BANK_RECONCILIATION_ROOT, ...Object.keys(BANK_RECONCILIATION_WORKSPACES).map(key => `${BANK_RECONCILIATION_ROOT}/${key}`)];
+  const onboardingPath = "/fm/treasury/bank-management-v2/bank-account-onboarding";
+  const paths = [BANK_RECONCILIATION_ROOT, onboardingPath, ...Object.keys(BANK_RECONCILIATION_WORKSPACES).map(key => `${BANK_RECONCILIATION_ROOT}/${key}`)];
   const [users, modules, grants] = await Promise.all([
     readCollection("user", query("user_id,user_fname,user_mname,user_lname,user_email,role,isAdmin,is_deleted,is_blocked", { user_id: { _eq: actorId } }, "1")),
     readCollection("modules", query("id,parent_module_id,title,base_path,status", {
@@ -59,9 +61,21 @@ async function context(identity: unknown): Promise<BankReconciliationContext> {
     if (workspace && (admin || allowed.has(Number(workspace.id)))) workspaces.push({ key, title: text(workspace.title), path });
   }
   if (!workspaces.length) throw new ReferenceError(403, "Access to a Bank Reconciliation module is required.");
+  const onboarding = modules.data.find(item => item.base_path === onboardingPath);
+  const canOnboard = admin || Boolean(onboarding && allowed.has(Number(onboarding.id)));
   const email = text(user.user_email);
   const name = [user.user_fname, user.user_mname, user.user_lname].map(text).filter(Boolean).join(" ") || email || "User";
-  return { actor: { id: actorId, name, email }, workspaces };
+  return { actor: { id: actorId, name, email }, workspaces, canOnboard };
+}
+
+export function requireWorkspace(access: BankReconciliationContext, key: "reconcile" | "posting" | "reports") {
+  if (!access.workspaces.some(workspace => workspace.key === key)) {
+    throw new ReferenceError(403, `${key[0].toUpperCase()}${key.slice(1)} module access is required.`);
+  }
+}
+
+export function requireOnboarding(access: BankReconciliationContext) {
+  if (!access.canOnboard) throw new ReferenceError(403, "Bank Account Onboarding access is required.");
 }
 
 /** Revalidate identity and grants for every BFF read; never authorize from decoded claims. */
@@ -77,8 +91,17 @@ export async function referenceResponse(read: (access: BankReconciliationContext
     const access = await context(await session.json());
     response = NextResponse.json(await read(access));
   } catch (error) {
-    response = NextResponse.json({ message: error instanceof ReferenceError ? error.message : "Bank Reconciliation references are temporarily unavailable. Please retry." },
-      { status: error instanceof ReferenceError ? error.status : 503 });
+    if (error instanceof BankReconciliationRequestError) {
+      response = NextResponse.json({
+        message: error.message,
+        ...(Object.keys(error.fieldErrors).length ? { fieldErrors: error.fieldErrors } : {})
+      }, { status: error.status });
+    } else {
+      response = NextResponse.json({ message: error instanceof ReferenceError
+        ? error.message
+        : "Bank Reconciliation references are temporarily unavailable. Please retry." },
+        { status: error instanceof ReferenceError ? error.status : 503 });
+    }
   }
   response.headers.set("Cache-Control", "no-store");
   response.headers.set("Vary", "Cookie");
@@ -87,9 +110,10 @@ export async function referenceResponse(read: (access: BankReconciliationContext
 }
 
 const sources = {
-  companies: { collection: "company", key: "company_id", fields: "company_id,company_code,company_name", sort: "company_name,company_id", search: ["company_code", "company_name"] },
+  companies: { collection: "company_list", key: "company_id", fields: "company_id,company_code,company_name", sort: "company_name,company_id", search: ["company_code", "company_name"] },
   "bank-accounts": { collection: "bank_accounts", key: "bank_id", fields: "bank_id,bank_name,branch,account_number,currency,is_active,account_status,company_id", sort: "bank_name,branch,bank_id", search: ["bank_name", "branch"] },
   accounts: { collection: "chart_of_accounts", key: "coa_id", fields: "coa_id,gl_code,account_title,status,account_type.account_name,bsis_code.bsis_code", sort: "gl_code,coa_id", search: ["gl_code", "account_title"] },
+  departments: { collection: "department", key: "department_id", fields: "department_id,department_name,parent_division,is_delete", sort: "department_name,department_id", search: ["department_name"] },
 } as const;
 
 function resource(value: string): BankReconciliationReferenceResource {
@@ -144,6 +168,12 @@ function bankMemoAccountRules(side: MemoOffsetSide, types: Row[]): Row[] {
 
 function project(kind: BankReconciliationReferenceResource, row: Row): BankReconciliationReferences[BankReconciliationReferenceResource] {
   if (kind === "companies") return { id: Number(row.company_id), code: text(row.company_code), name: text(row.company_name) };
+  if (kind === "departments") return {
+    id: Number(row.department_id),
+    code: String(row.department_id),
+    name: text(row.department_name),
+    divisionId: row.parent_division == null ? null : Number(row.parent_division)
+  };
   if (kind === "bank-accounts") {
     const account = text(row.account_number);
     return {
@@ -187,6 +217,8 @@ export async function listReferences(kind: string, params: URLSearchParams) {
   const filter: Row = {};
   const conditions: Row[] = [];
   if (name === "bank-accounts") Object.assign(filter, { is_active: { _eq: 1 }, account_status: { _eq: "ACTIVE" } });
+  if (name === "companies") filter.is_deleted = { _eq: 0 };
+  if (name === "departments") filter.is_delete = { _eq: 0 };
   if (name === "accounts") filter.status = { _in: ["pending", "approved"] };
   const normalSide = offsetSide(params.get("normalSide")), bankMemo = offsetSide(params.get("bankMemo"));
   const excluded = params.get("excludeAccountId");
