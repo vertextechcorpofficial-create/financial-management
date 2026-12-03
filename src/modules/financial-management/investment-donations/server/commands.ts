@@ -57,6 +57,9 @@ export async function executeLedgerCommand(input: unknown): Promise<CommandResul
       }
       const prepared = prepareLedgerCommand(request.data.operation, request.data.input, access);
       const current = await readDirectusLedger();
+      if (current.registers.companyBinding && !current.registers.companyBinding.matchesCorporation) {
+        return { ok: false, state: "failed", message: `CGL corporation is ${current.registers.corp?.name ?? "unconfigured"}, but the FM company is ${current.registers.companyBinding.name}. Update the CGL corporation master data before posting.` };
+      }
       const currentWithPosting = current as typeof current & { periods?: unknown; recons?: unknown; posting?: { stateRevision?: number }; auditEvents?: unknown[]; masterEvents?: unknown[]; periodEvents?: unknown[]; reconciliationEvents?: unknown[]; annualReviewEvents?: unknown[] };
       const currentRevision = Number(currentWithPosting.posting?.stateRevision ?? Math.max(0, ...current.journal.map((row: { no: number }) => row.no)));
       const existing = await getPosting(request.data.commandId);

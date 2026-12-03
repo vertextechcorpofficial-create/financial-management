@@ -5,6 +5,12 @@ import { registerKeys, type LedgerRegisters } from "./registers";
 import { ledgerDatabase } from "./database";
 import { assertStorageReady, readStoredJournal, readStoredRegisters, withPeriodEvents } from "./storage.mjs";
 import { latestPostingSnapshot } from "./read-postings.mjs";
+async function defaultCompany(request: (collection: string, options?: { query?: Record<string, string> }) => Promise<Record<string, unknown>[]>) {
+  const rows = await request("company_list", { query: { limit: "1", fields: "company_id,company_name,company_code", "filter[is_default][_eq]": "1" } });
+  const company = rows?.[0];
+  if (!company || Number(company.company_id) !== 1 || typeof company.company_name !== "string" || !company.company_name.trim()) return undefined;
+  return { id: 1, name: company.company_name.trim(), code: String(company.company_code ?? "") };
+}
 
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 
@@ -25,6 +31,7 @@ export async function readDirectusLedger() {
   // normalized collections are exposed read-only, use them automatically;
   // this path must not require an additional environment variable.
   const request = ledgerClient();
+  const company = await defaultCompany(request).catch(() => undefined);
   let authoritative = null;
   try { authoritative = await latestPostingSnapshot(request); }
   catch (error) {
@@ -33,7 +40,10 @@ export async function readDirectusLedger() {
     // established read-only ledger; malformed existing snapshots still throw.
     if (!/HTTP (403|404)/.test(error instanceof Error ? error.message : "")) throw error;
   }
-  if (authoritative) return { ...authoritative };
+  if (authoritative) {
+    if (company) authoritative.registers.companyBinding = { ...company, matchesCorporation: authoritative.registers.corp?.name === company.name };
+    return { ...authoritative };
+  }
   const version = await ledgerRows(request, "cgl_storage_state", "id");
   if (Number(version[0]?.schema_version) !== 1) throw new Error("Normalized ledger migration is required.");
   const [headers, lines, stored, periods, events] = await Promise.all([
@@ -63,6 +73,7 @@ export async function readDirectusLedger() {
       reversedBy: reversals.get(row.id),
     };
   });
+  if (company) registers.companyBinding = { ...company, matchesCorporation: registers.corp?.name === company.name };
   return { journal, registers };
 }
 // Source-sync marker: keep the Directus ledger reader in promotion deltas.

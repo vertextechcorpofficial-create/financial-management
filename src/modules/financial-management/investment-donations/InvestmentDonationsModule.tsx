@@ -490,7 +490,8 @@ export default function InvestmentDonationsModule({ workspace, canPost, canRever
     <header className="space-y-2">
       <Badge variant="outline">Capital &amp; Giving</Badge>
       <h1 className="flex items-center gap-2 text-2xl font-semibold"><Landmark size={24} /> Capital &amp; Giving Ledger</h1>
-      <p className="text-sm text-muted-foreground">{registers.corp.name} · PHP · Accrual basis · As of {asOf}</p>
+      <p className="text-sm text-muted-foreground">{registers.companyBinding?.name ?? registers.corp.name} · PHP · Accrual basis · As of {asOf}</p>
+      {registers.companyBinding && !registers.companyBinding.matchesCorporation && <p className="text-sm text-destructive">CGL corporation master data still contains {registers.corp.name}; update it to match the FM company before posting or including this ledger in financial statements.</p>}
     </header>
       <section className="min-w-0 space-y-4" aria-label={section}>
          <h2 className="text-xl font-semibold">{section}</h2>
