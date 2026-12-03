@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { BankAccountReference } from "../reference-types";
+import type { BankAccountReference, DepartmentReference } from "../reference-types";
 import type { PostingAction, PostingCommand, PostingData, PostingReceipt } from "../posting-types";
-import { downloadFallbackJournal, downloadPostingExport, getBankPostingPeriod, getPostingPeriod, getPostingReceipt, runPostingCommand, savePostingDate } from "../providers/bankReconciliationPostingApi";
+import { downloadPostingExport, getBankPostingPeriod, getPostingPeriod, getPostingReceipt, runPostingCommand, savePostingDate, savePostingDepartment } from "../providers/bankReconciliationPostingApi";
 import { SetupError } from "../providers/bankReconciliationSetupApi";
 import { bankReconciliationRequestId } from "../utils/request-id";
 import { getPeriodHistory } from "../providers/bankReconciliationLifecycleApi";
@@ -21,8 +21,9 @@ function periodUrl(id: number | null, closureId?: number) {
 }
 export function usePostingPeriod(enabled: boolean) {
   const [data, setData] = useState<PostingData | null>(null), [bank, setBank] = useState<BankAccountReference | null>(null);
+  const [department, setDepartment] = useState<DepartmentReference | null>(null);
   const [dateInput, setDateInput] = useState<DateInput>({ value: "", badInput: false });
-  const [saving, setSaving] = useState(false), [error, setError] = useState(""), [message, setMessage] = useState("");
+  const [saving, setSaving] = useState(false), [savingDepartment, setSavingDepartment] = useState(false), [error, setError] = useState(""), [message, setMessage] = useState("");
   const [readState, setReadState] = useState<ReadState>({ status: "idle", error: "", target: null });
   const read = useRef(readState), alive = useRef(false), pathname = useRef("");
   const [operating, setOperating] = useState(false), [pendingRequest, setPendingRequest] = useState<PendingRequest | null>(null);
@@ -35,7 +36,7 @@ export function usePostingPeriod(enabled: boolean) {
   const markRead = useCallback((status: ReadState["status"], error = "", target = read.current.target) => { const value = { status, error, target }; read.current = value; setReadState(value); }, []);
   const accept = useCallback((result: PostingData, preserveDate = false, clearError = true) => {
     const retain = preserveDate && dirty.current && current.current?.period.id === result.period.id && current.current.period.lifecycle?.closureId === result.period.lifecycle?.closureId;
-    current.current = result; setData(result); setBank(result.period.bank);
+    current.current = result; setData(result); setBank(result.period.bank); setDepartment(result.department ?? null);
     if (!retain) { updateDate({ value: result.postingDate.effective || "", badInput: false }); dirty.current = false; conflict.current = false; }
     if (clearError) setError("");
     markRead("ready", "", { kind: "period", id: result.period.id, closureId: result.period.lifecycle?.closureId });
@@ -70,6 +71,28 @@ export function usePostingPeriod(enabled: boolean) {
     pending.current = operation; return operation;
   }, [accept, invalidate, owns, updateDate]);
   const changeDate = useCallback((value: string, badInput = false) => { if (pending.current || operation.current) return; updateDate({ value, badInput }); dirty.current = true; setMessage(""); setError(""); }, [updateDate]);
+  const saveDepartment = useCallback(async (selected: DepartmentReference | null) => {
+    if (pending.current || operation.current || savingDepartment) return;
+    const model = current.current;
+    if (!model || read.current.status !== "ready" || model.period.status === "CLOSED") return;
+    if ((model.period.departmentId ?? null) === (selected?.id ?? null)) { setDepartment(selected); return; }
+    const token = invalidate(); setSavingDepartment(true); setError(""); setMessage("");
+    try {
+      const result = await savePostingDepartment(model.period, selected?.id ?? null);
+      if (!owns(token)) return;
+      accept(result, true); setMessage("Posting department saved");
+    } catch (e) {
+      if (owns(token)) {
+        const message = e instanceof SetupError
+          ? e.fieldErrors.departmentId || e.message
+          : e instanceof Error ? e.message : "Unable to save the posting department.";
+        setError(message);
+        toast.error("Posting department not saved", { id: "bank-rec-posting-error", description: message, duration: 6000 });
+      }
+    } finally {
+      if (owns(token)) setSavingDepartment(false);
+    }
+  }, [accept, invalidate, owns, savingDepartment]);
   const selectBank = useCallback(async (selected: BankAccountReference) => {
     if (operation.current) return;
     const previous = generation.current;
@@ -103,19 +126,15 @@ export function usePostingPeriod(enabled: boolean) {
   }, [load, selectBank]);
   const remember = useCallback((value: PendingRequest | null) => { setPendingRequest(value); }, []);
   const complete = useCallback(async (request: PendingRequest, receipt: PostingReceipt) => {
-    accept(receipt.data, request.action === "verify-import" || request.action === "withdraw");
-    if (request.action === "prepare-export" && ["PREPARED", "EXPORTED"].includes(receipt.state)) {
-      await downloadFallbackJournal(request.periodId, request.command.requestId); accept(await getPostingPeriod(request.periodId));
-      remember(null); setMessage("Journal file generated. Verify the imported Posted ERP journal before it counts as posted.");
-      toast.success("GL import workbook generated", { id: "bank-rec-posting", description: "Verify the imported Posted ERP journal before it counts as posted." });
-    } else if (receipt.state !== "PENDING" && receipt.state !== "PREPARED") {
+    accept(receipt.data, request.action === "withdraw");
+    if (receipt.state !== "PENDING") {
       remember(null);
       if (receipt.state === "FAILED") {
         const message = receipt.error || "The GL batch was rolled back.";
         setError(message); toast.error("Posting failed", { id: "bank-rec-posting-error", description: message, duration: 6000 });
       } else {
         setMessage(request.action === "withdraw" ? "Journal attempt withdrawn. Its file must not be imported." : request.action === "reverse" ? "Reversal posted. The source is unlocked." : "Journal operation completed.");
-        const title = request.action === "withdraw" ? "Journal attempt withdrawn" : request.action === "reverse" ? "Reversal posted" : request.action === "verify-import" ? "Imported journal verified" : "Journal posted";
+        const title = request.action === "withdraw" ? "Journal attempt withdrawn" : request.action === "reverse" ? "Reversal posted" : "Journal posted";
         toast.success(title, { id: "bank-rec-posting", description: request.action === "reverse" ? "The original remains in history and the source is unlocked." : request.action === "withdraw" ? "The file must not be imported." : "The GL journal is confirmed." });
       }
     } else {
@@ -123,9 +142,9 @@ export function usePostingPeriod(enabled: boolean) {
       toast.info("Posting pending", { id: "bank-rec-posting", description: "Check the request or retry the same request before starting another operation." });
     }
   }, [accept, remember]);
-  const run = useCallback(async (action: PostingAction, selection: Pick<PostingCommand, "sourceKeys" | "journalId" | "glJournalId" | "acknowledgeWithdrawal">) => {
+  const run = useCallback(async (action: PostingAction, selection: Pick<PostingCommand, "sourceKeys" | "journalId" | "acknowledgeWithdrawal">) => {
     if (operation.current || pending.current || pendingRequest || read.current.status !== "ready") return;
-    const dependent = action !== "verify-import" && action !== "withdraw", before = current.current;
+    const dependent = action !== "withdraw", before = current.current;
     if (!before || before.period.status === "CLOSED" || dependent && (input.current.failure || postingDateError(input.current.value, before.postingDate, input.current.badInput))) return;
     operation.current = true; setOperating(true); setError(""); setMessage("");
     try {
@@ -168,5 +187,5 @@ export function usePostingPeriod(enabled: boolean) {
   const validation = data ? postingDateError(dateInput.value, data.postingDate, dateInput.badInput) : "";
   const dateError = validation ? !dirty.current && !data?.postingDate.valid && data?.postingDate.message || validation : conflict.current ? "The period changed. Refresh data before saving the posting date." : dateInput.failure?.message || "";
   const dateBlocked = data?.period.status !== "CLOSED" && Boolean(validation || dateInput.failure || conflict.current);
-  return { data: readState.status === "ready" ? data : null, retainedData, bank, date: dateInput.value, dateError, dateInvalid: Boolean(validation || dateInput.failure?.invalid), dateBlocked, canRetryDate: Boolean(dateInput.failure?.retryable) && !validation && !conflict.current, loading: readState.status === "loading", loadStatus: readState.status, loadError: readState.error, canRefresh: readState.target !== null, retry, saving, operating, pendingRequest, exporting, exportFile, error, message, changeDate, saveDate, selectBank, selectPeriod, prepareLifecycle, refresh, run, recover };
+  return { data: readState.status === "ready" ? data : null, retainedData, bank, department, date: dateInput.value, dateError, dateInvalid: Boolean(validation || dateInput.failure?.invalid), dateBlocked, canRetryDate: Boolean(dateInput.failure?.retryable) && !validation && !conflict.current, loading: readState.status === "loading", loadStatus: readState.status, loadError: readState.error, canRefresh: readState.target !== null, retry, saving, savingDepartment, operating, pendingRequest, exporting, exportFile, error, message, changeDate, saveDate, saveDepartment, selectBank, selectPeriod, prepareLifecycle, refresh, run, recover };
 }
