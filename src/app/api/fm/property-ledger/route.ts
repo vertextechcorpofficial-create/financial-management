@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { portfolioSchema } from "@/modules/financial-management/property-ledger/types";
+import { policyScopeSchema, portfolioSchema, resolvePolicies } from "@/modules/financial-management/property-ledger/types";
 import { assertTransition } from "@/modules/financial-management/property-ledger/utils/locks";
 import { authorize, assertWriteAccess, commit, describeChange, latest, workspace, LedgerError } from "@/modules/financial-management/property-ledger/services/server";
 import { LEDGER_PAGES, type LedgerPage } from "@/modules/financial-management/property-ledger/navigation";
 import { assertRegistrations } from "@/modules/financial-management/property-ledger/utils/registration";
+import { applyPolicyScope } from "@/modules/financial-management/property-ledger/utils/policies";
 import { mergeCompanyChanges } from "@/modules/financial-management/property-ledger/utils/companies";
 
 export const runtime = "nodejs";
@@ -51,16 +52,20 @@ export async function POST(request: NextRequest) {
     if (text.length > 2_000_000) throw new LedgerError("Portfolio is too large", 413);
     let json: unknown;
     try { json = JSON.parse(text); } catch { throw new LedgerError("Invalid JSON request", 400); }
-    const input = z.object({ revision: z.number().int().nonnegative(), portfolio: portfolioSchema }).parse(json);
+    const input = z.object({ revision: z.number().int().nonnegative(), portfolio: portfolioSchema, policyScope: policyScopeSchema.pick({ entityId: true, group: true }).optional() }).parse(json);
     const previous = await latest();
     if (input.revision !== previous.revision) throw new LedgerError("The ledger changed. Refresh before saving your changes.", 409);
     const { full, visible } = await workspace(previous.portfolio, user);
     assertWriteAccess(visible, input.portfolio, user);
     assertRegistrations(visible, input.portfolio);
+    if (page === "accounting-policies" && (!input.policyScope || !visible.entities.some(entity => entity.id === input.policyScope!.entityId))) throw new LedgerError("Select an accessible company before saving accounting policies.", 422);
     let next;
     try {
-      next = portfolioSchema.parse(mergeCompanyChanges(full, visible, input.portfolio));
-      assertTransition(full, next, user.canManage);
+      const merged = portfolioSchema.parse(mergeCompanyChanges(full, visible, input.portfolio));
+      next = page === "accounting-policies" ? applyPolicyScope(full, merged, input.policyScope!) : merged;
+      const transitionBefore = page === "accounting-policies" ? { ...full, policies: resolvePolicies(full, input.policyScope!.entityId, input.policyScope!.group) } : full;
+      const transitionAfter = page === "accounting-policies" ? { ...next, policies: input.portfolio.policies } : next;
+      assertTransition(transitionBefore, transitionAfter, user.canManage);
     }
     catch (error) { throw new LedgerError(error instanceof Error ? error.message : "Closed period", 422); }
     const summary = describeChange(full, next);
