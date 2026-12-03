@@ -4,6 +4,8 @@ import { usePathname } from "next/navigation";
 import { usePropertyLedger } from "../hooks/usePropertyLedger";
 import { ledgerPage } from "../navigation";
 import { todayMonth } from "../utils/dates";
+import { resolvePolicies } from "../types";
+import type { Portfolio } from "../types";
 
 function useWorkspaceState() {
   const page = ledgerPage(usePathname());
@@ -15,8 +17,11 @@ function useWorkspaceState() {
   const portfolio = ledger.state?.portfolio;
   const activeEntity = portfolio?.entities.some(e => e.id === entity) ? entity : "";
   const activeTag = portfolio?.assets.some(a => a.tags.includes(tag)) ? tag : "";
+  const policyEntity = activeEntity || (page === "accounting-policies" ? portfolio?.entities[0]?.id ?? "" : "");
+  const scopedState = ledger.state && portfolio && policyEntity ? { ...ledger.state, portfolio: { ...portfolio, policies: resolvePolicies(portfolio, policyEntity, activeTag) } } : ledger.state;
+  const save = (next: Portfolio) => ledger.save(next, page === "accounting-policies" && policyEntity ? { entityId: policyEntity, group: activeTag } : undefined);
   const through = horizon || `${portfolio?.policies.projectionEndYear ?? new Date().getFullYear() + 25}-12`;
-  return { ...ledger, page, month, setMonth, through, setThrough: setHorizon, entity: activeEntity, setEntity, tag: activeTag, setTag };
+  return { ...ledger, state: scopedState, save, page, month, setMonth, through, setThrough: setHorizon, entity: activeEntity || policyEntity, setEntity, tag: activeTag, setTag };
 }
 type WorkspaceState = ReturnType<typeof useWorkspaceState>;
 const Context = createContext<WorkspaceState | null>(null);
