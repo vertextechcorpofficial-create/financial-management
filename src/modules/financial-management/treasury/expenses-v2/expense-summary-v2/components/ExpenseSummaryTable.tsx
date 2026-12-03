@@ -24,6 +24,7 @@ import {
   DivisionInfo,
   DepartmentOption,
   ExpenseApproverOption,
+  CashIssuanceSummaryItem,
 } from "../types";
 import {
   Inbox,
@@ -55,6 +56,7 @@ interface ExpenseSummaryTableProps {
   initialGroupKey?: string;
   initialExpenseId?: number;
   onViewDetails: (item: ExpenseSummaryItem) => void;
+  cashDisbursements?: CashIssuanceSummaryItem[];
 }
 
 export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
@@ -69,6 +71,7 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
   initialGroupKey,
   initialExpenseId,
   onViewDetails,
+  cashDisbursements = [],
 }) => {
   const [groupBy, setGroupBy] = useState<"receipt" | "day" | "week">("week");
   const [selectedGroupKey, setSelectedGroupKey] = useState<string>(initialGroupKey || "");
@@ -584,6 +587,7 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
                     <TableHead className="font-bold text-foreground">Chart of Accounts</TableHead>
                     <TableHead className="w-[110px] font-bold text-foreground">Approval Tier</TableHead>
                     <TableHead className="w-[130px] font-bold text-foreground">Status</TableHead>
+                    <TableHead className="w-[160px] font-bold text-foreground">Cash Disbursement</TableHead>
                     <TableHead className="text-right font-bold text-foreground">Amount</TableHead>
                     <TableHead className="text-center w-[85px] font-bold text-foreground">Action</TableHead>
                   </TableRow>
@@ -658,6 +662,9 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
                           </TableCell>
                           <TableCell className="text-xs">
                             {renderStatusBadge(item)}
+                          </TableCell>
+                          <TableCell className="text-xs">
+                            {(() => { const cash = cashDisbursements.find((record) => Number(record.id) === Number(item.disbursement_id)); return cash ? <div><p className="font-mono font-semibold text-primary">{cash.docNo}</p><Badge variant="outline" className="mt-1 text-[10px]">{cash.status}</Badge></div> : <span className="text-muted-foreground">Not in cash disbursement</span>; })()}
                           </TableCell>
                           <TableCell className="text-right font-mono font-bold text-sm text-emerald-500">
                             {formatCurrency(Number(item.amount))}

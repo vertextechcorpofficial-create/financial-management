@@ -452,6 +452,15 @@ export const ExpenseSummaryV2Module: React.FC = () => {
               setSelectedWeekLabel(week?.weekLabel || null);
               setSelectedExpenseId(item.id);
             }}
+            onViewCashDetails={(cashItem) => {
+              const linkedExpense = expenses.find((expense) => Number(expense.disbursement_id) === Number(cashItem.id));
+              if (!linkedExpense) return;
+              const userId = typeof linkedExpense.created_by === "object" && linkedExpense.created_by ? linkedExpense.created_by.user_id : Number(linkedExpense.created_by || 0);
+              const week = unfinishedWeekGroups.find((group) => group.items.some((item) => item.id === linkedExpense.id));
+              setSelectedEncoderId(userId);
+              setSelectedWeekLabel(week?.weekLabel || null);
+              setSelectedExpenseId(linkedExpense.id);
+            }}
         />
       ) : (
          <ExpenseSummaryTable
@@ -464,6 +473,7 @@ export const ExpenseSummaryV2Module: React.FC = () => {
            approvers={approvers}
            initialGroupKey={selectedWeekLabel || undefined}
            initialExpenseId={selectedExpenseId || undefined}
+           cashDisbursements={cashIssuances}
           selectedEncoderName={
             selectedEncoderUser
               ? `${selectedEncoderUser.user_fname} ${selectedEncoderUser.user_lname}`
