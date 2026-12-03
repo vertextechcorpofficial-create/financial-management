@@ -48,7 +48,7 @@ export const ExpenseSummaryV2Module: React.FC = () => {
 
   const fetchCashPage = async (page: number, docNo = cashSearch, status = cashStatus, disbursementId?: number | null, encoderId?: number | null) => {
     const pageSize = 100;
-    const params = new URLSearchParams({ page: String(page), size: String(pageSize), type: "All", status });
+    const params = new URLSearchParams({ page: String(page), size: String(pageSize), type: "All", status, source: "EXPENSE_V2" });
     if (docNo.trim()) params.set("docNo", docNo.trim());
     if (disbursementId) params.set("disbursementId", String(disbursementId));
     if (encoderId) params.set("encoderId", String(encoderId));
@@ -61,11 +61,11 @@ export const ExpenseSummaryV2Module: React.FC = () => {
   };
   const fetchCashEncoderOptions = async () => {
     try {
-      const firstResponse = await fetch("/api/fm/treasury/disbursements?page=0&size=100&type=All&status=All", { cache: "no-store" });
+      const firstResponse = await fetch("/api/fm/treasury/disbursements?page=0&size=100&type=All&status=All&source=EXPENSE_V2", { cache: "no-store" });
       if (!firstResponse.ok) return;
       const first = await firstResponse.json() as { content?: CashIssuanceSummaryItem[]; totalPages?: number };
       const pages = Math.max(1, Number(first.totalPages || 1));
-      const rest = await Promise.all(Array.from({ length: pages - 1 }, (_, index) => fetch(`/api/fm/treasury/disbursements?page=${index + 1}&size=100&type=All&status=All`, { cache: "no-store" }).then((response) => response.ok ? response.json() as Promise<{ content?: CashIssuanceSummaryItem[] }> : { content: [] })));
+      const rest = await Promise.all(Array.from({ length: pages - 1 }, (_, index) => fetch(`/api/fm/treasury/disbursements?page=${index + 1}&size=100&type=All&status=All&source=EXPENSE_V2`, { cache: "no-store" }).then((response) => response.ok ? response.json() as Promise<{ content?: CashIssuanceSummaryItem[] }> : { content: [] })));
       const options = new Map<number, CashEncoderOption>();
       [first, ...rest].flatMap((page) => page.content || []).forEach((item) => { if (item.encoderId && item.encoderName) options.set(Number(item.encoderId), { encoderId: Number(item.encoderId), encoderName: item.encoderName }); });
       setCashEncoderOptions([...options.values()].sort((a, b) => a.encoderName.localeCompare(b.encoderName)));
