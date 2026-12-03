@@ -547,13 +547,13 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
                              {renderUnifiedApprovalTier(item, cashDisbursements.find((record) => Number(record.id) === Number(item.disbursement_id)))}
                           </TableCell>
                           <TableCell className="text-xs">
-                            {renderStatusBadge(item)}
+                            {(() => { const cash = cashDisbursements.find((record) => Number(record.id) === Number(item.disbursement_id)); return cash ? <Badge variant="outline" className="bg-amber-500/10 text-amber-600 border-amber-500/30 text-[10px] font-mono font-bold">{cash.status}</Badge> : renderStatusBadge(item); })()}
                           </TableCell>
                           <TableCell className="text-xs">
                             {(() => { const cash = cashDisbursements.find((record) => Number(record.id) === Number(item.disbursement_id)); return cash ? <div><p className="font-mono font-semibold text-primary">{cash.docNo}</p><Badge variant="outline" className="mt-1 text-[10px]">{cash.status}</Badge></div> : <span className="text-muted-foreground">Not in cash disbursement</span>; })()}
                           </TableCell>
                           <TableCell className="text-right font-mono font-bold text-sm text-emerald-500">
-                            {formatCurrency(Number(item.amount))}
+                            {formatCurrency(Number(cashDisbursements.find((record) => Number(record.id) === Number(item.disbursement_id))?.totalAmount ?? item.amount))}
                           </TableCell>
                           <TableCell className="text-center">
                             <div className="flex items-center justify-center gap-1">
