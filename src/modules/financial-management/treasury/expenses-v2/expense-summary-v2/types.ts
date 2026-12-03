@@ -131,6 +131,10 @@ export interface CashIssuanceSalesmanGroup {
   encoderName: string;
   items: CashIssuanceSummaryItem[];
 }
+export interface CashEncoderOption {
+  encoderId: number;
+  encoderName: string;
+}
 
 export interface SummaryFilterState {
   search: string;

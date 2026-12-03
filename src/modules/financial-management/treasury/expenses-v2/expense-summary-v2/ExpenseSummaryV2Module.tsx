@@ -13,6 +13,7 @@ import {
   UnfinishedWeekSummary,
   CashIssuanceSummaryItem,
   CashIssuanceSalesmanGroup,
+  CashEncoderOption,
 } from "./types";
 import { SummaryMetricsCards } from "./components/SummaryMetricsCards";
 import { SummaryFiltersBar } from "./components/SummaryFiltersBar";
@@ -33,6 +34,7 @@ export const ExpenseSummaryV2Module: React.FC = () => {
   const [cashTotalPages, setCashTotalPages] = useState(1);
   const [cashSearch, setCashSearch] = useState("");
   const [cashStatus, setCashStatus] = useState("All");
+  const [cashEncoderOptions, setCashEncoderOptions] = useState<CashEncoderOption[]>([]);
   const [unfinishedSearch, setUnfinishedSearch] = useState("");
   const [unfinishedStatus, setUnfinishedStatus] = useState("All");
   const [unfinishedSort, setUnfinishedSort] = useState("latest");
@@ -44,17 +46,30 @@ export const ExpenseSummaryV2Module: React.FC = () => {
   const [selectedWeekLabel, setSelectedWeekLabel] = useState<string | null>(null);
   const [selectedExpenseId, setSelectedExpenseId] = useState<number | null>(null);
 
-  const fetchCashPage = async (page: number, docNo = cashSearch, status = cashStatus, disbursementId?: number | null) => {
+  const fetchCashPage = async (page: number, docNo = cashSearch, status = cashStatus, disbursementId?: number | null, encoderId?: number | null) => {
     const pageSize = 100;
     const params = new URLSearchParams({ page: String(page), size: String(pageSize), type: "All", status });
     if (docNo.trim()) params.set("docNo", docNo.trim());
     if (disbursementId) params.set("disbursementId", String(disbursementId));
+    if (encoderId) params.set("encoderId", String(encoderId));
     const response = await fetch(`/api/fm/treasury/disbursements?${params.toString()}`, { cache: "no-store" });
     if (!response.ok) throw new Error("Failed to fetch cash issuance records");
     const result = await response.json() as { content?: CashIssuanceSummaryItem[]; totalPages?: number; totalElements?: number };
     setCashIssuances(result.content || []);
     setCashTotalPages(Math.max(1, result.totalElements ? Math.ceil(result.totalElements / pageSize) : Number(result.totalPages || 1)));
     setCashPage(page);
+  };
+  const fetchCashEncoderOptions = async () => {
+    try {
+      const firstResponse = await fetch("/api/fm/treasury/disbursements?page=0&size=100&type=All&status=All", { cache: "no-store" });
+      if (!firstResponse.ok) return;
+      const first = await firstResponse.json() as { content?: CashIssuanceSummaryItem[]; totalPages?: number };
+      const pages = Math.max(1, Number(first.totalPages || 1));
+      const rest = await Promise.all(Array.from({ length: pages - 1 }, (_, index) => fetch(`/api/fm/treasury/disbursements?page=${index + 1}&size=100&type=All&status=All`, { cache: "no-store" }).then((response) => response.ok ? response.json() as Promise<{ content?: CashIssuanceSummaryItem[] }> : { content: [] })));
+      const options = new Map<number, CashEncoderOption>();
+      [first, ...rest].flatMap((page) => page.content || []).forEach((item) => { if (item.encoderId && item.encoderName) options.set(Number(item.encoderId), { encoderId: Number(item.encoderId), encoderName: item.encoderName }); });
+      setCashEncoderOptions([...options.values()].sort((a, b) => a.encoderName.localeCompare(b.encoderName)));
+    } catch { setCashEncoderOptions([]); }
   };
 
   // Selected item for details modal
@@ -84,6 +99,7 @@ export const ExpenseSummaryV2Module: React.FC = () => {
 
       try {
         await fetchCashPage(0, "", "All");
+        void fetchCashEncoderOptions();
       } catch {
         setCashIssuances([]);
       }
@@ -409,7 +425,7 @@ export const ExpenseSummaryV2Module: React.FC = () => {
             cashTotalPages={cashTotalPages}
             cashSearch={cashSearch}
             cashStatus={cashStatus}
-            onCashSearchChange={(value) => { const linkedExpense = expenses.find((expense) => expense.doc_no?.toLowerCase().includes(value.trim().toLowerCase()) && expense.disbursement_id); setCashSearch(value); void fetchCashPage(0, linkedExpense ? "" : value, cashStatus, linkedExpense?.disbursement_id); }}
+            onCashSearchChange={(value) => { const normalized = value.trim().toLowerCase(); const linkedExpense = expenses.find((expense) => expense.doc_no?.toLowerCase().includes(normalized) && expense.disbursement_id); const encoder = cashEncoderOptions.find((option) => option.encoderName.toLowerCase().includes(normalized)); setCashSearch(value); if (encoder) setCashEncoder(String(encoder.encoderId)); void fetchCashPage(0, linkedExpense || encoder ? "" : value, cashStatus, linkedExpense?.disbursement_id, encoder?.encoderId); }}
             onCashStatusChange={(value) => { setCashStatus(value); void fetchCashPage(0, cashSearch, value); }}
             onCashPageChange={(page) => { void fetchCashPage(page, cashSearch, cashStatus); }}
             unfinishedSearch={unfinishedSearch}
@@ -420,8 +436,9 @@ export const ExpenseSummaryV2Module: React.FC = () => {
             onUnfinishedSortChange={setUnfinishedSort}
             cashSort={cashSort}
             cashEncoder={cashEncoder}
+            cashEncoderOptions={cashEncoderOptions}
             onCashSortChange={setCashSort}
-           onCashEncoderChange={setCashEncoder}
+            onCashEncoderChange={(value) => { setCashEncoder(value); void fetchCashPage(0, "", cashStatus, null, value === "All" ? null : Number(value)); }}
             onSelectEncoder={(userId, weekLabel) => {
               setSelectedEncoderId(userId);
               setSelectedWeekLabel(weekLabel || null);
