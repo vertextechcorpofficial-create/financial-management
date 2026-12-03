@@ -33,7 +33,12 @@ export async function readDirectusLedger() {
     // established read-only ledger; malformed existing snapshots still throw.
     if (!/HTTP (403|404)/.test(error instanceof Error ? error.message : "")) throw error;
   }
-  if (authoritative) return { ...authoritative };
+  if (authoritative) {
+    // Do not carry a prior legal entity's immutable snapshot into the current
+    // source when the snapshot already exists. CGL is an independent source;
+    // its corporation identity is not compared to FM's company directory.
+    return { ...authoritative };
+  }
   const version = await ledgerRows(request, "cgl_storage_state", "id");
   if (Number(version[0]?.schema_version) !== 1) throw new Error("Normalized ledger migration is required.");
   const [headers, lines, stored, periods, events] = await Promise.all([
