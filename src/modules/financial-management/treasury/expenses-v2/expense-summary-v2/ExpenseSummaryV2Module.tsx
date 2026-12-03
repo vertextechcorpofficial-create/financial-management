@@ -428,7 +428,7 @@ export const ExpenseSummaryV2Module: React.FC = () => {
             cashSearch={cashSearch}
             cashStatus={cashStatus}
             onCashSearchChange={(value) => { const normalized = value.trim().toLowerCase(); const linkedExpense = expenses.find((expense) => expense.doc_no?.toLowerCase().includes(normalized) && expense.disbursement_id); const encoder = cashEncoderOptions.find((option) => option.encoderName.toLowerCase().includes(normalized)); setCashSearch(value); if (encoder) setCashEncoder(String(encoder.encoderId)); void fetchCashPage(0, linkedExpense || encoder ? "" : value, cashStatus, linkedExpense?.disbursement_id, encoder?.encoderId); }}
-            onCashStatusChange={(value) => { setCashStatus(value); void fetchCashPage(0, cashSearch, value); }}
+            onCashStatusChange={(value) => { setCashStatus(value); void fetchCashPage(0, cashSearch, value.startsWith("Tier ") ? "All" : value); }}
             onCashPageChange={(page) => { void fetchCashPage(page, cashSearch, cashStatus); }}
             unfinishedSearch={unfinishedSearch}
             unfinishedStatus={unfinishedStatus}
