@@ -9,7 +9,7 @@ const statuses = {
   APPROVED: approved, APPROVE: approved, REJECTED: rejected, REJECT: rejected,
   NEEDS_CORRECTION: returned, RETURN: returned, RETURNED: returned,
   AWAITING_DECISION: ["Awaiting decision", Clock3, pending],
-  NEEDS_FINANCE_REVIEW: ["Finance review", ShieldCheck, pending],
+  NEEDS_FINANCE_REVIEW: ["Finance / Disbursement review", ShieldCheck, pending],
   ESCALATED: ["Escalated", ArrowUpRight, pending],
   FINANCE_CLEAR: ["Finance cleared", ShieldCheck, info],
   SUBMIT: ["Submitted", Send, info],

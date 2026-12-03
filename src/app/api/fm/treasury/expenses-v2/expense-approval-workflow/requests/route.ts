@@ -6,9 +6,11 @@ import { AuthorityError } from "@/modules/financial-management/treasury/expenses
 import { normalizeMoney } from "@/modules/financial-management/treasury/expenses-v2/expense-approval-workflow/domain/validatePolicyRules";
 import { PROPOSED_RULES } from "@/modules/financial-management/treasury/expenses-v2/expense-approval-workflow/policy-seed";
 import { specialRuleProblems } from "@/modules/financial-management/treasury/expenses-v2/expense-approval-workflow/domain/filingSpecialRules";
-import type { IndependentExpenseEvent, IndependentExpenseSnapshot } from "@/modules/financial-management/treasury/expenses-v2/expense-approval-workflow/independentTypes";
+import type { DummyApprovalLevel, IndependentExpenseEvent, IndependentExpenseSnapshot } from "@/modules/financial-management/treasury/expenses-v2/expense-approval-workflow/independentTypes";
 import { assertWorkflowMutationOrigin, latestRequests, requestEvents, requireWorkflowAccess, REQUEST_COLLECTION, REQUEST_FIELDS, responseHeaders, verifyAttachmentProof } from "../_lib/independent";
 import { dummyConfiguration, requireDummyConfig } from "../_lib/dummy";
+import { approvalAge, approvalHistoryFor, dummyAssignment } from "@/modules/financial-management/treasury/expenses-v2/expense-approval-workflow/domain/dummyWorkflow";
+import type { DummyApprovalSummary } from "@/modules/financial-management/treasury/expenses-v2/expense-approval-workflow/independentTypes";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -38,6 +40,20 @@ async function organization(actor: Awaited<ReturnType<typeof requireWorkflowAcce
 function failure(error: unknown) {
   return NextResponse.json({ error: error instanceof AuthorityError ? error.message : error instanceof z.ZodError || error instanceof SyntaxError ? "Invalid expense fields. Review your entries and retry." : "Request could not be confirmed. Retry using the same saved intent." }, { status: error instanceof AuthorityError ? error.status : error instanceof z.ZodError || error instanceof SyntaxError ? 400 : 503, headers: responseHeaders });
 }
+async function projectApproval(items: IndependentExpenseEvent[], config: Awaited<ReturnType<typeof dummyConfiguration>>) {
+  if (!config) return items;
+  const ids = new Set<number>();
+  for (const item of items) for (const level of approvalHistoryFor(item, config.snapshot)) ids.add(level.approverId);
+  const users = ids.size ? await readRows<{ user_id: number; user_fname?: string; user_lname?: string }>("user", "user_id,user_fname,user_lname", { user_id: { _in: [...ids] } }, ids.size + 1) : [];
+  const names = new Map(users.map(user => [Number(user.user_id), `${user.user_fname || ""} ${user.user_lname || ""}`.trim() || `Approver #${user.user_id}`]));
+  return items.map(item => {
+    const history = approvalHistoryFor(item, config.snapshot);
+    const current = [...history].reverse().find(level => level.status === "PENDING") || history[history.length - 1];
+    if (!current) return item;
+    const approval: DummyApprovalSummary = { ...current, approverName: names.get(current.approverId) || `Approver #${current.approverId}`, daysPending: approvalAge(current) };
+    return { ...item, snapshot: { ...item.snapshot, dummyApproval: approval } };
+  });
+}
 export async function GET(request: NextRequest) {
   try {
     const actor = await requireWorkflowAccess(request);
@@ -48,7 +64,10 @@ export async function GET(request: NextRequest) {
     let dummyEnabled = false;
     try { requireDummyConfig(config); dummyEnabled = true; } catch { /* Intake stays available without Dummy activation. */ }
     const org = await organization(actor, false);
-    return NextResponse.json({ data: { actor: { id: actor.id, name: actor.name }, organization: org, items: latestRequests(events), history: id ? [...events].sort((a, b) => a.revision - b.revision) : [], categories: PROPOSED_RULES.map(rule => ({ code: rule.code, name: rule.name })), approvalEnabled: false, dummyEnabled } }, { headers: responseHeaders });
+    const items = latestRequests(events);
+    const projectedItems = await projectApproval(items, config);
+    const history = id ? [...events].sort((a, b) => a.revision - b.revision) : [];
+    return NextResponse.json({ data: { actor: { id: actor.id, name: actor.name }, organization: org, items: projectedItems, history, categories: PROPOSED_RULES.map(rule => ({ code: rule.code, name: rule.name })), approvalEnabled: false, dummyEnabled } }, { headers: responseHeaders });
   } catch (error) { return failure(error); }
 }
 export async function POST(request: NextRequest) {
@@ -74,7 +93,7 @@ export async function POST(request: NextRequest) {
     if (current && !["DRAFT", "NEEDS_CORRECTION"].includes(current.snapshot.status)) throw new AuthorityError("STATE_CONFLICT", "Only your drafts or returned requests can be edited.", 409);
     const form = input.form;
     if (current?.snapshot.executionMode === "DUMMY" && form.executionMode !== "DUMMY") throw new AuthorityError("MODE_CONFLICT", "A Dummy request cannot be converted to an ordinary request.", 409);
-    if (form.executionMode === "DUMMY") requireDummyConfig(await dummyConfiguration());
+    const dummyConfig = form.executionMode === "DUMMY" ? requireDummyConfig(await dummyConfiguration()) : null;
     if (form.expenseDate && (!/^\d{4}-\d{2}-\d{2}$/.test(form.expenseDate) || !Number.isFinite(Date.parse(`${form.expenseDate}T00:00:00Z`)) || new Date(`${form.expenseDate}T00:00:00Z`).toISOString().slice(0, 10) !== form.expenseDate)) throw new AuthorityError("INVALID_DATE", "Enter a valid expense date.", 422);
     if (form.category && !PROPOSED_RULES.some(rule => rule.code === form.category)) throw new AuthorityError("INVALID_CATEGORY", "Choose a workflow expense category.", 422);
     const amount = form.amount ? normalizeMoney(form.amount) : "";
@@ -86,17 +105,26 @@ export async function POST(request: NextRequest) {
     const caseId = current?.case_id || randomUUID();
     const revision = (current?.revision || 0) + 1;
     const trustedForm = { ...form, requestedCompany: org.companyName, department: org.departmentName };
+    const createdAt = new Date().toISOString();
+    const initialApprovalHistory: DummyApprovalLevel[] | undefined = input.action === "SUBMIT" && dummyConfig
+      ? [...(current?.snapshot.dummyApprovalHistory || []), (() => {
+        const assignment = dummyAssignment({ category: form.category, amount, status: "AWAITING_DECISION" }, dummyConfig.snapshot);
+        if (!assignment.approverId) throw new AuthorityError("DUMMY_CONFIG", "A Finance / Disbursement approver is not configured.", 503);
+        return { stage: assignment.stage, label: assignment.label, approverId: assignment.approverId, enteredAt: createdAt, completedAt: null, status: "PENDING" as const };
+      })()]
+      : current?.snapshot.dummyApprovalHistory;
     const snapshot: IndependentExpenseSnapshot = {
       ...trustedForm, amount, kind: "INDEPENDENT_EXPENSE", reference: current?.snapshot.reference || `EAW-${caseId.toUpperCase()}`,
       requesterName: current?.snapshot.requesterName || actor.name,
       status: input.action === "SUBMIT" ? "AWAITING_DECISION" : "DRAFT", companyOwnership: "UNVERIFIED",
        fingerprint: createHash("sha256").update(JSON.stringify({ ...trustedForm, amount })).digest("hex"),
+       ...(initialApprovalHistory ? { dummyApprovalHistory: initialApprovalHistory } : {}),
     };
     const event: IndependentExpenseEvent = {
       id: `independent:${caseId}:${revision}`, case_id: caseId, revision,
       // This is requester context only. Zero means unspecified, never default legal ownership.
       company_id: actor.companyId || 0, requester_id: actor.id, actor_id: actor.id, actor_name: actor.name,
-      request_key: key, payload_hash: hash, created_at: new Date().toISOString(), snapshot,
+       request_key: key, payload_hash: hash, created_at: createdAt, snapshot,
       action: input.action, reason: input.action === "SUBMIT" ? "Submitted directly to the assigned approver for review and decision." : "Requester saved an independent expense draft.",
     };
     const saved = await directus<{ data: IndependentExpenseEvent }>(`items/${REQUEST_COLLECTION}`, { method: "POST", body: JSON.stringify(event) });

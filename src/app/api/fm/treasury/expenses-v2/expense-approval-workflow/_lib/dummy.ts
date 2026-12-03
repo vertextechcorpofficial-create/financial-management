@@ -44,7 +44,7 @@ export async function verifyLedgerContract() {
   if (!Array.isArray(fields) || !fields.some(f => f.field === "id" && f.schema?.is_primary_key && (f.schema.max_length || 0) >= 80) || !fields.some(f => f.field === "request_key" && f.schema?.is_unique) || !fields.some(f => f.field === "snapshot" && f.type === "json")) throw new AuthorityError("LEDGER_CONTRACT", "Unique ledger keys and JSON snapshots must be verified before Dummy decisions are enabled.", 503);
 }
 export async function verifyTesters(config: DummyConfig) {
-  const ids = [...new Set(Object.values(config.officers))];
+  const ids = [...new Set([...Object.values(config.officers), ...(config.financeId ? [config.financeId] : [])])];
   const users = await readRows<{ user_id: number; is_deleted?: unknown; isDeleted?: unknown; is_blocked?: unknown }>("user", "user_id,is_deleted,isDeleted,is_blocked", { user_id: { _in: ids } }, ids.length + 1);
   for (const id of ids) {
     const user = users.find(row => Number(row.user_id) === id);
