@@ -21,7 +21,7 @@ import {
   PanelHead,
   Stat,
 } from "./BoardKit";
-import { BarList, Meter, StackBar } from "./Charts";
+import { BarList, StackBar } from "./Charts";
 import { StatusBadge } from "./StatusBadge";
 import { COMPANY_PARAM, ERP_INPUT_LABELS, isPeriod, PERIOD_PARAM } from "./analytics-screens";
 import { exportUrl } from "../providers/dataApi";
@@ -247,9 +247,8 @@ export function DataModule() {
   return (
     <div className="space-y-4">
       <BoardHeader
-        eyebrow="Management Analytics · Data Pipeline"
         title="Data Life Cycle & Feeds"
-        subtitle="ERP and operating source pipeline, QA validation gates, and monthly KPI reading coverage."
+        subtitle="Source feeds, QA gates, and monthly reading coverage."
         meta={
           <span className="rounded-full bg-muted px-2.5 py-1 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
             {period}
@@ -363,11 +362,10 @@ export function DataModule() {
           {phaseItems.length === 0 ? <p className="text-xs text-muted-foreground">—</p> : null}
 
           {showOrphanGuidance ? (
-            <Callout tone="warning" title="Map unlinked codes & close missing measures">
-              If an ERP or subsystem feed fails Referential Integrity or leaves expected KPIs blank, verify the
-              measure’s <code className="font-mono text-[11px]">kpi_key</code> and source mapping in{" "}
-              <strong className="font-medium">Governance → KPI Catalog &amp; Rules</strong>, or log a curated manual
-              reading via <strong className="font-medium">Record reading</strong>.
+            <Callout tone="warning" title="Unlinked codes or missing measures">
+              Verify <code className="font-mono text-[11px]">kpi_key</code> mapping in{" "}
+              <strong className="font-medium">Governance → KPI Catalog</strong>, or log via{" "}
+              <strong className="font-medium">Record reading</strong>.
             </Callout>
           ) : null}
         </Panel>
@@ -426,22 +424,6 @@ export function DataModule() {
               </li>
             ))}
           </ul>
-          <div className="px-4 py-3">
-            {payload ? (
-              failedGates.length === 0 ? (
-                <Callout tone="success" title="All validation gates passed">
-                  Stored readings reconcile cleanly for {payload.period}.
-                </Callout>
-              ) : (
-                <Callout
-                  tone="warning"
-                  title={`${count(failedGates.length, "gate")} open: ${failedGates.map((gate) => GATE_LABEL[gate.gate] ?? gate.gate).join(", ")}.`}
-                >
-                  Downstream figures carry provisional flags until resolved.
-                </Callout>
-              )
-            ) : null}
-          </div>
         </Panel>
       </div>
 
@@ -449,7 +431,6 @@ export function DataModule() {
       <Panel>
         <PanelHead
           title="Live ERP Readings Preview"
-          description={`Live ERP KPI readings for ${period}.`}
           count={`${erpReadings.length} metrics`}
           right={
             <div className="flex items-center gap-2">
@@ -568,7 +549,7 @@ export function DataModule() {
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
           <div>
             <p className="text-sm font-semibold">Diagnostics &amp; Audit History</p>
-            <p className="text-xs text-muted-foreground">Coverage gaps, feed latency, and validation run log for {period}.</p>
+            <p className="text-xs text-muted-foreground">Coverage, latency, and validation runs.</p>
           </div>
           <div className="flex flex-wrap gap-1 rounded-lg bg-muted/60 p-1">
             {(
@@ -602,12 +583,7 @@ export function DataModule() {
                 ))}
               </div>
               {coverage ? (
-                <div className="space-y-2 border-t border-border/60 pt-3">
-                  <Meter
-                    value={coverage.expected > 0 ? (coverage.readings / coverage.expected) * 100 : 0}
-                    tone={coverage.missing > 0 ? "warning" : "success"}
-                    height={8}
-                  />
+                <div className="border-t border-border/60 pt-3">
                   <StackBar
                     height={8}
                     legend

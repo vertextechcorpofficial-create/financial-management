@@ -2,32 +2,92 @@
 
 import { CheckCircle2, XCircle } from "lucide-react";
 
-import { Panel, PanelHead, SampleBadge } from "./BoardKit";
+import { Panel, PanelHead } from "./BoardKit";
 import { useErpEndpoint } from "./useErpEndpoint";
 import { StatusBadge } from "./StatusBadge";
 
+interface GlReconciliationItem {
+  companyCode?: string;
+  checkKey: string;
+  label: string;
+  variancePct: number;
+  passed: boolean;
+}
+
+interface IntercompanyBalanceItem {
+  companyCode?: string;
+  counterpartyCode: string;
+  ourRecordedAmount: number;
+}
+
 interface ReconciliationPayload {
   sample?: boolean;
+  companyCode?: string;
   checkedAt?: string;
   completeness?: { passed: boolean; unmappedFieldCount?: number };
-  glReconciliation?: Array<{ checkKey: string; label: string; variancePct: number; passed: boolean }>;
-  intercompanyBalances?: Array<{ counterpartyCode: string; ourRecordedAmount: number }>;
+  glReconciliation?: GlReconciliationItem[];
+  intercompanyBalances?: IntercompanyBalanceItem[];
   deduplication?: { passed: boolean; duplicatesRemovedCount?: number; note?: string };
   referentialIntegrity?: { passed: boolean; orphanRecordCount?: number };
+  companies?: ReconciliationPayload[];
+}
+
+interface HealthStream {
+  companyCode?: string;
+  streamKey: string;
+  name: string;
+  stewardPosition?: string;
+  lastRecordAt?: string;
+  status: string;
+  pendingCount?: number;
+  note?: string;
 }
 
 interface SourcesHealthPayload {
   sample?: boolean;
+  companyCode?: string;
   checkedAt?: string;
-  streams?: Array<{
-    streamKey: string;
-    name: string;
-    stewardPosition?: string;
-    lastRecordAt?: string;
-    status: string;
-    pendingCount?: number;
-    note?: string;
-  }>;
+  streams?: HealthStream[];
+  companies?: SourcesHealthPayload[];
+}
+
+function normalizeReconciliation(data: ReconciliationPayload | null): ReconciliationPayload | null {
+  if (!data) return null;
+  if (!data.companies?.length) return data;
+  const comps = data.companies;
+  return {
+    sample: data.sample,
+    companyCode: data.companyCode,
+    checkedAt: data.checkedAt,
+    completeness: {
+      passed: comps.every((c) => Boolean(c.completeness?.passed)),
+      unmappedFieldCount: comps.reduce((sum, c) => sum + (c.completeness?.unmappedFieldCount ?? 0), 0),
+    },
+    glReconciliation: comps.flatMap((c) =>
+      (c.glReconciliation ?? []).map((g) => ({ ...g, companyCode: g.companyCode ?? c.companyCode })),
+    ),
+    intercompanyBalances: comps.flatMap((c) =>
+      (c.intercompanyBalances ?? []).map((b) => ({ ...b, companyCode: b.companyCode ?? c.companyCode })),
+    ),
+    deduplication: {
+      passed: comps.every((c) => Boolean(c.deduplication?.passed)),
+      duplicatesRemovedCount: comps.reduce((sum, c) => sum + (c.deduplication?.duplicatesRemovedCount ?? 0), 0),
+    },
+    referentialIntegrity: {
+      passed: comps.every((c) => Boolean(c.referentialIntegrity?.passed)),
+      orphanRecordCount: comps.reduce((sum, c) => sum + (c.referentialIntegrity?.orphanRecordCount ?? 0), 0),
+    },
+  };
+}
+
+function flattenStreams(data: SourcesHealthPayload | null): HealthStream[] {
+  if (!data) return [];
+  if (data.companies?.length) {
+    return data.companies.flatMap((c) =>
+      (c.streams ?? []).map((s) => ({ ...s, companyCode: s.companyCode ?? c.companyCode })),
+    );
+  }
+  return data.streams ?? [];
 }
 
 export function ErpDataHealthPanel({ period, companyCode = "ALL" }: { period: string; companyCode?: string }) {
@@ -39,20 +99,23 @@ export function ErpDataHealthPanel({ period, companyCode = "ALL" }: { period: st
     return null;
   }
 
-  const intercompanyBalances = recon.data?.intercompanyBalances ?? [];
-  const gates = recon.data
+  const reconData = normalizeReconciliation(recon.data);
+  const allStreams = flattenStreams(health.data);
+
+  const intercompanyBalances = reconData?.intercompanyBalances ?? [];
+  const gates = reconData
     ? [
         {
           key: "COMPLETENESS",
           label: "Completeness",
-          passed: Boolean(recon.data.completeness?.passed),
-          detail: `${recon.data.completeness?.unmappedFieldCount ?? 0} unmapped critical fields`,
+          passed: Boolean(reconData.completeness?.passed),
+          detail: `${reconData.completeness?.unmappedFieldCount ?? 0} unmapped critical fields`,
         },
         {
           key: "RECONCILIATION",
           label: "GL Reconciliation",
-          passed: (recon.data.glReconciliation ?? []).every((g) => g.passed),
-          detail: `${recon.data.glReconciliation?.length ?? 0} subledger-to-GL ties checked`,
+          passed: (reconData.glReconciliation ?? []).every((g) => g.passed),
+          detail: `${reconData.glReconciliation?.length ?? 0} subledger-to-GL ties checked`,
         },
         {
           key: "INTERCOMPANY",
@@ -65,14 +128,14 @@ export function ErpDataHealthPanel({ period, companyCode = "ALL" }: { period: st
         {
           key: "DEDUPLICATION",
           label: "Deduplication",
-          passed: Boolean(recon.data.deduplication?.passed),
-          detail: recon.data.deduplication?.note || `${recon.data.deduplication?.duplicatesRemovedCount ?? 0} duplicates removed`,
+          passed: Boolean(reconData.deduplication?.passed),
+          detail: reconData.deduplication?.note || `${reconData.deduplication?.duplicatesRemovedCount ?? 0} duplicates removed`,
         },
         {
           key: "REFERENTIAL_INTEGRITY",
           label: "Referential Integrity",
-          passed: Boolean(recon.data.referentialIntegrity?.passed),
-          detail: `${recon.data.referentialIntegrity?.orphanRecordCount ?? 0} orphan unit/site records`,
+          passed: Boolean(reconData.referentialIntegrity?.passed),
+          detail: `${reconData.referentialIntegrity?.orphanRecordCount ?? 0} orphan unit/site records`,
         },
       ]
     : [];
@@ -82,8 +145,8 @@ export function ErpDataHealthPanel({ period, companyCode = "ALL" }: { period: st
       <Panel>
         <PanelHead
           title="ERP Pipeline Validation Gates"
-          description={`5-gate ERP QA verification for ${period}.`}
-          right={recon.sample ? <SampleBadge /> : null}
+          description={period}
+          right={null}
         />
         <div className="divide-y divide-border/50 px-4">
           {recon.loading ? (
@@ -114,19 +177,26 @@ export function ErpDataHealthPanel({ period, companyCode = "ALL" }: { period: st
       <Panel>
         <PanelHead
           title="ERP Upstream Stream Freshness"
-          description="Live table activity and unposted pending queue per source."
-          right={health.sample ? <SampleBadge /> : null}
+          description="Live activity and pending queue."
+          right={null}
         />
         <div className="divide-y divide-border/50 px-4">
           {health.loading ? (
             <p className="py-5 text-xs text-muted-foreground">Checking ERP stream freshness…</p>
-          ) : !health.available || !health.data?.streams?.length ? (
+          ) : !health.available || !allStreams.length ? (
             <p className="py-5 text-xs text-muted-foreground">ERP source health endpoint not available yet.</p>
           ) : (
-            health.data.streams.map((s) => (
-              <div key={s.streamKey} className="flex items-center justify-between gap-3 py-2.5 text-xs">
+            allStreams.map((s) => (
+              <div key={`${s.companyCode ?? ""}-${s.streamKey}`} className="flex items-center justify-between gap-3 py-2.5 text-xs">
                 <div className="min-w-0">
-                  <p className="font-medium text-foreground">{s.name}</p>
+                  <p className="font-medium text-foreground">
+                    <span>{s.name}</span>
+                    {s.companyCode ? (
+                      <span className="ml-1.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                        {s.companyCode}
+                      </span>
+                    ) : null}
+                  </p>
                   <p className="truncate text-[11px] text-muted-foreground">
                     {s.note || s.stewardPosition || s.streamKey}
                     {s.pendingCount ? ` · ${s.pendingCount} pending` : ""}

@@ -12,6 +12,7 @@ import {
 import type { RawTreasuryPouch, SettlementPrintableWalletItem } from "../utils/settlement-printable-data";
 import {
     capSettlementAllocation,
+    findInvalidReturnAllocation,
     findOverAllocatedInvoice,
     findUnderAllocatedInvoice,
     getCartBalanceTotals,
@@ -821,15 +822,10 @@ export function useSettlement(pouchId: string | number, activeInvoiceId: number 
     };
 
     const validateReturnAllocations = () => {
-        for (const allocation of allocations.filter(item => item.allocationType === "RETURN")) {
-            const source = credits.find(item => item.id === allocation.sourceTempId && item.type === "RETURN");
-            const sourceAllocations = allocations.filter(item => item.sourceTempId === allocation.sourceTempId);
-            const total = sourceAllocations.reduce((sum, item) => sum + item.amountApplied, 0);
-            if (!source || sourceAllocations.some(item => !Number.isFinite(item.amountApplied) || item.amountApplied < 0)
-                || toSettlementUnits(total) > toSettlementUnits(source.originalAmount)) {
-                toast.error(`The allocation for ${source?.label || "this sales return"} exceeds its available return amount. Update the allocation before continuing.`);
-                return false;
-            }
+        const invalid = findInvalidReturnAllocation(allocations, credits);
+        if (invalid) {
+            toast.error(`The allocation for ${invalid.label} exceeds its available return amount. Update the allocation before continuing.`);
+            return false;
         }
         return true;
     };
