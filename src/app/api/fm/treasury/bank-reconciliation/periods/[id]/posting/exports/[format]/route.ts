@@ -1,5 +1,4 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { proxySpring, refreshedAccessToken } from "@/app/api/fm/financial-statements/adjusting-journal-entries/_spring";
 import { buildPostingExcel } from "@/modules/financial-management/treasury/bank-reconciliation/services/postingExcel";
 import { buildPostingPdf } from "@/modules/financial-management/treasury/bank-reconciliation/services/postingPdf";
 import { ReconcileExportError } from "@/modules/financial-management/treasury/bank-reconciliation/services/reconcileExport";
@@ -8,8 +7,21 @@ import type { PostingExportData } from "@/modules/financial-management/treasury/
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ id: string; format: string }> };
-const ROOT = "/api/v1/treasury/bank-reconciliation";
+const BFF_ROOT = "/api/fm/treasury/bank-reconciliation";
 const TYPES = { xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", pdf: "application/pdf" };
+
+async function bff(request: NextRequest, path: string, init?: RequestInit) {
+  return fetch(`${request.nextUrl.origin}${BFF_ROOT}${path}`, {
+    ...init,
+    headers: {
+      cookie: request.headers.get("cookie") ?? "",
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...(init?.headers ?? {})
+    },
+    cache: "no-store",
+    signal: request.signal
+  });
+}
 
 export async function POST(request: NextRequest, context: Context) {
   const sources: Response[] = [];
@@ -34,13 +46,13 @@ export async function POST(request: NextRequest, context: Context) {
     request.signal.throwIfAborted();
     const query = new URLSearchParams({ version: String(body!.version), bankVersion: String(body!.bankVersion), format });
     if (body?.closureId !== undefined) query.set("closureId", String(body.closureId));
-    const source = await proxySpring(`${ROOT}/periods/${id}/posting/export-data?${query}`, { signal: request.signal }, undefined, 60000); sources.push(source);
+    const source = await bff(request, `/periods/${id}/posting/export-data?${query}`, { signal: request.signal }); sources.push(source);
     if (!source.ok) return upstream(source);
     const data = await source.json() as PostingExportData;
     if (!/^[A-Za-z0-9._-]{1,160}$/.test(data.filename) || !data.filename.endsWith(`.${format}`)) throw new Error("Invalid export filename.");
     const bytes = format === "xlsx" ? await buildPostingExcel(data) : await buildPostingPdf(data);
     request.signal.throwIfAborted();
-    const audit = await proxySpring(`${ROOT}/periods/${id}/posting/exports`, { method: "POST", body: JSON.stringify({ version: data.period.version, bankVersion: data.period.bank.version, format, filename: data.filename, generatedAt: data.generatedAt, ...(data.period.lifecycle?.closureId ? { closureId: data.period.lifecycle.closureId } : {}) }), signal: request.signal }, refreshedAccessToken(source), 60000); sources.push(audit);
+    const audit = await bff(request, `/periods/${id}/posting/exports`, { method: "POST", body: JSON.stringify({ version: data.period.version, bankVersion: data.period.bank.version, format, filename: data.filename, generatedAt: data.generatedAt, ...(data.period.lifecycle?.closureId ? { closureId: data.period.lifecycle.closureId } : {}) }), signal: request.signal }); sources.push(audit);
     if (!audit.ok) return upstream(audit);
     if ((await audit.json()).recorded !== true) throw new Error("Export audit was not confirmed.");
     request.signal.throwIfAborted();
