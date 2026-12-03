@@ -5,6 +5,10 @@ import { formatMonth } from "./dates";
 export type ScheduleKind = "land" | "building" | "all";
 export type ScheduleRow = Snapshot & { assetName?: string; assetKind?: "land" | "building"; total: number };
 export type PropertyGroup = { id: string; label: string; assetIds: string[] };
+export function linkedPropertyAssets(assets: Asset[]) {
+  const linkedLandIds = new Set(assets.filter(asset => asset.kind === "building" && asset.landId).map(asset => asset.landId));
+  return assets.filter(asset => (asset.kind === "land" && linkedLandIds.has(asset.id)) || (asset.kind === "building" && !!asset.landId && linkedLandIds.has(asset.landId)));
+}
 export function propertyGroups(assets: Asset[]): PropertyGroup[] {
   const lands = assets.filter(asset => asset.kind === "land");
   const groups: PropertyGroup[] = [{ id: "", label: "All properties", assetIds: assets.map(asset => asset.id) }];

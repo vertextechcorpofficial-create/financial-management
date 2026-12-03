@@ -18,7 +18,7 @@ import { useConfirmation } from "./hooks/useConfirmation";
 import { METHODS, type Asset } from "./types";
 import { LEDGER_PAGES, ledgerPage, ledgerPath, type LedgerPage } from "./navigation";
 import { assetSeries, monthIndex, monthString, portfolioSeries, schedule, snapshot, type Snapshot } from "./utils/engine";
-import { fiscalDepreciation, heldValue, propertyGroups, reportRows, reviewFlags, type ScheduleRow } from "./utils/reporting";
+import { fiscalDepreciation, heldValue, linkedPropertyAssets, propertyGroups, reportRows, reviewFlags, type ScheduleRow } from "./utils/reporting";
 import { exportExcel, exportPdf } from "./utils/exports";
 import { copyText } from "./utils/clipboard";
 import { AssetDialog, Field, newAsset, selectClass } from "./components/AssetDialog";
@@ -72,7 +72,8 @@ function LedgerWorkspace({ view }: { view: LedgerPage }) {
   const filtered = useMemo(() => portfolio ? { ...portfolio, assets: portfolio.assets.filter(a => (!entity || a.entityId === entity) && (!tag || a.tags.includes(tag))) } : null, [portfolio, entity, tag]);
   const kind = view === "building-depreciation" ? "building" : view === "land-appreciation" ? "land" : "all";
   const propertyShortcut = view === "combined" && selectedScheduleAsset.startsWith("property:");
-  const schedulePortfolio = propertyShortcut ? portfolio : filtered;
+  const schedulePortfolioBase = propertyShortcut ? portfolio : filtered;
+  const schedulePortfolio = useMemo(() => view === "combined" && schedulePortfolioBase ? { ...schedulePortfolioBase, assets: linkedPropertyAssets(schedulePortfolioBase.assets) } : schedulePortfolioBase, [view, schedulePortfolioBase]);
   const scheduleAssets = schedulePortfolio?.assets.filter(asset => kind === "all" || asset.kind === kind) ?? [];
   const scheduleGroups = kind === "all" ? propertyGroups(scheduleAssets) : undefined;
   const scheduleAsset = scheduleGroups?.some(group => group.id === selectedScheduleAsset) || scheduleAssets.some(asset => asset.id === selectedScheduleAsset) ? selectedScheduleAsset : "";
