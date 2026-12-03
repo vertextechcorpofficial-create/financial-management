@@ -456,9 +456,17 @@ export const ExpenseSummaryV2Module: React.FC = () => {
               const linkedExpense = expenses.find((expense) => Number(expense.disbursement_id) === Number(cashItem.id));
               if (!linkedExpense) return;
               const userId = typeof linkedExpense.created_by === "object" && linkedExpense.created_by ? linkedExpense.created_by.user_id : Number(linkedExpense.created_by || 0);
-              const week = unfinishedWeekGroups.find((group) => group.items.some((item) => item.id === linkedExpense.id));
+              const date = linkedExpense.expense_date ? new Date(`${linkedExpense.expense_date.slice(0, 10)}T00:00:00Z`) : null;
+              let weekLabel: string | null = null;
+              if (date && !Number.isNaN(date.getTime())) {
+                const day = date.getUTCDay() || 7;
+                date.setUTCDate(date.getUTCDate() + 4 - day);
+                const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
+                const week = Math.ceil((((date.getTime() - yearStart.getTime()) / 86_400_000) + 1) / 7);
+                weekLabel = `Week ${week} (${date.getUTCFullYear()})`;
+              }
               setSelectedEncoderId(userId);
-              setSelectedWeekLabel(week?.weekLabel || null);
+              setSelectedWeekLabel(weekLabel);
               setSelectedExpenseId(linkedExpense.id);
             }}
         />
