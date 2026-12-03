@@ -48,7 +48,7 @@ export const ExpenseSummaryV2Module: React.FC = () => {
 
   const fetchCashPage = async (page: number, docNo = cashSearch, status = cashStatus, disbursementId?: number | null, encoderId?: number | null) => {
     const pageSize = 100;
-    const params = new URLSearchParams({ page: String(page), size: String(pageSize), type: "All", status });
+    const params = new URLSearchParams({ page: String(page), size: String(pageSize), type: "All", status, source: "EXPENSE_V2" });
     if (docNo.trim()) params.set("docNo", docNo.trim());
     if (disbursementId) params.set("disbursementId", String(disbursementId));
     if (encoderId) params.set("encoderId", String(encoderId));
@@ -61,11 +61,11 @@ export const ExpenseSummaryV2Module: React.FC = () => {
   };
   const fetchCashEncoderOptions = async () => {
     try {
-      const firstResponse = await fetch("/api/fm/treasury/disbursements?page=0&size=100&type=All&status=All", { cache: "no-store" });
+      const firstResponse = await fetch("/api/fm/treasury/disbursements?page=0&size=100&type=All&status=All&source=EXPENSE_V2", { cache: "no-store" });
       if (!firstResponse.ok) return;
       const first = await firstResponse.json() as { content?: CashIssuanceSummaryItem[]; totalPages?: number };
       const pages = Math.max(1, Number(first.totalPages || 1));
-      const rest = await Promise.all(Array.from({ length: pages - 1 }, (_, index) => fetch(`/api/fm/treasury/disbursements?page=${index + 1}&size=100&type=All&status=All`, { cache: "no-store" }).then((response) => response.ok ? response.json() as Promise<{ content?: CashIssuanceSummaryItem[] }> : { content: [] })));
+      const rest = await Promise.all(Array.from({ length: pages - 1 }, (_, index) => fetch(`/api/fm/treasury/disbursements?page=${index + 1}&size=100&type=All&status=All&source=EXPENSE_V2`, { cache: "no-store" }).then((response) => response.ok ? response.json() as Promise<{ content?: CashIssuanceSummaryItem[] }> : { content: [] })));
       const options = new Map<number, CashEncoderOption>();
       [first, ...rest].flatMap((page) => page.content || []).forEach((item) => { if (item.encoderId && item.encoderName) options.set(Number(item.encoderId), { encoderId: Number(item.encoderId), encoderName: item.encoderName }); });
       setCashEncoderOptions([...options.values()].sort((a, b) => a.encoderName.localeCompare(b.encoderName)));
@@ -420,15 +420,15 @@ export const ExpenseSummaryV2Module: React.FC = () => {
       {/* VIEW SWITCHING: SCREEN 1 (ENCODER CARDS GRID) vs SCREEN 2 (MASTER-DETAIL GROUP VIEW FOR SELECTED ENCODER) */}
       {!selectedEncoderId ? (
          <SummaryEncoderCardsGrid
-           unfinishedWeeks={unfinishedWeekGroups}
-           cashIssuanceGroups={cashIssuanceGroups}
-           approvers={approvers}
+            unfinishedWeeks={unfinishedWeekGroups}
+            cashIssuanceGroups={cashIssuanceGroups}
+            approvers={approvers}
             cashPage={cashPage}
             cashTotalPages={cashTotalPages}
             cashSearch={cashSearch}
             cashStatus={cashStatus}
             onCashSearchChange={(value) => { const normalized = value.trim().toLowerCase(); const linkedExpense = expenses.find((expense) => expense.doc_no?.toLowerCase().includes(normalized) && expense.disbursement_id); const encoder = cashEncoderOptions.find((option) => option.encoderName.toLowerCase().includes(normalized)); setCashSearch(value); if (encoder) setCashEncoder(String(encoder.encoderId)); void fetchCashPage(0, linkedExpense || encoder ? "" : value, cashStatus, linkedExpense?.disbursement_id, encoder?.encoderId); }}
-            onCashStatusChange={(value) => { setCashStatus(value); void fetchCashPage(0, cashSearch, value); }}
+            onCashStatusChange={(value) => { setCashStatus(value); void fetchCashPage(0, cashSearch, value.startsWith("Tier ") ? "All" : value); }}
             onCashPageChange={(page) => { void fetchCashPage(page, cashSearch, cashStatus); }}
             unfinishedSearch={unfinishedSearch}
             unfinishedStatus={unfinishedStatus}
@@ -452,6 +452,23 @@ export const ExpenseSummaryV2Module: React.FC = () => {
               setSelectedWeekLabel(week?.weekLabel || null);
               setSelectedExpenseId(item.id);
             }}
+            onViewCashDetails={(cashItem) => {
+              const linkedExpense = expenses.find((expense) => Number(expense.disbursement_id) === Number(cashItem.id));
+              if (!linkedExpense) return;
+              const userId = typeof linkedExpense.created_by === "object" && linkedExpense.created_by ? linkedExpense.created_by.user_id : Number(linkedExpense.created_by || 0);
+              const date = linkedExpense.expense_date ? new Date(`${linkedExpense.expense_date.slice(0, 10)}T00:00:00Z`) : null;
+              let weekLabel: string | null = null;
+              if (date && !Number.isNaN(date.getTime())) {
+                const day = date.getUTCDay() || 7;
+                date.setUTCDate(date.getUTCDate() + 4 - day);
+                const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
+                const week = Math.ceil((((date.getTime() - yearStart.getTime()) / 86_400_000) + 1) / 7);
+                weekLabel = `Week ${week} (${date.getUTCFullYear()})`;
+              }
+              setSelectedEncoderId(userId);
+              setSelectedWeekLabel(weekLabel);
+              setSelectedExpenseId(linkedExpense.id);
+            }}
         />
       ) : (
          <ExpenseSummaryTable
@@ -461,9 +478,9 @@ export const ExpenseSummaryV2Module: React.FC = () => {
           coas={coas}
           divisions={divisions}
           departments={departments}
-           approvers={approvers}
            initialGroupKey={selectedWeekLabel || undefined}
            initialExpenseId={selectedExpenseId || undefined}
+           cashDisbursements={cashIssuances}
           selectedEncoderName={
             selectedEncoderUser
               ? `${selectedEncoderUser.user_fname} ${selectedEncoderUser.user_lname}`
