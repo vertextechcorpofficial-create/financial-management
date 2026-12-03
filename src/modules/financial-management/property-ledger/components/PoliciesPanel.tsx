@@ -11,7 +11,7 @@ import { Field, selectClass, todayMonth } from "./AssetDialog";
 import { useConfirmation } from "../hooks/useConfirmation";
 import { formatMonth } from "../utils/dates";
 
-export function PoliciesPanel({ portfolio, canManage, saving, onSave }: { portfolio: Portfolio; canManage: boolean; saving: boolean; onSave: (p: Portfolio) => Promise<boolean> }) {
+export function PoliciesPanel({ portfolio, canManage, saving, scopeLabel, onSave }: { portfolio: Portfolio; canManage: boolean; saving: boolean; scopeLabel?: string; onSave: (p: Portfolio) => Promise<boolean> }) {
   const [policies, setPolicies] = useState(portfolio.policies);
   const { confirm, confirmation } = useConfirmation();
   const lastMonth = monthString(monthIndex(todayMonth()) - 1);
@@ -21,7 +21,7 @@ export function PoliciesPanel({ portfolio, canManage, saving, onSave }: { portfo
   const patchPart = (index: number, patch: Partial<typeof policies.componentSplit[number]>) => setPolicies(p => ({ ...p, componentSplit: p.componentSplit.map((row, i) => i === index ? { ...row, ...patch } : row) }));
   return <form className="space-y-4" onSubmit={async event => { event.preventDefault(); await onSave({ ...portfolio, policies }); }} aria-label="Accounting policies form">
     <fieldset disabled={!canManage || saving} className="space-y-4 disabled:opacity-70">
-      <Card data-policy-section="general"><CardHeader><CardTitle className="text-xs tracking-wider uppercase">General</CardTitle></CardHeader><CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <Card data-policy-section="general"><CardHeader><CardTitle className="text-xs tracking-wider uppercase">General</CardTitle>{scopeLabel && <CardDescription>These settings apply to {scopeLabel}. Selecting <strong>All groups</strong> creates the company-wide fallback; a named group overrides it.</CardDescription>}</CardHeader><CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <Field label="Fiscal year starts in"><select className={selectClass} value={policies.fyStart} onChange={e => setPolicies(p => ({ ...p, fyStart: Number(e.target.value) }))}>{Array.from({ length: 12 }, (_, i) => <option key={i} value={i + 1}>{new Date(2024, i, 1).toLocaleString("en", { month: "long" })}</option>)}</select></Field>
         <Field label="Capitalization threshold"><Input required type="number" min={0} step="0.01" value={policies.capThreshold} onChange={e => setPolicies(p => ({ ...p, capThreshold: Number(e.target.value) }))} /></Field>
         <Field label="Project schedules through"><Input required type="number" min={Number(todayMonth().slice(0, 4))} max={2199} value={policies.projectionEndYear} onChange={e => setPolicies(p => ({ ...p, projectionEndYear: Number(e.target.value) }))} /></Field>

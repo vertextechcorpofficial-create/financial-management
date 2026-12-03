@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useCallback } from "react";
+import React, { useState, useMemo, useCallback, useEffect } from "react";
 import {
   Table,
   TableBody,
@@ -52,6 +52,8 @@ interface ExpenseSummaryTableProps {
   approvers?: ExpenseApproverOption[];
   selectedEncoderName?: string;
   onBackToEncoders?: () => void;
+  initialGroupKey?: string;
+  initialExpenseId?: number;
   onViewDetails: (item: ExpenseSummaryItem) => void;
 }
 
@@ -64,11 +66,17 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
   approvers = [],
   selectedEncoderName,
   onBackToEncoders,
+  initialGroupKey,
+  initialExpenseId,
   onViewDetails,
 }) => {
   const [groupBy, setGroupBy] = useState<"receipt" | "day" | "week">("week");
-  const [selectedGroupKey, setSelectedGroupKey] = useState<string>("");
+  const [selectedGroupKey, setSelectedGroupKey] = useState<string>(initialGroupKey || "");
   const [selectedHistoryItem, setSelectedHistoryItem] = useState<ExpenseSummaryItem | null>(null);
+  useEffect(() => {
+    if (!initialExpenseId) return;
+    requestAnimationFrame(() => document.getElementById(`expense-row-${initialExpenseId}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
+  }, [initialExpenseId, selectedGroupKey]);
 
   const getSupplierName = useCallback(
     (id: number) => {
@@ -485,6 +493,8 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
               groupedData.map((group) => {
                 const isSelected = activeGroup?.key === group.key;
                 const groupHasConcern = group.items.some((i) => i.has_concern || i.status === "With Concern");
+                const unfinishedCount = group.items.filter((i) => i.status === "Pending Approval" || i.status === "With Concern").length;
+                const groupIsUnfinished = unfinishedCount > 0;
 
                 return (
                   <div
@@ -493,8 +503,8 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
                     className={`p-2.5 rounded-xl border text-xs cursor-pointer transition-all flex items-center justify-between gap-1.5 group ${
                       isSelected
                         ? "bg-primary/10 border-2 border-primary shadow-xs"
-                        : groupHasConcern
-                        ? "bg-amber-500/10 dark:bg-amber-950/40 border-amber-500/40 hover:bg-amber-500/20"
+                         : groupIsUnfinished
+                         ? "bg-amber-500/10 dark:bg-amber-950/40 border-amber-500/40 hover:bg-amber-500/20"
                         : "bg-muted/40 dark:bg-zinc-900/90 border-border/80 dark:border-zinc-700/80 hover:bg-muted/70 dark:hover:bg-zinc-800/90 hover:border-primary/50"
                     }`}
                   >
@@ -524,6 +534,11 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
                           {groupHasConcern && (
                             <Badge variant="outline" className="text-[9px] font-mono bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-500/40 px-1 py-0">
                               Concern
+                            </Badge>
+                          )}
+                          {unfinishedCount > 0 && (
+                            <Badge variant="outline" className="text-[9px] font-mono bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30 px-1 py-0">
+                              {unfinishedCount} unfinished
                             </Badge>
                           )}
                         </div>
@@ -592,7 +607,11 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
                       return (
                         <TableRow
                           key={item.id}
+                          id={`expense-row-${item.id}`}
                           className={`border-b border-border/60 dark:border-zinc-700/70 transition-colors ${
+                            initialExpenseId === item.id
+                              ? "bg-primary/10 ring-2 ring-inset ring-primary"
+                              :
                             hasConcern
                               ? "bg-amber-100/90 dark:bg-amber-950/70 border-l-4 border-l-amber-500 hover:bg-amber-200/90 dark:hover:bg-amber-900/80"
                               : "hover:bg-muted/50 dark:hover:bg-zinc-800/60"

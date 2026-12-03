@@ -27,6 +27,15 @@ export function ledgerChanges(before: Portfolio, after: Portfolio): LedgerChange
   for (const key of Object.keys(after.policies) as (keyof Portfolio["policies"])[]) {
     if (!same(before.policies[key], after.policies[key])) changes.push({ action: key === "lockThrough" ? after.policies.lockThrough ? "Locked period" : "Unlocked periods" : "Changed policy", item: key, detail: `${key}: ${JSON.stringify(before.policies[key])} → ${JSON.stringify(after.policies[key])}`, before: before.policies[key], after: after.policies[key] });
   }
+  const scopeKey = (scope: Portfolio["policyScopes"][number]) => `${scope.entityId}|${scope.group.toLowerCase()}`;
+  const beforeScopes = new Map((before.policyScopes ?? []).map(scope => [scopeKey(scope), scope]));
+  const afterScopes = new Map((after.policyScopes ?? []).map(scope => [scopeKey(scope), scope]));
+  for (const key of new Set([...beforeScopes.keys(), ...afterScopes.keys()])) {
+    const old = beforeScopes.get(key), next = afterScopes.get(key);
+    if (same(old?.policies, next?.policies)) continue;
+    const scope = next ?? old!;
+    changes.push({ action: "Changed scoped policy", entityId: scope.entityId, item: scope.group || "All groups", detail: `${scope.group || "All groups"} policy changed`, before: old?.policies ?? null, after: next?.policies ?? null });
+  }
   if (!same(before.entities, after.entities)) changes.push({ action: "Changed entities", item: "Entities", detail: "Changed entities", before: before.entities, after: after.entities });
   return changes;
 }
