@@ -420,9 +420,9 @@ export const ExpenseSummaryV2Module: React.FC = () => {
       {/* VIEW SWITCHING: SCREEN 1 (ENCODER CARDS GRID) vs SCREEN 2 (MASTER-DETAIL GROUP VIEW FOR SELECTED ENCODER) */}
       {!selectedEncoderId ? (
          <SummaryEncoderCardsGrid
-           unfinishedWeeks={unfinishedWeekGroups}
-           cashIssuanceGroups={cashIssuanceGroups}
-           approvers={approvers}
+            unfinishedWeeks={unfinishedWeekGroups}
+            cashIssuanceGroups={cashIssuanceGroups}
+            approvers={approvers}
             cashPage={cashPage}
             cashTotalPages={cashTotalPages}
             cashSearch={cashSearch}
@@ -478,7 +478,6 @@ export const ExpenseSummaryV2Module: React.FC = () => {
           coas={coas}
           divisions={divisions}
           departments={departments}
-           approvers={approvers}
            initialGroupKey={selectedWeekLabel || undefined}
            initialExpenseId={selectedExpenseId || undefined}
            cashDisbursements={cashIssuances}
