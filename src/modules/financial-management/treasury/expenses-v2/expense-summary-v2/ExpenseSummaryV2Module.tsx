@@ -137,6 +137,8 @@ export const ExpenseSummaryV2Module: React.FC = () => {
 
   useEffect(() => {
     fetchData();
+    // fetchData is intentionally invoked once when the summary module mounts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleFilterChange = <K extends keyof SummaryFilterState>(
