@@ -393,6 +393,14 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
       </Badge>
     );
   };
+  const renderCashApprovalTier = (status: string) => {
+    const stages = ["Tier 1", "Tier 2", "Draft", "Submitted", "Approved", "Released", "Posted"];
+    const normalized = status.toLowerCase();
+    const current = normalized === "partially released" ? 5 : Math.max(0, stages.findIndex((stage) => stage.toLowerCase() === normalized));
+    return <div className="flex items-center gap-0.5" title={`Cash Disbursement: ${status}`}>
+      {stages.map((stage, index) => <React.Fragment key={stage}><span className={`flex h-5 w-5 items-center justify-center rounded-full border text-[9px] font-bold ${index < current ? "border-emerald-500 bg-emerald-500 text-white" : index === current ? "border-primary bg-primary text-primary-foreground ring-1 ring-primary/30" : "border-border bg-muted text-muted-foreground"}`}>{index < current ? "✓" : index + 1}</span>{index < stages.length - 1 && <span className={`h-px w-2 ${index < current ? "bg-emerald-500" : "bg-border"}`} />}</React.Fragment>)}
+    </div>;
+  };
 
   return (
     <div className="space-y-4">
@@ -652,13 +660,8 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
                           <TableCell className="text-xs max-w-[170px] truncate" title={getCoaName(item.coa_id)}>
                             {getCoaName(item.coa_id)}
                           </TableCell>
-                          <TableCell className="text-xs">
-                            {renderApprovalTierStepper(
-                              item.current_approval_level,
-                              item.division_id,
-                              item.status,
-                              item.is_final_approved
-                            )}
+                           <TableCell className="text-xs">
+                             {(() => { const cash = cashDisbursements.find((record) => Number(record.id) === Number(item.disbursement_id)); return cash ? renderCashApprovalTier(cash.status) : renderApprovalTierStepper(item.current_approval_level, item.division_id, item.status, item.is_final_approved); })()}
                           </TableCell>
                           <TableCell className="text-xs">
                             {renderStatusBadge(item)}
