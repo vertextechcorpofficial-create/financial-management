@@ -17,7 +17,7 @@ async function forward(request: NextRequest, { params }: Context) {
     const upstream = await readPettyCash(`disbursement-approval/${p[0]}/${p[1]}`);
     if (!upstream.ok) return upstream;
     const data = await upstream.json() as VoucherOperations | VoucherDecision, decision = "before" in data ? data : undefined, value = "before" in data ? data.before : data;
-    const company = await readPrintCompany({ workspace: "disbursement-approval", fundId: value.voucher.fundId });
+    const company = await readPrintCompany({ fundId: value.voucher.fundId });
     if (company instanceof Response) return company;
     value.company = company;
     const bytes = approvalPdf(value, decision);

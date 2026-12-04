@@ -11,7 +11,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   const source = await readPettyCash(`disbursement/vouchers/${id}/workflow`);
   if (!source.ok) return source;
   const data = await source.json() as VoucherOperations;
-  const company = await readPrintCompany({ workspace: "disbursement", fundId: data.voucher.fundId });
+  const company = await readPrintCompany({ fundId: data.voucher.fundId });
   if (company instanceof Response) return company;
   data.company = company;
   const headers = new Headers(source.headers);

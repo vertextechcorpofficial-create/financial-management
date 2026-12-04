@@ -71,6 +71,7 @@ export async function pettyCashAccess(actorId: number, signal: AbortSignal) {
   if (granted && !granted.has(root.id) && !workspaces.length) return { status: 403 } as const;
   return {
     status: 200,
+    isAdmin: granted === null,
     canViewJournal: granted === null || rows.some(row => row.base_path === journalPath && granted.has(row.id)),
     activePersonnel: user.separation_date === null || user.separation_date.slice(0, 10) > businessDate.format(new Date()),
     context: {

@@ -2,8 +2,9 @@ import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { AuditVerification } from "../report-types";
+import type { AuditVerification, ReportTable } from "../report-types";
 import { directusId, readAllPettyCashRows, readPettyCashRows } from "./directus";
+import { reportNow, reportScope } from "./report-filters";
 
 const Event = z.object({ id: directusId, source_key: z.string(), actor_user_id: directusId, event_kind: z.string(), request_id: directusId });
 const Audit = z.object({
@@ -11,6 +12,55 @@ const Audit = z.object({
   audit_timestamp_text: z.string(), audit_details_text: z.string(), reason: z.string().nullable(),
   previous_hash: z.string(), event_hash: z.string(),
 });
+const Fund = z.object({ id: directusId, doc_no: z.string(), company_id: directusId.nullable() });
+const Doc = z.object({ doc_no: z.string() }).nullable();
+const TableRow = z.object({
+  id: directusId, occurred_at: z.string(), chain_key: z.string(), action: z.string(), reason: z.string().nullable(),
+  actor_user_id: z.object({ user_id: directusId, user_fname: z.string().nullable(), user_mname: z.string().nullable(), user_lname: z.string().nullable() }).nullable(),
+  event_id: z.object({ context_fund_id: directusId.nullable(), report_document_id: directusId.nullable(),
+    request_id: z.object({ workspace: z.string() }), voucher_id: Doc, replenishment_id: Doc, count_id: Doc, fund_change_id: Doc }),
+});
+const columns = [["date", "When"], ["user", "User"], ["module", "Module"], ["action", "Action"], ["reference", "Reference"]]
+  .map(([key, label]) => ({ key, label, kind: "text" as const }));
+const queryFields = "id,occurred_at,chain_key,action,reason,actor_user_id.user_id,actor_user_id.user_fname,actor_user_id.user_mname,actor_user_id.user_lname,event_id.context_fund_id,event_id.report_document_id,event_id.request_id.workspace,event_id.voucher_id.doc_no,event_id.replenishment_id.doc_no,event_id.count_id.doc_no,event_id.fund_change_id.doc_no";
+export async function pettyCashAuditReport(query: URLSearchParams, full: boolean, signal: AbortSignal): Promise<{ report: ReportTable; companyId: number | null }> {
+  const { page, size, fundId, companyId, labels, dateFilter, hasDates } = await reportScope(query, full, signal);
+  const companyFunds = fundId === null && companyId !== null ? await readAllPettyCashRows("petty_cash_funds", z.object({ id: directusId }), {
+    fields: "id", filter: JSON.stringify({ company_id: { _eq: companyId } }), sort: "id",
+  }, signal) : null;
+  const fundFilter = fundId !== null ? { _eq: fundId } : companyFunds !== null ? { _in: companyFunds.map(row => row.id) } : null;
+  const filters = JSON.stringify({ ...(hasDates ? { occurred_at: dateFilter } : {}),
+    ...(fundFilter ? { event_id: { context_fund_id: fundFilter } } : {}) });
+  const args = { fields: queryFields, filter: filters, sort: "-occurred_at,-id" };
+  const [rows, total] = companyFunds?.length === 0 ? [[], null] as const : full
+    ? [await readAllPettyCashRows("petty_cash_audit_events", TableRow, args, signal), null] as const
+    : await Promise.all([
+      readPettyCashRows("petty_cash_audit_events", TableRow, { ...args, limit: String(size), offset: String((page - 1) * size) }, signal),
+      readPettyCashRows("petty_cash_audit_events", z.object({ count: z.coerce.number().int().nonnegative() }), { "aggregate[count]": "*", filter: filters }, signal)
+        .then(([count]) => count.count),
+    ]);
+  const fundIds = [...new Set(rows.flatMap(row => row.event_id.context_fund_id ?? []))];
+  const fundLabels = new Map<number, string>();
+  for (let offset = 0; offset < fundIds.length; offset += 50) {
+    const ids = fundIds.slice(offset, offset + 50);
+    const funds = await readPettyCashRows("petty_cash_funds", Fund, {
+      fields: "id,doc_no,company_id", filter: JSON.stringify({ id: { _in: ids } }), limit: String(ids.length),
+    }, signal);
+    for (const fund of funds) fundLabels.set(fund.id, fund.doc_no);
+  }
+  const items = rows.map(row => {
+    const event = row.event_id, person = row.actor_user_id;
+    const user = [person?.user_fname, person?.user_mname, person?.user_lname].filter(Boolean).join(" ").trim() || String(person?.user_id ?? "");
+    return { id: row.id, date: row.occurred_at.replace("T", " ").slice(0, 19), user, module: event.request_id.workspace,
+      action: row.action, chain: row.chain_key, reason: row.reason,
+      reference: event.voucher_id?.doc_no ?? event.replenishment_id?.doc_no ?? event.count_id?.doc_no ?? event.fund_change_id?.doc_no
+        ?? (event.report_document_id !== null ? "2307 batch " + event.report_document_id : fundLabels.get(event.context_fund_id ?? 0) ?? row.chain_key),
+    };
+  });
+  return { companyId, report: { kind: "audit", title: "Audit trail", columns, items, total: total ?? items.length,
+    page, pageSize: full ? items.length : size, totals: {}, appliedFilters: labels,
+    scope: "Audit events across Petty Cash modules. Date and company filters apply.", asOf: reportNow() } };
+}
 
 function auditTime(value: string) {
   const match = /^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d):(\d\d)(?:\.(\d{1,6}))?$/.exec(value);
@@ -83,7 +133,7 @@ export function checkAuditChains(events: z.output<typeof Event>[], audit: z.outp
   }
   for (const event of byId.values()) failed.add(event.source_key);
   return { verified: failed.size === 0, events: events.length, chains: chains.size, firstFailure: [...failed].sort()[0] ?? "",
-    checkedAt: new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, -1) };
+    checkedAt: reportNow() };
 }
 
 export async function verifyPettyCashAudit(signal: AbortSignal) {

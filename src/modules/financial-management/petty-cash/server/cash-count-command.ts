@@ -3,7 +3,8 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { COUNT_TYPES, type CashCount, type CountPreview } from "../master-types";
-import { cashCountCompany, cashCountDetail } from "./cash-count-history";
+import { cashCountDetail } from "./cash-count-history";
+import { pettyCashCompany } from "./company-identity";
 import { cashCountDenominations, cashCountFunds, pendingCashCount } from "./cash-count-reads";
 import { directusId, readAllPettyCashRows, readPettyCashRows, submitPettyCashCommand } from "./directus";
 import { fundRequestKey, FundCommandError } from "./fund-commands";
@@ -39,7 +40,7 @@ export function countMoney(value: bigint) {
 }
 
 // Match the Java audit digest while the existing count-approval and fund-change handlers are still deployed.
-function legacyDecimal(value: string | number | null) {
+export function legacyDecimal(value: string | number | null) {
   if (value === null) return "null";
   value = String(value);
   const decimal = value.includes(".") ? value.replace(/0+$/, "").replace(/\.$/, "") : value;
@@ -51,7 +52,8 @@ function legacyDecimal(value: string | number | null) {
   return sign + significant[0] + (significant.length > 1 ? "." + significant.slice(1) : "") + "E+" + (digits.length - 1);
 }
 
-export function cashSourceDigest(fund: CountPreview["fund"], vouchers: z.output<typeof Voucher>[], lastMovement: number, wrappedMovement = false) {
+export function cashSourceDigest(fund: Pick<CountPreview["fund"], "id" | "status" | "version" | "imprest" | "expectedCash" | "custodianId">,
+  vouchers: z.output<typeof Voucher>[], lastMovement: number, wrappedMovement = false) {
   const terms = vouchers.map(row => '{"current_revision_id":' + legacyDecimal(row.current_revision_id)
     + ',"id":' + legacyDecimal(row.id) + ',"paid_net_cash":' + legacyDecimal(row.paid_net_cash)
     + ',"pending_revision_id":' + legacyDecimal(row.pending_revision_id)
@@ -91,7 +93,7 @@ async function previewCount(input: z.output<typeof Input>, actor: number, actorN
   const [funds, denominations, pending, { vouchers, movement, open }, company] = await Promise.all([
     cashCountFunds(signal, input.fundId), cashCountDenominations(signal), pendingCashCount(input.fundId, signal),
     cashCountFinancialSource(input.fundId, signal),
-    cashCountCompany(input.fundId, signal),
+    pettyCashCompany({ fundId: input.fundId }, signal),
   ]);
   const fund = funds[0];
   if (!fund) throw new FundCommandError(pending ? 409 : 404, pending ? "CONFLICT" : "NOT_FOUND", pending ? "An Active fund is required." : "Petty Cash fund not found.");

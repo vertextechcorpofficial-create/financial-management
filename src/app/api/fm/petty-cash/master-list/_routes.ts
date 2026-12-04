@@ -22,7 +22,7 @@ export async function forwardMaster(request: NextRequest, workspace: "master-lis
   try {
     const data = await source.json();
     const fundId = path.startsWith("funds/") ? Number(parts[1]) : null;
-    const company = await readPrintCompany({ workspace, fundId: fundId && Number.isSafeInteger(fundId) && fundId > 0 ? fundId : null, allowDefault: path === "print" });
+    const company = await readPrintCompany({ fundId: fundId && Number.isSafeInteger(fundId) && fundId > 0 ? fundId : null, allowDefault: path === "print" });
     if (company instanceof Response) return company;
     data.company = company;
     const bytes = path === "print" ? masterListPdf(data) : fundRecordPdf(data);

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { cashCountApprovalQueue, cashCountCompany, cashCountDetail, cashCountHistory } from "@/modules/financial-management/petty-cash/server/cash-count-history";
+import { cashCountApprovalQueue, cashCountDetail, cashCountHistory } from "@/modules/financial-management/petty-cash/server/cash-count-history";
 import { cashCountPeople } from "@/modules/financial-management/petty-cash/server/cash-count-people";
+import { pettyCashCompany } from "@/modules/financial-management/petty-cash/server/company-identity";
 import { logoDataUrl } from "../_company";
 import { withDirectusPettyCashAccess } from "../_directus-access";
 import { cashCountPdf } from "../master-list/_print";
@@ -54,13 +55,13 @@ export function readSavedCashCount(request: NextRequest, rawId: string, print: b
     if (!Number.isSafeInteger(id)) return error(404, "NOT_FOUND", "Cash count not found.");
     const count = await cashCountDetail(id, request.signal);
     if (!count) return error(404, "NOT_FOUND", "Cash count not found.");
-    const company = await cashCountCompany(count.fundId, request.signal);
+    const company = await pettyCashCompany({ fundId: count.fundId }, request.signal);
     if (!print) {
       const savedCompany = count.snapshot as typeof count.snapshot & { company?: Record<string, string> };
       return { count, company: company.company ?? savedCompany.company ?? {} };
     }
     if (!company.company) return error(409, "CONFLICT", company.message);
-    const logo = await logoDataUrl(company.company.logo);
+    const logo = await logoDataUrl(company.company.logo ?? "");
     if (logo) company.company.logoDataUrl = logo;
     const pdf = cashCountPdf({ count, company: company.company });
     return new NextResponse(Buffer.from(pdf), { headers: {

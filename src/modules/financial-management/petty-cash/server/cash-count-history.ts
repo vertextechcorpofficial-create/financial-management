@@ -81,26 +81,3 @@ export async function cashCountDetail(id: number, signal: AbortSignal) {
   const rows = await readPettyCashRows("petty_cash_counts", Count, { fields, filter: JSON.stringify({ id: { _eq: id } }), limit: "1" }, signal);
   return (await materialize(rows, signal))[0] ?? null;
 }
-
-const companyFields = {
-  companyId: "company_id", companyCode: "company_code", registeredName: "company_name", tin: "company_tin",
-  postalCode: "company_zipCode", contact: "company_contact", email: "company_email", registrationNumber: "company_registrationNumber", logo: "company_logo",
-};
-const addressFields = ["company_address", "company_brgy", "company_city", "company_province"];
-const CompanyFund = z.object({ company_id: z.record(z.string(), z.unknown()).nullable() });
-
-export async function cashCountCompany(fundId: number, signal: AbortSignal) {
-  const fields = [...Object.values(companyFields), ...addressFields, "status", "is_deleted"].map(field => "company_id." + field);
-  const [fund] = await readPettyCashRows("petty_cash_funds", CompanyFund, {
-    fields: fields.join(","), filter: JSON.stringify({ id: { _eq: fundId } }), limit: "1",
-  }, signal);
-  const company = fund?.company_id;
-  if (!company) return { company: null, message: "Assign a company to this fund before printing." };
-  if (company.status !== "ACTIVE" || ![false, 0, "0"].includes(company.is_deleted as boolean | number | string)) {
-    return { company: null, message: "The company assigned for printing is unavailable. Verify the company directory." };
-  }
-  const value = (key: string) => company[key] == null ? "" : String(company[key]).trim();
-  const identity = Object.fromEntries(Object.entries(companyFields).map(([key, field]) => [key, value(field)]));
-  identity.address = addressFields.map(value).filter(Boolean).join(", ");
-  return { company: identity, message: null };
-}
