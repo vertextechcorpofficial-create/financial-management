@@ -332,12 +332,9 @@ export const ExpenseTable: React.FC<ExpenseTableProps> = ({
     });
 
     // Calculate maximum hierarchy for this division (default to 3 if none configured)
-    const highestHierarchy = divisionApprovers.reduce((max, a) => {
-      const levelNum = Number(a.approver_hierarchy || 0);
-      return levelNum > max ? levelNum : max;
-    }, 0);
-
-    const actualMaxLevels = highestHierarchy > 0 ? highestHierarchy : 3;
+    const approvalTierCount = Math.max(2, divisionApprovers.reduce((max, approver) => Math.max(max, Number(approver.approver_hierarchy || 0)), 0));
+    const financeStages = ["Finance-Draft", "Finance-Submitted", "Finance-Approved", "Finance-Released", "Finance-Posted"];
+    const actualMaxLevels = approvalTierCount + financeStages.length;
     const levels = Array.from({ length: actualMaxLevels }, (_, i) => i + 1);
 
     const getApproverNameForLevel = (lvl: number) => {
@@ -356,7 +353,9 @@ export const ExpenseTable: React.FC<ExpenseTableProps> = ({
         {levels.map((lvl, index) => {
           const isPassed = lvl < safeCurrent;
           const isActive = lvl === safeCurrent;
-          const approverName = getApproverNameForLevel(lvl);
+          const isFinanceStage = lvl > approvalTierCount;
+          const stageLabel = isFinanceStage ? financeStages[lvl - approvalTierCount - 1] : `Tier ${lvl} Approval`;
+          const approverName = isFinanceStage ? "Not assigned" : getApproverNameForLevel(lvl);
 
           return (
             <React.Fragment key={lvl}>
@@ -399,7 +398,7 @@ export const ExpenseTable: React.FC<ExpenseTableProps> = ({
                   >
                     <div className="space-y-1">
                       <div className="font-bold border-b border-zinc-700 dark:border-zinc-300 pb-1 text-[11px] text-blue-400 dark:text-blue-600">
-                        Tier {lvl} of {actualMaxLevels} Approval
+                        {stageLabel} ({lvl} of {actualMaxLevels})
                       </div>
                       <div className="text-[11px]">
                         <span className="text-zinc-400 dark:text-zinc-500">Approver: </span>

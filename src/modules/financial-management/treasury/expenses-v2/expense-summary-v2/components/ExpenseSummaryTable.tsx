@@ -262,13 +262,13 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
     );
   };
   const renderUnifiedApprovalTier = (item: ExpenseSummaryItem, cash?: CashIssuanceSummaryItem) => {
-    const stages = ["Tier 1", "Tier 2", "Draft", "Submitted", "Approved", "Released", "Posted"];
+    const stages = ["Tier 1", "Tier 2", "Finance-Draft", "Finance-Submitted", "Finance-Approved", "Finance-Released", "Finance-Posted"];
     const formatDate = (value?: string | null) => value ? new Date(value).toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" }) : "Not recorded";
     const elapsed = (from?: string | null, to?: string | null) => from && to ? Math.max(0, (Date.parse(to) - Date.parse(from)) / 3_600_000) : undefined;
     const formatDuration = (hours?: number) => hours === undefined ? "Not recorded" : hours < 1 ? `${Math.max(1, Math.round(hours * 60))} minutes` : hours < 24 ? `${Math.round(hours * 10) / 10} hours` : `${Math.floor(hours / 24)} days${Math.round(hours % 24) ? ` ${Math.round(hours % 24)} hours` : ""}`;
     const expenseTimeline = new Map((item.approval_timeline || []).map((entry) => [entry.level, entry]));
     const cashDates = cash ? [cash.dateCreated, cash.dateSubmitted, cash.dateApproved, cash.dateReleased, cash.datePosted] : [];
-    const cashStage = cash ? Math.max(0, cash.status.toLowerCase() === "partially released" ? 3 : stages.slice(2).findIndex((stage) => stage.toLowerCase() === cash.status.toLowerCase())) : -1;
+    const cashStage = cash ? Math.max(0, cash.status.toLowerCase() === "partially released" ? 3 : stages.slice(2).findIndex((stage) => stage.replace("Finance-", "").toLowerCase() === cash.status.toLowerCase())) : -1;
     const stageInfo = stages.map((label, index) => {
       if (index < 2) { const entry = expenseTimeline.get(index + 1); return { label, approver: entry?.approver_name || "Not recorded", date: entry?.completed_at || entry?.entered_at, duration: entry ? elapsed(entry.entered_at, entry.completed_at || undefined) : undefined }; }
       if (cash) { const date = cashDates[index - 2]; const previous = [...cashDates.slice(0, index - 2)].reverse().find(Boolean); return { label, approver: cash.status === "Submitted" ? "Not assigned" : cash.approverName || "Not recorded", date, duration: date ? elapsed(previous, date) : undefined }; }
@@ -547,7 +547,7 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
                              {renderUnifiedApprovalTier(item, cashDisbursements.find((record) => Number(record.id) === Number(item.disbursement_id)))}
                           </TableCell>
                           <TableCell className="text-xs">
-                            {(() => { const cash = cashDisbursements.find((record) => Number(record.id) === Number(item.disbursement_id)); return cash ? <Badge variant="outline" className="bg-amber-500/10 text-amber-600 border-amber-500/30 text-[10px] font-mono font-bold">{cash.status}</Badge> : renderStatusBadge(item); })()}
+                            {renderStatusBadge(item)}
                           </TableCell>
                           <TableCell className="text-xs">
                             {(() => { const cash = cashDisbursements.find((record) => Number(record.id) === Number(item.disbursement_id)); return cash ? <div><p className="font-mono font-semibold text-primary">{cash.docNo}</p><Badge variant="outline" className="mt-1 text-[10px]">{cash.status}</Badge></div> : <span className="text-muted-foreground">Not in cash disbursement</span>; })()}
