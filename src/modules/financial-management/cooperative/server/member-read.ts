@@ -189,12 +189,40 @@ export async function readPolicySnapshot() {
   };
 }
 
+/** The employee fields the active-member rule depends on. */
+export type ActiveEmployeeFields = {
+  is_employee: unknown;
+  is_deleted: unknown;
+  is_blocked: unknown;
+  separation_date?: string | null;
+};
+
+/**
+ * The canonical test for a usable Cooperative member's employee record.
+ *
+ * A membership row alone is not enough: the linked VOS user must still be a
+ * current employee, not deleted, not blocked, and not separated. Every reader
+ * that offers a member for selection or enrolment must apply this, so the rule
+ * lives here and is exported rather than duplicated.
+ *
+ * Scope note: this deliberately tests employment state only. Accounts that look
+ * like fixtures ("Dummy Admin", "dev vertex") are intended to remain selectable
+ * while their employee record is active, so do not add name-based exclusions
+ * here. Restricting who may borrow is a data decision, made by separating,
+ * blocking, or deleting the employee record.
+ */
+export function isActiveEmployee(employee: ActiveEmployeeFields): boolean {
+  return isFlag(employee.is_employee, true)
+    && !isFlag(employee.is_deleted, true)
+    && !isFlag(employee.is_blocked, true)
+    && !employee.separation_date;
+}
+
 function projectEmployees(employees: EmployeeRow[], departments: z.output<typeof departmentSchema>[]): EmployeeRecord[] {
   const departmentNames = new Map(departments.filter(row => !isFlag(row.is_delete, true)).map(row => [row.department_id, row.department_name]));
   return employees.map(employee => {
     const isEmployee = isFlag(employee.is_employee, true);
-    const active = isEmployee && !isFlag(employee.is_deleted, true) &&
-      !isFlag(employee.is_blocked, true) && !employee.separation_date;
+    const active = isActiveEmployee(employee);
     const first = employee.user_fname?.trim() ?? "";
     const last = employee.user_lname?.trim() ?? "";
     return {
@@ -228,6 +256,21 @@ export async function readVosEmployeeDirectory() {
     readMemberPages("department", departmentSchema, { sort: "department_id" }),
   ]);
   return projectEmployees(employees, departments).filter(employee => employee.isEmployee);
+}
+
+/**
+ * User ids whose employee record passes the active-member rule.
+ *
+ * Directus has no relation from `cooperative_memberships.user_id` to `user`, so
+ * callers that must restrict a membership query to genuine members need the id
+ * list up front. Applying it in the query (rather than filtering rows in Node)
+ * keeps pagination and `hasMore` correct.
+ */
+export async function readActiveEmployeeUserIds(): Promise<number[]> {
+  const employees = await readMemberPages("user", employeeSchema, {
+    sort: "user_id", filter: { is_employee: { _eq: true } },
+  });
+  return employees.filter(isActiveEmployee).map(employee => employee.user_id);
 }
 
 export async function loadMemberDataset(): Promise<MemberDataset> {
