@@ -9,16 +9,16 @@ function Cell({ grow = 1, header = false }: { grow?: number; header?: boolean })
 }
 function VisualTable({ rows, columns }: { rows: number; columns: number }) {
   const widths = Array.from({ length: columns }, (_, index) => index === 0 ? 1.5 : index === columns - 1 ? 0.8 : 1);
-  return <div className="overflow-hidden rounded-lg border"><div className="flex gap-3 bg-muted/40 p-3">{widths.map((width, index) => <Cell key={index} grow={width} header />)}</div>{Array.from({ length: rows }, (_, row) => <div key={row} className="flex gap-3 border-t p-3">{widths.map((width, index) => <Cell key={index} grow={width} />)}</div>)}</div>;
+  return <div className="overflow-hidden rounded-2xl border border-border/50"><div className="flex gap-3 bg-muted/40 p-3">{widths.map((width, index) => <Cell key={index} grow={width} header />)}</div>{Array.from({ length: rows }, (_, row) => <div key={row} className="flex gap-3 border-t p-3">{widths.map((width, index) => <Cell key={index} grow={width} />)}</div>)}</div>;
 }
 function FieldGrid({ fields = 5 }: { fields?: number }) {
   return <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">{Array.from({ length: fields }, (_, index) => <div key={index} className="space-y-2"><Skeleton className="h-3 w-24" /><Skeleton className="h-9 w-full" /></div>)}</div>;
 }
 function StatCards({ count = 4 }: { count?: number }) {
-  return <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{Array.from({ length: count }, (_, index) => <div key={index} className="space-y-3 rounded-lg border bg-card p-4"><Skeleton className="h-3 w-24" /><Skeleton className="h-6 w-32" /></div>)}</div>;
+  return <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{Array.from({ length: count }, (_, index) => <div key={index} className="space-y-3 rounded-xl border border-border/50 bg-card p-4 shadow-sm"><Skeleton className="h-3 w-24" /><Skeleton className="h-6 w-32" /></div>)}</div>;
 }
 function Pane({ columns = 5 }: { columns?: number }) {
-  return <div className="space-y-3 rounded-lg border bg-card p-4"><div className="flex items-center justify-between gap-3"><Skeleton className="h-5 w-36" /><div className="flex gap-2"><Skeleton className="h-8 w-20" /><Skeleton className="h-8 w-24" /></div></div><VisualTable rows={4} columns={columns} /></div>;
+  return <div className="space-y-3 rounded-2xl border border-border/50 bg-card p-4 shadow-sm"><div className="flex items-center justify-between gap-3"><Skeleton className="h-5 w-36" /><div className="flex gap-2"><Skeleton className="h-8 w-20" /><Skeleton className="h-8 w-24" /></div></div><VisualTable rows={4} columns={columns} /></div>;
 }
 
 export function SetupSkeleton({ label = "Loading reconciliation setup" }: { label?: string }) {
