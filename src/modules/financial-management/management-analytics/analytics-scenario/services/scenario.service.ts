@@ -38,11 +38,15 @@ export async function loadScenario(): Promise<ScenarioPayload> {
     listItems<Row>("ma_scenario", { fields: SCENARIO_FIELDS, sort: "-created_at", limit: 50 }),
   ]);
 
-  const distCompany = companyResult.rows.find((r) => asString(r.code) === "dist");
+  const distCompany = companyResult.rows.find((r) => asString(r.code) === "men2" || asString(r.code) === "dist");
   const distId = distCompany ? num(distCompany.id) : null;
 
   const opexKpiIds = kpiResult.rows
-    .filter((row) => asString(row.kpi_key) === "dist.opex" && (distId === null || num(row.company_id) === distId))
+    .filter(
+      (row) =>
+        (asString(row.kpi_key) === "men2.opex" || asString(row.kpi_key) === "dist.opex") &&
+        (distId === null || num(row.company_id) === distId),
+    )
     .map((row) => num(row.id))
     .filter((id) => id > 0);
 
@@ -67,7 +71,7 @@ export async function loadScenario(): Promise<ScenarioPayload> {
   const baselines: BaselineRow[] = distCompany
     ? [
         {
-          code: "dist",
+          code: "men2",
           name: men2Name,
           kind: "OPERATING",
           revenue: 0,

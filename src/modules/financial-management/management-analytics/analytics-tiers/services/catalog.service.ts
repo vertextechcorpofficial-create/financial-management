@@ -17,6 +17,16 @@ import type {
 const HISTORY = 24;
 const SETTING_KEYS = ["seasonal_targets", "sustained_rule", "confirm_periods", "spike_multiple"];
 const ERP_LIVE_KEYS = new Set([
+  "men2.opex",
+  "men2.ncr",
+  "men2.capa",
+  "men2.abs",
+  "men2.tardy",
+  "men2.ot",
+  "men2.fill",
+  "men2.otif",
+  "men2.pick",
+  "men2.freight",
   "dist.opex",
   "dist.ncr",
   "dist.capa",
@@ -214,7 +224,7 @@ export async function loadCatalog(query: CatalogQuery): Promise<CatalogPayload> 
 
   const mappedCompanies = companyRows.rows
     .map((row) => mapCompany(row))
-    .filter((company) => company.is_active && company.code === "dist")
+    .filter((company) => company.is_active && (company.code === "men2" || company.code === "dist"))
     .map((company) => ({ ...company, name: men2Name, industry: "Distribution" }));
   const companies = new Map(mappedCompanies.map((company) => [company.id, company]));
   const liveKpiRows = kpiRows.rows.filter(
@@ -308,7 +318,7 @@ export async function loadCatalogDetail(kpiId: number): Promise<CatalogDetail | 
   ]);
   const mappedCompanies = companyRows.rows
     .map((row) => mapCompany(row))
-    .filter((company) => company.code === "dist")
+    .filter((company) => company.code === "men2" || company.code === "dist")
     .map((company) => ({ ...company, name: men2Name, industry: "Distribution" }));
   const companies = new Map(mappedCompanies.map((company) => [company.id, company]));
   const [row] = await buildRows(raw.rows, companies, policy);

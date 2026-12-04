@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { readPettyCash } from "../../_spring";
+import { readPrintCompany } from "../../_company";
 import { fileError, readVoucherFile } from "../../disbursement/_files";
 import { approvalPdf } from "../_print";
 import type { VoucherOperations } from "@/modules/financial-management/petty-cash/voucher-types";
@@ -16,6 +17,9 @@ async function forward(request: NextRequest, { params }: Context) {
     const upstream = await readPettyCash(`disbursement-approval/${p[0]}/${p[1]}`);
     if (!upstream.ok) return upstream;
     const data = await upstream.json() as VoucherOperations | VoucherDecision, decision = "before" in data ? data : undefined, value = "before" in data ? data.before : data;
+    const company = await readPrintCompany({ workspace: "disbursement-approval", fundId: value.voucher.fundId });
+    if (company instanceof Response) return company;
+    value.company = company;
     const bytes = approvalPdf(value, decision);
     const response = new Response(Buffer.from(bytes), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${value.voucher.docNo.replace(/[^a-zA-Z0-9_-]/g, "_")}-approval${decision ? `-${decision.eventId}` : ""}.pdf"`, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
     for (const cookie of upstream.headers.getSetCookie()) response.headers.append("Set-Cookie", cookie);

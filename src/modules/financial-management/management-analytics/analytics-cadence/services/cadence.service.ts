@@ -20,6 +20,16 @@ import type {
 type Json = Record<string, unknown>;
 
 const ERP_LIVE_KEYS = new Set([
+  "men2.opex",
+  "men2.ncr",
+  "men2.capa",
+  "men2.abs",
+  "men2.tardy",
+  "men2.ot",
+  "men2.fill",
+  "men2.otif",
+  "men2.pick",
+  "men2.freight",
   "dist.opex",
   "dist.ncr",
   "dist.capa",
@@ -147,7 +157,7 @@ export async function loadCadence(requested?: string): Promise<CadencePayload> {
 
   const codes = new Map<number, { code: string; name: string; kind: string }>();
   for (const row of companyRows.rows) {
-    if (asString(row.code) === "dist") {
+    if (asString(row.code) === "men2" || asString(row.code) === "dist") {
       codes.set(asNumber(row.id), {
         code: asString(row.code),
         name: men2Name,

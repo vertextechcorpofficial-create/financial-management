@@ -33,6 +33,7 @@ type Draft = {
 };
 
 const endpoint = "/api/fm/cooperative/loans/enrollment";
+const saveEndpoint = "/api/fm/cooperative/loans";
 const methodLabels = { diminishing: "Diminishing balance", flat: "Flat", upfront: "Upfront interest", markup: "Markup" };
 const frequencyLabels = { cutoff: "Every cutoff", monthly: "Monthly" };
 const modeLabels = { payroll: "Salary deduction", otc: "Over the counter" };
@@ -250,7 +251,7 @@ export function LoanEnrollmentDialog({ onClose, onSaved, revisionId }: {
     try {
       const body = { draft: JSON.parse(payload), signed, fingerprint: preview.fingerprint, requestKey };
       const result = await memberFetch<LoanEnrollmentResult>(
-        revising ? `/api/fm/cooperative/loans/${revisionId}/revision` : endpoint,
+        revising ? `/api/fm/cooperative/loans/${revisionId}/revision` : saveEndpoint,
         {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify(revising ? { ...body, revision: seed?.canRevise ? seed.revision : 0 } : body),

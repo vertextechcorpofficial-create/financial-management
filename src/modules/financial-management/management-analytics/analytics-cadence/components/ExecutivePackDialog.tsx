@@ -224,7 +224,7 @@ export function ExecutivePackDialog({
             <div>
               <DialogTitle>Executive Decision Pack · {payload.period}</DialogTitle>
               <DialogDescription>
-                {compareLabel} · Display currency: {currency}. Export as PDF, CSV, or clean print view.
+                {compareLabel} · {currency}
               </DialogDescription>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">

@@ -7,6 +7,16 @@ import type { CoverageRow, DataPayload, GateResult, ReadingBody, RunRow, SourceR
 type Json = Record<string, unknown>;
 
 const ERP_LIVE_KEYS = new Set([
+  "men2.opex",
+  "men2.ncr",
+  "men2.capa",
+  "men2.abs",
+  "men2.tardy",
+  "men2.ot",
+  "men2.fill",
+  "men2.otif",
+  "men2.pick",
+  "men2.freight",
   "dist.opex",
   "dist.ncr",
   "dist.capa",
@@ -210,7 +220,7 @@ export async function loadData(requested?: string): Promise<DataPayload> {
   ]);
 
   const filteredCompanies = companyRows.rows
-    .filter((row) => asString(row.code) === "dist")
+    .filter((row) => asString(row.code) === "men2" || asString(row.code) === "dist")
     .map((row) => ({ id: asNumber(row.id), code: asString(row.code), name: men2Name }));
   const companies = new Map(filteredCompanies.map((row) => [row.id, { code: row.code, name: row.name }]));
 
@@ -228,7 +238,7 @@ export async function loadData(requested?: string): Promise<DataPayload> {
   coverage.missingKpis = coverage.missingKpis.map((row) => {
     const kpi = Array.from(byId.values()).find((item) => asString(item.kpi_key) === row.kpi_key);
     const company = kpi ? companies.get(asNumber(kpi.company_id)) : undefined;
-    return { ...row, companyCode: company?.code ?? "dist" };
+    return { ...row, companyCode: company?.code ?? "men2" };
   });
 
   const feeds = new Map<string, { kpis: Set<number>; companies: Set<number> }>();
@@ -420,7 +430,8 @@ async function pullFromErp(
   let skipped = 0;
   for (const reading of payload.data.readings ?? []) {
     const key = asString(reading.kpiKey);
-    const kpiId = idByKey.get(key);
+    const kpiId =
+      idByKey.get(key) ?? (key.startsWith("dist.") ? idByKey.get(`men2.${key.slice(5)}`) : undefined);
     if (!kpiId || reading.value === null || typeof reading.value !== "number" || !Number.isFinite(reading.value)) {
       skipped += 1;
       continue;

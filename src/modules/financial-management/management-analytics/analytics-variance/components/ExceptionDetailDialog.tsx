@@ -347,7 +347,7 @@ export function ExceptionDetailDialog({
                   <SelectTrigger className="h-9" aria-label="Accountable owner position">
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent position="popper" sideOffset={4} className="max-h-60 [&_[data-slot=select-item]]:whitespace-nowrap">
                     {uniquePositions.map((pos) => (
                       <SelectItem key={pos} value={pos}>
                         {pos === suggested ? `${pos} (suggested)` : pos}

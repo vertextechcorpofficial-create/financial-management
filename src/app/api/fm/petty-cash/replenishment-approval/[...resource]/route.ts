@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { readPettyCash } from "../../_spring";
+import { readPrintCompany } from "../../_company";
 import { fileError, readVoucherFile } from "../../disbursement/_files";
 import { replenishmentPdf } from "../../replenishment/_print";
 import { cashCountPdf } from "../../master-list/_print";
@@ -15,7 +16,11 @@ async function forward(request: NextRequest, { params }: Context) {
     if (method === "GET" && count && p.length === 3 && p[2] === "print") {
       const source = await readPettyCash(`replenishment-approval/counts/${p[1]}/print-data`);
       if (!source.ok) return source;
-      const bytes = cashCountPdf(await source.json());
+      const data = await source.json();
+      const company = await readPrintCompany({ workspace: "replenishment-approval", fundId: data?.count?.fundId });
+      if (company instanceof Response) return company;
+      data.company = company;
+      const bytes = cashCountPdf(data);
       const response = new Response(Buffer.from(bytes), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="cash-count-${p[1]}.pdf"`, "Cache-Control": "private, no-store" } });
       for (const cookie of source.headers.getSetCookie()) response.headers.append("Set-Cookie", cookie);
       return response;
@@ -33,7 +38,10 @@ async function forward(request: NextRequest, { params }: Context) {
     if (!upstream.ok) return upstream;
     const data = await upstream.json() as ReplenishmentReview, doc = data.row.request;
     if (!doc.snapshot) return fileError("The submitted request snapshot is unavailable.", 409);
-    const bytes = replenishmentPdf(doc.snapshot, doc, { original: data.row.journal?.number, variance: data.row.varianceJournal?.number });
+    const company = await readPrintCompany({ workspace: "replenishment-approval", fundId: doc.fundId });
+    if (company instanceof Response) return company;
+    doc.snapshot.company = company;
+    const bytes = replenishmentPdf(doc.snapshot, doc, { original: data.row.journal?.number, variance: data.row.varianceJournal?.number, correction: data.row.correctionJournal?.number });
     const response = new Response(Buffer.from(bytes), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${doc.docNo}-replenishment.pdf"`, "Cache-Control": "no-store" } });
     for (const cookie of upstream.headers.getSetCookie()) response.headers.append("Set-Cookie", cookie);
     return response;

@@ -129,7 +129,10 @@ export interface CompanyScorecardRow {
   name: string;
   industry: string;
   revenueWeight: number | null;
+  kpiCount?: number;
+  hasSample?: boolean;
   health: number | null;
+  healthHistory?: Array<{ period: string; value: number | null }>;
   onTrack: number;
   watch: number;
   breach: number;
