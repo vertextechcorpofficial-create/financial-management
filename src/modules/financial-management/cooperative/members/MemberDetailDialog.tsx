@@ -158,9 +158,6 @@ export function MemberDetailDialog({ userId, onClose, onDocumentsChanged }: {
                     ["Savings per cutoff", peso(current.savingsPerCutoff)],
                     ["Opening deposit", peso(current.openingDeposit)],
                     ["Beneficiary", current.beneficiary || "-"],
-                    ["Policy revision", current.policyRevision],
-                    ["Journal entry", <span key="journal" className="font-mono text-xs">{current.journalNo ?? "-"}</span>],
-                    ["Official receipt", <span key="receipt" className="font-mono text-xs">{current.orNo ?? "No counter receipt"}</span>],
                   ]} />
                 ) : (
                   <EmptyState>This employee has not joined the Cooperative yet.</EmptyState>
@@ -169,8 +166,6 @@ export function MemberDetailDialog({ userId, onClose, onDocumentsChanged }: {
 
               <Panel title="Account summary">
                 <Kv rows={[
-                  ["HR employee number", item.employeeNumber],
-                  ["Department", item.departmentName ?? "No department"],
                   ["Posted savings", postedSavings],
                   ["Maintaining balance", maintainingBalance],
                   ["Pending withdrawals", pendingWithdrawals],

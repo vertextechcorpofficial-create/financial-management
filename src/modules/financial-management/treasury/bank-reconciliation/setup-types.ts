@@ -24,6 +24,7 @@ export type LedgerJournalDetails = {
 };
 export type ReconciliationPeriod = PeriodDraft & {
   id: number; version: number; status: "OPEN" | "CLOSED"; bank: BankConfiguration;
+  departmentId: number | null;
   ledgerBlockers: string[]; ledgerBalance: string | null; ledgerAsOf: string | null; updatedAt: string;
   setupWarning?: string; changedSources?: number;
   ledgerSignature?: string | null;
