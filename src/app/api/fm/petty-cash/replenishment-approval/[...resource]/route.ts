@@ -3,7 +3,8 @@ import { readPettyCash } from "../../_spring";
 import { readPrintCompany } from "../../_company";
 import { fileError, readVoucherFile } from "../../disbursement/_files";
 import { replenishmentPdf } from "../../replenishment/_print";
-import { cashCountPdf } from "../../master-list/_print";
+import { readCashCountHistory, readSavedCashCount } from "../../cash-count/_history";
+import { handleCountDecision } from "../_count-decision";
 import type { ReplenishmentReview } from "@/modules/financial-management/petty-cash/replenishment-types";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,23 +14,14 @@ async function forward(request: NextRequest, { params }: Context) {
   const { resource: p } = await params, method = request.method;
   if (p[0] === "counts") {
     const count = id(p[1] || "");
+    if (method === "GET" && p.length === 1) return readCashCountHistory(request, "replenishment-approval");
     if (method === "GET" && count && p.length === 3 && p[2] === "print") {
-      const source = await readPettyCash(`replenishment-approval/counts/${p[1]}/print-data`);
-      if (!source.ok) return source;
-      const data = await source.json();
-      const company = await readPrintCompany({ workspace: "replenishment-approval", fundId: data?.count?.fundId });
-      if (company instanceof Response) return company;
-      data.company = company;
-      const bytes = cashCountPdf(data);
-      const response = new Response(Buffer.from(bytes), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="cash-count-${p[1]}.pdf"`, "Cache-Control": "private, no-store" } });
-      for (const cookie of source.headers.getSetCookie()) response.headers.append("Set-Cookie", cookie);
-      return response;
+      return readSavedCashCount(request, p[1], true, "replenishment-approval");
     }
-    const valid = method === "GET" && (p.length === 1 || count && p.length === 2) || method === "POST" && count && p.length === 3 && ["approve", "reject"].includes(p[2]);
-    if (!valid) return fileError("Unknown count approval resource or action.", 404);
-    let body: string | undefined;
-    if (method === "POST") { try { body = JSON.stringify(await request.json()); } catch { return fileError("Send a valid count decision.", 400); } }
-    return readPettyCash(`replenishment-approval/${p.join("/")}${request.nextUrl.search}`, { method, body, signal: request.signal });
+    if (method === "GET" && count && p.length === 2) return handleCountDecision(request, p[1]);
+    if (method === "POST" && count && p.length === 3 && (p[2] === "approve" || p[2] === "reject"))
+      return handleCountDecision(request, p[1], p[2]);
+    return fileError("Unknown count approval resource or action.", 404);
   }
   const record = p[0] === "requests" && id(p[1] || "");
   if (record && method === "GET" && p.length === 4 && p[2] === "attachments" && id(p[3])) return readVoucherFile(p[1], p[3], request.nextUrl.searchParams.get("view") === "preview", "replenishment-approval/requests");

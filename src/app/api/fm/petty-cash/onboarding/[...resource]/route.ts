@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { onboardingCompanies } from "@/modules/financial-management/petty-cash/server/onboarding-companies";
+import { withDirectusPettyCashAccess } from "../../_directus-access";
 import { readPettyCash } from "../../_spring";
 
 export const runtime = "nodejs";
@@ -19,6 +21,9 @@ async function forward(request: NextRequest, context: Context) {
     || method === "POST" && (resource.length === 1 && ["payees", "tax-rules"].includes(resource[0]) || resource.length === 2 && resource[0] === "funds" && resource[1] === "submit" || resource.length === 3 && resource[0] === "funds" && resource[2] === "delete");
   if (method === "GET" && resource[0] === "funds" && resource[1] === "submit") return NextResponse.json({ message: "This action is unavailable." }, { status: 405, headers: { "Cache-Control": "no-store" } });
   if (!writable) return NextResponse.json({ message: "This action is unavailable." }, { status: 405, headers: { "Cache-Control": "no-store" } });
+  if (method === "GET" && resource.length === 1 && resource[0] === "companies") {
+    return withDirectusPettyCashAccess(request, "onboarding", () => onboardingCompanies(request.signal));
+  }
   let body: string | undefined;
   if (method !== "GET") {
     try { body = JSON.stringify(await request.json()); }

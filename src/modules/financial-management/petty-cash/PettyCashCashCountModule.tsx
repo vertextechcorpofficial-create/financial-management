@@ -67,7 +67,6 @@ export default function PettyCashCashCountModule({ actorName }: { actorId: numbe
     {fund && <div className="max-w-xl"><FundSelect label="Fund" funds={funds.data || []} value={fund.id} onChange={value => { if (value !== null) setSelected(value); }} /></div>}
     {fund && pendingRead.error && <MasterError error={pendingRead.error} retry={pendingRead.refresh} title="Unable to check pending cash counts" />}
     {fund && pendingLoading && <FormSkeleton label="Checking for a pending cash count" fields={1} />}
-    {fund && pendingCurrent && !pendingRead.error && pending && <OnboardingFeedback tone="warning" title="A cash count is pending approval" action={{ label: "Refresh status", onClick: pendingRead.refresh }}><p>A cash count ({pending.docNo}) for {fund.docNo} - {fund.name} is currently pending approval. Please approve or reject it before recording a new count.</p><p className="text-xs">Recorded {dateTime(pending.recordedAt)}.</p></OnboardingFeedback>}
     {fund && pendingCurrent && !pendingRead.error && !pending && (denominations.data ? <CountEditor key={`${fund.id}:${revision}`} fund={fund} denominations={denominations.data} actorName={actorName} onSaved={saved} reloadFund={funds.refresh} /> : denominations.loading && <TableSkeleton label="Loading denominations" rows={5} columns={3} />)}
     <CountHistory funds={funds.data} refreshToken={historyRevision} />
   </section>;

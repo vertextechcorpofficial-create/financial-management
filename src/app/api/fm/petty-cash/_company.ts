@@ -5,7 +5,7 @@ export type PrintCompany = Record<string, string>;
 const DIRECTUS_URL = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim().replace(/\/$/, "");
 const DIRECTUS_TOKEN = (process.env.DIRECTUS_STATIC_TOKEN || "").trim();
 
-async function logoDataUrl(value: string): Promise<string | null> {
+export async function logoDataUrl(value: string): Promise<string | null> {
   if (!value) return null;
   if (value.startsWith("data:image/")) return value;
   if (!DIRECTUS_URL || !DIRECTUS_TOKEN) return null;
