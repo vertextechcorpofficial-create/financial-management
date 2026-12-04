@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, XCircle } from "lucide-react";
+import { CheckCircle2, MinusCircle, XCircle } from "lucide-react";
 
 import { Panel, PanelHead } from "./BoardKit";
 import { useErpEndpoint } from "./useErpEndpoint";
@@ -36,11 +36,11 @@ interface HealthStream {
   companyCode?: string;
   streamKey: string;
   name: string;
-  stewardPosition?: string;
-  lastRecordAt?: string;
-  status: string;
+  stewardPosition?: string | null;
+  lastRecordAt?: string | null;
+  status: string | null;
   pendingCount?: number;
-  note?: string;
+  note?: string | null;
 }
 
 interface SourcesHealthPayload {
@@ -108,34 +108,58 @@ export function ErpDataHealthPanel({ period, companyCode = "ALL" }: { period: st
         {
           key: "COMPLETENESS",
           label: "Completeness",
-          passed: Boolean(reconData.completeness?.passed),
-          detail: `${reconData.completeness?.unmappedFieldCount ?? 0} unmapped critical fields`,
+          state: reconData.completeness ? (reconData.completeness.passed ? "PASS" : "FAIL") : "PENDING",
+          detail: reconData.completeness
+            ? `${reconData.completeness.unmappedFieldCount ?? 0} unmapped critical fields`
+            : "Not checked yet",
         },
         {
           key: "RECONCILIATION",
           label: "GL Reconciliation",
-          passed: (reconData.glReconciliation ?? []).every((g) => g.passed),
-          detail: `${reconData.glReconciliation?.length ?? 0} subledger-to-GL ties checked`,
+          state:
+            reconData.glReconciliation && reconData.glReconciliation.length > 0
+              ? reconData.glReconciliation.every((g) => g.passed)
+                ? "PASS"
+                : "FAIL"
+              : "PENDING",
+          detail:
+            reconData.glReconciliation && reconData.glReconciliation.length > 0
+              ? `${reconData.glReconciliation.length} subledger-to-GL ties checked`
+              : "Pending GL tie-out",
         },
         {
           key: "INTERCOMPANY",
           label: "Intercompany Matching",
-          passed:
-            intercompanyBalances.length > 0 &&
-            intercompanyBalances.every((b) => Number.isFinite(b.ourRecordedAmount)),
-          detail: `${intercompanyBalances.length} counterparty balances reported`,
+          state:
+            intercompanyBalances.length > 0
+              ? intercompanyBalances.every((b) => Number.isFinite(b.ourRecordedAmount))
+                ? "PASS"
+                : "FAIL"
+              : "PENDING",
+          detail:
+            intercompanyBalances.length > 0
+              ? `${intercompanyBalances.length} counterparty balances reported`
+              : "No intercompany balances reported",
         },
         {
           key: "DEDUPLICATION",
           label: "Deduplication",
-          passed: Boolean(reconData.deduplication?.passed),
-          detail: reconData.deduplication?.note || `${reconData.deduplication?.duplicatesRemovedCount ?? 0} duplicates removed`,
+          state: reconData.deduplication ? (reconData.deduplication.passed ? "PASS" : "FAIL") : "PENDING",
+          detail: reconData.deduplication
+            ? reconData.deduplication.note || `${reconData.deduplication.duplicatesRemovedCount ?? 0} duplicates removed`
+            : "Not checked yet",
         },
         {
           key: "REFERENTIAL_INTEGRITY",
           label: "Referential Integrity",
-          passed: Boolean(reconData.referentialIntegrity?.passed),
-          detail: `${reconData.referentialIntegrity?.orphanRecordCount ?? 0} orphan unit/site records`,
+          state: reconData.referentialIntegrity
+            ? reconData.referentialIntegrity.passed
+              ? "PASS"
+              : "FAIL"
+            : "PENDING",
+          detail: reconData.referentialIntegrity
+            ? `${reconData.referentialIntegrity.orphanRecordCount ?? 0} orphan unit/site records`
+            : "Not checked yet",
         },
       ]
     : [];
@@ -157,17 +181,21 @@ export function ErpDataHealthPanel({ period, companyCode = "ALL" }: { period: st
             gates.map((g) => (
               <div key={g.key} className="flex items-center justify-between gap-3 py-2.5 text-xs">
                 <div className="flex items-center gap-2 min-w-0">
-                  {g.passed ? (
+                  {g.state === "PASS" ? (
                     <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
-                  ) : (
+                  ) : g.state === "FAIL" ? (
                     <XCircle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden />
+                  ) : (
+                    <MinusCircle className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                   )}
                   <div className="min-w-0">
                     <p className="font-medium text-foreground">{g.label}</p>
                     <p className="truncate text-[11px] text-muted-foreground">{g.detail}</p>
                   </div>
                 </div>
-                <StatusBadge tone={g.passed ? "success" : "danger"}>{g.passed ? "Pass" : "Fail"}</StatusBadge>
+                <StatusBadge tone={g.state === "PASS" ? "success" : g.state === "FAIL" ? "danger" : "neutral"}>
+                  {g.state === "PASS" ? "Pass" : g.state === "FAIL" ? "Fail" : "Not run"}
+                </StatusBadge>
               </div>
             ))
           )}
@@ -202,8 +230,8 @@ export function ErpDataHealthPanel({ period, companyCode = "ALL" }: { period: st
                     {s.pendingCount ? ` · ${s.pendingCount} pending` : ""}
                   </p>
                 </div>
-                <StatusBadge tone={s.status === "OK" ? "success" : "warning"}>
-                  {s.status === "OK" ? "Fresh" : s.status}
+                <StatusBadge tone={s.status === "OK" ? "success" : s.status ? "warning" : "neutral"}>
+                  {s.status === "OK" ? "Fresh" : (s.status ?? "Unknown")}
                 </StatusBadge>
               </div>
             ))
