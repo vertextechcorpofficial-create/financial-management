@@ -1,9 +1,14 @@
 "use client";
 
 import { Fragment, useEffect, useState } from "react";
+import { Banknote, BookOpen, Clock, FileDown, FileSpreadsheet, Landmark, RefreshCw, Scale, Send } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { BankAccountReference, BankReconciliationContext } from "./reference-types";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import type { BankAccountReference, BankReconciliationContext, DepartmentReference } from "./reference-types";
 import { getBankReconciliationContext } from "./providers/bankReconciliationReferencesApi";
 import { usePostingPeriod } from "./hooks/usePostingPeriod";
 import { PostingJournalActions } from "./components/PostingJournalActions";
@@ -17,74 +22,218 @@ import { JOURNAL_TOTALS_NOTE, postingStatus } from "./services/postingExport";
 import { exportTime } from "./services/reconcileExport";
 import { HistorySkeleton, PostingSkeleton, ProofSkeleton } from "./components/BankReconciliationSkeletons";
 import { JOURNAL_STATUSES, matchesJournal, type JournalStatusFilter } from "./utils/journalFilters";
+import { PageHeader } from "./components/ui/PageHeader";
+import { SectionCard } from "./components/ui/SectionCard";
+import { MetricCard, MetricGrid } from "./components/ui/MetricCard";
+import { StatusBadge, statusTone } from "./components/ui/StatusBadge";
+import { FilterBar, FilterField, SearchInput, ClearFiltersButton } from "./components/ui/FilterBar";
+import { EmptyState, ErrorAlert, InlineNotice } from "./components/ui/Feedback";
+import { displayDate } from "./components/ui/format";
+
+function entryTotals(entry: PostingEntry) {
+  return entry.lines.reduce((total, line) => ({
+    debit: total.debit + Number(line.debit || 0),
+    credit: total.credit + Number(line.credit || 0)
+  }), { debit: 0, credit: 0 });
+}
 
 export default function BankReconciliationPostingModule() {
   const [context, setContext] = useState<BankReconciliationContext | null>(null), [accessError, setAccessError] = useState("");
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
-  useEffect(() => { const controller = new AbortController(); getBankReconciliationContext(controller.signal).then(value => { if (!value.workspaces.some(w => w.key === "posting")) throw new Error("Posting module access is required."); setContext(value); }).catch(e => { if (!controller.signal.aborted) setAccessError(e.message); }); return () => controller.abort(); }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    getBankReconciliationContext(controller.signal).then(value => {
+      if (!value.workspaces.some(w => w.key === "posting")) throw new Error("Posting module access is required.");
+      setContext(value);
+    }).catch(e => { if (!controller.signal.aborted) setAccessError(e.message); });
+    return () => controller.abort();
+  }, []);
   const posting = usePostingPeriod(context !== null), { data, loading, saving } = posting;
   const journal = data || posting.retainedData;
   const scope = journal ? `${journal.period.bankId}:${journal.period.id}:${journal.period.lifecycle?.closureId || "open"}` : "";
   const [filters, setFilters] = useState({ scope, search: "", status: "ALL" as JournalStatusFilter });
   if (filters.scope !== scope) setFilters({ scope, search: "", status: "ALL" });
+  const filterKey = `${filters.search}|${filters.status}`;
+  const [expandedState, setExpandedState] = useState<{ scope: string; filterKey: string; keys: Set<string> }>({ scope: "", filterKey: "", keys: new Set() });
+  const expanded = expandedState.scope === scope && expandedState.filterKey === filterKey ? expandedState.keys : new Set<string>();
   const filtered = Boolean(filters.search.trim() || filters.status !== "ALL");
   const visible = new Set(journal?.entries.filter(entry => matchesJournal(entry, filters.search, filters.status)).map(entry => entry.key));
-  const period = data?.period, postingBusy = loading || saving || posting.operating || posting.exporting !== null, busy = postingBusy || lifecycleBusy;
-  const controlsBusy = saving || posting.operating || posting.exporting !== null || lifecycleBusy || Boolean(posting.pendingRequest);
+  const visibleEntries = journal?.entries.filter(entry => visible.has(entry.key)) || [];
+  const period = data?.period, postingBusy = loading || saving || posting.savingDepartment || posting.operating || posting.exporting !== null, busy = postingBusy || lifecycleBusy;
+  const controlsBusy = saving || posting.savingDepartment || posting.operating || posting.exporting !== null || lifecycleBusy || Boolean(posting.pendingRequest);
   const money = (value: string | null | undefined) => value == null ? loading ? "Loading…" : "Unavailable" : transactionMoney(value, period?.currency || posting.bank?.currency || "PHP");
-  if (accessError) return <p role="alert" className="rounded-lg border border-destructive p-4 text-sm text-destructive">{accessError}</p>;
+  if (accessError) return <ErrorAlert title="Posting unavailable" message={accessError} />;
   if (!context) return <PostingSkeleton label="Loading Posting" />;
-  const cards = [["ledgerBefore", "Ledger before adjustments"], ["postedCashEffect", "Confirmed net cash effect"], ["ledgerAfter", "Ledger after posting"], ["adjustedBookBalance", "Adjusted book balance"], ["stillToPost", "Still to post"]] as const;
+  const cards = [
+    { key: "ledgerBefore", label: "Ledger before adjustments", icon: BookOpen, tone: "info" as const },
+    { key: "postedCashEffect", label: "Confirmed net cash effect", icon: Banknote, tone: "info" as const },
+    { key: "ledgerAfter", label: "Ledger after posting", icon: Landmark, tone: "info" as const },
+    { key: "adjustedBookBalance", label: "Adjusted book balance", icon: Scale, tone: "info" as const },
+    { key: "stillToPost", label: "Still to post", icon: Clock, tone: Number(data?.summary.stillToPost || 0) === 0 ? "success" as const : "warning" as const }
+  ] as const;
   const ready = data?.entries.filter(entry => entry.canPost) || [];
   const batchContext = Boolean(journal && journal.period.status !== "CLOSED" && journal.entries.length);
   const actionsDisabled = !data || loading || saving || posting.operating || posting.exporting !== null || lifecycleBusy || Boolean(posting.pendingRequest);
   const dateActionsDisabled = actionsDisabled || posting.dateBlocked;
-  return <section aria-label="Bank reconciliation Posting" className="space-y-6" aria-busy={busy} onPointerDownCapture={e => {
+
+  function toggleEntry(key: string) {
+    setExpandedState(current => {
+      const keys = current.scope === scope && current.filterKey === filterKey ? new Set(current.keys) : new Set<string>();
+      if (keys.has(key)) keys.delete(key);
+      else keys.add(key);
+      return { scope, filterKey, keys };
+    });
+  }
+
+  function linesTable(entry: PostingEntry) {
+    return <div className="overflow-x-auto rounded-xl border border-border/50 bg-background">
+      <Table>
+        <TableHeader><TableRow><TableHead>Account</TableHead><TableHead>Department</TableHead><TableHead className="text-right">Debit</TableHead><TableHead className="text-right">Credit</TableHead></TableRow></TableHeader>
+        <TableBody>
+          {entry.lines.map((line, index) => <TableRow key={index}>
+            <TableCell className="max-w-[420px] break-words">{line.account ? `${line.account.code} · ${line.account.name}` : <span className="text-destructive">{line.role === "CASH" ? "Cash in Bank not configured" : "No account"}</span>}</TableCell>
+            <TableCell>{line.departmentId ?? "—"}</TableCell>
+            <TableCell className="text-right tabular-nums">{line.debit === "0.00" ? "" : money(line.debit)}</TableCell>
+            <TableCell className="text-right tabular-nums">{line.credit === "0.00" ? "" : money(line.credit)}</TableCell>
+          </TableRow>)}
+        </TableBody>
+      </Table>
+    </div>;
+  }
+
+  function entryMeta(entry: PostingEntry) {
+    return <div className="min-w-0 space-y-1">
+      <p className="break-words">{entry.explanation}</p>
+      <p className="text-xs text-muted-foreground">Source: {entry.sourceLabel}</p>
+      {entry.importReference ? <p className="text-xs text-muted-foreground">Import reference: {entry.importReference}</p> : null}
+      {entry.postedBy ? <p className="text-xs text-muted-foreground">Posted by {entry.postedBy}{entry.postedAt ? ` · ${exportTime(entry.postedAt)}` : ""}</p> : null}
+      {entry.lastError ? <p className="text-xs text-destructive">{entry.lastError}</p> : null}
+      {entry.stale ? <p className="text-xs text-destructive">The source changed. Withdraw this attempt before preparing the corrected journal.</p> : null}
+      {entry.issues.map(issue => <p key={issue} className="text-xs text-destructive">{issue}</p>)}
+    </div>;
+  }
+
+  function entryActions(entry: PostingEntry) {
+    return <div className="flex flex-wrap items-center justify-end gap-1">
+      <Button type="button" size="sm" variant="ghost" onClick={() => toggleEntry(entry.key)}>{expanded.has(entry.key) ? "Hide lines" : "View lines"}</Button>
+      <PostingJournalActions entry={entry} disabled={actionsDisabled} dateDisabled={posting.dateBlocked} hidden={!data || !visible.has(entry.key)} run={posting.run} />
+    </div>;
+  }
+
+  return <section aria-label="Bank reconciliation Posting" className="mx-auto w-full max-w-[1600px] space-y-6" aria-busy={busy} onPointerDownCapture={e => {
     // Keep a date-action click intact: its handler saves the date before acting.
     if (e.button === 0 && e.target instanceof Element && e.target.closest("button[data-posting-date-action]") && document.activeElement?.id === "posting-date") e.preventDefault();
   }}>
-    <div className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-2xl font-semibold tracking-tight">Posting</h1><p className="mt-2 text-sm text-muted-foreground">Review the adjusting entries. Accounts are chosen in Reconcile and are read-only here.</p></div><div className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={!posting.canRefresh || busy} onClick={posting.refresh}>Refresh data</Button></div></div>
-    <div className="flex flex-wrap items-center justify-between gap-2"><PeriodHistoryChoice period={period} disabled={controlsBusy} onSelect={posting.selectPeriod} /><div className="flex flex-wrap gap-2"><Button type="button" data-posting-date-action variant="outline" disabled={dateActionsDisabled} onClick={() => { void posting.exportFile("xlsx"); }}>{posting.exporting === "xlsx" ? "Generating Excel…" : "Export to Excel"}</Button><Button type="button" data-posting-date-action variant="outline" disabled={dateActionsDisabled} onClick={() => { void posting.exportFile("pdf"); }}>{posting.exporting === "pdf" ? "Generating PDF…" : "Download PDF"}</Button></div></div>
-    {journal && <PeriodLifecycle key={journal.period.id} period={journal.period} workspace="posting" eligibility={data?.closureEligibility} disabled={postingBusy || Boolean(posting.pendingRequest)} readUnavailable={!data} onBusy={setLifecycleBusy} onDone={posting.selectPeriod} before={posting.prepareLifecycle} />}
-    <section aria-label="Posting period" className="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-2 xl:grid-cols-4">
-      <ReferenceChoice label="Bank account" resource="bank-accounts" selected={posting.bank} disabled={controlsBusy} onSelect={item => { void posting.selectBank(item as BankAccountReference); }} />
-      <div className="min-w-0"><p className="text-xs text-muted-foreground">Entity</p><p className="mt-2 break-words text-sm">{data?.entity?.name || (loading ? "Loading…" : posting.loadError ? "Unavailable" : "Entity not set")}</p></div>
-      <div><p className="text-xs text-muted-foreground">Period ended</p><p className="mt-2 text-sm">{period?.periodEnd || (loading ? "Loading…" : posting.loadError ? "Unavailable" : "Not set")}</p></div><div><p className="text-xs text-muted-foreground">Currency / status</p><p className="mt-2 text-sm">{period ? `${period.currency} · ${period.status === "CLOSED" ? "Closed" : "Open"}` : posting.bank?.currency || (loading ? "Loading…" : posting.loadError ? "Unavailable" : "Select a bank account")}</p></div>
-    </section>
-    {posting.error && <p role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{posting.error}</p>}
-    {posting.loadError && <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 p-3 text-sm text-destructive"><span>{posting.loadError}</span>{posting.canRefresh && <Button type="button" variant="outline" disabled={busy} onClick={posting.retry}>Retry loading Posting</Button>}</div>}
-    {posting.pendingRequest && <div className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-300 p-3 text-sm"><span>Request {posting.pendingRequest.command.requestId}: confirm its outcome before starting another operation.</span><Button type="button" variant="outline" disabled={busy} onClick={() => { void posting.recover(false); }}>Check request</Button><Button type="button" variant="outline" disabled={busy} onClick={() => { void posting.recover(true); }}>Retry same request</Button></div>}
-    {posting.message && <p aria-live="polite" className="text-sm text-muted-foreground">{posting.message}</p>}
-    {period && <div className="space-y-1 text-sm text-amber-700 dark:text-amber-400">{[...period.ledgerBlockers, period.setupWarning].filter(Boolean).map(issue => <p key={issue}>{issue}</p>)}</div>}
-    {!data && loading ? <ProofSkeleton label="Loading Posting summary" count={5} /> : <section aria-label="Posting summary" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">{cards.map(([key, label]) => <div key={key} className="min-w-0 rounded-lg border bg-card p-4"><p className="text-xs text-muted-foreground">{label}</p><p aria-label={label} className="mt-2 break-words text-lg font-semibold tabular-nums">{money(data?.summary[key])}</p></div>)}</section>}
-    <section aria-label="Journal entries" className="space-y-4 rounded-lg border bg-card p-4">
-      <div className="max-w-lg space-y-2 text-sm">
-        <label htmlFor="posting-date" className="block font-medium">Posting date</label>
+    <PageHeader
+      icon={Send}
+      title="Posting"
+      description="Review the adjusting entries, post them to the GL, and close the reconciled period. Accounts are chosen in Reconcile and are read-only here."
+      actions={<>
+        <Button type="button" variant="outline" size="icon" aria-label="Refresh data" title="Refresh data" disabled={!posting.canRefresh || busy} onClick={posting.refresh}><RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /></Button>
+        <Button type="button" variant="outline" disabled={dateActionsDisabled} onClick={() => { void posting.exportFile("xlsx"); }}><FileSpreadsheet className="mr-1 h-4 w-4" />{posting.exporting === "xlsx" ? "Generating Excel…" : "Export to Excel"}</Button>
+        <Button type="button" variant="outline" disabled={dateActionsDisabled} onClick={() => { void posting.exportFile("pdf"); }}><FileDown className="mr-1 h-4 w-4" />{posting.exporting === "pdf" ? "Generating PDF…" : "Download PDF"}</Button>
+      </>}
+    />
+
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <PeriodHistoryChoice period={period} disabled={controlsBusy} onSelect={posting.selectPeriod} />
+      <p className="text-xs text-muted-foreground">Summary balances, journal totals, and exports cover the whole period.</p>
+    </div>
+
+    {journal ? <PeriodLifecycle key={journal.period.id} period={journal.period} workspace="posting" eligibility={data?.closureEligibility} disabled={postingBusy || Boolean(posting.pendingRequest)} readUnavailable={!data} onBusy={setLifecycleBusy} onDone={posting.selectPeriod} before={posting.prepareLifecycle} /> : null}
+
+    <SectionCard title="Posting period" description="Account and period currently under review." bodyClassName="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <ReferenceChoice label="Bank account" labelClassName="text-[11px] uppercase tracking-wide text-muted-foreground" resource="bank-accounts" selected={posting.bank} disabled={controlsBusy} onSelect={item => { void posting.selectBank(item as BankAccountReference); }} />
+      <div className="min-w-0"><p className="text-[11px] uppercase tracking-wide text-muted-foreground">Entity</p><p className="mt-2 break-words text-sm">{data?.entity?.name || (loading ? "Loading…" : posting.loadError ? "Unavailable" : "Entity not set")}</p></div>
+      <div><p className="text-[11px] uppercase tracking-wide text-muted-foreground">Period ended</p><p className="mt-2 text-sm">{period?.periodEnd ? displayDate(period.periodEnd) : loading ? "Loading…" : posting.loadError ? "Unavailable" : "Not set"}</p></div>
+      <div><p className="text-[11px] uppercase tracking-wide text-muted-foreground">Currency / status</p><div className="mt-2 flex flex-wrap items-center gap-2 text-sm"><span>{period?.currency || posting.bank?.currency || (loading ? "Loading…" : "Unavailable")}</span>{period ? <StatusBadge status={period.status} label={period.status === "CLOSED" ? "Closed" : "Open"} tone={period.status === "CLOSED" ? "neutral" : "info"} /> : null}</div></div>
+    </SectionCard>
+
+    {!data && loading ? <ProofSkeleton label="Loading Posting summary" count={5} /> : <MetricGrid columns={5}>{cards.map(card => <MetricCard key={card.key} label={card.label} value={money(data?.summary[card.key])} icon={card.icon} tone={card.tone} sub={card.key === "stillToPost" ? (Number(data?.summary.stillToPost || 0) === 0 ? "All adjustments posted" : "Queue and post the remaining adjustments") : undefined} />)}</MetricGrid>}
+
+    {posting.loadError ? <ErrorAlert title="Could not load Posting" message={posting.loadError} onRetry={posting.canRefresh ? posting.retry : undefined} retryLabel="Retry loading Posting" /> : null}
+    {posting.error ? <ErrorAlert title="Posting action failed" message={posting.error} /> : null}
+    {posting.pendingRequest ? <InlineNotice tone="warning" title="Pending request" className="flex-wrap"><span>Request {posting.pendingRequest.command.requestId}: confirm its outcome before starting another operation.</span><div className="mt-2 flex flex-wrap gap-2"><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => { void posting.recover(false); }}>Check request</Button><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => { void posting.recover(true); }}>Retry same request</Button></div></InlineNotice> : null}
+    {posting.message ? <InlineNotice tone="info">{posting.message}</InlineNotice> : null}
+    {period ? <>{period.ledgerBlockers.length > 0 ? <InlineNotice tone="warning" title="Ledger blockers">{period.ledgerBlockers.map(issue => <p key={issue}>{issue}</p>)}</InlineNotice> : null}{period.setupWarning ? <InlineNotice tone="warning" title="Setup warning">{period.setupWarning}</InlineNotice> : null}</> : null}
+
+    <SectionCard title="Posting details" description="The posting date applies to every entry in this period. Changes save when you leave the field." bodyClassName="grid gap-4 sm:grid-cols-2">
+      <div className="space-y-1.5">
+        <Label htmlFor="posting-date" className="text-sm font-medium">Posting date</Label>
         <Input id="posting-date" type="date" aria-label="Posting date" aria-describedby="posting-date-feedback" value={posting.date} min={data?.postingDate.min || undefined} max={data?.postingDate.max || undefined} disabled={!period?.periodEnd || period.status === "CLOSED" || actionsDisabled} aria-invalid={data ? posting.dateInvalid : undefined} onChange={e => posting.changeDate(e.target.value, e.target.validity.badInput)} onInput={e => { if (!e.currentTarget.value) posting.changeDate("", e.currentTarget.validity.badInput); }} onBlur={() => { void posting.saveDate(); }} />
         {data && !saving && posting.dateError ? <p id="posting-date-feedback" role="alert" className="text-xs text-destructive">{posting.dateError}</p> : <p id="posting-date-feedback" aria-live="polite" className="text-xs text-muted-foreground">{saving ? "Saving posting date…" : "Defaults to period end. Changes save when you leave the field."}</p>}
-        {posting.canRetryDate && <Button type="button" size="sm" variant="outline" disabled={actionsDisabled} onClick={() => { void posting.saveDate(); }}>Retry saving date</Button>}
+        {posting.canRetryDate ? <Button type="button" size="sm" variant="outline" disabled={actionsDisabled} onClick={() => { void posting.saveDate(); }}>Retry saving date</Button> : null}
       </div>
-      {batchContext && journal && <BatchPostingContext period={journal.period} entity={journal.entity} postingDate={posting.date || journal.period.periodEnd || ""} dateBlocked={posting.dateBlocked} entries={journal.entries} />}
-      <div className="flex flex-wrap gap-2"><Button type="button" data-posting-date-action aria-describedby={batchContext ? "batch-posting-scope" : undefined} disabled={dateActionsDisabled || !ready.length} onClick={() => { void posting.run("post", { sourceKeys: ready.map(entry => entry.key) }); }}>{!data ? loading ? "Loading entries…" : "Posting unavailable" : period?.status === "CLOSED" ? "Period closed" : ready.length ? `Post all ready in period (${ready.length})` : "Nothing ready to post"}</Button><Button type="button" data-posting-date-action variant="outline" aria-describedby={batchContext ? "batch-posting-scope" : undefined} disabled={dateActionsDisabled || !ready.length} onClick={() => { void posting.run("prepare-export", { sourceKeys: ready.map(entry => entry.key) }); }}>Export all ready in period for GL import</Button></div>
-      <p className="text-xs text-muted-foreground">Bulk actions include all eligible Ready entries in this period, including entries hidden by filters. Summary balances, journal totals, and Excel/PDF exports cover the whole period.</p>
-      <div role="group" aria-label="Journal filters" className="flex flex-wrap items-end gap-3">
-        <div className="min-w-48 flex-1 space-y-2"><label htmlFor="journal-search" className="text-sm font-medium">Search journal</label><Input id="journal-search" type="search" placeholder="JE, GL journal, import reference, source, or explanation" value={filters.search} disabled={!data} onChange={e => setFilters({ ...filters, search: e.target.value })} /></div>
-        <div className="space-y-2"><label htmlFor="journal-status" className="block text-sm font-medium">Journal status</label><select id="journal-status" className="h-9 rounded-md border bg-background px-3 text-sm" value={filters.status} disabled={!data} onChange={e => setFilters({ ...filters, status: e.target.value as JournalStatusFilter })}><option value="ALL">All statuses</option>{JOURNAL_STATUSES.map(status => <option key={status.value} value={status.value}>{status.label}</option>)}</select></div>
-        <Button type="button" variant="outline" disabled={!data || !filtered && !filters.search} onClick={() => setFilters({ scope, search: "", status: "ALL" })}>Clear journal filters</Button>
-      </div>
-      {data && <p role="status" className="text-sm text-muted-foreground">{visible.size} of {data.entries.length} journal entries{filtered ? ` · Filters: ${filters.search.trim() ? `“${filters.search.trim()}”` : ""}${filters.search.trim() && filters.status !== "ALL" ? ", " : ""}${filters.status !== "ALL" ? JOURNAL_STATUSES.find(status => status.value === filters.status)?.label : ""}` : " · All statuses"}</p>}
-      {period?.status === "CLOSED" && <p className="text-sm text-muted-foreground">This period is closed. Entries and posting date are read-only.</p>}
-      {!journal && loading && <HistorySkeleton label="Loading adjusting entries" columns={8} rows={4} />}
-      {journal && journal.entries.length > 0 && <div hidden={!data} className="space-y-2"><div className="overflow-x-auto"><table aria-describedby="posting-totals-note" className="w-full text-sm"><thead><tr className="border-b text-left"><th className="p-2">Status</th><th className="p-2">JE #</th><th className="p-2">Date</th><th className="p-2">Account</th><th className="p-2 text-right">Debit</th><th className="p-2 text-right">Credit</th><th className="p-2">Explanation / source</th><th className="p-2">Actions</th></tr></thead><tbody>{visible.size === 0 && <tr><td colSpan={8} className="p-4 text-muted-foreground">No journal entries match these filters. Clear journal filters to see the whole period.</td></tr>}{journal.entries.map(entry => <Fragment key={entry.key}>{entry.lines.map((line, index) => <tr key={index} hidden={!visible.has(entry.key)} className={`align-top ${index === entry.lines.length - 1 ? "border-b" : ""}`}>
-        {index === 0 && <><td rowSpan={entry.lines.length} className="p-2"><span className={`inline-block whitespace-nowrap rounded-full px-2 py-1 text-xs ${entry.status === "POSTED" ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300" : entry.status === "READY" ? "bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-300" : "bg-destructive/10 text-destructive"}`}>{statusLabel(entry)}</span></td><td rowSpan={entry.lines.length} className="whitespace-nowrap p-2">{entry.workbenchNumber || entry.journalNumber || "Draft"}{entry.workbenchNumber && entry.journalNumber && <small className="mt-1 block text-muted-foreground">GL: {entry.journalNumber}</small>}</td><td rowSpan={entry.lines.length} className="whitespace-nowrap p-2">{entry.date || "Not set"}</td></>}
-        <td className="min-w-48 max-w-80 break-words p-2">{line.account ? `${line.account.code} · ${line.account.name}` : <span className="text-destructive">{line.role === "CASH" ? "Cash in Bank not configured" : "No account"}</span>}</td><td className="whitespace-nowrap p-2 text-right tabular-nums">{line.debit === "0.00" ? "" : money(line.debit)}</td><td className="whitespace-nowrap p-2 text-right tabular-nums">{line.credit === "0.00" ? "" : money(line.credit)}</td>
-        {index === 0 && <td rowSpan={entry.lines.length} className="min-w-64 max-w-xl break-words p-2"><p>{entry.explanation}</p>{entry.importReference && <p className="mt-1 text-xs text-muted-foreground">Import reference: {entry.importReference}</p>}{entry.lastError && <p className="mt-1 text-xs text-destructive">{entry.lastError}</p>}{entry.stale && <p className="mt-1 text-xs text-destructive">The source changed. Withdraw this attempt before preparing the corrected journal.</p>}<p className="mt-1 text-xs text-muted-foreground">Source: {entry.sourceLabel}</p>{entry.issues.map(issue => <p key={issue} className="mt-1 text-xs text-destructive">{issue}</p>)}{entry.postedBy && <p className="mt-1 text-xs text-muted-foreground">Posted by {entry.postedBy}{entry.postedAt ? ` · ${exportTime(entry.postedAt)}` : ""}</p>}</td>}
-        {index === 0 && <td rowSpan={entry.lines.length} className="min-w-40 p-2"><PostingJournalActions entry={entry} periodId={journal!.period.id} disabled={actionsDisabled} dateDisabled={posting.dateBlocked} hidden={!data || !visible.has(entry.key)} run={posting.run} /></td>}
-      </tr>)}</Fragment>)}</tbody><tfoot><tr className="border-t font-semibold"><th scope="row" colSpan={4} className="p-2 text-left">{filtered ? "Whole-period totals (before filters)" : "Totals of all displayed lines"}</th><td className="whitespace-nowrap p-2 text-right tabular-nums">{money(journal.totals.debit)}</td><td className="whitespace-nowrap p-2 text-right tabular-nums">{money(journal.totals.credit)}</td><td colSpan={2} /></tr></tfoot></table></div><p id="posting-totals-note" className="text-xs text-muted-foreground">{JOURNAL_TOTALS_NOTE}</p></div>}{!loading && (!data || !data.entries.length) && <p className="py-5 text-sm text-muted-foreground">{posting.loadError ? "Posting data unavailable. Retry loading Posting above." : posting.loadStatus === "empty" ? "No saved reconciliation exists for this bank. Prepare one in Reconcile first." : !posting.bank ? "Select a bank account to review its saved reconciliation." : !data ? "Prepare a reconciliation in Reconcile first." : "No adjusting entries are queued. Queue applicable adjustments in Reconcile to review them here."}</p>}
-    </section>
-  </section>;
-}
+      <ReferenceChoice label="Posting department" resource="departments" selected={posting.department} disabled={!period || period.status === "CLOSED" || actionsDisabled} onSelect={item => { void posting.saveDepartment(item as DepartmentReference); }} onClear={posting.department ? () => { void posting.saveDepartment(null); } : undefined} />
+    </SectionCard>
 
-function statusLabel(entry: PostingEntry) {
-  return postingStatus(entry);
+    <SectionCard
+      ariaLabel="Journal entries"
+      title="Journal entries"
+      description="Every adjusting entry in this period, including withdrawn attempts and reversals."
+      badge={<Badge variant="outline" className="tabular-nums text-[11px]">{visibleEntries.length} of {journal?.entries.length ?? 0}</Badge>}
+      actions={<Button type="button" disabled={dateActionsDisabled || !ready.length} onClick={() => { void posting.run("post", { sourceKeys: ready.map(entry => entry.key) }); }}>{!data ? loading ? "Loading entries…" : "Posting unavailable" : period?.status === "CLOSED" ? "Period closed" : ready.length ? `Post all ready (${ready.length})` : "Nothing ready to post"}</Button>}
+      bodyClassName="space-y-4"
+    >
+      {batchContext && journal ? <BatchPostingContext period={journal.period} entity={journal.entity} postingDate={posting.date || journal.period.periodEnd || ""} dateBlocked={posting.dateBlocked} entries={journal.entries} /> : null}
+      <p className="text-xs text-muted-foreground">Bulk actions include all eligible Ready entries in this period, including entries hidden by filters.</p>
+      <FilterBar label="Journal filters" className="rounded-xl border border-border/50 bg-muted/10 px-3 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_auto]">
+        <FilterField label="Search journal" htmlFor="journal-search"><SearchInput id="journal-search" value={filters.search} disabled={!data} placeholder="JE, GL journal, import reference, source, or explanation" onChange={search => setFilters({ ...filters, search })} /></FilterField>
+        <FilterField label="Journal status" htmlFor="journal-status">
+          <Select value={filters.status} onValueChange={value => setFilters({ ...filters, status: value as JournalStatusFilter })} disabled={!data}>
+            <SelectTrigger id="journal-status" className="w-full"><SelectValue placeholder="All statuses" /></SelectTrigger>
+            <SelectContent className="max-h-60"><SelectItem value="ALL">All statuses</SelectItem>{JOURNAL_STATUSES.map(status => <SelectItem key={status.value} value={status.value}>{status.label}</SelectItem>)}</SelectContent>
+          </Select>
+        </FilterField>
+        <div className="flex items-end justify-end"><ClearFiltersButton disabled={!data || (!filtered && !filters.search)} onClick={() => setFilters({ scope, search: "", status: "ALL" })}>Clear journal filters</ClearFiltersButton></div>
+      </FilterBar>
+      {data ? <p role="status" className="text-sm text-muted-foreground">{visibleEntries.length} of {data.entries.length} journal entries{filtered ? ` · Filters: ${filters.search.trim() ? `“${filters.search.trim()}”` : ""}${filters.search.trim() && filters.status !== "ALL" ? ", " : ""}${filters.status !== "ALL" ? JOURNAL_STATUSES.find(status => status.value === filters.status)?.label : ""}` : " · All statuses"}</p> : null}
+      {period?.status === "CLOSED" ? <InlineNotice tone="info">This period is closed. Entries and posting date are read-only.</InlineNotice> : null}
+      {!journal && loading ? <HistorySkeleton label="Loading adjusting entries" columns={7} rows={4} /> : null}
+      {journal && journal.entries.length === 0 && !loading ? <EmptyState title={posting.loadError ? "Posting data unavailable" : posting.loadStatus === "empty" ? "No saved reconciliation for this bank" : !posting.bank ? "Select a bank account" : "No adjusting entries queued"} description={posting.loadError ? "Retry loading Posting above." : posting.loadStatus === "empty" ? "Prepare one in Reconcile first." : !posting.bank ? "Choose the bank account whose reconciliation you want to review." : "Queue applicable adjustments in Reconcile to review them here."} /> : null}
+      {journal && journal.entries.length > 0 && data ? <>
+        <div className="hidden overflow-x-auto lg:block">
+          <Table>
+            <TableHeader><TableRow><TableHead>Status</TableHead><TableHead>JE #</TableHead><TableHead>Date</TableHead><TableHead>Source / explanation</TableHead><TableHead className="text-right">Debit</TableHead><TableHead className="text-right">Credit</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader>
+            <TableBody>
+              {visibleEntries.length === 0 ? <TableRow><TableCell colSpan={7}><EmptyState title="No journal entries match these filters" description="Clear the journal filters to see the whole period." /></TableCell></TableRow> : visibleEntries.map(entry => {
+                const totals = entryTotals(entry);
+                return <Fragment key={entry.key}>
+                  <TableRow>
+                    <TableCell><StatusBadge status={entry.status} label={postingStatus(entry)} tone={statusTone(entry.status)} /></TableCell>
+                    <TableCell className="whitespace-nowrap"><p className="font-medium">{entry.workbenchNumber || entry.journalNumber || "Draft"}</p>{entry.workbenchNumber && entry.journalNumber ? <p className="text-xs text-muted-foreground">GL: {entry.journalNumber}</p> : null}</TableCell>
+                    <TableCell className="whitespace-nowrap text-sm">{entry.date ? displayDate(entry.date) : "Not set"}</TableCell>
+                    <TableCell className="max-w-[420px]">{entryMeta(entry)}</TableCell>
+                    <TableCell className="text-right text-sm tabular-nums">{money(totals.debit.toFixed(2))}</TableCell>
+                    <TableCell className="text-right text-sm tabular-nums">{money(totals.credit.toFixed(2))}</TableCell>
+                    <TableCell><div className="flex justify-end">{entryActions(entry)}</div></TableCell>
+                  </TableRow>
+                  {expanded.has(entry.key) ? <TableRow><TableCell colSpan={7} className="bg-muted/20">{linesTable(entry)}</TableCell></TableRow> : null}
+                </Fragment>;
+              })}
+            </TableBody>
+          </Table>
+        </div>
+        <ul className="divide-y divide-border lg:hidden">
+          {visibleEntries.length === 0 ? <li><EmptyState title="No journal entries match these filters" description="Clear the journal filters to see the whole period." /></li> : visibleEntries.map(entry => {
+            const totals = entryTotals(entry);
+            return <li key={entry.key} className="space-y-3 py-4 first:pt-0 last:pb-0">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0"><StatusBadge status={entry.status} label={postingStatus(entry)} tone={statusTone(entry.status)} /><p className="mt-1 text-sm font-medium">{entry.workbenchNumber || entry.journalNumber || "Draft"}</p><p className="text-xs text-muted-foreground">{entry.date ? displayDate(entry.date) : "Not set"}</p></div>
+                <div className="text-right text-sm tabular-nums"><p>Dr {money(totals.debit.toFixed(2))}</p><p className="text-muted-foreground">Cr {money(totals.credit.toFixed(2))}</p></div>
+              </div>
+              {entryMeta(entry)}
+              <div className="flex flex-wrap items-center justify-between gap-2">{entryActions(entry)}</div>
+              {expanded.has(entry.key) ? linesTable(entry) : null}
+            </li>;
+          })}
+        </ul>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/50 pt-3 text-sm">
+          <p className="font-semibold">{filtered ? "Whole-period totals (before filters)" : "Totals of all displayed lines"}</p>
+          <p className="tabular-nums">Debit {money(journal.totals.debit)} · Credit {money(journal.totals.credit)}</p>
+        </div>
+        <p className="text-xs text-muted-foreground">{JOURNAL_TOTALS_NOTE}</p>
+      </> : null}
+    </SectionCard>
+  </section>;
 }

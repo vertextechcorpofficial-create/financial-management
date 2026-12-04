@@ -11,6 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import { Panel, StatusChip } from "../console/components/ui";
 import { AddMemberDialog } from "./AddMemberDialog";
+import { DepartmentFilterSelect } from "./DepartmentFilterSelect";
 import { MemberDetailDialog } from "./MemberDetailDialog";
 import { MetricCard, PersonAvatar } from "./components";
 import { memberFetch } from "./client";
@@ -236,13 +237,15 @@ export default function MembersModule() {
                 />
               </div>
             </label>
-            <label className="space-y-1.5 text-[11px] font-medium text-muted-foreground">
-              Department
-              <NativeSelect value={department} onChange={event => changeFilter(setDepartment)(event.target.value)} className="h-9 w-full">
-                <option value="">All departments</option>
-                {data?.departments.map(name => <option key={name} value={name}>{name}</option>)}
-              </NativeSelect>
-            </label>
+            <div className="space-y-1.5">
+              <span id="cooperative-member-department-label" className="block text-[11px] font-medium text-muted-foreground">Department</span>
+              <DepartmentFilterSelect
+                value={department}
+                departments={data?.departments ?? []}
+                onChange={changeFilter(setDepartment)}
+                disabled={loading && !data}
+              />
+            </div>
             <div className="space-y-1.5">
               <label htmlFor="cooperative-member-account" className="block text-[11px] font-medium text-muted-foreground">Account</label>
               <NativeSelect id="cooperative-member-account" value={account} onChange={event => changeFilter(setAccount)(event.target.value)} className="h-9 w-full">

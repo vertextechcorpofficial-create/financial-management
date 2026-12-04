@@ -19,8 +19,10 @@ export function ReconcileExports({ ready, busy, setBusy, run }: {
     catch (e) { const message = e instanceof Error ? e.message : "Unable to export the reconciliation."; setError(message); toast.error("Reconcile export failed", { id: "bank-rec-reconcile-error", description: message, duration: 6000 }); }
     finally { setFormat(null); setBusy(false); }
   }
-  return <section aria-label="Reconcile exports" className="space-y-2">
-    <div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={!ready || busy || format !== null} onClick={() => { void exportFile("xlsx"); }}><FileSpreadsheet className="size-4" />{format === "xlsx" ? "Generating Excel…" : "Export to Excel"}</Button><Button type="button" variant="outline" disabled={!ready || busy || format !== null} onClick={() => { void exportFile("pdf"); }}><FileDown className="size-4" />{format === "pdf" ? "Generating PDF…" : "Download PDF"}</Button></div>
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}{message && <p aria-live="polite" className="text-right text-xs text-muted-foreground">{message}</p>}
-  </section>;
+  return <div aria-label="Reconcile exports" className="flex flex-wrap items-center gap-2">
+    <Button type="button" variant="outline" disabled={!ready || busy || format !== null} onClick={() => { void exportFile("xlsx"); }}><FileSpreadsheet className="mr-1 size-4" />{format === "xlsx" ? "Generating Excel…" : "Export to Excel"}</Button>
+    <Button type="button" variant="outline" disabled={!ready || busy || format !== null} onClick={() => { void exportFile("pdf"); }}><FileDown className="mr-1 size-4" />{format === "pdf" ? "Generating PDF…" : "Download PDF"}</Button>
+    {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+    {message ? <p aria-live="polite" className="text-xs text-muted-foreground">{message}</p> : null}
+  </div>;
 }
