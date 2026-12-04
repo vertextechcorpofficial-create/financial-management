@@ -29,9 +29,9 @@ const Voucher = z.object({
 });
 const VoucherLine = z.object({ revision_id: directusId, department_id: directusId, expense_coa_id: directusId,
   expense_base: Money, input_vat: Money, ewt: Money });
-const Account = z.object({ coa_id: directusId, gl_code: z.string().nullable(), account_title: z.string().nullable(), status: z.string().nullable(),
+export const ReplenishmentLedgerAccount = z.object({ coa_id: directusId, gl_code: z.string().nullable(), account_title: z.string().nullable(), status: z.string().nullable(),
   bsis_code: z.object({ bsis_code: z.string().nullable() }).nullable(), account_type: z.object({ account_name: z.string().nullable() }).nullable() });
-const ledgerFields = "coa_id,gl_code,account_title,status,bsis_code.bsis_code,account_type.account_name";
+export const replenishmentLedgerFields = "coa_id,gl_code,account_title,status,bsis_code.bsis_code,account_type.account_name";
 const classifications: Record<string, readonly string[]> = {
   EXPENSE: ["IS / COST OF SALES", "IS / COST OF SERVICE", "IS / GENERAL AND ADMINISTRATIVE EXPENSES", "IS / FINANCE COST"],
   INPUT_VAT: ["BS / CURRENT ASSETS"], EWT_PAYABLE: ["BS / CURRENT LIABILITIES"],
@@ -42,11 +42,17 @@ const classifications: Record<string, readonly string[]> = {
 const dayAfter = (day: string) => new Date(Date.parse(day) + 86_400_000).toISOString().slice(0, 10);
 const flag = (value: z.output<typeof Voucher>["accrued"]) => value === true || value === 1 || value === "1";
 
+const exactDecimal = Symbol("exact decimal");
+export function replenishmentTokenDecimal(value: string) {
+  return { [exactDecimal]: value };
+}
+
 export function replenishmentPreviewToken(value: unknown): string {
   function canonical(node: unknown): string {
     if (typeof node === "number") return legacyDecimal(node);
     if (Array.isArray(node)) return "[" + node.map(canonical).join(",") + "]";
     if (node !== null && typeof node === "object") {
+      if (exactDecimal in node) return legacyDecimal((node as ReturnType<typeof replenishmentTokenDecimal>)[exactDecimal]);
       const fields = node as Record<string, unknown>;
       return "{" + Object.keys(fields).sort().map(key => JSON.stringify(key) + ":" + canonical(fields[key])).join(",") + "}";
     }
@@ -55,7 +61,7 @@ export function replenishmentPreviewToken(value: unknown): string {
   return createHash("sha256").update(canonical(value)).digest("hex");
 }
 
-function choice(row: z.output<typeof Account>, role: string): Choice {
+export function replenishmentAccountChoice(row: z.output<typeof ReplenishmentLedgerAccount>, role: string): Choice {
   const code = row.gl_code ?? "", name = row.account_title ?? "", status = row.status ?? "";
   const classification = `${row.bsis_code?.bsis_code ?? ""} / ${row.account_type?.account_name ?? ""}`;
   const suitable = classifications[role]?.includes(classification), fixture = /^(DMY-|QA-)|^(RTEST|TEST)$/i.test(code) || /dummy|test/i.test(name);
@@ -140,12 +146,12 @@ async function previewSources(fund: z.output<typeof Fund>, end: string | null, t
     fields: "coa_id,role", sort: "coa_id", limit: "50",
     filter: JSON.stringify({ settings_id: { _eq: 1 }, is_current: { _eq: 1 }, role: { _in: ["INPUT_VAT", "EWT_PAYABLE", "DUE_FROM_CUSTODIAN", "DUE_TO_CUSTODIAN"] } }),
   }, signal);
-  const ledger = new Map<number, z.output<typeof Account> | null>();
+  const ledger = new Map<number, z.output<typeof ReplenishmentLedgerAccount> | null>();
   const loadAccounts = async (ids: number[]) => {
     const unseen = [...new Set(ids)].filter(id => !ledger.has(id));
     for (let offset = 0; offset < unseen.length; offset += 50) {
       const batch = unseen.slice(offset, offset + 50);
-      const results = await readPettyCashRows("chart_of_accounts", Account, { fields: ledgerFields, limit: String(batch.length), filter: JSON.stringify({ coa_id: { _in: batch } }) }, signal);
+      const results = await readPettyCashRows("chart_of_accounts", ReplenishmentLedgerAccount, { fields: replenishmentLedgerFields, limit: String(batch.length), filter: JSON.stringify({ coa_id: { _in: batch } }) }, signal);
       for (const id of batch) ledger.set(id, null);
       for (const row of results) ledger.set(row.coa_id, row);
     }
@@ -154,7 +160,7 @@ async function previewSources(fund: z.output<typeof Fund>, end: string | null, t
     ...[...linesByRevision.values()].flat().map(line => line.expense_coa_id)]);
   const lookup = (id: number | null, role: string) => {
     const row = id === null ? null : ledger.get(id);
-    return row ? choice(row, role) : null;
+    return row ? replenishmentAccountChoice(row, role) : null;
   };
   const account = (id: number | null, role: string) => {
     const selected = lookup(id, role);
@@ -194,6 +200,10 @@ async function previewSources(fund: z.output<typeof Fund>, end: string | null, t
 }
 
 export async function previewPettyCashAccrual(id: string, periodEnd: string | null, signal: AbortSignal): Promise<AccrualPreview> {
+  return (await reviewPettyCashAccrual(id, periodEnd, signal)).preview;
+}
+
+export async function reviewPettyCashAccrual(id: string, periodEnd: string | null, signal: AbortSignal) {
   const today = reportNow().slice(0, 10);
   if (periodEnd) pettyCashDateRange(periodEnd, null);
   if (!periodEnd || periodEnd > today) throw new FundCommandError(400, "VALIDATION_FAILED", "Choose a period end no later than today in Manila.");
@@ -201,7 +211,7 @@ export async function previewPettyCashAccrual(id: string, periodEnd: string | nu
   const { vouchers, lines, blockers, amount, account } = await previewSources(row, periodEnd, today, signal);
   const preview: AccrualPreview = { fund, periodEnd, reversalDate: dayAfter(periodEnd), amount: countMoney(amount), vouchers,
     lines: [], blockers, ready: false, token: "" };
-  if (!vouchers.length) return { ...preview, token: replenishmentPreviewToken({ preview, today }) };
+  if (!vouchers.length) return { preview: { ...preview, token: replenishmentPreviewToken({ preview, today }) }, cutoffVersion: null, today };
   add(lines, account(row.account_snapshot?.id ?? null, "PETTY_CASH_FUND"), row.department_id, amount, false);
   const cutoff = await readPettyCashRows("adjusting_entry_settings", z.object({ closed_through_date: z.string().nullable(), version: z.coerce.number() }), {
     fields: "closed_through_date,version", filter: JSON.stringify({ id: { _eq: 1 } }), limit: "1",
@@ -211,7 +221,7 @@ export async function previewPettyCashAccrual(id: string, periodEnd: string | nu
   const grouped = group(lines);
   balance(grouped, blockers);
   const value = { ...preview, lines: grouped, blockers: [...new Set(blockers)], ready: blockers.length === 0 };
-  return { ...value, token: replenishmentPreviewToken({ preview: value, cutoff, today }) };
+  return { preview: { ...value, token: replenishmentPreviewToken({ preview: value, cutoff, today }) }, cutoffVersion: cutoff[0]?.version ?? null, today };
 }
 
 const CountHead = z.object({ id: directusId, doc_no: z.string(), recorded_timestamp_text: z.string(), counted_cash: Money, approved_digest: z.string().nullable() });
@@ -228,7 +238,7 @@ function recordedAt(raw: string) {
   return base + "." + (fraction.endsWith("000") ? fraction.slice(0, 3) : fraction);
 }
 
-async function draftAccountingSources(fund: number, signal: AbortSignal) {
+export async function draftAccountingSources(fund: number, signal: AbortSignal) {
   const fund_id = { _eq: fund }, approved = { fund_id, state: { _eq: "APPROVED" } };
   const [counts, [last], resolutions, pendingRequests, pendingChanges, financial, links] = await Promise.all([
     readAllPettyCashRows("petty_cash_counts", Variance, { fields: "id,doc_no,recorded_timestamp_text,counted_cash,approved_digest,custodian_id,variance,snapshot_json,decision_snapshot",

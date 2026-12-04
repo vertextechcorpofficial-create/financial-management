@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { readPettyCash } from "../../_spring";
+import { approveReplenishment } from "@/modules/financial-management/petty-cash/server/replenishment-approval-command";
 import { readPrintCompany } from "../../_company";
 import { fileError, readPrivatePettyCashFile } from "../../disbursement/_files";
 import { withDirectusPettyCashAccess } from "../../_directus-access";
@@ -7,7 +7,10 @@ import { replenishmentPdf } from "../../replenishment/_print";
 import { readCashCountHistory, readSavedCashCount } from "../../cash-count/_history";
 import { handleCountDecision } from "../_count-decision";
 import type { ReplenishmentReview } from "@/modules/financial-management/petty-cash/replenishment-types";
-import { readyReplenishmentAttachment, replenishmentApprovalQueue } from "@/modules/financial-management/petty-cash/server/replenishment-reads";
+import { decidedReplenishmentReview, readyReplenishmentAttachment, replenishmentApprovalQueue, savedReplenishment } from "@/modules/financial-management/petty-cash/server/replenishment-reads";
+import { rejectReplenishment } from "@/modules/financial-management/petty-cash/server/replenishment-rejection";
+import { FundCommandError } from "@/modules/financial-management/petty-cash/server/fund-commands";
+import { reviewPendingReplenishment } from "@/modules/financial-management/petty-cash/server/replenishment-review";
 import { ReportFilterError } from "@/modules/financial-management/petty-cash/server/report-filters";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -44,25 +47,45 @@ async function forward(request: NextRequest, { params }: Context) {
       return file ? readPrivatePettyCashFile(file, request.nextUrl.searchParams.get("view") === "preview") : fileError("Supporting file not found.", 404);
     });
   }
-  if (record && method === "GET" && p.length === 3 && p[2] === "print") {
-    const upstream = await readPettyCash(`replenishment-approval/requests/${p[1]}`);
-    if (!upstream.ok) return upstream;
-    const data = await upstream.json() as ReplenishmentReview, doc = data.row.request;
-    if (!doc.snapshot) return fileError("The submitted request snapshot is unavailable.", 409);
-    const company = await readPrintCompany({ fundId: doc.fundId });
-    if (company instanceof Response) return company;
-    doc.snapshot.company = company;
-    const bytes = replenishmentPdf(doc.snapshot, doc, { original: data.row.journal?.number, variance: data.row.varianceJournal?.number, correction: data.row.correctionJournal?.number });
-    const response = new Response(Buffer.from(bytes), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${doc.docNo}-replenishment.pdf"`, "Cache-Control": "no-store" } });
-    for (const cookie of upstream.headers.getSetCookie()) response.headers.append("Set-Cookie", cookie);
-    return response;
+  if (record && method === "GET" && (p.length === 2 || p.length === 3 && p[2] === "print")) {
+    return withDirectusPettyCashAccess(request, "replenishment-approval", async ({ activePersonnel, canViewJournal }) => {
+      if (!activePersonnel) return fileError("Active personnel status is required.", 403);
+      const document = await savedReplenishment(p[1], request.signal);
+      if (!document || document.state === "DRAFT") return fileError("Submitted replenishment not found.", 404);
+      if (p.length === 2 && document.state === "PENDING") {
+        try { return await reviewPendingReplenishment(document, canViewJournal, request.signal); }
+        catch (failure) {
+          if (!(failure instanceof FundCommandError)) throw failure;
+          return Response.json({ code: failure.code, message: failure.message, requestId: crypto.randomUUID() }, {
+            status: failure.status, headers: { "Cache-Control": "no-store" },
+          });
+        }
+      }
+      const data: ReplenishmentReview = await decidedReplenishmentReview(document, canViewJournal, request.signal);
+      if (p.length === 2) return data;
+      if (!document.snapshot) return fileError("The submitted request snapshot is unavailable.", 409);
+      const company = await readPrintCompany({ fundId: document.fundId });
+      if (company instanceof Response) return company;
+      const bytes = replenishmentPdf({ ...document.snapshot, company }, document,
+        { original: data.row.journal?.number, variance: data.row.varianceJournal?.number, correction: data.row.correctionJournal?.number });
+      return new Response(Buffer.from(bytes), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${document.docNo}-replenishment.pdf"`, "Cache-Control": "no-store" } });
+    });
   }
-  const validGet = method === "GET" && record && p.length === 2;
-  const validWrite = method === "POST" && record && p.length === 3 && ["approve", "reject"].includes(p[2]);
-  if (!validGet && !validWrite) return fileError("Unknown replenishment approval resource or action.", 404);
-  let body: string | undefined;
-  if (method !== "GET") { try { body = JSON.stringify(await request.json()); } catch { return fileError("Send a valid JSON decision.", 400); } }
-  return readPettyCash(`replenishment-approval/${p.join("/")}${request.nextUrl.search ? request.nextUrl.search : ""}`, { method, body, signal: request.signal });
+  if (!(method === "POST" && record && p.length === 3 && ["approve", "reject"].includes(p[2])))
+    return fileError("Unknown replenishment approval resource or action.", 404);
+  let body: unknown;
+  try { body = await request.json(); } catch { return fileError("Send a valid JSON decision.", 400); }
+  return withDirectusPettyCashAccess(request, "replenishment-approval", async ({ context, activePersonnel, canViewJournal }) => {
+    if (!activePersonnel) return fileError("Active personnel status is required.", 403);
+    const decide = p[2] === "approve" ? approveReplenishment : rejectReplenishment;
+    try { return await decide(p[1], body, context.actorId, canViewJournal, request.signal); }
+    catch (failure) {
+      if (!(failure instanceof FundCommandError)) throw failure;
+      return Response.json({ code: failure.code, message: failure.message, requestId: crypto.randomUUID() }, {
+        status: failure.status, headers: { "Cache-Control": "no-store" },
+      });
+    }
+  });
 }
 export const GET = forward;
 export const POST = forward;

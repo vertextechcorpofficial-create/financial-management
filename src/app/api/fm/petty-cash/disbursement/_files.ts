@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { readPettyCash } from "../_spring";
-import { refreshedAccessToken } from "@/app/api/fm/financial-statements/adjusting-journal-entries/_spring";
 import { voucherFileError, VOUCHER_FILE_LIMIT } from "@/modules/financial-management/petty-cash/utils/voucherFiles";
 import type { VoucherAttachment } from "@/modules/financial-management/petty-cash/voucher-types";
 
@@ -29,8 +28,8 @@ async function storedBytes(response: Response): Promise<Uint8Array> {
   return Buffer.concat(chunks, size);
 }
 type FileOwner = "disbursement/vouchers" | "replenishment/requests";
-type FileBackend = (path: string, init?: RequestInit, tokenOverride?: string) => Promise<Response>;
-export async function uploadVoucherFile(voucherId: string, form: FormData, owner: FileOwner = "disbursement/vouchers", backend: FileBackend = readPettyCash) {
+type FileBackend = (path: string, init?: RequestInit) => Promise<Response>;
+export async function uploadVoucherFile(voucherId: string, form: FormData, owner: FileOwner, backend: FileBackend) {
   const file = form.get("file"), requestId = String(form.get("requestId") || ""), version = Number(form.get("version")), lineId = Number(form.get("lineId"));
   if (!(file instanceof File)) return fileError("Choose a supporting file.", 400);
   const invalid = voucherFileError(file); if (invalid) return fileError(invalid.message, invalid.status);
@@ -41,10 +40,10 @@ export async function uploadVoucherFile(voucherId: string, form: FormData, owner
   const path = `${owner}/${voucherId}/attachments`;
   const reserve = await backend(`${path}/reserve`, { method: "POST", body: JSON.stringify({ requestId, version, ...(owner === "disbursement/vouchers" ? { lineId } : {}), filename: file.name, mimeType, fileSize: bytes.length, sha256: checksum(bytes) }) });
   if (!reserve.ok) return reserve;
-  const reserved = await reserve.json() as VoucherAttachment, token = refreshedAccessToken(reserve);
+  const reserved = await reserve.json() as VoucherAttachment;
   try {
     // Resolve retries against server metadata before uploading or completing again.
-    const current = await backend(`${path}/${reserved.id}`, undefined, token);
+    const current = await backend(`${path}/${reserved.id}`);
     if (!current.ok) return cookiesFrom(reserve, current);
     const metadata = await current.json() as VoucherAttachment;
     if (metadata.state === "READY") return cookiesFrom(reserve, NextResponse.json(metadata, { headers: { "Cache-Control": "no-store" } }));
@@ -58,7 +57,7 @@ export async function uploadVoucherFile(voucherId: string, form: FormData, owner
     if (!stored.ok) throw new Error("The supporting file could not be verified. Retry this file.");
     const actual = await storedBytes(stored);
     if (actual.length !== metadata.fileSize || signature(actual) !== metadata.mimeType || checksum(actual) !== metadata.sha256) throw new Error("Stored file validation failed. Remove this upload and attach the original file again.");
-    const completed = await backend(`${path}/${metadata.id}/complete`, { method: "POST", body: JSON.stringify({ requestId: commandKey(requestId), version: metadata.voucherVersion }) }, token);
+    const completed = await backend(`${path}/${metadata.id}/complete`, { method: "POST", body: JSON.stringify({ requestId: commandKey(requestId), version: metadata.voucherVersion }) });
     return cookiesFrom(reserve, completed);
   } catch {
     // Keep the reservation for an explicit retry; an uncertain completion must never delete a READY file.
@@ -81,7 +80,7 @@ export async function readPrivatePettyCashFile(file: Pick<VoucherAttachment, "fi
     return new NextResponse(Buffer.from(bytes), { headers: { "Content-Type": file.mimeType, "Content-Disposition": `${preview ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(file.filename)}`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox" } });
   } catch { return fileError("The supporting file is unavailable or failed content validation. Retry the download.", 503); }
 }
-export async function removeVoucherFile(voucherId: string, fileId: string, body: object, owner: FileOwner = "disbursement/vouchers", backend: FileBackend = readPettyCash) {
+export async function removeVoucherFile(voucherId: string, fileId: string, body: object, owner: FileOwner, backend: FileBackend) {
   const result = await backend(`${owner}/${voucherId}/attachments/${fileId}/remove`, { method: "POST", body: JSON.stringify(body) });
   if (!result.ok) return result;
   const metadata = await result.clone().json() as VoucherAttachment;

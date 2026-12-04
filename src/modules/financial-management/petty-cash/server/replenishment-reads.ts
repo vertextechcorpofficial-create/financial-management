@@ -2,7 +2,7 @@ import "server-only";
 
 import { z } from "zod";
 import type { Page } from "../onboarding-types";
-import type { PettyCashAccrual, ReplenishmentApprovalRow, ReplenishmentFile, ReplenishmentFund, ReplenishmentJournal, ReplenishmentPreview, ReplenishmentRequest } from "../replenishment-types";
+import type { PettyCashAccrual, ReplenishmentApprovalRow, ReplenishmentFile, ReplenishmentFund, ReplenishmentJournal, ReplenishmentPreview, ReplenishmentRequest, ReplenishmentReview } from "../replenishment-types";
 import { countCents, countMoney } from "./cash-count-command";
 import { directusId, readAllPettyCashRows, readPettyCashFileIds, readPettyCashRows } from "./directus";
 import { pettyCashDateRange, ReportFilterError } from "./report-filters";
@@ -10,6 +10,11 @@ import { pettyCashDateRange, ReportFilterError } from "./report-filters";
 const Person = z.object({ user_fname: z.string().nullable(), user_mname: z.string().nullable(), user_lname: z.string().nullable() });
 const personFields = (field: string) => Object.keys(Person.shape).map(key => field + "." + key).join(",");
 const name = (value: z.output<typeof Person> | null) => value ? [value.user_fname, value.user_mname, value.user_lname].filter(Boolean).join(" ").trim() : "";
+export function replenishmentTimestamp(value: string) {
+  const [base, fraction = ""] = value.replace(" ", "T").split(".");
+  if (!Number(fraction)) return base.endsWith(":00") ? base.slice(0, -3) : base;
+  return base + "." + (fraction.endsWith("000") ? fraction.slice(0, 3) : fraction);
+}
 const Money = z.union([z.string(), z.number().transform(String)]).pipe(z.string().regex(/^-?\d+(?:\.\d{1,2})?$/))
   .transform(value => countMoney(countCents(value)));
 const Fund = z.object({ id: directusId, doc_no: z.string(), name: z.string(), imprest_amount: Money, expected_cash: Money,
@@ -80,10 +85,14 @@ export async function replenishmentApprovalQueue(query: URLSearchParams, canView
   const pending = queue === "pending";
   const page = await replenishmentPage(query, pending ? { _eq: "PENDING" } : { _in: ["POSTED", "REJECTED"] },
     pending ? "submitted_at,id" : "-decided_at,-id", signal);
-  const links = page.items.length ? await readAllPettyCashRows("petty_cash_journal_links", ReviewJournalLink, {
+  return { ...page, items: await approvalRows(page.items, canViewJournal, signal) };
+}
+
+async function approvalRows(requests: ReplenishmentRequest[], canViewJournal: boolean, signal: AbortSignal): Promise<ReplenishmentApprovalRow[]> {
+  const links = requests.length ? await readAllPettyCashRows("petty_cash_journal_links", ReviewJournalLink, {
     fields: "journal_role,accounting_date,event_id.replenishment_id,journal_id.id,journal_id.je_no", sort: "id",
     filter: JSON.stringify({ journal_role: { _in: ["ORIGINAL", "COUNT_VARIANCE", "CORRECTION"] }, event_id: {
-      replenishment_id: { _in: page.items.map(row => row.id) }, event_kind: { _eq: "REPLENISHMENT_APPROVED" },
+      replenishment_id: { _in: requests.map(row => row.id) }, event_kind: { _eq: "REPLENISHMENT_APPROVED" },
     } }),
   }, signal) : [];
   const journals = new Map<string, ReplenishmentJournal>();
@@ -91,9 +100,40 @@ export async function replenishmentApprovalQueue(query: URLSearchParams, canView
     const key = row.event_id.replenishment_id + ":" + row.journal_role;
     if (!journals.has(key)) journals.set(key, { id: row.journal_id.id, number: row.journal_id.je_no ?? "", accountingDate: row.accounting_date });
   }
-  return { ...page, items: page.items.map(request => ({ request, decidedBy: request.decidedBy ?? "", decidedAt: request.decidedAt ?? "",
+  return requests.map(request => ({ request, decidedBy: request.decidedBy ?? "", decidedAt: request.decidedAt ?? "",
     journal: journals.get(request.id + ":ORIGINAL") ?? null, varianceJournal: journals.get(request.id + ":COUNT_VARIANCE") ?? null,
-    correctionJournal: journals.get(request.id + ":CORRECTION") ?? null, assigned: true, canViewJournal })) };
+    correctionJournal: journals.get(request.id + ":CORRECTION") ?? null, assigned: true, canViewJournal }));
+}
+
+export async function decidedReplenishmentReview(request: ReplenishmentRequest, canViewJournal: boolean, signal: AbortSignal): Promise<ReplenishmentReview> {
+  const [[row], events, members] = await Promise.all([
+    approvalRows([request], canViewJournal, signal),
+    readAllPettyCashRows("petty_cash_audit_events", z.object({ action: z.string(), audit_timestamp_text: z.string(), reason: z.string().nullable(),
+      actor_user_id: Person.extend({ user_id: directusId }),
+    }), {
+      fields: "action,audit_timestamp_text,reason,actor_user_id.user_id," + personFields("actor_user_id"), sort: "id",
+      filter: JSON.stringify({ event_id: { replenishment_id: { _eq: request.id } } }),
+    }, signal),
+    readAllPettyCashRows("petty_cash_replenishment_items", z.object({ voucher_id: directusId, revision_id: directusId }), {
+      fields: "voucher_id,revision_id", sort: "voucher_id", filter: JSON.stringify({ replenishment_id: { _eq: request.id } }),
+    }, signal),
+  ]);
+  const receipts: ReplenishmentReview["receipts"] = [];
+  for (let offset = 0; offset < members.length; offset += 50) {
+    const batch = members.slice(offset, offset + 50);
+    const voucherByRevision = new Map(batch.map(item => [item.revision_id, item.voucher_id]));
+    const lines = await readAllPettyCashRows("petty_cash_voucher_lines", z.object({ revision_id: directusId, document_type: z.string(), receipt_no: z.string() }), {
+      fields: "revision_id,document_type,receipt_no", sort: "line_no,id",
+      filter: JSON.stringify({ revision_id: { _in: [...voucherByRevision.keys()] }, active: { _eq: 1 } }),
+    }, signal);
+    for (const line of lines) receipts.push({ voucherId: voucherByRevision.get(line.revision_id)!, documentType: line.document_type, receiptNo: line.receipt_no });
+  }
+  receipts.sort((a, b) => a.voucherId - b.voucherId);
+  return { row, accountingDate: row.journal?.accountingDate ?? "", reviewToken: "", blockers: [],
+    canApprove: false, canReject: false, canAddDocuments: false, receipts,
+    history: events.map(event => ({ action: event.action, occurredAt: replenishmentTimestamp(event.audit_timestamp_text), reason: event.reason ?? "",
+      actorId: event.actor_user_id.user_id, actorName: name(event.actor_user_id) })),
+  };
 }
 
 async function replenishmentPage(query: URLSearchParams, state: object, sort: string, signal: AbortSignal): Promise<Page<ReplenishmentRequest>> {

@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { readPettyCash } from "../../_spring";
+import { postPettyCashAccrual } from "@/modules/financial-management/petty-cash/server/accrual-command";
 import { readPrintCompany } from "../../_company";
 import { withDirectusPettyCashAccess } from "../../_directus-access";
 import { fileError, readPrivatePettyCashFile, removeVoucherFile, uploadVoucherFile } from "../../disbursement/_files";
@@ -7,7 +7,7 @@ import { replenishmentPdf } from "../_print";
 import type { ReplenishmentPreview } from "@/modules/financial-management/petty-cash/replenishment-types";
 import { readyReplenishmentAttachment, replenishmentAccruals, replenishmentDraftStatus, replenishmentFunds, replenishmentHistory, savedReplenishment } from "@/modules/financial-management/petty-cash/server/replenishment-reads";
 import { ReportFilterError } from "@/modules/financial-management/petty-cash/server/report-filters";
-import { saveReplenishmentDraft } from "@/modules/financial-management/petty-cash/server/replenishment-draft-command";
+import { saveReplenishmentDraft, submitReplenishment } from "@/modules/financial-management/petty-cash/server/replenishment-draft-command";
 import { runReplenishmentFileCommand } from "@/modules/financial-management/petty-cash/server/replenishment-file-command";
 import { previewPettyCashAccrual, previewPettyCashReplenishment } from "@/modules/financial-management/petty-cash/server/replenishment-preview";
 import { FundCommandError } from "@/modules/financial-management/petty-cash/server/fund-commands";
@@ -99,20 +99,25 @@ async function forward(request: NextRequest, { params }: Context) {
         : fileError("Send a valid attachment command.", 400);
     });
   }
-  if (method === "PUT" && fund && p.length === 3 && p[2] === "draft") {
+  const saveDraft = method === "PUT" && fund && p.length === 3 && p[2] === "draft";
+  const submit = method === "POST" && record && p.length === 3 && p[2] === "submit";
+  const accrue = method === "POST" && fund && p.length === 3 && p[2] === "accruals";
+  if (saveDraft || submit || accrue) {
     return withDirectusPettyCashAccess(request, "replenishment", async ({ context, activePersonnel }) => {
       if (!activePersonnel) return fileError("Active personnel status is required.", 403);
       let body: unknown;
       try { body = await request.json(); } catch { return fileError("Send a valid JSON document.", 400); }
-      try { return await saveReplenishmentDraft(p[1], body, context.actorId, request.signal); }
-      catch (failure) { return replenishmentCommandFailure(failure); }
+      try {
+        const command = saveDraft ? saveReplenishmentDraft : submit ? submitReplenishment : postPettyCashAccrual;
+        return await command(p[1], body, context.actorId, request.signal);
+      }
+      catch (failure) {
+        if (failure instanceof ReportFilterError) return fileError(failure.message, 400);
+        return replenishmentCommandFailure(failure);
+      }
     });
   }
-  const validWrite = method === "POST" && p.length === 3 && (fund && p[2] === "accruals" || record && p[2] === "submit");
-  if (!validWrite) return fileError("Unknown replenishment resource or action.", 404);
-  let body: string;
-  try { body = JSON.stringify(await request.json()); } catch { return fileError("Send a valid JSON document.", 400); }
-  return readPettyCash(`replenishment/${p.join("/")}${request.nextUrl.search}`, { method, body, signal: request.signal });
+  return fileError("Unknown replenishment resource or action.", 404);
 }
 function replenishmentCommandFailure(failure: unknown) {
   if (!(failure instanceof FundCommandError)) throw failure;

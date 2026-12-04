@@ -4,6 +4,8 @@ import { existingFundCommand, fundCommandResult } from "@/modules/financial-mana
 import { cashCountCommandResult, existingCountCommand } from "@/modules/financial-management/petty-cash/server/cash-count-command";
 import { countDecisionResult, existingCountDecision } from "@/modules/financial-management/petty-cash/server/cash-count-approval";
 import { readPettyCashRows } from "@/modules/financial-management/petty-cash/server/directus";
+import { rejectedReplenishmentResult } from "@/modules/financial-management/petty-cash/server/replenishment-rejection";
+import { approvedReplenishmentResult } from "@/modules/financial-management/petty-cash/server/replenishment-approval-command";
 import { withDirectusPettyCashAccess } from "../../_directus-access";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -41,6 +43,16 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         result: { record: await countDecisionResult(receipt, request.signal) } };
     }
     const result = saved.result_json ?? {};
+    if (saved.operation === "REPLENISHMENT_APPROVED" && workspace === "replenishment-approval" && saved.state === "COMPLETED" && "approvedId" in result) {
+      const receipt = z.object({ approvedId: z.number().int().positive(), version: z.number().int().nonnegative() }).parse(result);
+      return { requestKey: key, operation: saved.operation, state: saved.state,
+        result: { record: await approvedReplenishmentResult(receipt, canViewJournal, request.signal) } };
+    }
+    if (saved.operation === "REPLENISHMENT_REJECTED" && workspace === "replenishment-approval" && saved.state === "COMPLETED" && "rejectedId" in result) {
+      const receipt = z.object({ rejectedId: z.number().int().positive(), version: z.number().int().nonnegative() }).parse(result);
+      return { requestKey: key, operation: saved.operation, state: saved.state,
+        result: { record: await rejectedReplenishmentResult(receipt, canViewJournal, request.signal) } };
+    }
     if (voucherDecision && result.record != null) {
       const record = VoucherDecisionRecord.parse(result.record);
       result.record = { ...record, actions: Object.fromEntries(Object.entries(record.actions).map(([name, allowed]) =>
