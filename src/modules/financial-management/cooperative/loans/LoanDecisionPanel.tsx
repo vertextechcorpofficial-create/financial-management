@@ -75,9 +75,8 @@ export function LoanReleaseDetails({ release }: { release: LoanDecisionResult })
   );
 }
 
-export function LoanDecisionProvider({ endpoint, approveAndRelease, refreshKey = 0, onChanged, children }: {
+export function LoanDecisionProvider({ endpoint, refreshKey = 0, onChanged, children }: {
   endpoint?: string;
-  approveAndRelease?: boolean;
   refreshKey?: number;
   onChanged: (result: LoanDecisionResult) => void;
   children: ReactNode;
@@ -86,7 +85,7 @@ export function LoanDecisionProvider({ endpoint, approveAndRelease, refreshKey =
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
-  const [action, setAction] = useState<Action | undefined>(approveAndRelease ? "APPROVE_AND_RELEASE" : undefined);
+  const [action, setAction] = useState<Action | undefined>();
   const [form, setForm] = useState(initialForm);
   const [saving, setSaving] = useState(false);
   const key = useRef<string | null>(null);
@@ -102,7 +101,7 @@ export function LoanDecisionProvider({ endpoint, approveAndRelease, refreshKey =
     setPreview(undefined);
     setError("");
     setNote("");
-    setAction(approveAndRelease ? "APPROVE_AND_RELEASE" : undefined);
+    setAction(undefined);
     setForm(initialForm);
     key.current = null;
     retried.current = false;
@@ -120,7 +119,7 @@ export function LoanDecisionProvider({ endpoint, approveAndRelease, refreshKey =
         if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Unable to load the loan checks.");
       });
     return () => controller.abort();
-  }, [endpoint, refreshKey, attempt, approveAndRelease, loadPreview]);
+  }, [endpoint, refreshKey, attempt, loadPreview]);
 
   function reload() {
     setError("");
