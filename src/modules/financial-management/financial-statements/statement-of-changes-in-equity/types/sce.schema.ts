@@ -193,7 +193,7 @@ export const SCETrendPointSchema = z.object({
 export type SCETrendPoint = z.infer<typeof SCETrendPointSchema>;
 
 // ─── Filter State ───
-export type SCEViewBy = "Monthly" | "Quarterly" | "Annually";
+export type SCEViewBy = "Monthly" | "Quarterly" | "Annually" | "Custom";
 export type SCEPriorPeriodBasis = "restated" | "reported";
 export type SCECompareMode = "none" | "previous_period" | "same_period_last_year";
 

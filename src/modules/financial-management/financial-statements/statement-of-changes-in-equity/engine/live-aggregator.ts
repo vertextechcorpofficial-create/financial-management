@@ -35,10 +35,10 @@ export function aggregateLiveSCEData(
 
   // Segment filter predicate
   const matchesSegment = (e: MasterLedgerEntry) => {
-    if (filters.divisionId !== "all" && e.division !== filters.divisionId) {
+    if (filters.divisionId !== "all" && String(e.division ?? "") !== filters.divisionId) {
       return false;
     }
-    if (filters.departmentId !== "all" && e.department !== filters.departmentId) {
+    if (filters.departmentId !== "all" && String(e.department ?? "") !== filters.departmentId) {
       return false;
     }
     return true;
@@ -508,12 +508,12 @@ export function aggregateLiveSCEData(
     
     // Entries prior to periodStart
     const mPrior = allCombined.filter((e) => {
-      const d = e.transactionDate || e.postingDate || "";
+      const d = (e.transactionDate || e.postingDate || "").slice(0, 10);
       return d < periodStart;
     });
     // Entries within this month
     const mPeriod = allCombined.filter((e) => {
-      const d = e.transactionDate || e.postingDate || "";
+      const d = (e.transactionDate || e.postingDate || "").slice(0, 10);
       return d >= periodStart && d <= periodEnd;
     });
 
@@ -567,11 +567,11 @@ export function aggregateLiveSCEData(
       const compPEnd = `${compYr}-${compMoStr}-${String(compLastDay).padStart(2, "0")}`;
 
       const cPrior = allCompCombined.filter((e) => {
-        const d = e.transactionDate || e.postingDate || "";
+        const d = (e.transactionDate || e.postingDate || "").slice(0, 10);
         return d < compPStart;
       });
       const cPeriod = allCompCombined.filter((e) => {
-        const d = e.transactionDate || e.postingDate || "";
+        const d = (e.transactionDate || e.postingDate || "").slice(0, 10);
         return d >= compPStart && d <= compPEnd;
       });
 

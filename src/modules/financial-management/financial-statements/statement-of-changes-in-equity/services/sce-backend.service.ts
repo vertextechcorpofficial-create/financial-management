@@ -40,7 +40,9 @@ export async function fetchMasterLedgerRange(
   startDate: string,
   endDate: string,
   token?: string,
-  sceCode?: string
+  sceCode?: string,
+  division?: string,
+  source?: string
 ): Promise<MasterLedgerEntry[]> {
   const baseUrl = process.env.SPRING_API_BASE_URL;
   if (!baseUrl) {
@@ -51,6 +53,11 @@ export async function fetchMasterLedgerRange(
   let url = `${cleanBase}/api/view-fs-report-statement-equity/entries?startDate=${startDate}&endDate=${endDate}&postedOnly=true`;
   if (sceCode) {
     url += `&sceCode=${encodeURIComponent(sceCode)}`;
+  }
+  if (source === "cgl") {
+    url += `&source=cgl`;
+  } else if (division && division !== "all") {
+    url += `&division=${encodeURIComponent(division)}`;
   }
 
   // Check cache
@@ -103,9 +110,10 @@ export async function fetchEntriesForAccount(
   sceCode: string,
   startDate: string,
   endDate: string,
-  token?: string
+  token?: string,
+  source?: string
 ): Promise<MasterLedgerEntry[]> {
-  return fetchMasterLedgerRange(startDate, endDate, token, sceCode);
+  return fetchMasterLedgerRange(startDate, endDate, token, sceCode, undefined, source);
 }
 
 /**
@@ -116,10 +124,12 @@ export async function fetchEntriesForAccount(
 export async function fetchAllEquityLedgerEntries(
   startDate: string,
   endDate: string,
-  token?: string
+  token?: string,
+  division?: string,
+  source?: string
 ): Promise<MasterLedgerEntry[]> {
   try {
-    const entries = await fetchMasterLedgerRange(startDate, endDate, token);
+    const entries = await fetchMasterLedgerRange(startDate, endDate, token, undefined, division, source);
     return entries;
   } catch (error) {
     console.error("[SCE Backend] Error in unified equity fetch:", error);
