@@ -13,7 +13,7 @@ import { money, type Product, type Settings } from "../policies/policy-types";
 import { readDirectusItems } from "./directus";
 import { loanPostingEnabled } from "./loan-commands";
 import { LoanError, loanInstallmentAmount, readLoanAssessmentRecords, type MemberLoanView } from "./loans";
-import { amountToCents, latestPayrollReference, percentOfCents, readCooperativePayrollDeductions, signedCentsToAmount, todayManila } from "./member-read";
+import { amountToCents, latestPayrollReference, percentOfCents, readActiveEmployeeUserIds, readCooperativePayrollDeductions, signedCentsToAmount, todayManila } from "./member-read";
 import { remapPostedPayrollItems } from "./payroll-record-links";
 import { getPolicies } from "./policies";
 
@@ -52,8 +52,16 @@ export async function listActiveCooperativeMembers(params: URLSearchParams) {
   const value = Number(params.get("page") ?? "1");
   const page = Number.isSafeInteger(value) && value > 0 && Number.isSafeInteger(value * size) ? value : 1;
   const term = (params.get("q") ?? "").trim().slice(0, 255);
+
+  // A membership row marked ACTIVE is not sufficient: the linked VOS user must
+  // still be a current employee (not deleted, blocked, or separated). The id
+  // list is applied inside the query so pagination and `hasMore` stay accurate.
+  const activeUserIds = await readActiveEmployeeUserIds();
+  if (activeUserIds.length === 0) return { members: [], page, hasMore: false };
+
   const filter = {
     status: { _eq: "ACTIVE" },
+    user_id: { _in: activeUserIds },
     ...(term ? {
       _or: [
         { employee_name: { _icontains: term } },
@@ -90,6 +98,13 @@ async function readBorrower(memberId: number) {
   const { data } = z.object({ data: z.array(memberFields).max(1) }).parse(await readDirectusItems("cooperative_memberships", query));
   const member = data[0];
   if (!member || member.status !== "ACTIVE") throw new LoanError(409, "Choose an active Cooperative member.", "MEMBER_INACTIVE");
+  // The membership flag alone is not enough — the linked employee must still be
+  // active. Without this, a crafted request could enrol a loan for a separated,
+  // blocked, or deleted employee whose membership row was never updated.
+  const activeUserIds = await readActiveEmployeeUserIds();
+  if (!activeUserIds.includes(member.user_id)) {
+    throw new LoanError(409, "Choose an active Cooperative member.", "MEMBER_INACTIVE");
+  }
   return member;
 }
 
@@ -182,7 +197,9 @@ export async function assessBorrower(input: {
     : { state: "not_required" as const };
   const tenureMet = meetsTenure(member.joined_at, date, rules.minimumMembershipMonths);
   const checks: LoanAssessmentCheck[] = [
-    { key: "active", label: "Active member", ok: true, detail: member.employee_name },
+    // readBorrower has already rejected non-active memberships and employees, so
+    // reaching this point means the borrower genuinely passed the check.
+    { key: "active", label: "Active member", ok: true, detail: `${member.employee_name} is an active Cooperative member.` },
     { key: "tenure", label: "Membership tenure", ok: tenureMet,
       severity: tenureMet ? undefined : "warning",
       detail: `Member since ${member.joined_at}. Product minimum is ${rules.minimumMembershipMonths} months.` },
