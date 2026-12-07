@@ -11,11 +11,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ConsoleDialog, EmptyState, Kv, Panel, StatusChip } from "../console/components/ui";
 import { CooperativeDocuments } from "./MemberDocuments";
 import { MemberLoans } from "./MemberLoans";
+import { MemberPolicyDialog } from "./MemberPolicyDialog";
 import { MemberStatement } from "./MemberStatement";
 import { MetricCard, PersonAvatar } from "./components";
 import { memberFetch } from "./client";
 import {
-  date, feeChannelLabel, isSavingsOutflow, MEMBER_STATUS_CHIP, MEMBER_STATUS_LABEL, peso, savingsKindLabel,
+  date, dateTime, feeChannelLabel, isSavingsOutflow, MEMBER_STATUS_CHIP, MEMBER_STATUS_LABEL, peso, savingsKindLabel,
 } from "./format";
 import type { MemberDetail, SavingsEntry } from "./types";
 
@@ -34,6 +35,8 @@ export function MemberDetailDialog({ userId, onClose, onDocumentsChanged }: {
   const [attempt, setAttempt] = useState(0);
   const [activeTab, setActiveTab] = useState("summary");
   const [visitedTabs, setVisitedTabs] = useState<Set<string>>(() => new Set(["summary"]));
+  const [policyOpen, setPolicyOpen] = useState(false);
+  const [policyNotice, setPolicyNotice] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -182,6 +185,32 @@ export function MemberDetailDialog({ userId, onClose, onDocumentsChanged }: {
               </Panel>
             </div>
 
+            {current && (
+              <Panel
+                title="Policy assignment"
+                description="The assigned version controls this member's membership document checklist."
+                actions={<Button type="button" size="sm" variant="outline" onClick={() => setPolicyOpen(true)}>
+                  Change policy version
+                </Button>}
+              >
+                <Kv rows={[
+                  ["Assigned version", detail.policyVersion
+                    ? <span key="policy-version" className="rounded-md border bg-muted/40 px-1.5 py-0.5 font-mono text-xs">{detail.policyVersion.label}</span>
+                    : "Not assigned"],
+                  ["Effective", detail.policyVersion?.effectiveAt ? dateTime(detail.policyVersion.effectiveAt) : "-"],
+                  ["Status", detail.policyVersion ? (detail.policyVersion.isActive ? "Active" : "Archived") : "-"],
+                  ["Assigned by", detail.policyVersion?.assignedByName ?? "System migration"],
+                  ["Assigned", detail.policyVersion?.assignedAt ? dateTime(detail.policyVersion.assignedAt) : "-"],
+                ]} />
+                {detail.policyVersion && !detail.policyVersion.isActive && (
+                  <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">
+                    Grandfathered under {detail.policyVersion.label}. New loans and clearances use the active policy.
+                  </p>
+                )}
+                {policyNotice && <p role="status" className="mt-3 text-xs text-emerald-700 dark:text-emerald-300">{policyNotice}</p>}
+              </Panel>
+            )}
+
             {detail.payroll.state === "verified" ? (
               <Panel
                 title="Posted VOS payroll"
@@ -319,6 +348,19 @@ export function MemberDetailDialog({ userId, onClose, onDocumentsChanged }: {
             </TabsContent>
           )}
         </Tabs>
+      )}
+      {policyOpen && item && detail && (
+        <MemberPolicyDialog
+          userIds={[item.userId]}
+          currentVersionId={detail.policyVersion?.versionId ?? null}
+          onClose={() => setPolicyOpen(false)}
+          onAssigned={message => {
+            setPolicyOpen(false);
+            setPolicyNotice(message);
+            setAttempt(value => value + 1);
+            onDocumentsChanged();
+          }}
+        />
       )}
     </ConsoleDialog>
   );

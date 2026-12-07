@@ -148,6 +148,7 @@ export async function reviseLoan(id: number, payload: unknown, actor: LoanActor)
         total_payable: snapshot.pricing.totalPayable,
         agreement_signed: true,
         terms_snapshot: terms,
+        policy_version_id: snapshot.policyVersionId ?? null,
         last_event_id: { ...audit, actor_name: actor.actorName },
       },
     };

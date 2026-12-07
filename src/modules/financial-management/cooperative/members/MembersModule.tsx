@@ -5,6 +5,7 @@ import {
   AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, FileWarning, Plus, Search, SearchX, UserPlus, UsersRound, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -13,6 +14,7 @@ import { Panel, StatusChip } from "../console/components/ui";
 import { AddMemberDialog } from "./AddMemberDialog";
 import { DepartmentFilterSelect } from "./DepartmentFilterSelect";
 import { MemberDetailDialog } from "./MemberDetailDialog";
+import { MemberPolicyDialog } from "./MemberPolicyDialog";
 import { MetricCard, PersonAvatar } from "./components";
 import { memberFetch } from "./client";
 import { date, MEMBER_STATUS_CHIP, MEMBER_STATUS_LABEL, peso } from "./format";
@@ -39,6 +41,9 @@ export default function MembersModule() {
   const [notice, setNotice] = useState<Notice>();
   const [adding, setAdding] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
+  const [selectedUserIds, setSelectedUserIds] = useState<Set<number>>(() => new Set());
+  const [bulkPolicyOpen, setBulkPolicyOpen] = useState(false);
+  const [policyNotice, setPolicyNotice] = useState("");
 
   const query = useMemo(() => {
     const params = new URLSearchParams({ page: String(page), membership: "MEMBER" });
@@ -60,6 +65,11 @@ export default function MembersModule() {
           return;
         }
         setData(payload);
+        setSelectedUserIds(current => {
+          const visible = new Set(payload.items.map(item => item.userId));
+          const next = new Set([...current].filter(id => visible.has(id)));
+          return next.size === current.size ? current : next;
+        });
       })
       .catch(cause => {
         if (!signal.aborted && !(cause instanceof DOMException && cause.name === "AbortError")) {
@@ -121,6 +131,26 @@ export default function MembersModule() {
   const withdrawalSource = data?.withdrawalSource;
   const withdrawalFilterUnavailable = data?.withdrawalFilterUnavailable || Boolean(error && account === memberWithdrawalAccountFilter);
   const filterUnavailable = loanFilterUnavailable || withdrawalFilterUnavailable;
+  const selectable = data?.items.filter(item => item.hasCurrent) ?? [];
+  const allSelected = selectable.length > 0 && selectable.every(item => selectedUserIds.has(item.userId));
+
+  function toggleAll() {
+    setSelectedUserIds(current => {
+      const next = new Set(current);
+      if (allSelected) selectable.forEach(item => next.delete(item.userId));
+      else selectable.forEach(item => next.add(item.userId));
+      return next;
+    });
+  }
+
+  function toggleOne(userId: number) {
+    setSelectedUserIds(current => {
+      const next = new Set(current);
+      if (next.has(userId)) next.delete(userId);
+      else next.add(userId);
+      return next;
+    });
+  }
 
   return (
     <main className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
@@ -287,10 +317,26 @@ export default function MembersModule() {
             )}
           </div>
         )}
+        {policyNotice && <p role="status" className="mb-3 text-xs text-emerald-700 dark:text-emerald-300">{policyNotice}</p>}
+        {selectedUserIds.size > 0 && (
+          <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border bg-card px-4 py-3 text-sm">
+            <span className="font-medium">{selectedUserIds.size} selected</span>
+            <Button size="sm" onClick={() => setBulkPolicyOpen(true)}>Change policy version</Button>
+            <Button size="sm" variant="ghost" onClick={() => setSelectedUserIds(new Set())}>Clear</Button>
+          </div>
+        )}
         <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
           <Table className="min-w-[560px]">
             <TableHeader>
               <TableRow className="bg-muted/40 hover:bg-muted/40">
+                <TableHead className="w-10">
+                  <Checkbox
+                    aria-label="Select all members on this page"
+                    checked={allSelected}
+                    onCheckedChange={toggleAll}
+                    disabled={selectable.length === 0}
+                  />
+                </TableHead>
                 <TableHead className="min-w-56">Employee</TableHead>
                 <TableHead>Membership</TableHead>
                 <TableHead className="hidden xl:table-cell">Agreement</TableHead>
@@ -305,7 +351,7 @@ export default function MembersModule() {
               {loading && !data && <RegisterSkeleton />}
               {!loading && !filterUnavailable && data?.items.length === 0 && (
                 <TableRow className="hover:bg-transparent">
-                  <TableCell colSpan={8}>
+                  <TableCell colSpan={9}>
                     <div className="flex flex-col items-center gap-2 py-10 text-center">
                       <span className="grid size-11 place-items-center rounded-full bg-muted text-muted-foreground"><SearchX className="size-5" /></span>
                       <p className="text-sm font-medium">No members match these filters</p>
@@ -316,7 +362,13 @@ export default function MembersModule() {
                 </TableRow>
               )}
               {!withdrawalFilterUnavailable && data?.items.map(item => (
-                <MemberRow key={item.userId} item={item} onOpen={() => setSelectedUserId(item.userId)} />
+                <MemberRow
+                  key={item.userId}
+                  item={item}
+                  selected={selectedUserIds.has(item.userId)}
+                  onToggle={() => toggleOne(item.userId)}
+                  onOpen={() => setSelectedUserId(item.userId)}
+                />
               ))}
             </TableBody>
           </Table>
@@ -339,6 +391,19 @@ export default function MembersModule() {
       </Panel>
 
       {adding && <AddMemberDialog onClose={() => setAdding(false)} onEnrolled={enrolled} />}
+      {bulkPolicyOpen && (
+        <MemberPolicyDialog
+          userIds={[...selectedUserIds]}
+          currentVersionId={null}
+          onClose={() => setBulkPolicyOpen(false)}
+          onAssigned={message => {
+            setBulkPolicyOpen(false);
+            setSelectedUserIds(new Set());
+            setPolicyNotice(message);
+            setAttempt(value => value + 1);
+          }}
+        />
+      )}
       {selectedUserId !== null && (
         <MemberDetailDialog
           key={selectedUserId}
@@ -356,6 +421,7 @@ function RegisterSkeleton() {
     <>
       {Array.from({ length: 6 }, (_, index) => (
         <TableRow key={index} className="hover:bg-transparent">
+          <TableCell><div className="size-4 animate-pulse rounded bg-muted" /></TableCell>
           <TableCell>
             <div className="flex items-center gap-3">
               <div className="size-10 animate-pulse rounded-full bg-muted" />
@@ -378,7 +444,12 @@ function RegisterSkeleton() {
   );
 }
 
-function MemberRow({ item, onOpen }: { item: RegisterItem; onOpen: () => void }) {
+function MemberRow({ item, selected, onToggle, onOpen }: {
+  item: RegisterItem;
+  selected: boolean;
+  onToggle: () => void;
+  onOpen: () => void;
+}) {
   const missing = item.documents?.missing.length ?? 0;
   return (
     <TableRow
@@ -393,6 +464,14 @@ function MemberRow({ item, onOpen }: { item: RegisterItem; onOpen: () => void })
         }
       }}
     >
+      <TableCell onClick={event => event.stopPropagation()}>
+        <Checkbox
+          aria-label={`Select ${item.employeeName}`}
+          checked={selected}
+          onCheckedChange={onToggle}
+          disabled={!item.hasCurrent}
+        />
+      </TableCell>
       <TableCell className="whitespace-normal">
         <div className="flex min-w-0 items-center gap-3">
           <PersonAvatar name={item.employeeName} />

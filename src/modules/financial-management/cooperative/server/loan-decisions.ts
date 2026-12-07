@@ -15,6 +15,7 @@ import { assessBorrower } from "./loan-enrollment";
 import { LoanError, readLoanForChange } from "./loans";
 import { todayManila } from "./member-read";
 import { getPolicies } from "./policies";
+import { readPolicyVersion } from "./policy-versions";
 
 const rate = z.string().regex(/^\d{1,3}(?:\.\d{1,6})?$/, "Enter an interest rate with up to 3 digits and 6 decimals.");
 const signedRules = z.object({
@@ -26,6 +27,7 @@ const signedRules = z.object({
   (rules.limitType === "SAVINGS_MULTIPLE") === (rules.savingsMultiple !== null));
 const signedTerms = z.object({
   signed: z.literal(true), agreementNo: z.string().min(1), policyRevision: z.number().int().nonnegative(),
+  policyVersionId: z.number().int().positive().nullish(),
   productId: z.number().int().positive(), productCode: z.string().min(1), kind: z.enum(["CASH", "GOODS"]),
   principal: money, ratePercent: rate, term: z.number().int().min(1).max(120),
   frequency: z.enum(["monthly", "cutoff"]), mode: z.enum(["payroll", "otc"]),
@@ -70,6 +72,11 @@ function scheduleFromTerms(terms: Terms, date: string) {
 
 async function signedEligibilityRules(terms: Terms, policy: Awaited<ReturnType<typeof getPolicies>>) {
   if (terms.eligibilityRules) return terms.eligibilityRules;
+  if (terms.policyVersionId) {
+    const version = await readPolicyVersion(terms.policyVersionId).catch(() => null);
+    const signed = version?.snapshot.products.find(row => row.id === terms.productId && row.code === terms.productCode);
+    if (signed) return signedRules.parse(signed);
+  }
   const product = policy.products.find(row => row.id === terms.productId && row.code === terms.productCode);
   if (policy.revision === terms.policyRevision && product) return signedRules.parse(product);
   const query = new URLSearchParams({
