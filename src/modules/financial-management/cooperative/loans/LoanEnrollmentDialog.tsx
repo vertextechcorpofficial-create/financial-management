@@ -97,7 +97,7 @@ function requestMessage(error: unknown) {
 
 export function LoanEnrollmentDialog({ onClose, onSaved, revisionId }: {
   onClose: () => void;
-  onSaved: (result: LoanEnrollmentResult, release: { requested: boolean; reviewDocuments: boolean }) => void;
+  onSaved: (result: LoanEnrollmentResult) => void;
   revisionId?: number;
 }) {
   const revising = revisionId !== undefined;
@@ -110,7 +110,6 @@ export function LoanEnrollmentDialog({ onClose, onSaved, revisionId }: {
 
   const [draft, setDraft] = useState<Draft>();
   const [signed, setSigned] = useState(false);
-  const [releaseNow, setReleaseNow] = useState(false);
   const [previewAttempt, setPreviewAttempt] = useState(0);
   const [evaluation, setEvaluation] = useState<{ key: string; preview?: LoanEnrollmentPreview; error?: string; code?: string }>();
   const [requestKey, setRequestKey] = useState(() => newRequestKey());
@@ -257,7 +256,7 @@ export function LoanEnrollmentDialog({ onClose, onSaved, revisionId }: {
           body: JSON.stringify(revising ? { ...body, revision: seed?.canRevise ? seed.revision : 0 } : body),
         },
       );
-      onSaved(result, { requested: revising ? false : releaseNow, reviewDocuments: preview.snapshot.documents.length > 0 });
+      onSaved(result);
     } catch (error) {
       setSaveError(requestMessage(error));
       if (error instanceof MemberApiError && ["STALE_ASSESSMENT", "NOT_ELIGIBLE", "PRODUCT_CLOSED", "MEMBER_INACTIVE", "STALE_LOAN_REVIEW", "LOAN_NOT_REVISABLE"].includes(error.payload?.code ?? "")) {
@@ -286,12 +285,15 @@ export function LoanEnrollmentDialog({ onClose, onSaved, revisionId }: {
             : <AssessmentStatus payload={payload} assessed={assessed} onRetry={() => setPreviewAttempt(value => value + 1)} />}
           <div className="flex flex-wrap items-center justify-end gap-2">
             <p className="mr-auto hidden max-w-xs text-left text-[11px] leading-4 text-muted-foreground sm:block">
-              {revising ? "Resubmitting returns the same loan to Approvals for review." : "Enrolling files the signed agreement and sends the loan to Approvals."}
+              {revising ? "Resubmitting returns the same loan to Approvals for review."
+                : preview?.snapshot.documents.some(rule => rule.enforcement === "BLOCK")
+                  ? "Enrolling saves this loan as a draft until its required documents are uploaded."
+                  : "Enrolling files the signed agreement and sends the loan to Approvals."}
             </p>
             <Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
             <Button onClick={() => void save()} disabled={!preview?.canEnroll || !signed || saving || (revising && !seed?.canRevise)}>
               {saving ? <Loader2 className="size-4 animate-spin" /> : <HandCoins className="size-4" />}
-              {saving ? (revising ? "Resubmitting..." : "Enrolling...") : revising ? "Resubmit for approval" : releaseNow ? "Enroll and review release" : "Enroll loan"}
+              {saving ? (revising ? "Resubmitting..." : "Enrolling...") : revising ? "Resubmit for approval" : "Enroll loan"}
             </Button>
           </div>
         </div>
@@ -433,12 +435,6 @@ export function LoanEnrollmentDialog({ onClose, onSaved, revisionId }: {
             </label>
             {preview && preview.snapshot.documents.length > 0 && (
               <p className="text-xs text-muted-foreground">Collect {preview.snapshot.documents.map(rule => rule.name).join(", ")} in Documents after saving.</p>
-            )}
-            {!revising && currentChoices?.result?.releaseAvailable && (
-              <label className="flex items-start gap-2 text-sm">
-                <input type="checkbox" className="mt-1" checked={releaseNow} disabled={saving} onChange={event => setReleaseNow(event.target.checked)} />
-                <span>Approve and release now <span className="block text-xs text-muted-foreground">The loan is filed as Pending before you add documents and confirm payout.</span></span>
-              </label>
             )}
           </div>
         </section>

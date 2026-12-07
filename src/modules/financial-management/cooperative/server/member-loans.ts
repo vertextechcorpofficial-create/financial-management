@@ -32,7 +32,7 @@ export function memberLoanAccount(loans: MemberLoanView[], balance: string, sala
     const { loan, position } = view;
     if (loan.productId === salaryProduct?.id) {
       if (position) exposure += amountToCents(position.principal);
-      else if (loan.status === "PENDING" || loan.status === "APPROVED") exposure += amountToCents(loan.principal);
+      else if (loan.status === "DRAFT" || loan.status === "PENDING" || loan.status === "APPROVED") exposure += amountToCents(loan.principal);
     }
     return {
       id: loan.id, loanNo: loan.loanNo, productName: loan.productName, status: loan.status,

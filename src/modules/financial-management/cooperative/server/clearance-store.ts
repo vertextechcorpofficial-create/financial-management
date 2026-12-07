@@ -3,13 +3,15 @@ import "server-only";
 import { z } from "zod";
 import { CASE_STATUS_LABEL, CLEARANCE_REASONS } from "../console/types";
 import type { DocumentRequirement } from "../members/types";
-import { money } from "../policies/policy-types";
+import { money, type PolicyState } from "../policies/policy-types";
 import { readCooperativeAuditHistory } from "./audit";
 import { readDirectusByIds, readDirectusItems, readDirectusPages } from "./directus";
 import { privateCooperativeFolder } from "./document-storage";
 import { readMemberLoans } from "./loans";
 import { memberLoanBalances } from "./member-loans";
 import { addCents, todayManila } from "./member-read";
+import { getPolicies } from "./policies";
+import { readPolicyVersion } from "./policy-versions";
 import { settlementRecord, settlementReversalRecord } from "./clearance-records";
 
 export class ClearanceError extends Error {
@@ -36,6 +38,7 @@ const evidence = z.object({
 });
 const clearanceRow = z.object({
   id: clearanceId, clearance_no: z.string(), membership_id: member, status: clearanceStatus, reason: clearanceReason,
+  policy_version_id: clearanceId.nullable(),
   separation_date: z.iso.date(), notes: z.string().nullable(), revision: z.number().int().nonnegative(),
   final_pay_available: decimal.nullable(), final_pay_evidence: evidence.nullable(),
   cancellation_reason: z.string().nullable(), created_at: z.string(), updated_at: z.string(),
@@ -122,8 +125,22 @@ export async function getClearanceMemberChoices(params: URLSearchParams) {
 
 const documentType = z.object({ id: clearanceId, name: z.string() });
 const documentRule = z.object({ document_type_id: clearanceId, enforcement: z.enum(["WARN", "BLOCK"]) });
+type DocumentPolicy = { types: Array<{ id: number; name: string }>; required: DocumentRequirement[] };
 
-async function documentPolicy() {
+function documentPolicyFromSnapshot(snapshot: PolicyState): DocumentPolicy {
+  const types = snapshot.documentTypes.filter(type => type.isActive).map(type => ({ id: type.id, name: type.name }));
+  const names = new Map(types.map(type => [type.id, type.name]));
+  const required: DocumentRequirement[] = snapshot.documentRules
+    .filter(rule => rule.isActive && rule.scope === "CLEARANCE" && names.has(rule.documentTypeId))
+    .map(rule => ({
+      documentTypeId: rule.documentTypeId,
+      name: names.get(rule.documentTypeId)!,
+      enforcement: rule.enforcement as DocumentRequirement["enforcement"],
+    }));
+  return { types, required };
+}
+
+async function liveDocumentPolicy(): Promise<DocumentPolicy> {
   const [types, rules] = await Promise.all([
     readDirectusPages("cooperative_document_types", documentType, {
       fields: "id,name", filter: JSON.stringify({ is_active: { _eq: true } }), sort: "name,id",
@@ -140,8 +157,49 @@ async function documentPolicy() {
   return { types, required };
 }
 
+async function documentPolicyFor(versionId: number | null, cache: Map<number, DocumentPolicy>): Promise<DocumentPolicy> {
+  if (versionId !== null) {
+    const cached = cache.get(versionId);
+    if (cached) return cached;
+    const version = await readPolicyVersion(versionId).catch(() => null);
+    if (version) {
+      const policy = documentPolicyFromSnapshot(version.snapshot);
+      cache.set(versionId, policy);
+      return policy;
+    }
+  }
+  const fallback = cache.get(0);
+  if (fallback) return fallback;
+  const policy = await liveDocumentPolicy();
+  cache.set(0, policy);
+  return policy;
+}
+
+/** The policy snapshot that governs a clearance case. */
+export async function readClearancePolicy(row: { policy_version_id: number | null }): Promise<PolicyState> {
+  if (row.policy_version_id !== null) {
+    const version = await readPolicyVersion(row.policy_version_id).catch(() => null);
+    if (version) return version.snapshot;
+  }
+  return getPolicies();
+}
+
 export async function readClearanceDocumentCompliance(ids: number[]) {
-  const { types, required } = await documentPolicy();
+  const versions = ids.length
+    ? await rows(clearanceCollection, z.object({ id: clearanceId, policy_version_id: clearanceId.nullable() }), {
+        fields: "id,policy_version_id", filter: JSON.stringify({ id: { _in: ids } }), limit: String(ids.length),
+      })
+    : [];
+  const versionById = new Map(versions.map(row => [row.id, row.policy_version_id]));
+  const cache = new Map<number, DocumentPolicy>();
+  const policies = new Map<number, DocumentPolicy>();
+  for (const id of ids) {
+    policies.set(id, await documentPolicyFor(versionById.get(id) ?? null, cache));
+  }
+  const required = [...new Map([...policies.values()].flatMap(policy => policy.required)
+    .map(rule => [rule.documentTypeId, rule])).values()];
+  const types = [...new Map([...policies.values()].flatMap(policy => policy.types)
+    .map(type => [type.id, type])).values()];
   const documents = required.length ? await readDirectusByIds(
     "cooperative_documents", z.object({ owner_id: clearanceId, document_type_id: clearanceId }),
     "owner_id,document_type_id", "owner_id", ids, {
@@ -153,9 +211,10 @@ export async function readClearanceDocumentCompliance(ids: number[]) {
   return {
     types, required,
     cases: new Map(ids.map(id => {
-      const missing = required.filter(rule => !found.has(`${id}:${rule.documentTypeId}`));
+      const policy = policies.get(id) ?? { types: [], required: [] };
+      const missing = policy.required.filter(rule => !found.has(`${id}:${rule.documentTypeId}`));
       return [id, {
-        onFile: required.length - missing.length, required: required.length,
+        onFile: policy.required.length - missing.length, required: policy.required.length,
         warnings: missing.filter(rule => rule.enforcement === "WARN").map(rule => rule.name),
         blocks: missing.filter(rule => rule.enforcement === "BLOCK").map(rule => rule.name),
       }] as const;
