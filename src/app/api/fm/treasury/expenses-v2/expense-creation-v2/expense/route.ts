@@ -10,6 +10,93 @@ const AUTH_HEADERS = {
   Authorization: `Bearer ${process.env.DIRECTUS_STATIC_TOKEN}`,
 };
 
+type FinanceStatus =
+  | "Draft"
+  | "Submitted"
+  | "Approved"
+  | "Partially Released"
+  | "Released"
+  | "Posted"
+  | "Returned for Revision";
+
+type FinanceDates = {
+  created: string | null;
+  submitted: string | null;
+  approved: string | null;
+  released: string | null;
+  posted: string | null;
+};
+
+type FinanceRow = {
+  status?: unknown;
+  date_created?: unknown;
+  date_submitted?: unknown;
+  date_approved?: unknown;
+  date_released?: unknown;
+  date_posted?: unknown;
+};
+
+const FINANCE_DISBURSEMENT_FIELDS =
+  "id,status,date_created,date_submitted,date_approved,date_released,date_posted";
+
+const FINANCE_STATUS_BY_KEY: Readonly<Record<string, FinanceStatus>> = {
+  DRAFT: "Draft",
+  SUBMITTED: "Submitted",
+  APPROVED: "Approved",
+  "PARTIALLY RELEASED": "Partially Released",
+  RELEASED: "Released",
+  POSTED: "Posted",
+  "RETURNED FOR REVISION": "Returned for Revision",
+};
+
+const FINANCE_STAGE_BY_STATUS: Readonly<Record<FinanceStatus, number>> = {
+  Draft: 1,
+  Submitted: 2,
+  Approved: 3,
+  "Partially Released": 4,
+  Released: 4,
+  Posted: 5,
+  "Returned for Revision": 2,
+};
+
+function normalizeFinanceStatus(value: unknown): FinanceStatus | null {
+  if (typeof value !== "string") return null;
+  return FINANCE_STATUS_BY_KEY[value.trim().toUpperCase()] ?? null;
+}
+
+function financeStageFromStatus(status: FinanceStatus | null): number | null {
+  return status === null ? null : FINANCE_STAGE_BY_STATUS[status];
+}
+
+function toTimestamp(value: unknown): string | null {
+  return typeof value === "string" && value.trim() !== "" ? value : null;
+}
+
+function toFinanceDates(row: FinanceRow): FinanceDates {
+  return {
+    created: toTimestamp(row.date_created),
+    submitted: toTimestamp(row.date_submitted),
+    approved: toTimestamp(row.date_approved),
+    released: toTimestamp(row.date_released),
+    posted: toTimestamp(row.date_posted),
+  };
+}
+
+function attachFinanceFields<T extends Record<string, unknown>>(
+  row: T,
+  finance: {
+    status: FinanceStatus | null;
+    stage: number | null;
+    dates: FinanceDates | null;
+  },
+): T {
+  return Object.assign({}, row, {
+    finance_status: finance.status,
+    finance_stage: finance.stage,
+    finance_dates: finance.dates,
+  });
+}
+
 async function getUserId(): Promise<number | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get("vos_access_token")?.value;
@@ -88,6 +175,78 @@ async function generateSequentialDocNo(count: number = 1): Promise<string[]> {
   }
 }
 
+const DISBURSEMENT_ID_CHUNK_SIZE = 200;
+
+type FinanceDisbursementRow = FinanceRow & { id?: unknown };
+
+function uniqueDisbursementIds(rows: Record<string, unknown>[]): number[] {
+  const ids = new Set<number>();
+  for (const row of rows) {
+    const id = Number(row.disbursement_id);
+    if (Number.isFinite(id) && id > 0) ids.add(id);
+  }
+  return [...ids];
+}
+
+async function fetchDisbursementsById(ids: number[]): Promise<Map<number, FinanceRow>> {
+  const chunks: number[][] = [];
+  for (let index = 0; index < ids.length; index += DISBURSEMENT_ID_CHUNK_SIZE) {
+    chunks.push(ids.slice(index, index + DISBURSEMENT_ID_CHUNK_SIZE));
+  }
+
+  const maps = await Promise.all(
+    chunks.map(async (chunk) => {
+      const map = new Map<number, FinanceRow>();
+      try {
+        const query = new URLSearchParams();
+        query.set("filter[id][_in]", chunk.join(","));
+        query.set("fields", FINANCE_DISBURSEMENT_FIELDS);
+        query.set("limit", "-1");
+
+        const res = await fetch(`${API_BASE_URL}/items/disbursement?${query.toString()}`, {
+          headers: AUTH_HEADERS,
+          cache: "no-store",
+        });
+        if (!res.ok) {
+          throw new Error(`Directus responded ${res.status}`);
+        }
+
+        const payload = await res.json();
+        const rows: FinanceDisbursementRow[] = Array.isArray(payload?.data) ? payload.data : [];
+        for (const row of rows) {
+          const id = Number(row.id);
+          if (Number.isFinite(id) && id > 0) map.set(id, row);
+        }
+      } catch (err) {
+        console.error("GET Expense finance join error:", err);
+      }
+      return map;
+    })
+  );
+
+  const financeById = new Map<number, FinanceRow>();
+  for (const map of maps) {
+    for (const [id, row] of map) financeById.set(id, row);
+  }
+  return financeById;
+}
+
+async function attachFinanceToRows(rows: Record<string, unknown>[]): Promise<Record<string, unknown>[]> {
+  const ids = uniqueDisbursementIds(rows);
+  const financeById = ids.length > 0 ? await fetchDisbursementsById(ids) : new Map<number, FinanceRow>();
+
+  return rows.map((row) => {
+    const id = Number(row.disbursement_id);
+    const finance = Number.isFinite(id) && id > 0 ? financeById.get(id) : undefined;
+    const status = finance ? normalizeFinanceStatus(finance.status) : null;
+    return attachFinanceFields(row, {
+      status,
+      stage: financeStageFromStatus(status),
+      dates: finance ? toFinanceDates(finance) : null,
+    });
+  });
+}
+
 // GET: Fetch expense list for current logged-in user with soft-delete filter
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
@@ -110,6 +269,15 @@ export async function GET(req: Request) {
     query.append("limit", "-1");
   }
 
+  const requestedFields = query.get("fields");
+  if (
+    requestedFields &&
+    !requestedFields.split(",").includes("disbursement_id") &&
+    !requestedFields.includes("*")
+  ) {
+    query.set("fields", `${requestedFields},disbursement_id`);
+  }
+
   const targetUrl = `${API_BASE_URL}/items/expense?${query.toString()}`;
 
   try {
@@ -125,7 +293,20 @@ export async function GET(req: Request) {
     }
 
     const data = await res.json();
-    return NextResponse.json(data);
+
+    const sourceRows = data?.data;
+    const rows: Record<string, unknown>[] = Array.isArray(sourceRows)
+      ? sourceRows
+      : sourceRows && typeof sourceRows === "object"
+        ? [sourceRows]
+        : [];
+
+    const enriched = await attachFinanceToRows(rows);
+
+    return NextResponse.json({
+      ...data,
+      data: Array.isArray(sourceRows) ? enriched : enriched[0] ?? null,
+    });
   } catch (err) {
     console.error("GET Expense Error:", err);
     return NextResponse.json(
