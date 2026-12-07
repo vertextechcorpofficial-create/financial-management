@@ -1,7 +1,14 @@
 import { executeLedgerCommand as sendLedgerCommand, checkLedgerCommandStatus as readCommandStatus, getLedgerCommandIdentity } from "./server/commands";
 import { createLedgerCommandClient, type LedgerCommandResult } from "./client-idempotency";
+import { toast } from "sonner";
 
-export const executeLedgerCommand = createLedgerCommandClient(sendLedgerCommand, undefined, readCommandStatus, getLedgerCommandIdentity);
+export const executeLedgerCommand = createLedgerCommandClient(async command => {
+  const result = await sendLedgerCommand(command);
+  if (result.ok && result.projection === "pending") toast.warning("Posting saved; workflow table synchronization is pending.", {
+    description: result.projectionMessage ?? "Do not resubmit the financial transaction. A synchronization retry will repair the reporting tables.",
+  });
+  return result;
+}, undefined, readCommandStatus, getLedgerCommandIdentity);
 export const listPendingLedgerCommands = executeLedgerCommand.listPendingLedgerCommands;
 export const subscribePendingLedgerCommands = executeLedgerCommand.subscribePendingLedgerCommands;
 export const checkLedgerCommandStatus = executeLedgerCommand.checkLedgerCommandStatus;

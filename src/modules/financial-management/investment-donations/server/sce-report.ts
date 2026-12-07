@@ -1,4 +1,4 @@
-import { accounts, centavos, type Entry } from "../ledger";
+import { centavos, type Entry } from "../ledger";
 
 export type SceMappingRow = {
   cgl_account: string; main_coa_code: string | null; sce_code: string; movement: string;
@@ -10,7 +10,7 @@ export type SceReport = {
   endingEquity: number; variance: number; unmapped: string[]; excluded: string[];
 };
 
-const enabled = value => value === true || value === 1 || value === "1";
+const enabled = (value: unknown) => value === true || value === 1 || value === "1";
 
 export function validateSceMappingRows(rows: readonly SceMappingRow[], mainAccounts: Record<string, unknown>) {
   const unmapped: string[] = [];
