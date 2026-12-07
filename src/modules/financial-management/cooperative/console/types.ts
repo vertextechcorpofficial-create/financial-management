@@ -6,7 +6,7 @@ export type RepaymentMethod = "diminishing" | "flat" | "markup";
 export type PayFrequency = "cutoff" | "monthly";
 export type PayMode = "payroll" | "otc";
 export type MemberStatus = "ACTIVE" | "APPLIED" | "NON_MEMBER" | "SEPARATED";
-export type LoanStatus = "PENDING" | "APPROVED" | "ACTIVE" | "FULLY_PAID" | "REJECTED" | "DEFAULTED";
+export type LoanStatus = "DRAFT" | "PENDING" | "APPROVED" | "ACTIVE" | "FULLY_PAID" | "REJECTED" | "DEFAULTED";
 export type WithdrawalStatus = "PENDING" | "RELEASED" | "REJECTED" | "CANCELLED";
 export type CaseStatus = "DRAFT" | "COMPLETED" | "CANCELLED";
 export type Channel = "payroll" | "otc" | "system";
@@ -259,6 +259,7 @@ export const MEMBER_STATUS_LABEL: Record<MemberStatus, string> = {
 };
 
 export const LOAN_STATUS_LABEL: Record<LoanStatus, string> = {
+  DRAFT: "Draft",
   PENDING: "For approval",
   APPROVED: "For release",
   ACTIVE: "Active",

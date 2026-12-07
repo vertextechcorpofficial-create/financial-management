@@ -16,7 +16,6 @@ import {
   MicroLabel,
   Panel,
   PanelHead,
-  SampleBadge,
   Stat,
 } from "./BoardKit";
 import {
@@ -38,7 +37,15 @@ interface FinancialSummaryPayload {
   sample?: boolean;
   companyCode?: string;
   companyName?: string;
+  functionalCurrency?: string;
   period?: string;
+  annualizedRevenue?: number;
+  annualizedOpex?: number;
+  annualizedEbitda?: number;
+  cashAndEquivalents?: number;
+  totalDebt?: number;
+  contributionMarginPct?: number;
+  cashConversionCycleDays?: number;
   monthly?: {
     netRevenue?: number;
     contributionMarginPct?: number;
@@ -57,6 +64,100 @@ interface FinancialSummaryPayload {
     importedVariableCostShare?: number;
     usdRevenueShare?: number;
     assumptionVersion?: string;
+  };
+  companies?: FinancialSummaryPayload[];
+}
+
+function consolidateFinancialSummary(data: FinancialSummaryPayload | null): FinancialSummaryPayload | null {
+  if (!data) return null;
+  if (!data.companies?.length) return data;
+
+  let annualizedRevenue = 0;
+  let annualizedOpex = 0;
+  let annualizedEbitda = 0;
+  let cashAndEquivalents = 0;
+  let totalDebt = 0;
+  let annualBudgetRevenue = 0;
+  let monthlyNetRevenue = 0;
+  let monthlyOpex = 0;
+  let monthlyEbitda = 0;
+  let wcCash = 0;
+
+  let revWeightTotal = 0;
+  let cmWeightedSum = 0;
+  let cccWeightedSum = 0;
+  let daysCashWeightedSum = 0;
+  let budgetCmWeightedSum = 0;
+  let budgetEbitdaWeightedSum = 0;
+  let importedShareWeightedSum = 0;
+  let usdRevShareWeightedSum = 0;
+  let assumptionVersion: string | undefined;
+
+  for (const c of data.companies) {
+    const rev = c.annualizedRevenue ?? c.scenarioAssumptions?.annualBudgetRevenue ?? (c.monthly?.netRevenue ?? 0) * 12;
+    const opex = c.annualizedOpex ?? (c.monthly?.operatingExpenses ?? 0) * 12;
+    annualizedRevenue += rev;
+    annualizedOpex += opex;
+    annualizedEbitda += c.annualizedEbitda ?? 0;
+    cashAndEquivalents += c.cashAndEquivalents ?? c.workingCapitalAndCash?.cashAndEquivalents ?? 0;
+    totalDebt += c.totalDebt ?? 0;
+
+    annualBudgetRevenue += c.scenarioAssumptions?.annualBudgetRevenue ?? rev;
+    monthlyNetRevenue += c.monthly?.netRevenue ?? 0;
+    monthlyOpex += c.monthly?.operatingExpenses ?? 0;
+    monthlyEbitda += c.monthly?.ebitda ?? 0;
+    wcCash += c.workingCapitalAndCash?.cashAndEquivalents ?? c.cashAndEquivalents ?? 0;
+
+    const w = rev > 0 ? rev : 1;
+    revWeightTotal += w;
+    cmWeightedSum += (c.contributionMarginPct ?? c.monthly?.contributionMarginPct ?? c.scenarioAssumptions?.budgetContributionMarginPct ?? 18) * w;
+    cccWeightedSum += (c.cashConversionCycleDays ?? c.workingCapitalAndCash?.cashConversionCycleDays ?? 60) * w;
+    daysCashWeightedSum += (c.workingCapitalAndCash?.daysCashOnHand ?? 90) * w;
+    budgetCmWeightedSum += (c.scenarioAssumptions?.budgetContributionMarginPct ?? c.contributionMarginPct ?? 18) * w;
+    budgetEbitdaWeightedSum += (c.scenarioAssumptions?.budgetEbitdaMarginPct ?? 7) * w;
+    importedShareWeightedSum += (c.scenarioAssumptions?.importedVariableCostShare ?? 0.5) * w;
+    usdRevShareWeightedSum += (c.scenarioAssumptions?.usdRevenueShare ?? 0) * w;
+    if (!assumptionVersion && c.scenarioAssumptions?.assumptionVersion) {
+      assumptionVersion = c.scenarioAssumptions.assumptionVersion;
+    }
+  }
+
+  const denom = revWeightTotal > 0 ? revWeightTotal : 1;
+  const weightedCm = cmWeightedSum / denom;
+  const weightedCcc = cccWeightedSum / denom;
+
+  return {
+    sample: data.sample,
+    companyCode: "ALL",
+    companyName: "Group (Consolidated)",
+    functionalCurrency: "PHP",
+    period: data.period,
+    annualizedRevenue,
+    annualizedOpex,
+    annualizedEbitda,
+    cashAndEquivalents,
+    totalDebt,
+    contributionMarginPct: weightedCm,
+    cashConversionCycleDays: weightedCcc,
+    monthly: {
+      netRevenue: monthlyNetRevenue,
+      contributionMarginPct: weightedCm,
+      operatingExpenses: monthlyOpex,
+      ebitda: monthlyEbitda,
+    },
+    workingCapitalAndCash: {
+      cashAndEquivalents: wcCash,
+      cashConversionCycleDays: weightedCcc,
+      daysCashOnHand: daysCashWeightedSum / denom,
+    },
+    scenarioAssumptions: {
+      annualBudgetRevenue,
+      budgetContributionMarginPct: budgetCmWeightedSum / denom,
+      budgetEbitdaMarginPct: budgetEbitdaWeightedSum / denom,
+      importedVariableCostShare: importedShareWeightedSum / denom,
+      usdRevenueShare: usdRevShareWeightedSum / denom,
+      assumptionVersion,
+    },
   };
 }
 
@@ -124,17 +225,28 @@ export function ScenarioModule() {
     return `${v < 0 ? "−" : ""}${symbol}${MONEY.format(Math.abs(v))}M`;
   };
 
-  const hasFinancialModel = fin.available && Boolean(fin.data?.scenarioAssumptions?.annualBudgetRevenue);
+  const finData = React.useMemo(() => consolidateFinancialSummary(fin.data), [fin.data]);
+  const annualizedNetRev =
+    finData?.scenarioAssumptions?.annualBudgetRevenue ??
+    finData?.annualizedRevenue ??
+    (finData?.monthly?.netRevenue != null ? finData.monthly.netRevenue * 12 : 0);
+  const hasFinancialModel = fin.available && annualizedNetRev > 0;
 
   const model = React.useMemo(() => {
-    if (!hasFinancialModel || !fin.data) return null;
-    const a = fin.data.scenarioAssumptions!;
-    const revBase = (a.annualBudgetRevenue ?? 0) / 1_000_000;
-    const cmBudget = a.budgetContributionMarginPct ?? 18;
-    const cmRun = fin.data.monthly?.contributionMarginPct ?? cmBudget;
+    if (!hasFinancialModel || !finData) return null;
+    const a = finData.scenarioAssumptions ?? {};
+    const revBase = annualizedNetRev / 1_000_000;
+    const cmBudget = a.budgetContributionMarginPct ?? finData.contributionMarginPct ?? 18;
+    const cmRun = finData.monthly?.contributionMarginPct ?? finData.contributionMarginPct ?? cmBudget;
     const ebitdaBudgetPct = a.budgetEbitdaMarginPct ?? 7;
-    const fixedBase = revBase * Math.max(0.01, (cmBudget - ebitdaBudgetPct) / 100);
-    const cccRun = fin.data.workingCapitalAndCash?.cashConversionCycleDays ?? 60;
+    const realAnnualOpexM =
+      finData.annualizedOpex != null && finData.annualizedOpex > 0
+        ? finData.annualizedOpex / 1_000_000
+        : finData.monthly?.operatingExpenses != null && finData.monthly.operatingExpenses > 0
+          ? (finData.monthly.operatingExpenses * 12) / 1_000_000
+          : null;
+    const fixedBase = realAnnualOpexM ?? revBase * Math.max(0.01, (cmBudget - ebitdaBudgetPct) / 100);
+    const cccRun = finData.workingCapitalAndCash?.cashConversionCycleDays ?? finData.cashConversionCycleDays ?? 60;
     const importedShare = a.importedVariableCostShare ?? 0.5;
     const usdRevShare = a.usdRevenueShare ?? 0;
 
@@ -142,7 +254,7 @@ export function ScenarioModule() {
     const runMargin = revBase > 0 ? (runEbitda / revBase) * 100 : 0;
     const runWc = (revBase * cccRun) / 365;
     const runCashCost = Math.max(1, revBase - runEbitda);
-    const runDaysCash = fin.data.workingCapitalAndCash?.daysCashOnHand ?? 90;
+    const runDaysCash = finData.workingCapitalAndCash?.daysCashOnHand ?? 90;
     const runCash = (runCashCost / 365) * runDaysCash;
 
     const evaluate = (l: Levers) => {
@@ -192,7 +304,7 @@ export function ScenarioModule() {
       shocks,
       version: a.assumptionVersion ?? "FY2026",
     };
-  }, [hasFinancialModel, fin.data, levers]);
+  }, [hasFinancialModel, finData, annualizedNetRev, levers]);
 
   if (scenario.error) {
     return (
@@ -223,12 +335,11 @@ export function ScenarioModule() {
   return (
     <div className="space-y-5">
       <BoardHeader
-        eyebrow="Management Analytics · What-If Modeling"
-        title={`Scenario Planner · ${fin.data?.companyName ?? men2?.name ?? (companyCode === "ALL" ? "Group" : companyCode)}`}
-        subtitle="Model revenue, contribution margin, fixed costs, cash conversion cycle, and FX impacts on EBITDA and liquidity."
+        title={`Scenario Planner · ${finData?.companyName ?? men2?.name ?? (companyCode === "ALL" ? "Group" : companyCode)}`}
+        subtitle="What-if impact on EBITDA, margin, and liquidity."
         meta={
           <div className="flex flex-wrap items-center gap-2">
-            {fin.sample ? <SampleBadge label="Sample financial baseline" /> : hasFinancialModel ? <LiveBadge /> : null}
+            {hasFinancialModel && !fin.sample ? <LiveBadge /> : null}
             <span className="rounded-md border border-border/70 bg-muted/40 px-2.5 py-1 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
               {currency === "USD" ? `USD @ ₱${fxRate.toFixed(2)}` : `PHP · ${period}`}
             </span>
@@ -247,10 +358,9 @@ export function ScenarioModule() {
       ) : !hasFinancialModel && !fin.loading ? (
         <>
           <Callout tone="warning" title="Financial baseline unavailable">
-            Financial summary data is not yet available for this scope. Revenue, contribution margin, and cash
-            conversion cycle inputs are disabled until baseline figures are returned.{" "}
+            Baseline summary unavailable for this scope.{" "}
             <Link href="/fm/management-analytics/analytics-data" className="font-medium underline">
-              Check ERP data status →
+              Check ERP data →
             </Link>
           </Callout>
           {men2 ? (
@@ -269,12 +379,6 @@ export function ScenarioModule() {
         <Panel className="p-8 text-center text-sm text-muted-foreground">Loading financial baseline…</Panel>
       ) : (
         <>
-          {fin.sample ? (
-            <Callout tone="warning" title="Sample baseline active">
-              Showing sample ERP financial summary figures for modeling. Live COGS and inventory valuation are pending.
-            </Callout>
-          ) : null}
-
           {/* Preset Shock Strip */}
           <div className="flex flex-wrap items-center gap-1.5">
             <MicroLabel className="mr-1">Presets</MicroLabel>
@@ -352,7 +456,7 @@ export function ScenarioModule() {
             <Panel className="lg:col-span-5">
               <PanelHead
                 title="Operating & Macro Levers"
-                description={`Assumption set ${model.version} · Annualised linear sensitivity`}
+                description={`Assumptions ${model.version}`}
               />
               <div className="space-y-4 p-4">
                 {[
@@ -391,7 +495,7 @@ export function ScenarioModule() {
               <Panel>
                 <PanelHead
                   title="EBITDA Bridge Waterfall"
-                  description="Impact of each active lever from run-rate EBITDA to scenario EBITDA."
+                  description="Lever impact from run-rate to scenario."
                 />
                 <div className="space-y-2.5 p-4">
                   <div className="flex items-center justify-between rounded-lg bg-muted/30 px-3 py-2 text-xs">
@@ -400,7 +504,7 @@ export function ScenarioModule() {
                   </div>
                   {model.bridge.length === 0 ? (
                     <p className="py-3 text-center text-xs text-muted-foreground">
-                      Move any lever or pick a preset above to plot EBITDA variance rows.
+                      Adjust a lever or preset to plot variance.
                     </p>
                   ) : (
                     model.bridge.map((step) => {
@@ -443,7 +547,7 @@ export function ScenarioModule() {
               <Panel>
                 <PanelHead
                   title="Top Sensitivity Shocks"
-                  description="Incremental EBITDA impact of standard shocks layered on top of current scenario."
+                  description="Incremental EBITDA impact on current scenario."
                 />
                 <div className="divide-y divide-border/50 px-4">
                   {model.shocks.map((s) => (
@@ -462,8 +566,7 @@ export function ScenarioModule() {
                   ))}
                 </div>
                 <div className="border-t border-border/60 bg-muted/20 px-4 py-2 text-[11px] text-muted-foreground">
-                  Model limitations: annualised static run-rate, linear FX pass-through, 25% effective tax approximation,
-                  no intra-year cash flow timing.
+                  Static annualised run-rate · linear FX pass-through · 25% tax proxy.
                 </div>
               </Panel>
             </div>
@@ -475,7 +578,6 @@ export function ScenarioModule() {
       <Panel>
         <PanelHead
           title="Saved Scenarios"
-          description="Save, activate, or remove named scenario presets."
           count={`${savedScenarios.length} saved`}
         />
         <form onSubmit={(e) => void handleSaveScenario(e)} className="flex flex-wrap items-center gap-2 border-b border-border/60 px-4 py-3">

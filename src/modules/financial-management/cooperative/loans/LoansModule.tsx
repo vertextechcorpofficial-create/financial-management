@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, CircleDollarSign, FileText,
-  FolderClosed, HandCoins, LayoutDashboard, Plus, Receipt, Search, SearchX, ShieldCheck, TrendingUp, Wallet, X,
+  FileWarning, FolderClosed, HandCoins, LayoutDashboard, Plus, Receipt, Search, SearchX, TrendingUp, Wallet, X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,7 +21,7 @@ import { CooperativeDocuments } from "../members/MemberDocuments";
 import type { LoanEnrollmentResult } from "../server/loan-enrollment-save";
 import { LoanEnrollmentDialog } from "./LoanEnrollmentDialog";
 import { LoanPaymentDialog } from "./LoanPaymentDialog";
-import { LoanDecisionActions, LoanDecisionProvider, LoanDecisionReview, LoanReleaseDetails } from "./LoanDecisionPanel";
+import { LoanReleaseDetails } from "./LoanDecisionPanel";
 import { loanStatusLabel } from "./loan-status";
 import type { LoanDecisionResult } from "../server/loan-decisions";
 import { amountToCents, installmentStatus } from "./loan-schedule";
@@ -79,6 +79,7 @@ type LoanRow = {
 type Register = {
   tiles: {
     active: { count: number; balance: string };
+    draft: { count: number; principal: string };
     pending: { count: number; principal: string };
     approved: { count: number };
     pastDue: { count: number; amount: string; penalties: string };
@@ -149,7 +150,7 @@ export default function LoansModule() {
   const [data, setData] = useState<Register>();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  const [selected, setSelected] = useState<{ id: number; tab?: "summary" | "documents" | "review"; releaseNow?: boolean }>();
+  const [selected, setSelected] = useState<{ id: number; tab?: "summary" | "documents" }>();
   const [enrolling, setEnrolling] = useState(false);
   const [revising, setRevising] = useState<number>();
   const [saved, setSaved] = useState<{ result: LoanEnrollmentResult; revised: boolean }>();
@@ -227,6 +228,11 @@ export default function LoansModule() {
       detail: `${peso(data.tiles.active.balance)} receivable`, tone: "emerald" as const, alert: false,
     },
     {
+      key: "DRAFT", icon: FileWarning, label: "Draft", value: data.tiles.draft.count,
+      detail: data.tiles.draft.count ? "Waiting on required documents" : "No loans held for documents",
+      tone: "slate" as const, alert: false,
+    },
+    {
       key: "PENDING", icon: CircleDollarSign, label: "For approval", value: data.tiles.pending.count,
       detail: `${peso(data.tiles.pending.principal)} requested`, tone: "amber" as const, alert: false,
     },
@@ -268,7 +274,12 @@ export default function LoansModule() {
         <div role="status" className="flex flex-wrap items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">
           <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
           <div className="min-w-0 flex-1">
-            <p className="font-semibold">{saved.revised ? "Loan resubmitted for approval" : "Loan saved for approval"}</p>
+            <p className="font-semibold">{saved.result.status === "DRAFT"
+              ? "Loan saved as a draft until its required documents are on file"
+              : saved.revised ? "Loan resubmitted for approval" : "Loan saved for approval"}</p>
+            {saved.result.status === "DRAFT" && (
+              <p className="mt-1 text-xs">Open the loan and upload the missing documents to submit it to Approvals.</p>
+            )}
             <div className="mt-2 flex flex-wrap gap-2 font-mono text-[11px]">
               <span className="rounded-md border border-emerald-200 bg-background/70 px-2 py-1">{saved.result.loanNo}</span>
               <span className="rounded-md border border-emerald-200 bg-background/70 px-2 py-1">{saved.result.agreementNo}</span>
@@ -289,13 +300,13 @@ export default function LoansModule() {
       )}
 
       {!data && loading && (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-hidden="true">
-          {Array.from({ length: 4 }, (_, index) => <div key={index} className="h-28 animate-pulse rounded-xl border bg-muted/30" />)}
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" aria-hidden="true">
+          {Array.from({ length: 5 }, (_, index) => <div key={index} className="h-28 animate-pulse rounded-xl border bg-muted/30" />)}
         </div>
       )}
 
       {data && (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
           {kpis.map(kpi => (
             <div key={kpi.key}>
               <MetricCard
@@ -428,10 +439,10 @@ export default function LoansModule() {
         </div>
       </Panel>
 
-      {enrolling && <LoanEnrollmentDialog onClose={() => setEnrolling(false)} onSaved={(result, release) => {
+      {enrolling && <LoanEnrollmentDialog onClose={() => setEnrolling(false)} onSaved={result => {
         setEnrolling(false);
         setSaved({ result, revised: false });
-        setSelected({ id: result.id, tab: release.requested && !release.reviewDocuments ? "review" : "documents", releaseNow: release.requested });
+        setSelected({ id: result.id, tab: "documents" });
         setAttempt(value => value + 1);
       }} />}
       {revising !== undefined && <LoanEnrollmentDialog revisionId={revising} onClose={() => setRevising(undefined)} onSaved={result => {
@@ -441,9 +452,8 @@ export default function LoansModule() {
         setAttempt(value => value + 1);
       }} />}
       {selected && <LoanDialog key={selected.id} id={selected.id} initialTab={selected.tab}
-        decisionEndpoint={"/api/fm/cooperative/loans/" + selected.id + "/decision"} approveAndRelease={selected.releaseNow}
         paymentEndpoint={`/api/fm/cooperative/loans/${selected.id}/payments`} onPayment={() => setAttempt(value => value + 1)}
-        onDocumentsChanged={() => setAttempt(value => value + 1)} onDecision={() => setAttempt(value => value + 1)}
+        onDocumentsChanged={() => setAttempt(value => value + 1)}
         onRevise={id => { setSelected(undefined); setRevising(id); }}
         onClose={() => setSelected(undefined)} />}
     </main>
@@ -524,15 +534,12 @@ function LoanRegisterRow({ loan, onOpen }: { loan: LoanRow; onOpen: () => void }
 }
 
 export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, initialTab = "summary",
-  decisionEndpoint, approveAndRelease, paymentEndpoint, onPayment, onDecision, onDocumentsChanged, onRevise, onClose }: {
+  paymentEndpoint, onPayment, onDocumentsChanged, onRevise, onClose }: {
   id: number;
   endpoint?: string;
-  initialTab?: "summary" | "documents" | "review";
-  decisionEndpoint?: string;
-  approveAndRelease?: boolean;
+  initialTab?: "summary" | "documents";
   paymentEndpoint?: string;
   onPayment?: () => void;
-  onDecision?: () => void;
   onDocumentsChanged?: () => void;
   onRevise?: (id: number) => void;
   onClose: () => void;
@@ -542,7 +549,6 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const [tab, setTab] = useState<string>(initialTab);
-  const [decision, setDecision] = useState<LoanDecisionResult>();
   const [paying, setPaying] = useState(false);
 
   useEffect(() => {
@@ -563,23 +569,11 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
 
   const loan = detail?.loan;
   const docs = loan?.documents;
-  const status = decision?.status ?? loan?.status;
-  const showReview = decisionEndpoint && (status === "PENDING" || status === "APPROVED");
+  const status = loan?.status;
   const pastDue = loan ? loan.pastDue !== "0.00" : false;
   const chipStatus = status === "ACTIVE" && pastDue ? "PAST_DUE" : status;
 
   return (
-    <LoanDecisionProvider
-      endpoint={showReview ? decisionEndpoint : undefined}
-      approveAndRelease={approveAndRelease && status === "PENDING"}
-      refreshKey={attempt}
-      onChanged={result => {
-        setDecision(result);
-        setTab("summary");
-        setAttempt(value => value + 1);
-        onDecision?.();
-      }}
-    >
     <ConsoleDialog
       open
       onOpenChange={open => { if (!open) onClose(); }}
@@ -605,7 +599,6 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
         {status === "REJECTED" && onRevise && !loading && !error && (
           <Button onClick={() => onRevise(id)}><HandCoins className="size-4" /> Revise loan</Button>
         )}
-        {showReview && <LoanDecisionActions onChoose={() => setTab("review")} />}
         {paymentEndpoint && status === "ACTIVE" && !loading && !error && (
           <Button onClick={() => setPaying(true)}><Receipt className="size-4" /> Post payment</Button>
         )}
@@ -622,12 +615,6 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
       )}
       {detail && loan && (
         <Tabs value={tab} onValueChange={setTab} className="w-full min-w-0">
-          {decision && (
-            <p role="status" className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">
-              {decision.status === "ACTIVE" ? `Loan released · ${decision.journalNo}`
-                : decision.status === "APPROVED" ? "Loan approved and ready for release." : "Loan sent for revision."}
-            </p>
-          )}
           <TabsList className="flex h-auto w-full max-w-full min-w-0 justify-start gap-1 overflow-x-auto rounded-lg bg-muted/50 p-1">
             <TabsTrigger value="summary" className={tabTriggerClass}><LayoutDashboard className="size-3.5" /> Summary</TabsTrigger>
             <TabsTrigger value="agreement" className={tabTriggerClass}><FileText className="size-3.5" /> Agreement</TabsTrigger>
@@ -636,7 +623,6 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
             <TabsTrigger value="documents" className={tabTriggerClass}>
               <FolderClosed className="size-3.5" /> Documents{docs?.missing.length ? ` (${docs.missing.length})` : ""}
             </TabsTrigger>
-            {showReview && <TabsTrigger value="review" className={tabTriggerClass}><ShieldCheck className="size-3.5" /> Review</TabsTrigger>}
           </TabsList>
 
           <TabsContent value="summary" className="mt-4 space-y-4">
@@ -671,14 +657,7 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
                 alert={pastDue}
               />
             </div>
-            {(detail.release ?? (decision?.journalNo ? decision : null)) && <LoanReleaseDetails release={(detail.release ?? decision)!} />}
-            {showReview && (
-              <div>
-                <Button type="button" variant="outline" onClick={() => setTab("review")}>
-                  <ShieldCheck className="size-4" /> {status === "PENDING" ? "Review pending loan" : "Review release"}
-                </Button>
-              </div>
-            )}
+            {detail.release && <LoanReleaseDetails release={detail.release} />}
             <Panel title="Repayment progress" description="Installments posted against the released schedule.">
               <Progress value={loan.paidCount} max={loan.installmentCount || 1} />
               <div className="mt-2 flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
@@ -817,12 +796,6 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
           </TabsContent>
 
           <TabsContent value="documents" className="mt-4 space-y-3">
-            {showReview && status === "PENDING" && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
-                <span>{docs?.blocks.length ? "Attach the required documents, then review the payout." : "The signed loan is filed. Review and confirm payout when ready."}</span>
-                <Button type="button" variant="outline" disabled={!!docs?.blocks.length || loading} onClick={() => setTab("review")}>Continue to release</Button>
-              </div>
-            )}
             {detail.documentOptions && docs ? (
               <CooperativeDocuments
                 endpoint={endpoint + "/documents"} required={docs.required} uploadTypes={detail.documentOptions.uploadTypes}
@@ -859,11 +832,6 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
               </>
             )}
           </TabsContent>
-          {showReview && (
-            <TabsContent value="review" className="mt-4">
-              <LoanDecisionReview />
-            </TabsContent>
-          )}
         </Tabs>
       )}
       {paying && paymentEndpoint && (
@@ -872,7 +840,6 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
           endpoint={paymentEndpoint}
           onClose={() => setPaying(false)}
           onPosted={() => {
-            setDecision(undefined);
             setTab("payments");
             setAttempt(value => value + 1);
             onPayment?.();
@@ -880,6 +847,5 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
         />
       )}
     </ConsoleDialog>
-    </LoanDecisionProvider>
   );
 }

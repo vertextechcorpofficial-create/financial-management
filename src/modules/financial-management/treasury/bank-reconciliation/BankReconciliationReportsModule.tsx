@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { BarChart3, FileDown, FileSpreadsheet, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -18,16 +19,28 @@ import { ReportsSkeleton } from "./components/BankReconciliationSkeletons";
 import type { ReportContext, ReportFilters, ReportScope } from "./report-types";
 import { exportTime } from "./services/reconcileExport";
 import { REPORT_TITLES, isReportKey } from "./services/reportSelection";
+import { PageHeader } from "./components/ui/PageHeader";
+import { SectionCard } from "./components/ui/SectionCard";
+import { StatusBadge } from "./components/ui/StatusBadge";
+import { EmptyState, ErrorAlert, InlineNotice } from "./components/ui/Feedback";
+import { displayDate } from "./components/ui/format";
 
 function ReportPeriod({ period, entity }: ReportContext) {
-  return <section aria-label="Report period" className="min-w-0 space-y-1 text-sm">
-    <p className="break-words"><span className="text-muted-foreground">Entity: </span><span className="font-medium">{entity?.name || "Entity not set"}</span></p>
-    <div className="flex min-w-0 items-baseline gap-1 text-muted-foreground"><span className="shrink-0">Bank account:</span><BankAccountLabel bank={period.bank} /></div>
-    <p className="flex flex-wrap gap-x-3 text-muted-foreground"><span>Currency: {period.currency}</span><span>{period.periodEnd ? "Period ended " + period.periodEnd : "Period end not set"}</span><span>Status: {period.status === "CLOSED" ? "Closed" : "Open"}</span></p>
-    {period.status === "CLOSED" && <p className="break-words">Closed snapshot · revision {period.lifecycle?.revision ?? "unavailable"}{period.lifecycle?.closedBy && " · " + period.lifecycle.closedBy.name}{period.lifecycle?.closedAt && " · " + exportTime(period.lifecycle.closedAt)}. Financial data is preserved as of closure.</p>}
-    {[...period.ledgerBlockers, period.setupWarning].filter(Boolean).map(issue => <p key={issue} className="text-amber-700 dark:text-amber-400">{issue}</p>)}
-    {period.statementCheck?.state === "WARNING" && <p className="text-amber-700 dark:text-amber-400">{period.statementCheck.message}</p>}
-  </section>;
+  const closed = period.status === "CLOSED";
+  return <SectionCard
+    title="Report period"
+    description="The account, period, and closure revision these reports describe."
+    badge={<StatusBadge status={period.status} label={closed ? "Closed" : "Open"} tone={closed ? "neutral" : "info"} />}
+    bodyClassName="grid gap-4 text-sm sm:grid-cols-2 xl:grid-cols-4"
+  >
+    <div className="min-w-0"><p className="text-[11px] uppercase tracking-wide text-muted-foreground">Entity</p><p className="mt-1 break-words font-medium">{entity?.name || "Entity not set"}</p></div>
+    <div className="min-w-0"><p className="text-[11px] uppercase tracking-wide text-muted-foreground">Bank account</p><div className="mt-1"><BankAccountLabel bank={period.bank} /></div></div>
+    <div><p className="text-[11px] uppercase tracking-wide text-muted-foreground">Period ended</p><p className="mt-1 font-medium">{period.periodEnd ? displayDate(period.periodEnd) : "Not set"}</p></div>
+    <div><p className="text-[11px] uppercase tracking-wide text-muted-foreground">Currency</p><p className="mt-1 font-medium">{period.currency}</p></div>
+    {closed ? <div className="sm:col-span-2 xl:col-span-4"><InlineNotice tone="info" title={`Closed snapshot · revision ${period.lifecycle?.revision ?? "unavailable"}`}>Financial data is preserved as of closure{period.lifecycle?.closedBy ? ` by ${period.lifecycle.closedBy.name}` : ""}{period.lifecycle?.closedAt ? ` · ${exportTime(period.lifecycle.closedAt)}` : ""}.</InlineNotice></div> : null}
+    {[...period.ledgerBlockers, period.setupWarning].filter(Boolean).map(issue => <div key={issue} className="sm:col-span-2 xl:col-span-4"><InlineNotice tone="warning">{issue}</InlineNotice></div>)}
+    {period.statementCheck?.state === "WARNING" ? <div className="sm:col-span-2 xl:col-span-4"><InlineNotice tone="warning">{period.statementCheck.message}</InlineNotice></div> : null}
+  </SectionCard>;
 }
 
 export default function BankReconciliationReportsModule() {
@@ -65,22 +78,24 @@ export default function BankReconciliationReportsModule() {
         <CopyReportButton id={"copy-report-" + scope.report} name={name} busy={active && exports.busy === "copy"} disabled={disabled}
           feedback={active && exports.action === "copy" ? exports : undefined}
           onClick={() => void exports.run("copy", scope)} onRetry={() => void exports.run("copy", scope)} onRefresh={refresh} />
-        <Button type="button" variant="outline" disabled={disabled} onClick={() => void exports.run("xlsx", scope)}>{active && exports.busy === "xlsx" ? "Generating Excel…" : "Export to Excel"}</Button>
-        <Button type="button" variant="outline" disabled={disabled} onClick={() => void exports.run("pdf", scope)}>{active && exports.busy === "pdf" ? "Generating PDF…" : "Download PDF"}</Button>
+        <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => void exports.run("xlsx", scope)}><FileSpreadsheet className="mr-1 h-4 w-4" />{active && exports.busy === "xlsx" ? "Generating Excel…" : "Export to Excel"}</Button>
+        <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => void exports.run("pdf", scope)}><FileDown className="mr-1 h-4 w-4" />{active && exports.busy === "pdf" ? "Generating PDF…" : "Download PDF"}</Button>
       </div>
       {fileFeedback(scope.report)}
-      {active && exports.action !== "copy" && exports.recovery === "refresh" && <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={refresh}>Refresh report</Button>}
+      {active && exports.action !== "copy" && exports.recovery === "refresh" ? <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={refresh}>Refresh report</Button> : null}
     </div>;
   }
 
-  if (accessError) return <p role="alert" className="rounded-lg border border-destructive p-4 text-sm text-destructive">{accessError}</p>;
+  if (accessError) return <ErrorAlert title="Reports unavailable" message={accessError} />;
   if (!authorized) return <ReportsSkeleton label="Loading Reports" />;
 
-  return <section aria-label="Bank reconciliation Reports" className="min-w-0 space-y-6" aria-busy={loading}>
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-2xl font-semibold tracking-tight">Reports</h1>
-      <div className="flex flex-wrap gap-2">
-        {report !== "audit" && report !== "closedPeriods" && <Button type="button" variant="outline" disabled={!period || loading || exporting} onClick={reports.refresh}>Refresh data</Button>}
+  return <section aria-label="Bank reconciliation Reports" className="mx-auto w-full min-w-0 max-w-[1600px] space-y-6" aria-busy={loading}>
+    <PageHeader
+      icon={BarChart3}
+      title="Reports"
+      description="View reconciliation statements, outstanding items, adjusting entries, audit history, and closed periods."
+      actions={<>
+        {report !== "audit" && report !== "closedPeriods" ? <Button type="button" variant="outline" size="icon" aria-label="Refresh data" title="Refresh data" disabled={!period || loading || exporting} onClick={reports.refresh}><RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /></Button> : null}
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button type="button" variant="outline" disabled={!period || loading || exporting}>Export all reports</Button></DropdownMenuTrigger>
           <DropdownMenuContent align="end">
@@ -88,8 +103,8 @@ export default function BankReconciliationReportsModule() {
             <DropdownMenuItem onSelect={() => void exports.run("pdf")}>Download all as PDF</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-      </div>
-    </div>
+      </>}
+    />
     <div className="flex flex-wrap items-start justify-between gap-3">
       <PeriodHistoryChoice period={period} disabled={exporting} onSelect={reports.selectPeriod} />
       {fileFeedback("all")}
@@ -111,14 +126,15 @@ export default function BankReconciliationReportsModule() {
         </TabsList>
       </div>
       <TabsContent value={report} className="min-w-0 space-y-4">
-        {reports.error && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 p-3 text-sm text-destructive"><span>{reports.error}</span><Button type="button" variant="outline" disabled={loading} onClick={reports.refresh}>Retry reports</Button></div>}
-        {loading ? <ReportsSkeleton label={"Loading " + REPORT_TITLES[report].toLowerCase()} /> : !data && !reports.error && <p className="rounded-lg border p-6 text-sm text-muted-foreground">Choose a saved reconciliation period to view its reports.</p>}
-        {data && <ReportPeriod period={data.period} entity={data.entity} />}
-        {data?.report === "statement" && <StatementReport data={data} actions={actions({ report: "statement" })} />}
-        {data?.report === "aging" && <AgingReport data={data} actions={actions({ report: "aging", filters: filters.aging })} filters={filters.aging} changeFilters={aging => setFilters({ ...filters, aging })} />}
-        {data?.report === "journal" && <JournalReport data={data} actions={actions({ report: "journal", filters: filters.journal })} filters={filters.journal} changeFilters={journal => setFilters({ ...filters, journal })} />}
-        {historyPeriod && <AuditTrailReport key={"audit:" + historyPeriod.id} periodId={historyPeriod.id} active={data?.report === "audit"} actions={actions} refreshContext={reports.refresh} />}
-        {historyPeriod && <ClosedPeriodsReport key={"closed:" + historyPeriod.bankId} periodId={historyPeriod.id} active={data?.report === "closedPeriods"} actions={actions} refreshContext={reports.refresh} onView={(id, closureId) => { void reports.selectPeriod(id, closureId, "statement"); }} />}
+        {reports.error ? <ErrorAlert title="Could not load reports" message={reports.error} onRetry={reports.refresh} retryLabel="Retry reports" /> : null}
+        {loading ? <ReportsSkeleton label={"Loading " + REPORT_TITLES[report].toLowerCase()} /> : null}
+        {!loading && !data && !reports.error ? <SectionCard><EmptyState title="Choose a saved reconciliation period" description="Select a period above to view its reconciliation reports." /></SectionCard> : null}
+        {data ? <ReportPeriod period={data.period} entity={data.entity} /> : null}
+        {data?.report === "statement" ? <StatementReport data={data} actions={actions({ report: "statement" })} /> : null}
+        {data?.report === "aging" ? <AgingReport data={data} actions={actions({ report: "aging", filters: filters.aging })} filters={filters.aging} changeFilters={aging => setFilters({ ...filters, aging })} /> : null}
+        {data?.report === "journal" ? <JournalReport data={data} actions={actions({ report: "journal", filters: filters.journal })} filters={filters.journal} changeFilters={journal => setFilters({ ...filters, journal })} /> : null}
+        {historyPeriod ? <AuditTrailReport key={"audit:" + historyPeriod.id} periodId={historyPeriod.id} active={data?.report === "audit"} actions={actions} refreshContext={reports.refresh} /> : null}
+        {historyPeriod ? <ClosedPeriodsReport key={"closed:" + historyPeriod.bankId} periodId={historyPeriod.id} active={data?.report === "closedPeriods"} actions={actions} refreshContext={reports.refresh} onView={(id, closureId) => { void reports.selectPeriod(id, closureId, "statement"); }} /> : null}
       </TabsContent>
     </Tabs>
   </section>;

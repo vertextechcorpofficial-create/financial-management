@@ -149,7 +149,7 @@ export function TablePager({
               <SelectTrigger className="h-8 w-[84px]" aria-label="Rows per page">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent className="max-h-60">
+              <SelectContent position="popper" sideOffset={4} className="max-h-60 [&_[data-slot=select-item]]:whitespace-nowrap">
                 {sizes.map((size) => (
                   <SelectItem key={size} value={String(size)}>
                     {size}

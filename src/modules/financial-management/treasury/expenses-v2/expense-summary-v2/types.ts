@@ -45,6 +45,14 @@ export interface ExpenseLogEntry {
   created_by?: number | UserInfo | null;
   created_at?: string | null;
 }
+export interface ApprovalTimelineEntry {
+  level: number;
+  approver_name?: string | null;
+  entered_at: string;
+  completed_at?: string | null;
+  status: "Pending" | "Approved" | "With Concern" | "Rejected" | "Submitted To Disbursement";
+  days_pending: number;
+}
 
 export interface ExpenseSummaryItem {
   id: number;
@@ -68,6 +76,11 @@ export interface ExpenseSummaryItem {
   created_at?: string | null;
   logs?: ExpenseLogEntry[];
   has_concern?: boolean;
+  approval_stage?: string | null;
+  approval_started_at?: string | null;
+  approval_days_pending?: number | null;
+  current_approver_name?: string | null;
+  approval_timeline?: ApprovalTimelineEntry[];
 }
 
 export interface EncoderSummaryGroup {
@@ -79,6 +92,48 @@ export interface EncoderSummaryGroup {
   total_count: number;
   total_amount: number;
   items: ExpenseSummaryItem[];
+}
+export interface UnfinishedWeekSummary {
+  key: string;
+  weekLabel: string;
+  encoderId: number;
+  encoderName: string;
+  divisionId?: number | null;
+  itemCount: number;
+  pendingCount: number;
+  concernCount: number;
+  totalAmount: number;
+  items: ExpenseSummaryItem[];
+}
+export interface CashIssuanceSummaryItem {
+  id: number;
+  docNo: string;
+  encoderId?: number;
+  encoderName: string;
+  approverName?: string;
+  status: string;
+  paymentState?: string;
+  totalAmount: number;
+  dateCreated?: string;
+  dateSubmitted?: string;
+  dateApproved?: string;
+  dateReleased?: string;
+  datePosted?: string;
+  linkedExpense?: {
+    id: number;
+    docNo?: string;
+    status: string;
+    approvalTimeline?: ApprovalTimelineEntry[];
+  };
+}
+export interface CashIssuanceSalesmanGroup {
+  encoderId: number;
+  encoderName: string;
+  items: CashIssuanceSummaryItem[];
+}
+export interface CashEncoderOption {
+  encoderId: number;
+  encoderName: string;
 }
 
 export interface SummaryFilterState {

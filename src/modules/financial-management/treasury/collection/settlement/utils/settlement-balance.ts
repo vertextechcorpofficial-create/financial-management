@@ -44,6 +44,37 @@ export const capSettlementAllocation = (
     return Math.min(requestedUnits, sourceUnits, invoiceUnits) / SETTLEMENT_SCALE;
 };
 
+type ReturnCredit = {
+    id: string;
+    type: string;
+    label: string;
+    originalAmount: number;
+};
+
+/**
+ * The settlement console loads available credits only for the active invoice's
+ * customer. Existing RETURN allocations for other customers in the same pouch
+ * therefore have no source in that list. Those allocations are left to the
+ * backend, which validates every return against its true available amount.
+ */
+export function findInvalidReturnAllocation(
+    allocations: SettlementAllocation[],
+    credits: ReturnCredit[],
+): { label: string } | null {
+    for (const allocation of allocations.filter(item => item.allocationType === "RETURN")) {
+        const source = credits.find(item => item.id === allocation.sourceTempId && item.type === "RETURN");
+        if (!source) continue;
+
+        const sourceAllocations = allocations.filter(item => item.sourceTempId === allocation.sourceTempId);
+        const total = sourceAllocations.reduce((sum, item) => sum + item.amountApplied, 0);
+        if (sourceAllocations.some(item => !Number.isFinite(item.amountApplied) || item.amountApplied < 0)
+            || toSettlementUnits(total) > toSettlementUnits(source.originalAmount)) {
+            return { label: source.label };
+        }
+    }
+    return null;
+}
+
 export const getInvoiceSettlementCap = (invoice: UnpaidInvoice) => roundCurrency(Math.max(
     0,
     Number(invoice.maxSettleableAmount ?? invoice.remainingBalance ?? invoice.originalAmount ?? 0)

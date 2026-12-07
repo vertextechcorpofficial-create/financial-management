@@ -255,7 +255,7 @@ export function CadenceModule() {
     <div className="space-y-4">
       <BoardHeader
         title="Reporting Cadence"
-        subtitle="Three reporting rhythms and the executive monthly decision pack (Company Health, KPI Scorecard, and Exceptions & Remediation)."
+        subtitle="Reporting rhythms and monthly executive decision pack."
         meta={
           <>
             <span className="rounded-full bg-muted px-2.5 py-1 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
@@ -286,8 +286,8 @@ export function CadenceModule() {
       ) : null}
 
       {payload?.nearestPeriod ? (
-        <Notice tone="info" title={`No readings exist for ${payload.period}`}>
-          {`The nearest month with readings is ${payload.nearestPeriod}. Pick it in the toolbar to view a scored pack.`}
+        <Notice tone="info" title={`No readings for ${payload.period}`}>
+          {`Nearest month with readings: ${payload.nearestPeriod}.`}
         </Notice>
       ) : null}
 
@@ -317,7 +317,7 @@ export function CadenceModule() {
         <>
           <SectionHeading
             title="Core KPI Risk Heatmap"
-            description={`Company × Core measure for ${payload.period} showing actual status and variance.`}
+            description={`${payload.period} status and variance by company.`}
           />
           <Panel>
             <div className="overflow-x-auto">
@@ -387,8 +387,8 @@ export function CadenceModule() {
 
       {/* Monthly Executive Decision Pack (All 3 Tables) */}
       <SectionHeading
-        title="Monthly executive decision pack"
-        description={`Three-part briefing for ${payload?.period ?? urlPeriod} · ${formatNumber(payload?.totals.readings ?? 0)} of ${formatNumber(payload?.totals.expected ?? 0)} measures read`}
+        title="Executive decision pack"
+        description={`${payload?.period ?? urlPeriod} · ${formatNumber(payload?.totals.readings ?? 0)}/${formatNumber(payload?.totals.expected ?? 0)} measures read`}
         right={
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" size="sm" className="h-9 gap-1.5" onClick={copyPack} disabled={packRows.length === 0}>
@@ -408,22 +408,13 @@ export function CadenceModule() {
 
       <Panel>
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
-          <div>
-            <p className="text-sm font-semibold">
-              {packTab === "health"
-                ? "1 · Company Health"
-                : packTab === "scorecard"
-                  ? `2 · KPI Scorecard (${compareLabel} · ${currency})`
-                  : "3 · Exceptions & Remediation"}
-            </p>
-            <p className="text-xs text-muted-foreground">
-              {packTab === "health"
-                ? "Health score, status distribution, and open exceptions by company."
-                : packTab === "scorecard"
-                  ? "Every active measure evaluated for the selected period."
-                  : "Open exceptions queued for controller/committee follow-up."}
-            </p>
-          </div>
+          <p className="text-sm font-semibold">
+            {packTab === "health"
+              ? "1 · Company Health"
+              : packTab === "scorecard"
+                ? `2 · KPI Scorecard (${compareLabel} · ${currency})`
+                : "3 · Exceptions & Remediation"}
+          </p>
           <div className="flex flex-wrap gap-1 rounded-lg bg-muted/60 p-1">
             {(
               [
@@ -609,10 +600,10 @@ export function CadenceModule() {
       {payload ? (
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <p>
-            Policy in force: seasonal targets {payload.policy.seasonalTargets ? "on" : "off"}, sustained rule{" "}
-            {payload.policy.sustainedRule ? "on" : "off"}, {payload.policy.confirmPeriods} periods to confirm,{" "}
-            {payload.policy.spikeMultiple}× spike override, {payload.policy.memoDeadlineDays} business days for a memo,{" "}
-            {payload.policy.toleranceReadings} readings to close.
+            Policy: seasonal {payload.policy.seasonalTargets ? "on" : "off"} · sustained{" "}
+            {payload.policy.sustainedRule ? "on" : "off"} · {payload.policy.confirmPeriods}p confirm ·{" "}
+            {payload.policy.spikeMultiple}× spike · {payload.policy.memoDeadlineDays}d memo ·{" "}
+            {payload.policy.toleranceReadings}p close
           </p>
           <Link href="/fm/management-analytics/analytics-data" className="font-medium text-primary hover:underline">
             Check feed freshness →

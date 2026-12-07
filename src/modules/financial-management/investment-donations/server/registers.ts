@@ -25,4 +25,5 @@ export type LedgerRegisters = Omit<Pick<typeof sample, typeof registerKeys[numbe
   dataToolsEnabled?: boolean;
   canExportFullLedger?: boolean;
   periodEvents?: { id: number; month: string; actor: number; action: string; entryId: string | null; reason: string | null; occurredAt: string }[];
+  companyBinding?: { id: number; name: string; code: string; matchesCorporation: boolean };
 };

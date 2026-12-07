@@ -8,12 +8,48 @@ export function printMoney(value: string) {
   const negative = value.startsWith("-"), [whole, cents = "00"] = value.replace(/^-/, "").split(".");
   return `${negative ? "-" : ""}PHP ${BigInt(whole).toLocaleString("en-PH")}.${cents.padEnd(2, "0")}`;
 }
-export function heading(doc: jsPDF, company: Record<string, string>, title: string, reference: string) {
-  let y = 13;
-  for (const [text, size] of [[company.registeredName || "Petty Cash", 12], [`${company.address || ""}${company.postalCode ? ` ${company.postalCode}` : ""}`.trim(), 8], [company.tin ? `TIN ${company.tin}` : "", 8], [title, 15], [reference, 9]] as const) {
+export function companyHeaderLines(company: Record<string, string>) {
+  return {
+    name: company.registeredName || "Petty Cash",
+    address: [company.address, company.postalCode].filter(Boolean).join(" ").trim(),
+    contact: [company.contact ? `Tel: ${company.contact}` : "", company.email].filter(Boolean).join(" | "),
+    legal: [company.tin ? `TIN ${company.tin}` : "", company.registrationNumber ? `Reg No ${company.registrationNumber}` : ""].filter(Boolean).join(" | "),
+  };
+}
+export function fitLogo(width: number, height: number) {
+  const scale = Math.min(36 / width, 18 / height);
+  return { width: width * scale, height: height * scale };
+}
+function drawCompanyIdentity(doc: jsPDF, company: Record<string, string>, top: number) {
+  const logo = company.logoDataUrl, logoMatch = logo?.match(/^data:image\/(png|jpe?g);base64,/i);
+  let y = top;
+  if (logo && logoMatch) {
+    try {
+      const properties = doc.getImageProperties(logo), fitted = fitLogo(properties.width, properties.height);
+      if (Number.isFinite(fitted.width) && Number.isFinite(fitted.height) && fitted.width > 0 && fitted.height > 0) {
+        const format = logoMatch[1].toUpperCase() === "JPG" ? "JPEG" : logoMatch[1].toUpperCase();
+        doc.addImage(logo, format, (210 - fitted.width) / 2, top, fitted.width, fitted.height);
+        y = top + fitted.height + 4;
+      }
+    } catch { /* Keep the document printable without the configured logo. */ }
+  }
+  const lines = companyHeaderLines(company);
+  for (const [text, size] of [[lines.name, 12], [lines.address, 8], [lines.contact, 8], [lines.legal, 8]] as const) {
     if (!text) continue;
     doc.setFontSize(size).setFont("helvetica", size >= 12 ? "bold" : "normal");
-    const lines = doc.splitTextToSize(text, 184); doc.text(lines, 13, y); y += lines.length * (size >= 12 ? 6 : 4) + 2;
+    const wrapped = doc.splitTextToSize(text, 184) as string[];
+    doc.text(wrapped, 105, y, { align: "center" });
+    y += wrapped.length * (size >= 12 ? 6 : 4) + 1;
+  }
+  return y;
+}
+export function heading(doc: jsPDF, company: Record<string, string>, title: string, reference: string) {
+  let y = drawCompanyIdentity(doc, company, 12) + 6;
+  doc.setFontSize(15).setFont("helvetica", "bold");
+  const titleLines = doc.splitTextToSize(title, 184) as string[]; doc.text(titleLines, 13, y); y += titleLines.length * 7;
+  if (reference) {
+    doc.setFontSize(9).setFont("helvetica", "normal");
+    const wrapped = doc.splitTextToSize(reference, 184) as string[]; doc.text(wrapped, 13, y); y += wrapped.length * 4 + 1;
   }
   return y + 2;
 }
@@ -64,12 +100,7 @@ function listContinuationHeading(doc: jsPDF, company: Record<string, string>, fu
   return 42;
 }
 function listHeading(doc: jsPDF, company: Record<string, string>, fund: VoucherFund, asOf: string) {
-  let y = 18;
-  doc.setFont("helvetica", "bold").setFontSize(16).setTextColor(20).text(company.registeredName || "Petty Cash", 13, y);
-  y += 6;
-  const address = `${company.address || ""}${company.postalCode ? ` ${company.postalCode}` : ""}`.trim();
-  const detail = [address, company.tin ? `TIN ${company.tin}` : ""].filter(Boolean).join(" | ");
-  if (detail) { doc.setFont("helvetica", "normal").setFontSize(8.5).setTextColor(60).text(detail, 13, y); y += 4; }
+  let y = drawCompanyIdentity(doc, company, 17);
   doc.setDrawColor(20).setLineWidth(0.4).line(13, y + 2, 197, y + 2);
   y += 12;
   doc.setFont("helvetica", "bold").setFontSize(18).setTextColor(20).text("PETTY CASH VOUCHER LIST", 13, y);

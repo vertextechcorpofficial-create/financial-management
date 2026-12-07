@@ -14,15 +14,15 @@ export function referenceLabel(item: Reference) {
   return "bankName" in item ? bankAccountLabel(item) : `${item.code} · ${item.name}`;
 }
 
-export function ReferenceChoice({ label, resource, selected, onSelect, disabled, companyId, bankGroup, currentAssets, onAdd, onClear, excludeIds, normalSide, bankMemo, excludeAccountId }: {
-  label: string; resource: BankReconciliationReferenceResource; selected: Reference | null;
+export function ReferenceChoice({ label, labelClassName, resource, selected, onSelect, disabled, companyId, bankGroup, currentAssets, onAdd, onClear, excludeIds, normalSide, bankMemo, excludeAccountId }: {
+  label: string; labelClassName?: string; resource: BankReconciliationReferenceResource; selected: Reference | null;
   onSelect: (item: Reference) => void; disabled?: boolean; companyId?: number; bankGroup?: BankBranchReference;
   normalSide?: MemoOffsetSide; bankMemo?: MemoOffsetSide; excludeAccountId?: number;
   currentAssets?: boolean; onAdd?: () => void; onClear?: () => void; excludeIds?: number[];
 }) {
   const choices = useReferenceChoices(resource, { companyId, normalSide, bankMemo, excludeAccountId, ...(resource === "bank-accounts" ? bankGroup : {}) });
   const { open, search, page, items, total, loading, error } = choices;
-  return <div className="min-w-0 space-y-2"><label className="text-sm font-medium">{label}</label>
+  return <div className="min-w-0 space-y-2"><label className={labelClassName ?? "text-sm font-medium"}>{label}</label>
     <Popover open={open} onOpenChange={choices.onOpenChange} modal>
       <PopoverTrigger asChild><Button type="button" variant="outline" role="combobox" aria-label={label} aria-expanded={open} title={selected ? referenceLabel(selected) : undefined} disabled={disabled} className="w-full min-w-0 justify-between font-normal">
         {selected && "bankName" in selected ? <BankAccountLabel bank={selected} truncate /> : <span className="min-w-0 flex-1 truncate text-left">{selected ? referenceLabel(selected) : `Select ${label.toLowerCase()}`}</span>}<ChevronsUpDown className="ml-2 size-4 shrink-0 opacity-50" />

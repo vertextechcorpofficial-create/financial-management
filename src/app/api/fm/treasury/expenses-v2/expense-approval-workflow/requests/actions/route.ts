@@ -1,12 +1,11 @@
 import { createHash } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { assertMutationOrigin } from "../../../expense-approval-authority/_lib/auth";
-import { latestRequests, requestEvents, requireWorkflowAccess, responseHeaders, REQUEST_COLLECTION } from "../../_lib/independent";
+import { assertWorkflowMutationOrigin, latestRequests, requestEvents, requireWorkflowAccess, responseHeaders, REQUEST_COLLECTION } from "../../_lib/independent";
 import { directus } from "../../../expense-approval-authority/_lib/directus";
 import { AuthorityError } from "@/modules/financial-management/treasury/expenses-v2/expense-approval-workflow/domain/authorityErrors";
 import { dummyConfiguration, requireDummyConfig } from "../../_lib/dummy";
-import { dummyTier, dummyTransition } from "@/modules/financial-management/treasury/expenses-v2/expense-approval-workflow/domain/dummyWorkflow";
+import { dummyAssignment, dummyTransition } from "@/modules/financial-management/treasury/expenses-v2/expense-approval-workflow/domain/dummyWorkflow";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,7 +29,7 @@ const schema = z.object({
 
 export async function POST(request: NextRequest) {
   try {
-    assertMutationOrigin(request);
+    assertWorkflowMutationOrigin(request);
     const actor = await requireWorkflowAccess(request);
     const text = await request.text();
     if (Buffer.byteLength(text) > 15_000) throw new AuthorityError("TOO_LARGE", "Action exceeds 15 KB.", 413);
@@ -45,8 +44,8 @@ export async function POST(request: NextRequest) {
       throw new AuthorityError("FORBIDDEN_SCOPE", "This request is outside the approver's company scope.", 403);
     }
     if (current.snapshot.executionMode !== "DUMMY") throw new AuthorityError("CONTROL_UNVERIFIED", "Only explicitly configured Dummy requests can be decided in this workflow.", 422);
-    const tier = dummyTier(current.snapshot.category, current.snapshot.amount);
-    if (config.snapshot.officers[tier] !== actor.id) throw new AuthorityError("FORBIDDEN", `Only the assigned ${tier} approver may decide this request.`, 403);
+    const assignment = dummyAssignment(current.snapshot, config.snapshot);
+    if (assignment.approverId !== actor.id) throw new AuthorityError("FORBIDDEN", `Only the assigned ${assignment.label} approver may decide this request.`, 403);
     const hash = createHash("sha256").update(text).digest("hex");
     const requestKey = `independent:${actor.id}:${input.requestKey}`;
     const prior = latestRequests(await requestEvents({ request_key: { _eq: requestKey }, actor_id: { _eq: actor.id } }))[0];

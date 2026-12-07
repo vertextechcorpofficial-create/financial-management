@@ -11,6 +11,7 @@ import {
 import { cooperativeDirectus, CooperativeDirectusError } from "./directus";
 import { loanDigest, nextCooperativeNumbers, type LoanActor } from "./loan-commands";
 import { todayManila } from "./member-read";
+import { readActivePolicyVersionId } from "./policy-versions";
 import { findSavingsCommand } from "./savings-commands";
 
 const details = z.object({
@@ -94,11 +95,13 @@ export async function startClearance(body: unknown, actor: LoanActor): Promise<C
     const now = new Date();
     const at = cooperativeAuditTime(now);
     const [series] = await nextCooperativeNumbers(Number(todayManila(now).slice(0, 4)), ["CL"]);
+    const policyVersion = await readActivePolicyVersionId().catch(() => null);
     const result = { id, reference: series.number, revision: 0, status: "DRAFT" as const };
     try {
       await mutate(null, {
         id, clearance_no: result.reference, membership_id: { id: data.memberId, savings_revision: membershipRevision + 1 },
         open_member_id: data.memberId, status: result.status,
+        policy_version_id: policyVersion?.id ?? null,
         separation_date: data.separationDate, reason: data.reason, notes: data.notes || null,
         final_pay_available: data.finalPay, revision: result.revision,
         created_at: at, created_by: actor.actorId, updated_at: at, updated_by: actor.actorId,

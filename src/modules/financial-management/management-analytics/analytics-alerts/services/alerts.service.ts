@@ -19,6 +19,16 @@ import type {
 type Json = Record<string, unknown>;
 
 const ERP_LIVE_KEYS = new Set([
+  "men2.opex",
+  "men2.ncr",
+  "men2.capa",
+  "men2.abs",
+  "men2.tardy",
+  "men2.ot",
+  "men2.fill",
+  "men2.otif",
+  "men2.pick",
+  "men2.freight",
   "dist.opex",
   "dist.ncr",
   "dist.capa",
@@ -148,7 +158,7 @@ export async function loadAlerts(params: { state?: string; type?: string; page?:
 
   const companyCodes = new Map<number, string>();
   for (const row of companyRows.rows) {
-    if (asString(row.code) === "dist") companyCodes.set(asNumber(row.id), men2Name);
+    if (asString(row.code) === "men2" || asString(row.code) === "dist") companyCodes.set(asNumber(row.id), men2Name);
   }
   const kpiNames = new Map<number, string>();
   for (const row of kpiRows.rows) {

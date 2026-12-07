@@ -6,6 +6,7 @@ import { z } from "zod";
 import { cooperativeAuditEvent } from "./audit";
 import { cooperativeDirectus, readDirectusItems } from "./directus";
 import { dividendSourceChange, readDividendSourceRevision, isCooperativeWriteCollision } from "./dividend-source";
+import { createPolicyVersion, listPolicyVersions, readActivePolicyVersion, readPolicyVersion } from "./policy-versions";
 import { policyFieldLabel, policyValue } from "../policies/policy-labels";
 import {
   accountPurposes, accountSchema, documentRuleSchema, documentTypeSchema, mappingSchema, policyAreas, productSchema, settingsSchema,
@@ -135,6 +136,42 @@ function stalePolicy() {
 
 export async function getPolicies() {
   return (await readPolicies()).view;
+}
+
+/**
+ * The policy a new record must inherit. Falls back to the live policy when the
+ * version collection has not been migrated or no baseline has been published.
+ */
+export async function readActivePolicy(): Promise<{ id: number | null; label: string | null; state: PolicyState }> {
+  try {
+    const active = await readActivePolicyVersion();
+    if (active) return { id: active.id, label: active.label, state: active.snapshot };
+  } catch {
+    // The live policy remains authoritative until the version baseline exists.
+  }
+  return { id: null, label: null, state: await getPolicies() };
+}
+
+export async function getPolicyVersions() {
+  return { items: await listPolicyVersions() };
+}
+
+export async function getPolicyVersion(versionId: number) {
+  const version = await readPolicyVersion(versionId);
+  if (!version) throw new PolicyError(404, "The policy version is unavailable.");
+  return version;
+}
+
+async function linkAuditVersion(revisionNumber: number, versionId: number) {
+  const [event] = await rows("cooperative_audit_events", "id", {
+    filter: { policy_revision: { _eq: revisionNumber } }, limit: 1,
+  });
+  if (!event) return;
+  const response = await cooperativeDirectus(`/items/cooperative_audit_events/${event.id}`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ policy_version_id: versionId }),
+  }, 15_000);
+  await response.body?.cancel();
 }
 
 type Prepared = {
@@ -343,7 +380,17 @@ export async function savePolicies(command: PolicySave, actor: Actor, userAgent:
         body: JSON.stringify({ ...save.payload, last_policy_event_id: { ...event, ...source } }),
       }, 30_000);
       await response.body?.cancel();
-      return { revision: next, saved: true };
+      let version = null;
+      try {
+        version = await createPolicyVersion((await readPolicies()).view, actor, event.policy_summary);
+        if (version) await linkAuditVersion(next, version.id).catch(() => undefined);
+      } catch {
+        version = null;
+      }
+      return {
+        revision: next, saved: true, version,
+        ...(version ? {} : { versionWarning: "The policy was saved, but its version could not be recorded." }),
+      };
     } catch (error) {
       if (await revision().catch(() => state.view.revision) !== state.view.revision) throw stalePolicy();
       if (attempt >= 2 || !isCooperativeWriteCollision(error) || !source.dividend_source_revision ||

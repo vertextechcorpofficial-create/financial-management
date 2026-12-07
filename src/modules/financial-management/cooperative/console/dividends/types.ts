@@ -68,10 +68,45 @@ export const dividendPostedRunSchema = dividendPostingPreviewSchema.extend({
 });
 export type DividendPostedRun = z.output<typeof dividendPostedRunSchema>;
 
+export const dividendWorkflowStatus = z.enum(["DRAFT", "PENDING", "APPROVED", "REJECTED", "REVISION", "POSTED"]);
+export type DividendWorkflowStatus = z.output<typeof dividendWorkflowStatus>;
+
+export const dividendApprovalSchema = z.object({
+  id,
+  year: id,
+  draftId: id,
+  netSurplus: money,
+  status: z.enum(["PENDING", "APPROVED", "REJECTED", "REVISION", "POSTED"]),
+  submittedBy: id,
+  submittedByName: z.string(),
+  submittedOn: z.iso.date(),
+  submittedAt: z.string(),
+  decidedBy: id.nullable(),
+  decidedByName: z.string().nullable(),
+  decidedAt: z.string().nullable(),
+  reason: z.string().nullable(),
+  postedAt: z.string().nullable(),
+  postedBy: id.nullable(),
+});
+export type DividendApproval = z.output<typeof dividendApprovalSchema>;
+
+export const dividendWorkflowSchema = z.object({
+  status: dividendWorkflowStatus,
+  approval: dividendApprovalSchema.nullable(),
+  /** Rejected drafts render blank allocation inputs until a new revision is saved. */
+  resetValues: z.boolean(),
+});
+export type DividendWorkflow = z.output<typeof dividendWorkflowSchema>;
+
 export const dividendActionDetails = z.object({
   preview: dividendPostingPreviewSchema.optional(), run: dividendPostedRunSchema.optional(),
 });
 
-export type DividendYear = { draft: DividendDraft | null; posted: DividendPostedRun | null; postingAvailable: boolean };
+export type DividendYear = {
+  draft: DividendDraft | null;
+  posted: DividendPostedRun | null;
+  workflow: DividendWorkflow;
+  postingAvailable: boolean;
+};
 
 export const dividendJournalLabels = { STATUTORY: "Statutory allocations", DECLARATION: "Dividend declaration", MEMBER_CREDIT: "Savings credit" };

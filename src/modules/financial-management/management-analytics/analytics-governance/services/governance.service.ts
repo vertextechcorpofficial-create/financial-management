@@ -24,6 +24,16 @@ const num = (value: unknown): number => {
 const str = (value: unknown): string => (typeof value === "string" ? value : value === null || value === undefined ? "" : String(value));
 
 const ERP_LIVE_KEYS = new Set([
+  "men2.opex",
+  "men2.ncr",
+  "men2.capa",
+  "men2.abs",
+  "men2.tardy",
+  "men2.ot",
+  "men2.fill",
+  "men2.otif",
+  "men2.pick",
+  "men2.freight",
   "dist.opex",
   "dist.ncr",
   "dist.capa",
@@ -74,7 +84,7 @@ export async function loadGovernance(): Promise<GovernancePayload> {
     resolveMen2Info(),
   ]);
 
-  const distCompanies = companiesRes.rows.filter((row) => str(row.code) === "dist");
+  const distCompanies = companiesRes.rows.filter((row) => str(row.code) === "men2" || str(row.code) === "dist");
   const companies = new Map<number, { code: string; name: string }>();
   for (const row of distCompanies) companies.set(num(row.id), { code: str(row.code), name: str(row.name).trim() || men2.name });
 
@@ -167,7 +177,7 @@ export async function loadGovernance(): Promise<GovernancePayload> {
         name,
         domain: str(row.domain),
         tier: str(row.tier),
-        companyCode: co?.code ?? "dist",
+        companyCode: co?.code ?? "men2",
         companyName: co?.name ?? men2.name,
         unit: row.unit ? str(row.unit) : null,
         polarity: str(row.polarity),

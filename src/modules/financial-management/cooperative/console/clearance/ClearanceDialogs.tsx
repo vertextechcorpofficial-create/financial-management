@@ -295,8 +295,8 @@ export function ClearanceDetailDialog({ id, onClose, onChanged }: {
             {detail.status === "DRAFT" && <Panel title="Settlement readiness" description="Posting checks are recalculated when the settlement is confirmed.">
               <Kv rows={[
                 ["Documents on file", `${detail.documents.onFile} of ${detail.documents.required} required`],
-                ["Document requirement", detail.documents.blocks.length ? "Settlement blocked by missing documents"
-                  : detail.documents.warnings.length ? "Missing documents are warnings" : "Document requirements met"],
+                ["Document requirement", detail.documents.blocks.length || detail.documents.warnings.length
+                  ? "Settlement blocked by missing documents" : "Document requirements met"],
               ]} />
               <DocumentAlerts detail={detail} />
             </Panel>}
@@ -325,7 +325,7 @@ export function ClearanceDetailDialog({ id, onClose, onChanged }: {
                 <MetricCard icon={FolderClosed} label="On file" value={`${detail.documents.onFile}/${detail.documents.required}`}
                   detail="Required documents" tone="sky" />
                 <MetricCard icon={FileWarning} label="Warnings" value={detail.documents.warnings.length}
-                  detail="Missing but not blocking" tone={detail.documents.warnings.length ? "amber" : "slate"} />
+                  detail="Blocks settlement until attached" tone={detail.documents.warnings.length ? "amber" : "slate"} />
                 <MetricCard icon={FileText} label="Blocking" value={detail.documents.blocks.length}
                   detail="Required for settlement" tone={detail.documents.blocks.length ? "rose" : "slate"}
                   alert={detail.documents.blocks.length > 0} />
@@ -413,8 +413,8 @@ function DocumentAlerts({ detail }: { detail: ClearanceDetail }) {
     {!!blocks.length && <p role="alert" className="mt-2 rounded-lg border border-destructive/40 bg-destructive/5 p-2.5 text-sm text-destructive">
       Required for settlement · {blocks.join(", ")}
     </p>}
-    {!!warnings.length && <p className="mt-2 rounded-lg border border-amber-300 bg-amber-50/70 p-2.5 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-      Missing documents · {warnings.join(", ")}
+    {!!warnings.length && <p role="alert" className="mt-2 rounded-lg border border-amber-300 bg-amber-50/70 p-2.5 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+      Missing documents · {warnings.join(", ")} · required for settlement
     </p>}
   </>;
 }

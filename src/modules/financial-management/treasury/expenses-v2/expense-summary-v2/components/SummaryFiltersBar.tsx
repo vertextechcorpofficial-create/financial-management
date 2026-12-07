@@ -26,6 +26,7 @@ interface SummaryFiltersBarProps {
   isEncoderSelected?: boolean;
   onFilterChange: <K extends keyof SummaryFilterState>(key: K, value: SummaryFilterState[K]) => void;
   onResetFilters: () => void;
+  embedded?: boolean;
 }
 
 const STATUS_OPTIONS = [
@@ -44,6 +45,7 @@ export const SummaryFiltersBar: React.FC<SummaryFiltersBarProps> = ({
   isEncoderSelected = false,
   onFilterChange,
   onResetFilters,
+  embedded = false,
 }) => {
   const [coaSearch, setCoaSearch] = useState("");
   const [encoderSearch, setEncoderSearch] = useState("");
@@ -259,8 +261,8 @@ export const SummaryFiltersBar: React.FC<SummaryFiltersBarProps> = ({
   };
 
   return (
-    <div className="bg-card border border-border dark:border-zinc-700/80 dark:bg-zinc-900/80 p-3 rounded-xl shadow-xs">
-      <div className={`flex flex-col md:flex-row md:items-center gap-2.5 ${isEncoderSelected ? "justify-between" : "justify-end"}`}>
+    <div className={embedded ? "" : "bg-card border border-border dark:border-zinc-700/80 dark:bg-zinc-900/80 p-3 rounded-xl shadow-xs"}>
+      <div className={`${embedded ? "flex flex-nowrap items-center gap-2 overflow-x-auto" : `flex flex-col md:flex-row md:items-center gap-2.5 ${isEncoderSelected ? "justify-between" : "justify-end"}`}`}>
         {/* Screen 2 Only: Search Field */}
         {isEncoderSelected && (
           <div className="relative flex-1 min-w-[220px] max-w-sm">

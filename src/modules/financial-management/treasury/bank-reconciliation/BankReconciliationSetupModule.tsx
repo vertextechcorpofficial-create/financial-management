@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronsUpDown } from "lucide-react";
+import { Check, ChevronsUpDown, Scale } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
@@ -19,6 +19,9 @@ import { useReconcileDrafts } from "./hooks/useReconcileDrafts";
 import { ReconcileDraftDialogs } from "./components/ReconcileDraftDialogs";
 import { transactionMoney } from "./utils/transactionDisplay";
 import { SetupSkeleton } from "./components/BankReconciliationSkeletons";
+import { PageHeader } from "./components/ui/PageHeader";
+import { StatusBadge } from "./components/ui/StatusBadge";
+import { InlineNotice } from "./components/ui/Feedback";
 
 function BankBranchChoice({ selected, companyId, disabled, onSelect }: { selected: BankBranchReference | null; companyId?: number; disabled?: boolean; onSelect: (group: BankBranchReference) => void }) {
   const cache = useRef(new Map<number, { items: BankBranchReference[]; expiresAt: number }>());
@@ -119,15 +122,27 @@ export default function BankReconciliationSetupModule() {
     } else { setCompany(selected); drafts.changeSetup({ companyId: selected.id }); }
   }
   const recoveryDisabled = busy || lifecycleBusy || setup.loading || setup.saving || editorLocked;
-  return <section className="space-y-6">
-    <div className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-2xl font-semibold tracking-tight">Reconcile</h1><p className="mt-2 text-sm text-muted-foreground">Compare bank statement lines with the Cash in Bank ledger. Add transactions, import templates, or refresh posted ledger lines.</p></div>
-      <PeriodHistoryChoice triggerLabel="Period" period={period} disabled={busy || lifecycleBusy || setup.loading || drafts.busy}
-        onSelect={async (id, closureId) => { drafts.requestAction(() => setup.selectPeriod(id, closureId)); }} />
-    </div>
+  return <section className="mx-auto w-full max-w-[1600px] space-y-6">
+    <PageHeader
+      icon={Scale}
+      title="Reconcile"
+      description="Compare bank statement lines with the Cash in Bank ledger. Add transactions, import templates, or refresh posted ledger lines."
+      actions={<>
+        <PeriodHistoryChoice triggerLabel="Period" period={period} disabled={busy || lifecycleBusy || setup.loading || drafts.busy}
+          onSelect={async (id, closureId) => { drafts.requestAction(() => setup.selectPeriod(id, closureId)); }} />
+        <ReconcileExports key={bank?.id || 0} ready={Boolean(draft)} busy={busy || lifecycleBusy || setup.loading || editorLocked} setBusy={setBusy} run={setup.run} />
+      </>}
+    />
     <ReconcileDraftDialogs drafts={drafts} />
     {period && <PeriodLifecycle key={period.id} period={period} workspace="reconcile" disabled={busy || setup.loading} onBusy={setLifecycleBusy} onDone={setup.selectPeriod} before={setup.save} />}
-    <ReconcileExports key={bank?.id || 0} ready={Boolean(draft)} busy={busy || lifecycleBusy || setup.loading || editorLocked} setBusy={setBusy} run={setup.run} />
-    <fieldset disabled={lifecycleBusy || editorLocked} aria-label="Period setup" className="space-y-5 rounded-lg border bg-card p-4 sm:p-6">
+    <fieldset disabled={lifecycleBusy || editorLocked} aria-label="Period setup" className="space-y-5 rounded-2xl border border-border/50 bg-card p-4 shadow-sm sm:p-6">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold">Period setup</h2>
+          <p className="text-xs text-muted-foreground">Choose the bank account and enter the statement balances for this period.</p>
+        </div>
+        {period ? <StatusBadge status={period.status} label={closed ? "Closed" : "Open"} tone={closed ? "neutral" : "info"} /> : null}
+      </div>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <ReferenceChoice label="Entity" resource="companies" selected={company} disabled={setup.loading || busy || closed} onSelect={item => { const selected = item as CompanyReference; if (bank?.companyId != null && bank.companyId !== selected.id) drafts.requestAction(() => selectCompany(selected)); else void selectCompany(selected); }} onAdd={() => setCreatingCompany(true)} />
         <div className="min-w-0 space-y-2"><label htmlFor="reconcile-bank-branch" className="text-sm font-medium">Bank and branch</label><BankBranchChoice selected={group} companyId={closed ? undefined : company?.id} disabled={setup.loading || busy || closed} onSelect={setGroup} /></div>
@@ -140,8 +155,14 @@ export default function BankReconciliationSetupModule() {
         <label className="space-y-2 text-sm"><span className="font-medium">Statement ending balance</span><Input aria-label="Statement ending balance" inputMode="decimal" value={draft?.statementEnding || ""} disabled={!draft || busy || closed} onChange={e => drafts.changeSetup({ statementEnding: e.target.value })} /></label>
         <label className="space-y-2 text-sm"><span className="font-medium">Ledger balance before adjustments</span><Input aria-label="Ledger balance before adjustments" disabled value={money(period?.ledgerBalance, draft?.currency || "PHP")} /></label>
       </div>
-      {period && <><div className="text-sm text-amber-700 dark:text-amber-400">{period.ledgerBlockers.map(issue => <p key={issue}>{issue}</p>)}{period.setupWarning && <p>{period.setupWarning}</p>}</div><p className={`text-sm ${period.statementCheck.state === "WARNING" ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}`}>{period.statementCheck.message}</p></>}
-      {period?.ledgerCheck && <div role="status" aria-label="Ledger completeness check" className={`space-y-1 text-sm ${period.ledgerCheck.state === "WARNING" ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}`}>
+      {period && <>
+        {period.ledgerBlockers.length > 0 ? <InlineNotice tone="warning" title="Ledger blockers">{period.ledgerBlockers.map(issue => <p key={issue}>{issue}</p>)}</InlineNotice> : null}
+        {period.setupWarning ? <InlineNotice tone="warning" title="Setup warning">{period.setupWarning}</InlineNotice> : null}
+        {period.statementCheck.state === "WARNING"
+          ? <InlineNotice tone="warning" title="Statement check">{period.statementCheck.message}</InlineNotice>
+          : <p className="text-sm text-muted-foreground">{period.statementCheck.message}</p>}
+      </>}
+      {period?.ledgerCheck && <div role="status" aria-label="Ledger completeness check" className={`space-y-1 rounded-xl border p-3 text-sm ${period.ledgerCheck.state === "WARNING" ? "border-amber-200 bg-amber-50/60 text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300" : "border-border/50 bg-muted/20 text-muted-foreground"}`}>
         <p>{period.ledgerCheck.message}</p>
         {period.ledgerCheck.state !== "NOT_AVAILABLE" && <p className="tabular-nums">
           Opening GL {money(period.ledgerCheck.openingBalance, period.currency)} + period GL activity {money(period.ledgerCheck.movement, period.currency)} = {money(period.ledgerCheck.calculated, period.currency)}

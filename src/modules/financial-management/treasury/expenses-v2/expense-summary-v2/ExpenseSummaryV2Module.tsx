@@ -9,8 +9,11 @@ import {
   DivisionInfo,
   DepartmentOption,
   SummaryFilterState,
-  EncoderSummaryGroup,
   ExpenseApproverOption,
+  UnfinishedWeekSummary,
+  CashIssuanceSummaryItem,
+  CashIssuanceSalesmanGroup,
+  CashEncoderOption,
 } from "./types";
 import { SummaryMetricsCards } from "./components/SummaryMetricsCards";
 import { SummaryFiltersBar } from "./components/SummaryFiltersBar";
@@ -26,9 +29,48 @@ export const ExpenseSummaryV2Module: React.FC = () => {
   const [divisions, setDivisions] = useState<DivisionInfo[]>([]);
   const [departments, setDepartments] = useState<DepartmentOption[]>([]);
   const [approvers, setApprovers] = useState<ExpenseApproverOption[]>([]);
+  const [cashIssuances, setCashIssuances] = useState<CashIssuanceSummaryItem[]>([]);
+  const [cashPage, setCashPage] = useState(0);
+  const [cashTotalPages, setCashTotalPages] = useState(1);
+  const [cashSearch, setCashSearch] = useState("");
+  const [cashStatus, setCashStatus] = useState("All");
+  const [cashEncoderOptions, setCashEncoderOptions] = useState<CashEncoderOption[]>([]);
+  const [unfinishedSearch, setUnfinishedSearch] = useState("");
+  const [unfinishedStatus, setUnfinishedStatus] = useState("All");
+  const [unfinishedSort, setUnfinishedSort] = useState("latest");
+  const [cashSort, setCashSort] = useState("latest");
+  const [cashEncoder, setCashEncoder] = useState("All");
 
   // Navigation state: null = Encoders List (Screen 1), number = Selected Encoder ID (Screen 2)
   const [selectedEncoderId, setSelectedEncoderId] = useState<number | null>(null);
+  const [selectedWeekLabel, setSelectedWeekLabel] = useState<string | null>(null);
+  const [selectedExpenseId, setSelectedExpenseId] = useState<number | null>(null);
+
+  const fetchCashPage = async (page: number, docNo = cashSearch, status = cashStatus, disbursementId?: number | null, encoderId?: number | null) => {
+    const pageSize = 100;
+    const params = new URLSearchParams({ page: String(page), size: String(pageSize), type: "All", status, source: "EXPENSE_V2" });
+    if (docNo.trim()) params.set("docNo", docNo.trim());
+    if (disbursementId) params.set("disbursementId", String(disbursementId));
+    if (encoderId) params.set("encoderId", String(encoderId));
+    const response = await fetch(`/api/fm/treasury/disbursements?${params.toString()}`, { cache: "no-store" });
+    if (!response.ok) throw new Error("Failed to fetch cash issuance records");
+    const result = await response.json() as { content?: CashIssuanceSummaryItem[]; totalPages?: number; totalElements?: number };
+    setCashIssuances(result.content || []);
+    setCashTotalPages(Math.max(1, result.totalElements ? Math.ceil(result.totalElements / pageSize) : Number(result.totalPages || 1)));
+    setCashPage(page);
+  };
+  const fetchCashEncoderOptions = async () => {
+    try {
+      const firstResponse = await fetch("/api/fm/treasury/disbursements?page=0&size=100&type=All&status=All&source=EXPENSE_V2", { cache: "no-store" });
+      if (!firstResponse.ok) return;
+      const first = await firstResponse.json() as { content?: CashIssuanceSummaryItem[]; totalPages?: number };
+      const pages = Math.max(1, Number(first.totalPages || 1));
+      const rest = await Promise.all(Array.from({ length: pages - 1 }, (_, index) => fetch(`/api/fm/treasury/disbursements?page=${index + 1}&size=100&type=All&status=All&source=EXPENSE_V2`, { cache: "no-store" }).then((response) => response.ok ? response.json() as Promise<{ content?: CashIssuanceSummaryItem[] }> : { content: [] })));
+      const options = new Map<number, CashEncoderOption>();
+      [first, ...rest].flatMap((page) => page.content || []).forEach((item) => { if (item.encoderId && item.encoderName) options.set(Number(item.encoderId), { encoderId: Number(item.encoderId), encoderName: item.encoderName }); });
+      setCashEncoderOptions([...options.values()].sort((a, b) => a.encoderName.localeCompare(b.encoderName)));
+    } catch { setCashEncoderOptions([]); }
+  };
 
   // Selected item for details modal
   const [activeItem, setActiveItem] = useState<ExpenseSummaryItem | null>(null);
@@ -54,6 +96,13 @@ export const ExpenseSummaryV2Module: React.FC = () => {
       const summaryRes = await fetch("/api/fm/treasury/expenses-v2/expense-summary-v2");
       const summaryJson = await summaryRes.json();
       setExpenses(summaryJson.data || []);
+
+      try {
+        await fetchCashPage(0, "", "All");
+        void fetchCashEncoderOptions();
+      } catch {
+        setCashIssuances([]);
+      }
 
       // Fetch suppliers
       const supRes = await fetch("/api/fm/treasury/expenses-v2/expense-creation-v2/suppliers");
@@ -88,6 +137,8 @@ export const ExpenseSummaryV2Module: React.FC = () => {
 
   useEffect(() => {
     fetchData();
+    // fetchData is intentionally invoked once when the summary module mounts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleFilterChange = <K extends keyof SummaryFilterState>(
@@ -194,41 +245,65 @@ export const ExpenseSummaryV2Module: React.FC = () => {
     });
   }, [expenses, filters, suppliers, coas, selectedEncoderId]);
 
-  // 2. Group filtered expenses per Encoder / Submitter (created_by)
-  const encoderGroups = useMemo<EncoderSummaryGroup[]>(() => {
-    const groupsMap: Record<number, EncoderSummaryGroup> = {};
+  const unfinishedWeekGroups = useMemo<UnfinishedWeekSummary[]>(() => {
+    const groups = new Map<string, UnfinishedWeekSummary>();
+    const getWeek = (dateValue?: string) => {
+      if (!dateValue) return { key: "unknown", label: "Unknown week" };
+      const date = new Date(`${dateValue.slice(0, 10)}T00:00:00Z`);
+      if (Number.isNaN(date.getTime())) return { key: "unknown", label: "Unknown week" };
+      const day = date.getUTCDay() || 7;
+      date.setUTCDate(date.getUTCDate() + 4 - day);
+      const year = date.getUTCFullYear();
+      const yearStart = new Date(Date.UTC(year, 0, 1));
+      const week = Math.ceil((((date.getTime() - yearStart.getTime()) / 86_400_000) + 1) / 7);
+      return { key: `${year}-W${week}`, label: `Week ${week} (${year})` };
+    };
 
-    filteredExpenses.forEach((item) => {
-      const userObj =
-        typeof item.created_by === "object" && item.created_by !== null
-          ? item.created_by
-          : null;
-
-      const userId = userObj ? userObj.user_id : (item.created_by as number) || 0;
-      const fname = userObj ? userObj.user_fname : "Unknown";
-      const lname = userObj ? userObj.user_lname : `Encoder #${userId}`;
-      const email = userObj ? userObj.user_email : undefined;
-
-      if (!groupsMap[userId]) {
-        groupsMap[userId] = {
-          user_id: userId,
-          user_fname: fname,
-          user_lname: lname,
-          user_email: email,
-          division_id: item.division_id,
-          total_count: 0,
-          total_amount: 0,
-          items: [],
-        };
-      }
-
-      groupsMap[userId].items.push(item);
-      groupsMap[userId].total_count += 1;
-      groupsMap[userId].total_amount += Number(item.amount || 0);
+    filteredExpenses.filter((item) => item.status === "Pending Approval" || item.status === "With Concern").forEach((item) => {
+      const user = typeof item.created_by === "object" && item.created_by !== null ? item.created_by : null;
+      const encoderId = user ? user.user_id : Number(item.created_by || 0);
+      const week = getWeek(item.expense_date);
+      const key = `${encoderId}-${week.key}`;
+      const current = groups.get(key) || {
+        key,
+        weekLabel: week.label,
+        encoderId,
+        encoderName: user ? `${user.user_fname} ${user.user_lname}` : `Encoder #${encoderId}`,
+        divisionId: item.division_id,
+        itemCount: 0,
+        pendingCount: 0,
+        concernCount: 0,
+        totalAmount: 0,
+        items: [],
+      };
+      current.itemCount += 1;
+      current.pendingCount += item.status === "Pending Approval" ? 1 : 0;
+      current.concernCount += item.status === "With Concern" ? 1 : 0;
+      current.totalAmount += Number(item.amount || 0);
+      current.items.push(item);
+      groups.set(key, current);
     });
-
-    return Object.values(groupsMap);
+    return [...groups.values()].sort((a, b) => {
+      const aMatch = a.weekLabel.match(/Week (\d+) \((\d+)\)/);
+      const bMatch = b.weekLabel.match(/Week (\d+) \((\d+)\)/);
+      return (Number(bMatch?.[2] || 0) - Number(aMatch?.[2] || 0))
+        || (Number(bMatch?.[1] || 0) - Number(aMatch?.[1] || 0))
+        || a.encoderName.localeCompare(b.encoderName);
+    });
   }, [filteredExpenses]);
+
+  const cashIssuanceGroups = useMemo<CashIssuanceSalesmanGroup[]>(() => {
+    const groups = new Map<number, CashIssuanceSalesmanGroup>();
+    cashIssuances.forEach((item) => {
+      const encoderId = Number(item.encoderId || 0);
+      const encoderName = item.encoderName || (encoderId ? `Salesman #${encoderId}` : "Unassigned salesman");
+      const current = groups.get(encoderId) || { encoderId, encoderName, items: [] };
+      const linkedExpense = expenses.find((expense) => Number(expense.disbursement_id) === Number(item.id));
+      current.items.push(linkedExpense ? { ...item, linkedExpense: { id: linkedExpense.id, docNo: linkedExpense.doc_no, status: linkedExpense.status, approvalTimeline: linkedExpense.approval_timeline } } : item);
+      groups.set(encoderId, current);
+    });
+    return [...groups.values()].sort((a, b) => a.encoderName.localeCompare(b.encoderName));
+  }, [cashIssuances, expenses]);
 
   // Selected encoder raw items (unfiltered by screen 2 filters, but scoped to encoder)
   const selectedEncoderExpenses = useMemo(() => {
@@ -331,7 +406,7 @@ export const ExpenseSummaryV2Module: React.FC = () => {
       />
 
       {/* Filter Controls Bar (Adaptive controls for Screen 1 vs Screen 2) */}
-      <SummaryFiltersBar
+       {selectedEncoderId && <SummaryFiltersBar
         filters={filters}
         divisions={divisions}
         departments={departments}
@@ -339,30 +414,83 @@ export const ExpenseSummaryV2Module: React.FC = () => {
         encoders={allEncoders}
         isEncoderSelected={!!selectedEncoderId}
         onFilterChange={handleFilterChange}
-        onResetFilters={handleResetFilters}
-      />
+            onResetFilters={handleResetFilters}
+       />}
 
       {/* VIEW SWITCHING: SCREEN 1 (ENCODER CARDS GRID) vs SCREEN 2 (MASTER-DETAIL GROUP VIEW FOR SELECTED ENCODER) */}
       {!selectedEncoderId ? (
-        <SummaryEncoderCardsGrid
-          groups={encoderGroups}
-          divisions={divisions}
-          onSelectEncoder={(userId) => setSelectedEncoderId(userId)}
+         <SummaryEncoderCardsGrid
+            unfinishedWeeks={unfinishedWeekGroups}
+            cashIssuanceGroups={cashIssuanceGroups}
+            approvers={approvers}
+            cashPage={cashPage}
+            cashTotalPages={cashTotalPages}
+            cashSearch={cashSearch}
+            cashStatus={cashStatus}
+            onCashSearchChange={(value) => { const normalized = value.trim().toLowerCase(); const linkedExpense = expenses.find((expense) => expense.doc_no?.toLowerCase().includes(normalized) && expense.disbursement_id); const encoder = cashEncoderOptions.find((option) => option.encoderName.toLowerCase().includes(normalized)); setCashSearch(value); if (encoder) setCashEncoder(String(encoder.encoderId)); void fetchCashPage(0, linkedExpense || encoder ? "" : value, cashStatus, linkedExpense?.disbursement_id, encoder?.encoderId); }}
+            onCashStatusChange={(value) => { setCashStatus(value); void fetchCashPage(0, cashSearch, value.startsWith("Tier ") ? "All" : value); }}
+            onCashPageChange={(page) => { void fetchCashPage(page, cashSearch, cashStatus); }}
+            unfinishedSearch={unfinishedSearch}
+            unfinishedStatus={unfinishedStatus}
+            unfinishedSort={unfinishedSort}
+            onUnfinishedSearchChange={setUnfinishedSearch}
+            onUnfinishedStatusChange={setUnfinishedStatus}
+            onUnfinishedSortChange={setUnfinishedSort}
+            cashSort={cashSort}
+            cashEncoder={cashEncoder}
+            cashEncoderOptions={cashEncoderOptions}
+            onCashSortChange={setCashSort}
+            onCashEncoderChange={(value) => { setCashEncoder(value); void fetchCashPage(0, "", cashStatus, null, value === "All" ? null : Number(value)); }}
+            onSelectEncoder={(userId, weekLabel) => {
+              setSelectedEncoderId(userId);
+              setSelectedWeekLabel(weekLabel || null);
+            }}
+            onViewDetails={(item) => {
+              const userId = typeof item.created_by === "object" && item.created_by ? item.created_by.user_id : Number(item.created_by || 0);
+              const week = unfinishedWeekGroups.find((group) => group.items.some((candidate) => candidate.id === item.id));
+              setSelectedEncoderId(userId);
+              setSelectedWeekLabel(week?.weekLabel || null);
+              setSelectedExpenseId(item.id);
+            }}
+            onViewCashDetails={(cashItem) => {
+              const linkedExpense = expenses.find((expense) => Number(expense.disbursement_id) === Number(cashItem.id));
+              if (!linkedExpense) return;
+              const userId = typeof linkedExpense.created_by === "object" && linkedExpense.created_by ? linkedExpense.created_by.user_id : Number(linkedExpense.created_by || 0);
+              const date = linkedExpense.expense_date ? new Date(`${linkedExpense.expense_date.slice(0, 10)}T00:00:00Z`) : null;
+              let weekLabel: string | null = null;
+              if (date && !Number.isNaN(date.getTime())) {
+                const day = date.getUTCDay() || 7;
+                date.setUTCDate(date.getUTCDate() + 4 - day);
+                const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
+                const week = Math.ceil((((date.getTime() - yearStart.getTime()) / 86_400_000) + 1) / 7);
+                weekLabel = `Week ${week} (${date.getUTCFullYear()})`;
+              }
+              setSelectedEncoderId(userId);
+              setSelectedWeekLabel(weekLabel);
+              setSelectedExpenseId(linkedExpense.id);
+            }}
         />
       ) : (
-        <ExpenseSummaryTable
-          expenses={selectedEncoderFilteredItems}
+         <ExpenseSummaryTable
+           key={`${selectedEncoderId}-${selectedWeekLabel || "latest"}`}
+           expenses={selectedEncoderFilteredItems}
           suppliers={suppliers}
           coas={coas}
           divisions={divisions}
           departments={departments}
-          approvers={approvers}
+           initialGroupKey={selectedWeekLabel || undefined}
+           initialExpenseId={selectedExpenseId || undefined}
+           cashDisbursements={cashIssuances}
           selectedEncoderName={
             selectedEncoderUser
               ? `${selectedEncoderUser.user_fname} ${selectedEncoderUser.user_lname}`
               : undefined
           }
-          onBackToEncoders={() => setSelectedEncoderId(null)}
+           onBackToEncoders={() => {
+             setSelectedEncoderId(null);
+             setSelectedWeekLabel(null);
+             setSelectedExpenseId(null);
+           }}
           onViewDetails={(item) => setActiveItem(item)}
         />
       )}

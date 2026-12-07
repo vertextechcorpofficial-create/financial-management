@@ -18,8 +18,8 @@ export function MasterError({ error, retry, title, showFields = true, action }: 
   const requestId = error instanceof OnboardingError ? error.requestId : undefined;
   return <OnboardingFeedback tone="error" title={title || onboardingErrorTitle(error)} requestId={requestId} fields={showFields ? onboardingFieldErrors(error) : []} action={action ?? (retry ? { label: "Retry", onClick: retry } : undefined)}><p>{error.message}</p></OnboardingFeedback>;
 }
-export function MasterTable({ label, headers, children }: { label: string; headers: string[]; children: ReactNode }) {
-  return <div className="overflow-x-auto rounded-lg border"><table aria-label={label} className="w-full text-left text-sm [&_th]:whitespace-nowrap [&_th]:p-3 [&_th]:font-medium [&_td]:p-3 [&_tr]:border-b [&_tbody_tr:last-child]:border-0"><thead className="bg-muted/30"><tr>{headers.map((header, i) => <th key={i}>{header}</th>)}</tr></thead><tbody>{children}</tbody></table></div>;
+export function MasterTable({ label, headers, children, footer }: { label: string; headers: string[]; children: ReactNode; footer?: ReactNode }) {
+  return <div className="overflow-x-auto rounded-lg border"><table aria-label={label} className="w-full text-left text-sm [&_th]:whitespace-nowrap [&_th]:p-3 [&_th]:font-medium [&_td]:p-3 [&_tr]:border-b [&_tbody_tr:last-child]:border-0"><thead className="bg-muted/30"><tr>{headers.map((header, i) => <th key={i}>{header}</th>)}</tr></thead><tbody>{children}</tbody>{footer && <tfoot>{footer}</tfoot>}</table></div>;
 }
 export function CountLabel({ count }: { count: CashCount | null }) {
   return count ? <span className={count.snapshot.variance !== "0.00" && !count.resolution ? "text-destructive" : "text-muted-foreground"}>{count.snapshot.variance === "0.00" ? "Balanced" : `${voucherMoney(count.snapshot.variance)} ${count.snapshot.variance.startsWith("-") ? "short" : "over"}`} - {dateOnly(count.recordedAt)}{count.resolution ? ` - posted in ${count.resolution}` : ""}</span> : <span className="text-muted-foreground">Not counted</span>;
