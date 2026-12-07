@@ -17,6 +17,7 @@ interface SCEContextValue {
   filters: SCEFilterState;
   setViewBy: (viewBy: SCEViewBy) => void;
   setPeriodDate: (dateStr: string) => void;
+  setCustomDateRange: (startDate: string, endDate: string) => void;
   stepPrevPeriod: () => void;
   stepNextPeriod: () => void;
   setDivision: (divisionId: string) => void;
@@ -109,10 +110,16 @@ export function StatementOfChangesInEquityProvider({ children }: { children: Rea
 
   const setViewBy = useCallback((viewBy: SCEViewBy) => {
     setFilters((prev) => {
-      const range = computeDateRange(viewBy, prev.periodDate);
+      const range = computeDateRange(
+        viewBy,
+        prev.periodDate,
+        viewBy === "Custom" ? prev.startDate : undefined,
+        viewBy === "Custom" ? prev.endDate : undefined
+      );
       return {
         ...prev,
         viewBy,
+        periodDate: range.endDate,
         periodLabel: range.label,
         startDate: range.startDate,
         endDate: range.endDate,
@@ -127,6 +134,21 @@ export function StatementOfChangesInEquityProvider({ children }: { children: Rea
       return {
         ...prev,
         periodDate,
+        periodLabel: range.label,
+        startDate: range.startDate,
+        endDate: range.endDate,
+        daysCount: range.daysCount,
+      };
+    });
+  }, []);
+
+  const setCustomDateRange = useCallback((startDate: string, endDate: string) => {
+    setFilters((prev) => {
+      const range = computeDateRange("Custom", endDate, startDate, endDate);
+      return {
+        ...prev,
+        viewBy: "Custom",
+        periodDate: range.endDate,
         periodLabel: range.label,
         startDate: range.startDate,
         endDate: range.endDate,
@@ -217,6 +239,7 @@ export function StatementOfChangesInEquityProvider({ children }: { children: Rea
       filters,
       setViewBy,
       setPeriodDate,
+      setCustomDateRange,
       stepPrevPeriod,
       stepNextPeriod,
       setDivision,
@@ -252,6 +275,7 @@ export function StatementOfChangesInEquityProvider({ children }: { children: Rea
       openCellDrillDown,
       closeCellDrillDown,
       setPeriodDate,
+      setCustomDateRange,
       setViewBy,
       stepNextPeriod,
       stepPrevPeriod,

@@ -20,7 +20,7 @@ export async function GET(request: NextRequest) {
   }
 
   const query = new URLSearchParams({ journalEntryId, sourceModule });
-  const targetCompany = companyCode?.toUpperCase() === "GRP" ? "MEN2" : companyCode;
+  const targetCompany = companyCode?.toUpperCase() === "GRP" ? undefined : companyCode;
 
   const routing = await resolveTargetRouting(targetCompany);
   if (routing instanceof NextResponse) {
