@@ -5,6 +5,7 @@ import { dividendInputs, type DividendDraft, type DividendInputs } from "../cons
 import { cooperativeAuditEvent } from "./audit";
 import { dividendSourceChange, isCooperativeWriteCollision, readDividendSourceRevision } from "./dividend-source";
 import { requireUnpostedDividendYear } from "./dividend-runs";
+import { readLatestApproval } from "./dividend-approval-store";
 import { cooperativeDirectus, readDirectusItems } from "./directus";
 import type { LoanActor } from "./loan-commands";
 import { MemberError } from "./member-errors";
@@ -76,13 +77,19 @@ export async function saveDividendDraft(year: number, actor: LoanActor, payload:
   for (let attempt = 0; attempt < 3; attempt++) {
     const source = await dividendSourceChange();
     await requireUnpostedDividendYear(year);
+    const approval = await readLatestApproval(year);
+    if (approval && (approval.status === "PENDING" || approval.status === "APPROVED")) {
+      throw new MemberError(409, "This dividend draft is locked while it is with the approver. Wait for the decision before editing.", "DIVIDEND_LOCKED");
+    }
     const current = await getDividendDraft(year);
     if ((current?.revision ?? 0) !== expectedRevision) {
       const prior = await readAttempt();
       if (prior?.actorId === actor.actorId && sameInputs(prior.draft.values, values)) return prior.draft;
       throw draftChanged();
     }
-    if (current && sameInputs(current.values, values)) return current;
+    const reopening = Boolean(current && approval && approval.draftId === current.id &&
+      (approval.status === "REVISION" || approval.status === "REJECTED"));
+    if (current && sameInputs(current.values, values) && !reopening) return current;
 
     const audit = cooperativeAuditEvent(actor, {
       subject: { type: "DIVIDEND_DRAFT", id: year }, action: "DIVIDEND_DRAFT_SAVED",

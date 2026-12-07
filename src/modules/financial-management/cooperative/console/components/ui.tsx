@@ -46,6 +46,7 @@ const chipStyles: Record<string, string> = {
   SHORT: "border-transparent bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
   PAST_DUE: "border-transparent bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300",
   REJECTED: "border-transparent bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300",
+  REVISION: "border-transparent bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
   DEFAULTED: "border-transparent bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300",
   INVALID: "border-transparent bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300",
   DUPLICATE: "border-transparent bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300",

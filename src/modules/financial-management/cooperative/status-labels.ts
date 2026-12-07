@@ -11,3 +11,14 @@ export const REQUEST_STATUS_LABEL: Record<string, string> = {
 };
 
 export const requestStatusLabel = (value: string) => REQUEST_STATUS_LABEL[value] ?? statusText(value);
+
+export const DIVIDEND_STATUS_LABEL: Record<string, string> = {
+  DRAFT: "Draft",
+  PENDING: "For approval",
+  APPROVED: "Approved",
+  REJECTED: "Rejected",
+  REVISION: "For revision",
+  POSTED: "Posted",
+};
+
+export const dividendStatusLabel = (value: string) => DIVIDEND_STATUS_LABEL[value] ?? statusText(value);
