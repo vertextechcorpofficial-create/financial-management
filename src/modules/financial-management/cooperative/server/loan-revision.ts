@@ -5,7 +5,7 @@ import { revisionDraftFromLoan, type RevisionDraft } from "../loans/loan-revisio
 import { cooperativeAuditEvent } from "./audit";
 import { assessLoanEnrollment, loanDraftSchema } from "./loan-enrollment";
 import { findLoanCommand, loanDigest, staleLoanReview, writeLoanCommand, type LoanActor } from "./loan-commands";
-import { LoanError, readLoanForChange } from "./loans";
+import { LoanError, hasBlockingDocumentGap, readLoanForChange } from "./loans";
 import { todayManila } from "./member-read";
 
 const submission = z.object({
@@ -17,7 +17,7 @@ const submission = z.object({
 });
 
 export type LoanRevisionResult = {
-  id: number; loanNo: string; agreementNo: string; status: "PENDING"; duplicate?: boolean;
+  id: number; loanNo: string; agreementNo: string; status: "DRAFT" | "PENDING"; duplicate?: boolean;
 };
 
 export type LoanRevisionSeed = {
@@ -96,7 +96,8 @@ export async function reviseLoan(id: number, payload: unknown, actor: LoanActor)
   }
 
   const { snapshot } = assessment;
-  const result: LoanRevisionResult = { id, loanNo: loan.loanNo, agreementNo: loan.agreementNo, status: "PENDING" };
+  const status = hasBlockingDocumentGap(snapshot) ? "DRAFT" as const : "PENDING" as const;
+  const result: LoanRevisionResult = { id, loanNo: loan.loanNo, agreementNo: loan.agreementNo, status };
   const terms = { ...snapshot, loanNo: loan.loanNo, agreementNo: loan.agreementNo, signed: true, recordedBy: actor.actorId };
 
   return writeLoanCommand(command, current, actor, async now => {
@@ -117,13 +118,13 @@ export async function reviseLoan(id: number, payload: unknown, actor: LoanActor)
         method: snapshot.method.toUpperCase(), months: snapshot.term,
         frequency: snapshot.frequency.toUpperCase(), mode: snapshot.mode.toUpperCase(),
         releaseMethod: snapshot.releaseMethod, purpose: snapshot.purpose || null,
-        totalPayable: snapshot.pricing.totalPayable, status: "PENDING", decisionReason: null,
+        totalPayable: snapshot.pricing.totalPayable, status, decisionReason: null,
       },
     }, now);
     return {
       result,
       changes: {
-        status: "PENDING",
+        status,
         decision_reason: null,
         product_id: snapshot.productId,
         product_code: snapshot.productCode,

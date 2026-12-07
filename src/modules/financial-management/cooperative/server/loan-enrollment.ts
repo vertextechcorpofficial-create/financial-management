@@ -115,7 +115,7 @@ function meetsTenure(joined: string, asOf: string, months: number) {
   return elapsed > months || (elapsed === months && day >= Math.min(d, lastDayOfMonth(year, month)));
 }
 
-const openCommitments = ["PENDING", "APPROVED", "ACTIVE"];
+const openCommitments = ["DRAFT", "PENDING", "APPROVED", "ACTIVE"];
 
 async function assessPayroll(
   member: Borrower, settings: Settings, date: string, frequency: "MONTHLY" | "CUTOFF",

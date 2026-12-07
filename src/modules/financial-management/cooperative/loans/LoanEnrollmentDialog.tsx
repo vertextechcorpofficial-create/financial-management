@@ -285,7 +285,10 @@ export function LoanEnrollmentDialog({ onClose, onSaved, revisionId }: {
             : <AssessmentStatus payload={payload} assessed={assessed} onRetry={() => setPreviewAttempt(value => value + 1)} />}
           <div className="flex flex-wrap items-center justify-end gap-2">
             <p className="mr-auto hidden max-w-xs text-left text-[11px] leading-4 text-muted-foreground sm:block">
-              {revising ? "Resubmitting returns the same loan to Approvals for review." : "Enrolling files the signed agreement and sends the loan to Approvals."}
+              {revising ? "Resubmitting returns the same loan to Approvals for review."
+                : preview?.snapshot.documents.some(rule => rule.enforcement === "BLOCK")
+                  ? "Enrolling saves this loan as a draft until its required documents are uploaded."
+                  : "Enrolling files the signed agreement and sends the loan to Approvals."}
             </p>
             <Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
             <Button onClick={() => void save()} disabled={!preview?.canEnroll || !signed || saving || (revising && !seed?.canRevise)}>
