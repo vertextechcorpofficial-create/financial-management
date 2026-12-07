@@ -298,8 +298,11 @@ export default function InvestmentDonationsModule({ workspace, canPost, canRever
     prerequisite("cash:interest", "Receive bank interest"), prerequisite("cash:dividend", "Receive domestic dividend"),
     prerequisite("cash:transfer", "Transfer cash"), prerequisite("cash:borrow", "Record debt"),
     prerequisite("cash:repay", "Loan payment", registers.debts.length ? undefined : "No loans recorded."),
-  ] : workspace === "capital-stock" ? [
+          ] : workspace === "capital-stock" ? [
+    prerequisite("capital:contribution", "Deposit / advance / opening balance"),
     prerequisite("capital:subscribe", "Share subscription", registers.holders.length ? undefined : "Add a stockholder first."),
+    prerequisite("capital:subcollect", "Subscription payment", unpaidSubscriptions.length ? undefined : "No unpaid subscriptions."),
+    prerequisite("capital:callSubscription", "Call subscription payment", unpaidSubscriptions.length ? undefined : "No unpaid subscriptions."),
     prerequisite("capital:issueCertificate", "Issue certificate", approveOnly ?? (issuableSubscriptions.length ? undefined : "No fully paid subscriptions awaiting certificates.")),
     prerequisite("capital:shareTransfer", "Share transfer", approveOnly ?? (registers.certs.some(row => certificateActiveAt(row, asOf)) ? undefined : "No active certificates.")),
     prerequisite("master:holder", "Add stockholder", approveOnly), prerequisite("capital:capitalIncrease", "Capital increase", approveOnly),
