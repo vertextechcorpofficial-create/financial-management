@@ -1,11 +1,37 @@
 import "server-only";
 
 import { cooperativeDirectus, CooperativeDirectusError } from "./directus";
+import { cooperativeAuditEvent } from "./audit";
 import { CooperativeDocumentError } from "./document-input";
 import { privateCooperativeFolder } from "./document-storage";
 import { loanDigest, writeLoanCommand, type LoanActor } from "./loan-commands";
-import { LoanError } from "./loans";
+import { LoanError, readLoanForChange } from "./loans";
+import { todayManila } from "./member-read";
 import { isActive, readDocumentTypes } from "./policies";
+
+/**
+ * A loan saved as DRAFT is waiting only on its mandatory documents, so the upload
+ * that completes them submits it. Re-read the loan instead of trusting the batch:
+ * the live document set decides, and a loan already past DRAFT is never touched.
+ */
+async function submitDraftWhenComplete(id: number, actor: LoanActor) {
+  const view = await readLoanForChange(id, todayManila(), true);
+  if (view.loan.status !== "DRAFT" || view.loan.documents.blocks.length > 0) return;
+  const command = {
+    loanId: id, type: "LOAN_SUBMITTED",
+    key: "submit:" + view.revision, hash: loanDigest([id, actor.actorId, view.revision]),
+  };
+  await writeLoanCommand(command, view.revision, actor, async now => {
+    const audit = cooperativeAuditEvent(actor, {
+      subject: { type: "LOAN", id }, action: "LOAN_SUBMITTED",
+      before: { status: "DRAFT" }, after: { status: "PENDING" },
+    }, now);
+    return {
+      result: { id, status: "PENDING" as const },
+      changes: { status: "PENDING", last_event_id: { ...audit, actor_name: actor.actorName } },
+    };
+  });
+}
 
 export function loanDocumentScope(id: number, workspace: "loans" | "approvals" = "loans") {
   return {
@@ -43,6 +69,8 @@ export function loanDocumentScope(id: number, workspace: "loans" | "approvals" =
         if (error instanceof LoanError) throw new CooperativeDocumentError(error.status, error.message);
         throw error;
       }
+      // The documents are filed either way; a failed submission is retried by the next upload.
+      if (upload) await submitDraftWhenComplete(id, actor).catch(() => undefined);
     },
   };
 }

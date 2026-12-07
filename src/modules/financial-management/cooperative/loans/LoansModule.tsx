@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, CircleDollarSign, FileText,
-  FolderClosed, HandCoins, LayoutDashboard, Plus, Receipt, Search, SearchX, TrendingUp, Wallet, X,
+  FileWarning, FolderClosed, HandCoins, LayoutDashboard, Plus, Receipt, Search, SearchX, TrendingUp, Wallet, X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -79,6 +79,7 @@ type LoanRow = {
 type Register = {
   tiles: {
     active: { count: number; balance: string };
+    draft: { count: number; principal: string };
     pending: { count: number; principal: string };
     approved: { count: number };
     pastDue: { count: number; amount: string; penalties: string };
@@ -227,6 +228,11 @@ export default function LoansModule() {
       detail: `${peso(data.tiles.active.balance)} receivable`, tone: "emerald" as const, alert: false,
     },
     {
+      key: "DRAFT", icon: FileWarning, label: "Draft", value: data.tiles.draft.count,
+      detail: data.tiles.draft.count ? "Waiting on required documents" : "No loans held for documents",
+      tone: "slate" as const, alert: false,
+    },
+    {
       key: "PENDING", icon: CircleDollarSign, label: "For approval", value: data.tiles.pending.count,
       detail: `${peso(data.tiles.pending.principal)} requested`, tone: "amber" as const, alert: false,
     },
@@ -268,7 +274,12 @@ export default function LoansModule() {
         <div role="status" className="flex flex-wrap items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">
           <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
           <div className="min-w-0 flex-1">
-            <p className="font-semibold">{saved.revised ? "Loan resubmitted for approval" : "Loan saved for approval"}</p>
+            <p className="font-semibold">{saved.result.status === "DRAFT"
+              ? "Loan saved as a draft until its required documents are on file"
+              : saved.revised ? "Loan resubmitted for approval" : "Loan saved for approval"}</p>
+            {saved.result.status === "DRAFT" && (
+              <p className="mt-1 text-xs">Open the loan and upload the missing documents to submit it to Approvals.</p>
+            )}
             <div className="mt-2 flex flex-wrap gap-2 font-mono text-[11px]">
               <span className="rounded-md border border-emerald-200 bg-background/70 px-2 py-1">{saved.result.loanNo}</span>
               <span className="rounded-md border border-emerald-200 bg-background/70 px-2 py-1">{saved.result.agreementNo}</span>
@@ -289,13 +300,13 @@ export default function LoansModule() {
       )}
 
       {!data && loading && (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-hidden="true">
-          {Array.from({ length: 4 }, (_, index) => <div key={index} className="h-28 animate-pulse rounded-xl border bg-muted/30" />)}
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" aria-hidden="true">
+          {Array.from({ length: 5 }, (_, index) => <div key={index} className="h-28 animate-pulse rounded-xl border bg-muted/30" />)}
         </div>
       )}
 
       {data && (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
           {kpis.map(kpi => (
             <div key={kpi.key}>
               <MetricCard
