@@ -34,7 +34,7 @@ async function loanCompliance(filters: ReportFilters): Promise<ComplianceSource>
     readDirectusPages("cooperative_loans", loan, {
       fields: Object.keys(loan.shape).join(","),
       filter: JSON.stringify({
-        status: { _in: ["PENDING", "APPROVED", "ACTIVE"] },
+        status: { _in: ["DRAFT", "PENDING", "APPROVED", "ACTIVE"] },
         ...(filters.q ? textMatch(filters.q, ["loan_no", "agreement_no", "member_name", "member_no"]) : {}),
         ...(filters.department ? { department_name: { _eq: filters.department } } : {}),
       }),

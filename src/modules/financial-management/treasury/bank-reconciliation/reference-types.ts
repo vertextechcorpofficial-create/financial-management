@@ -3,6 +3,7 @@ import type { BankReconciliationWorkspaceKey } from "./workspaces";
 export type BankReconciliationContext = {
   actor: { id: number; name: string; email: string };
   workspaces: { key: BankReconciliationWorkspaceKey; title: string; path: string }[];
+  canOnboard: boolean;
 };
 
 export type CompanyReference = { id: number; code: string; name: string };
@@ -24,10 +25,12 @@ export type AccountReference = {
   status: string;
   classification: string;
 };
+export type DepartmentReference = { id: number; code: string; name: string; divisionId: number | null };
 export type BankReconciliationReferences = {
   companies: CompanyReference;
   "bank-accounts": BankAccountReference;
   accounts: AccountReference;
+  departments: DepartmentReference;
 };
 export type BankReconciliationReferenceResource = keyof BankReconciliationReferences;
 export type BankReconciliationReferencePage<T> = { items: T[]; total: number; page: number; pageSize: number };

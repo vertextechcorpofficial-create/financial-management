@@ -510,6 +510,9 @@ function buildDisbursementParams(
     if (source.trim().toUpperCase() === "WER") {
         filterIndex = appendFilter(params, filterIndex, "source_type", "_eq", "LOGISTICS_WER");
     }
+    if (source.trim().toUpperCase() === "EXPENSE_V2") {
+        filterIndex = appendFilter(params, filterIndex, "source_type", "_eq", "EXPENSE_V2");
+    }
     if (status && status !== "All") {
         const op = status.includes(",") ? "_in" : "_eq";
         filterIndex = appendFilter(params, filterIndex, "status", op, status);

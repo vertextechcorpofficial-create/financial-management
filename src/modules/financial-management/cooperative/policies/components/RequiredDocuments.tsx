@@ -36,7 +36,6 @@ function DocumentRuleEditor({ context, scope, rule, close }: {
   close: () => void;
 }) {
   const [documentId, setDocumentId] = useState(String(rule?.documentTypeId ?? ""));
-  const [enforcement, setEnforcement] = useState(rule?.enforcement === "BLOCK" ? "BLOCK" : "WARN");
   const [required, setRequired] = useState(true);
   const editor = usePolicyEditor(context, latest => latest.documentRules.find(
     row => row.scope === scope && row.documentTypeId === Number(documentId)) ?? null);
@@ -44,12 +43,12 @@ function DocumentRuleEditor({ context, scope, rule, close }: {
     (type.isActive && !context.state.documentRules.some(row => row.scope === scope && row.isActive && row.documentTypeId === type.id)));
 
   return <PolicyDialog title={`${scopes[scope]} document requirement`}
-    description={scope === "CLEARANCE" ? "Choose what happens when this document is missing." : "Add this document to the enrollment checklist."}
+    description={scope === "CLEARANCE" ? "Missing documents block settlement." : "Add this document to the enrollment checklist."}
     editor={editor} onClose={close} onSubmit={event => {
       event.preventDefault();
       const common = { documentTypeId: Number(documentId), isActive: required };
       const data = scope === "MEMBERSHIP" ? { ...common, scope, enforcement: "CHECK" as const }
-        : { ...common, scope, enforcement: enforcement === "BLOCK" ? "BLOCK" as const : "WARN" as const };
+        : { ...common, scope, enforcement: "BLOCK" as const };
       void editor.save({ section: "documentRule", data }).then(saved => { if (saved) close(); });
     }}>
     <PolicySelect label="Document type" value={documentId} onChange={event => setDocumentId(event.target.value)} disabled={!!rule}>
@@ -57,10 +56,6 @@ function DocumentRuleEditor({ context, scope, rule, close }: {
       {types.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}
     </PolicySelect>
     {!types.length && <p className="text-sm text-muted-foreground">Add a document type to the catalog to create another requirement.</p>}
-    {scope === "CLEARANCE" && <PolicySelect label="If missing" value={enforcement} onChange={event => setEnforcement(event.target.value)}>
-      <option value="WARN">Warn and allow clearance</option>
-      <option value="BLOCK">Block clearance</option>
-    </PolicySelect>}
     {rule && <label className="flex items-center gap-2 text-sm">
       <input type="checkbox" className="accent-primary" checked={required} onChange={event => setRequired(event.target.checked)} />
       Include in current requirements
@@ -86,8 +81,8 @@ export function RequiredDocuments({ context }: { context: PolicyContext }) {
             <Button variant="outline" size="sm" onClick={() => setEditing({ scope })}>Add requirement</Button>
           </div>
           {requirements.length ? <ul className="divide-y rounded-md border">
-            {requirements.map(rule => <li key={rule.id} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
-              <span className="mr-auto break-words">{documentTypes.find(type => type.id === rule.documentTypeId)?.name ?? "Unavailable document type"}</span>
+            {requirements.map(rule => <li key={rule.id} className="grid grid-cols-[minmax(0,1fr)_5.5rem_auto] items-center gap-2 px-3 py-2 text-sm">
+              <span className="min-w-0 break-words">{documentTypes.find(type => type.id === rule.documentTypeId)?.name ?? "Unavailable document type"}</span>
               <Badge variant="secondary">{rule.enforcement === "BLOCK" ? "Block" : rule.enforcement === "WARN" ? "Warn" : "Checklist"}</Badge>
               <Button variant="ghost" size="sm" onClick={() => setEditing({ scope, rule })}>Edit</Button>
             </li>)}

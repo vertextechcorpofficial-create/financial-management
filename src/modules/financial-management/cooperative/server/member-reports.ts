@@ -7,7 +7,7 @@ import { reportLoanStatuses, reportMenu, reportPageSize, reportRecordTypes, sect
   type MemberReportKey, type ReportPage, type ReportRow, type ReportSection } from "../console/reports/types";
 import { isCalendarDate, feeChannelLabel, MEMBER_STATUS_LABEL, peso, savingsKindLabel, statusText } from "../members/format";
 import { loanActivityChannels, loanStatementColumns, statementPeriods } from "../members/statement";
-import type { DocumentRequirement, MemberRegisterStatus, StatementPeriod } from "../members/types";
+import type { MemberPolicy, MemberRegisterStatus, StatementPeriod } from "../members/types";
 import { transactionChannels } from "../transactions/entries";
 import { getAuditReport } from "./audit-report";
 import { getCollectionsReport } from "./collections-report";
@@ -17,9 +17,11 @@ import { getTrialBalanceReport } from "./ledger-report";
 import { getLoanReport } from "./loan-reports";
 import { readMemberLoans, type MemberLoanView } from "./loans";
 import { MemberError } from "./member-errors";
+import { memberPolicyFromSnapshot } from "../policies/policy-projections";
 import { memberLoanBalances, readMemberLoanStatement } from "./member-loans";
-import { amountToCents, membershipDocumentStatus, memberRegisterStatus, readMemberPages, readMembershipPosting, readStatementMember,
-  readVosEmployeeDirectory, signedCentsToAmount, todayManila } from "./member-read";
+import { amountToCents, membershipDocumentStatus, memberRegisterStatus, readMemberPages, readMembershipPosting,
+  readPolicySnapshot, readStatementMember, readVosEmployeeDirectory, signedCentsToAmount, todayManila } from "./member-read";
+import { readPolicyVersions } from "./policy-versions";
 import { readSavingsPeriodTotals, readSavingsStatement, statementPeriod } from "./member-statement";
 import { getMonthEndReport } from "./month-end-report";
 import { reportTotals, type ReportFilters } from "./report-data";
@@ -35,8 +37,6 @@ const membership = z.object({
 const choice = membership.pick({ user_id: true, employee_name: true, department_name: true });
 const agreement = z.object({ id, membership_id: id, agreement_no: z.string() });
 const file = z.object({ id: z.string(), owner_id: id, document_type_id: id });
-const type = z.object({ id, name: z.string() });
-const rule = z.object({ id, document_type_id: id });
 const reportKey = z.enum(["soa", "savings", "roster", "docs", "portfolio", "aging", "collections", "trial-balance", "month-end", "audit"]);
 const statuses = z.enum(["MEMBER", "NON_MEMBER", "SEPARATED", ""]);
 const loanStatuses = z.enum(Object.keys(reportLoanStatuses) as Array<keyof typeof reportLoanStatuses>).or(z.literal(""));
@@ -123,20 +123,33 @@ async function agreementNumbers(memberIds: number[]) {
 async function documentCoverage(memberIds: number[]) {
   const coverage = new Map<number, ReturnType<typeof membershipDocumentStatus>>();
   if (!memberIds.length) return coverage;
-  const [types, rules] = await Promise.all([
-    readMemberPages("cooperative_document_types", type, { sort: "id", filter: { is_active: { _eq: true } } }),
-    readMemberPages("cooperative_policy_document_requirements", rule, {
-      sort: "id", filter: { is_active: { _eq: true }, scope: { _eq: "MEMBERSHIP" } },
+  const [memberships, active] = await Promise.all([
+    readMemberPages("cooperative_memberships", z.object({ id, policy_version_id: z.coerce.number().int().positive().nullable() }), {
+      sort: "id", filter: { id: { _in: memberIds } },
     }),
+    readPolicySnapshot(),
   ]);
-  const requiredIds = new Set(rules.map(rule => rule.document_type_id));
-  const required: DocumentRequirement[] = types.filter(row => requiredIds.has(row.id)).sort((a, b) => a.name.localeCompare(b.name))
-    .map(row => ({ documentTypeId: row.id, name: row.name, enforcement: "CHECK" }));
+  const versionIds = [...new Set(memberships.flatMap(row => row.policy_version_id === null ? [] : [row.policy_version_id]))];
+  const versions = versionIds.length ? await readPolicyVersions(versionIds).catch(() => new Map()) : new Map();
+  const policyByVersion = new Map<number, MemberPolicy>();
+  for (const [versionId, version] of versions) {
+    try {
+      policyByVersion.set(versionId, memberPolicyFromSnapshot(version.snapshot, { id: version.id, label: version.label }));
+    } catch {
+      // Fall back to the active policy for snapshots without membership settings.
+    }
+  }
+  const policyFor = (membershipId: number) => {
+    const versionId = memberships.find(row => row.id === membershipId)?.policy_version_id;
+    return (versionId === null || versionId === undefined ? undefined : policyByVersion.get(versionId)) ?? active.policy;
+  };
+  const allRequired = memberIds.flatMap(memberId => policyFor(memberId).requiredDocuments);
+  const requiredIds = [...new Set(allRequired.map(rule => rule.documentTypeId))];
   const present = new Map<number, Set<number>>();
-  for (let index = 0; required.length && index < memberIds.length; index += 50) {
+  for (let index = 0; requiredIds.length && index < memberIds.length; index += 50) {
     const records = await readMemberPages("cooperative_documents", file, {
       sort: "id", filter: { owner_type: { _eq: "MEMBER" }, owner_id: { _in: memberIds.slice(index, index + 50) },
-        removed_at: { _null: true }, document_type_id: { _in: required.map(row => row.documentTypeId) } },
+        removed_at: { _null: true }, document_type_id: { _in: requiredIds } },
     });
     for (const row of records) {
       const set = present.get(row.owner_id) ?? new Set<number>();
@@ -144,7 +157,9 @@ async function documentCoverage(memberIds: number[]) {
       present.set(row.owner_id, set);
     }
   }
-  for (const id of memberIds) coverage.set(id, membershipDocumentStatus(required, present.get(id) ?? []));
+  for (const id of memberIds) {
+    coverage.set(id, membershipDocumentStatus(policyFor(id).requiredDocuments, present.get(id) ?? []));
+  }
   return coverage;
 }
 
