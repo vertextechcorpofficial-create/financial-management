@@ -3,14 +3,16 @@
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { fieldErrorsFrom, MemberApiError, memberFetch } from "../../members/client";
+import { fieldErrorsFrom, MemberApiError, memberFetch, newRequestKey } from "../../members/client";
 import { Panel, StatusChip } from "../components/ui";
+import { dividendStatusLabel } from "../../status-labels";
 import { reportManilaTime } from "../reports/report-dates";
 import { calculateDividendPreview, readDividendAllocation } from "./allocation";
+import { dividendIsEditable } from "./workflow";
 import { DividendBasisPanel } from "./DividendBasisPanel";
 import { DividendPostingDetails, DividendPostingDialog } from "./DividendPostingDialog";
 import { DividendPools } from "./DividendPools";
-import { dividendActionDetails, dividendInputs, type DividendBasis, type DividendInputs, type DividendPostedRun, type DividendYear } from "./types";
+import { dividendActionDetails, dividendInputs, type DividendBasis, type DividendInputs, type DividendPostedRun, type DividendWorkflow, type DividendYear } from "./types";
 import { useDividendRead } from "./useDividendRead";
 
 const empty: DividendInputs = { netSurplus: "", reservePercent: "", educationPercent: "", savingsSharePercent: "" };
@@ -45,18 +47,23 @@ export default function DividendsModule({ currentYear }: { currentYear: number }
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof DividendInputs, string>>>({});
   const [feedback, setFeedback] = useState<Feedback>();
   const [saving, setSaving] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const endpoint = `/api/fm/cooperative/year-end-dividends/${year}`;
   const result = useDividendRead<DividendYear>(endpoint);
   const posted = result.data?.posted;
+  const workflow = result.data?.workflow;
+  const status = posted ? "POSTED" as const : workflow?.status ?? "DRAFT" as const;
   const basis = useDividendRead<DividendBasis>(result.data && !posted ? endpoint + "/basis" : null);
   const draft = result.data?.draft;
-  const saved = draft ? { ...draft.values, netSurplus: formatSurplus(draft.values.netSurplus) } : empty;
+  const saved = draft && !workflow?.resetValues
+    ? { ...draft.values, netSurplus: formatSurplus(draft.values.netSurplus) } : empty;
   const values = { ...saved, ...edits };
   const normalized = { ...values, netSurplus: cleanSurplus(values.netSurplus) };
   const savedNormalized = { ...saved, netSurplus: cleanSurplus(saved.netSurplus) };
   const parsed = dividendInputs.safeParse(normalized);
   const dirty = fields.some(([key]) => normalized[key] !== savedNormalized[key]);
-  const editable = !posted && Boolean(result.data) && !result.loading && !result.error && !saving;
+  const editable = !posted && dividendIsEditable(status) && Boolean(result.data) && !result.loading && !result.error && !saving && !submitting;
+  const canSubmit = editable && Boolean(draft) && !dirty && parsed.success && !saving && !submitting;
   const preview = posted ? readDividendAllocation(posted.allocation) :
     !result.loading && !result.error && !basis.loading && !basis.error && basis.data && parsed.success
       ? calculateDividendPreview(parsed.data, basis.data) : undefined;
@@ -86,7 +93,32 @@ export default function DividendsModule({ currentYear }: { currentYear: number }
   function openPosted(run: DividendPostedRun) {
     setEdits({});
     setFeedback(undefined);
-    result.replace({ draft: run.draft, posted: run, postingAvailable: true });
+    result.replace({
+      draft: run.draft, posted: run, postingAvailable: true,
+      workflow: { status: "POSTED", approval: null, resetValues: false },
+    });
+  }
+
+  async function submitForApproval() {
+    if (!draft || !canSubmit) return;
+    setSubmitting(true);
+    setFeedback(undefined);
+    try {
+      await memberFetch(`${endpoint}/submit`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expectedRevision: draft.revision, requestKey: newRequestKey() }),
+      });
+      setFeedback({ message: "Submitted for approval." });
+      result.reload();
+    } catch (error) {
+      setFeedback({
+        message: error instanceof Error ? error.message : "The allocation could not be submitted.",
+        error: true,
+      });
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -130,20 +162,33 @@ export default function DividendsModule({ currentYear }: { currentYear: number }
         <h1 className="text-2xl font-semibold tracking-tight">Year-end dividends</h1>
         <p className="mt-1 text-sm text-muted-foreground">Save the reviewed surplus and verify the savings and interest basis for {year}.</p>
       </div>
-      <form onSubmit={openYear} className="space-y-1" noValidate>
+      <div className="space-y-1">
         <label htmlFor="dividend-year" className="block text-sm font-medium">Year</label>
-        <div className="flex items-center gap-2">
-          <Input id="dividend-year" inputMode="numeric" maxLength={4} value={yearInput} disabled={saving}
-            onChange={event => { setYearInput(event.target.value); setYearError(""); }}
-            aria-invalid={Boolean(yearError)} aria-describedby={yearError ? "dividend-year-error" : undefined} className="w-24" />
-          <Button type="submit" variant="outline" disabled={saving}>Open year</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <form onSubmit={openYear} className="flex items-center gap-2" noValidate>
+            <Input id="dividend-year" inputMode="numeric" maxLength={4} value={yearInput} disabled={saving}
+              onChange={event => { setYearInput(event.target.value); setYearError(""); }}
+              aria-invalid={Boolean(yearError)} aria-describedby={yearError ? "dividend-year-error" : undefined} className="w-24" />
+            <Button type="submit" variant="outline" disabled={saving}>Open year</Button>
+          </form>
+          <Button type="button" variant="outline" disabled={!draft && !posted}
+            onClick={() => window.open(`${endpoint}/print`, "_blank", "noopener,noreferrer")}>
+            Print report
+          </Button>
+          <Button type="button" variant="outline" disabled={result.loading} onClick={() => { result.reload(); basis.reload(); }}>
+            Refresh
+          </Button>
         </div>
         {yearError && <p id="dividend-year-error" role="alert" className="text-sm text-destructive">{yearError}</p>}
-      </form>
+      </div>
     </div>
 
+    {!posted && workflow && workflow.status !== "DRAFT" && (
+      <WorkflowNotice workflow={workflow} canPost={Boolean(result.data?.postingAvailable) && Number(year) < currentYear} />
+    )}
+
     <div className="grid items-start gap-4 lg:grid-cols-2">
-      <Panel title="Allocation" actions={<StatusChip status={posted ? "POSTED" : "DRAFT"} label={posted ? "Posted" : "Draft"} />}>
+      <Panel title="Allocation" actions={<StatusChip status={status} label={dividendStatusLabel(status)} />}>
         {result.loading && <p role="status" className="mb-3 text-sm text-muted-foreground">Loading draft…</p>}
         {result.error && <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-sm text-destructive">
           <span>{result.error}</span>
@@ -190,6 +235,10 @@ export default function DividendsModule({ currentYear }: { currentYear: number }
           <p className="text-sm text-muted-foreground">The savings share applies to the surplus after the reserve and education funds.</p>
           {!posted && <div className="flex flex-wrap items-center gap-2">
             <Button type="submit" disabled={!editable || feedback?.conflict}>{saving ? "Saving…" : "Save draft"}</Button>
+            <Button type="button" variant="outline" disabled={!canSubmit} onClick={() => void submitForApproval()}>
+              {submitting ? "Submitting…" : "Submit for approval"}
+            </Button>
+            {editable && dirty && <span className="text-xs text-muted-foreground">Save the draft before submitting.</span>}
             {feedback && <span role={feedback.error ? "alert" : "status"} className={feedback.error ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
               {feedback.message}
             </span>}
@@ -205,12 +254,35 @@ export default function DividendsModule({ currentYear }: { currentYear: number }
 
     <DividendBasisPanel key={year} data={posted?.basis ?? basis.data} loading={result.loading || basis.loading}
       error={basis.error} onRefresh={!posted && result.data ? basis.reload : undefined} preview={preview}
-      actions={!posted && result.data?.postingAvailable && Number(year) < currentYear && <DividendPostingDialog key={year}
-        endpoint={endpoint} disabled={!editable || !draft || dirty || Boolean(feedback?.conflict)}
+      actions={!posted && status === "APPROVED" && result.data?.postingAvailable && Number(year) < currentYear && <DividendPostingDialog key={year}
+        endpoint={endpoint} disabled={!draft || dirty || Boolean(feedback?.conflict)}
         reloadYear={result.reload} onPosted={openPosted} />} />
     {posted && <Panel title={posted.reference}
       description={`Posted by ${posted.postedBy} · ${reportManilaTime(posted.postedAt)} PHT`}>
       <DividendPostingDetails preview={posted} journals={posted.journals} />
     </Panel>}
   </main>;
+}
+
+function WorkflowNotice({ workflow, canPost }: { workflow: DividendWorkflow; canPost: boolean }) {
+  const approval = workflow.approval;
+  if (!approval || workflow.status === "DRAFT" || workflow.status === "POSTED") return null;
+  const actor = approval.decidedByName ?? approval.submittedByName;
+  const when = reportManilaTime(approval.decidedAt ?? approval.submittedAt);
+  const reason = approval.reason ? ` Reason: ${approval.reason}` : "";
+  const tone = workflow.status === "REJECTED"
+    ? "border-rose-200 bg-rose-50/70 text-rose-900 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200"
+    : workflow.status === "APPROVED"
+      ? "border-emerald-200 bg-emerald-50/70 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200"
+      : workflow.status === "REVISION"
+        ? "border-amber-300 bg-amber-50/70 text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+        : "border-sky-200 bg-sky-50/70 text-sky-900 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-200";
+  const message = workflow.status === "PENDING"
+    ? `Submitted by ${actor} · ${when} PHT. Waiting for approval in Approvals.`
+    : workflow.status === "APPROVED"
+      ? `Approved by ${actor} · ${when} PHT. ${canPost ? "Posting is available." : "Posting opens after the calendar year ends."}${reason}`
+      : workflow.status === "REJECTED"
+        ? `Rejected by ${actor} · ${when} PHT. Enter the allocation again and resubmit.${reason}`
+        : `Revision requested by ${actor} · ${when} PHT. Fields are unlocked for editing.${reason}`;
+  return <div role="status" className={`rounded-xl border p-3 text-sm ${tone}`}>{message}</div>;
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, HandCoins, Landmark } from "lucide-react";
+import { ChevronRight, HandCoins, Landmark, PieChart } from "lucide-react";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { StatusChip } from "../console/components/ui";
 import { PersonAvatar } from "../members/components";
@@ -10,11 +10,14 @@ import type { ApprovalQueue } from "../server/approvals";
 type Row = ApprovalQueue["rows"][number];
 
 export function ApprovalRow({ row, onOpen }: { row: Row; onOpen: () => void }) {
-  const typeLabel = row.type === "loan" ? "Loan" : "Withdrawal";
-  const TypeIcon = row.type === "loan" ? HandCoins : Landmark;
+  const typeLabel = row.type === "loan" ? "Loan" : row.type === "withdrawal" ? "Withdrawal" : "Dividend";
+  const TypeIcon = row.type === "loan" ? HandCoins : row.type === "withdrawal" ? Landmark : PieChart;
   const chipStatus = row.released ? "ACTIVE" : row.status;
-  const label = row.status === "APPROVED" ? (row.released ? "Released" : "For release")
-    : row.status === "REJECTED" ? "For revision" : undefined;
+  const label = row.type === "dividend"
+    ? row.status === "APPROVED" ? (row.released ? "Posted" : "Approved")
+      : row.status === "REJECTED" ? "For revision" : undefined
+    : row.status === "APPROVED" ? (row.released ? "Released" : "For release")
+      : row.status === "REJECTED" ? "For revision" : undefined;
 
   return (
     <TableRow
@@ -47,16 +50,28 @@ export function ApprovalRow({ row, onOpen }: { row: Row; onOpen: () => void }) {
         </p>
       </TableCell>
       <TableCell className="hidden whitespace-normal sm:table-cell">
-        <div className="flex min-w-0 items-center gap-3">
-          <PersonAvatar name={row.memberName} />
-          <div className="min-w-0">
-            <p className="truncate font-medium">{row.memberName}</p>
-            <p className="mt-0.5 truncate text-xs text-muted-foreground">
-              {row.memberNo ?? "No member no."}
-              {row.department && <><span className="mx-1 text-muted-foreground/50">/</span>{row.department}</>}
-            </p>
+        {row.type === "dividend" ? (
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="grid size-10 shrink-0 place-items-center rounded-full bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300">
+              <PieChart className="size-4" />
+            </span>
+            <div className="min-w-0">
+              <p className="truncate font-medium">All members</p>
+              <p className="mt-0.5 truncate text-xs text-muted-foreground">Cooperative distribution</p>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="flex min-w-0 items-center gap-3">
+            <PersonAvatar name={row.memberName} />
+            <div className="min-w-0">
+              <p className="truncate font-medium">{row.memberName}</p>
+              <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                {row.memberNo ?? "No member no."}
+                {row.department && <><span className="mx-1 text-muted-foreground/50">/</span>{row.department}</>}
+              </p>
+            </div>
+          </div>
+        )}
       </TableCell>
       <TableCell className="hidden whitespace-nowrap lg:table-cell">
         {row.type !== "loan"

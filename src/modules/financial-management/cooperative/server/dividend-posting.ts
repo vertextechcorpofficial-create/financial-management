@@ -4,6 +4,7 @@ import { z } from "zod";
 import { dividendPostedRunSchema } from "../console/dividends/types";
 import { cooperativeAuditEvent, cooperativeAuditTime } from "./audit";
 import { reviewDividendPosting } from "./dividend-review";
+import { markDividendPosted, requireApprovedDividend } from "./dividend-approvals";
 import { getDividendRun } from "./dividend-runs";
 import { isCooperativeWriteCollision } from "./dividend-source";
 import { cooperativeDirectus, usesCooperativeQaDatabase } from "./directus";
@@ -35,6 +36,7 @@ export async function postDividendRun(year: number, actor: LoanActor, body: unkn
     if (saved.year !== year || run?.reference !== saved.reference) {
       throw new MemberError(503, "The posted dividend reference could not be verified. Retry the same request.", "DIVIDEND_RETRY");
     }
+    if (run) await markDividendPosted(run.draft.id, actor, run.postedAt).catch(() => undefined);
     return { run, duplicate: true };
   }
 
@@ -53,6 +55,7 @@ export async function postDividendRun(year: number, actor: LoanActor, body: unkn
       throw new MemberError(409, "The dividend allocation changed. Review the updated figures and confirm again.",
         "DIVIDEND_PREVIEW_CHANGED", undefined, { preview });
     }
+    await requireApprovedDividend(preview.draft.id);
     if (!preview.journalPreview.length) {
       throw new MemberError(422, "There are no statutory allocations or member credits to post.", "DIVIDEND_NO_AMOUNTS");
     }
@@ -130,6 +133,7 @@ export async function postDividendRun(year: number, actor: LoanActor, body: unkn
         }),
       }, 60_000);
       await response.body?.cancel();
+      await markDividendPosted(preview.draft.id, actor, at).catch(() => undefined);
       return { run, duplicate: false };
     } catch (error) {
       const saved = await recover();
