@@ -2,11 +2,10 @@
 
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { MemberApiError, memberFetch, newRequestKey } from "../../members/client";
 import { date, peso } from "../../members/format";
-import { Kv } from "../components/ui";
+import { ConsoleDialog, Kv } from "../components/ui";
 import { dividendActionDetails, dividendJournalLabels, type DividendPostedRun, type DividendPostingPreview } from "./types";
 import { useDividendRead } from "./useDividendRead";
 
@@ -61,32 +60,30 @@ export function DividendPostingDialog({ endpoint, disabled, onPosted, reloadYear
 
   return <>
     <Button type="button" size="sm" disabled={disabled} onClick={() => changeOpen(true)}>Post to member savings</Button>
-    <Dialog open={open} onOpenChange={changeOpen}>
-      <DialogContent showCloseButton={!working} className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl">
-        <DialogHeader className="shrink-0 border-b p-4 sm:p-6">
-          <DialogTitle>Review annual dividend posting</DialogTitle>
-          <DialogDescription>Verify the allocations and resulting savings balances before posting.</DialogDescription>
-        </DialogHeader>
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 sm:p-6">
-          {result.loading && <p role="status" className="text-sm">Loading the posting review…</p>}
-          {result.error && <div role="alert" className="space-y-2 text-sm text-destructive">
-            <p>{result.error}</p>
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" size="sm" variant="outline" onClick={result.reload}>Retry review</Button>
-              <Button type="button" size="sm" variant="outline" onClick={() => { reloadYear(); changeOpen(false); }}>Reload year</Button>
-            </div>
-          </div>}
-          {preview && <DividendPostingDetails preview={preview} />}
+    <ConsoleDialog
+      open={open}
+      onOpenChange={changeOpen}
+      title="Review annual dividend posting"
+      description="Verify the allocations and resulting savings balances before posting."
+      wide
+      footer={<>
+        <Button type="button" variant="outline" disabled={working} onClick={() => changeOpen(false)}>Cancel</Button>
+        <Button type="button" disabled={working || !preview?.journalPreview.length} onClick={() => void confirm()}>
+          {working ? "Posting…" : "Confirm posting"}
+        </Button>
+      </>}
+    >
+      {result.loading && <p role="status" className="text-sm text-muted-foreground">Loading the posting review…</p>}
+      {result.error && <div role="alert" className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
+        <p>{result.error}</p>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant="outline" onClick={result.reload}>Retry review</Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => { reloadYear(); changeOpen(false); }}>Reload year</Button>
         </div>
-        {message && <p role="alert" className="shrink-0 px-4 pb-3 text-sm text-destructive sm:px-6">{message}</p>}
-        <DialogFooter className="shrink-0 border-t p-4 sm:px-6">
-          <Button type="button" variant="outline" disabled={working} onClick={() => changeOpen(false)}>Cancel</Button>
-          <Button type="button" disabled={working || !preview?.journalPreview.length} onClick={() => void confirm()}>
-            {working ? "Posting…" : "Confirm posting"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      </div>}
+      {preview && <DividendPostingDetails preview={preview} />}
+      {message && <p role="alert" className="text-sm text-destructive">{message}</p>}
+    </ConsoleDialog>
   </>;
 }
 
@@ -102,9 +99,9 @@ export function DividendPostingDetails({ preview, journals }: { preview: Dividen
       ["Undivided surplus", peso(allocation.undividedSurplus)],
     ]} />
     {!preview.journalPreview.length && <p role="status" className="text-sm text-muted-foreground">There are no allocations or credits to post.</p>}
-    {preview.recipients.length > 0 && <div className="rounded-md border">
+    {preview.recipients.length > 0 && <div className="rounded-lg border">
       <Table aria-label="Savings credits">
-        <TableHeader><TableRow>
+        <TableHeader><TableRow className="bg-muted/40 hover:bg-muted/40">
           <TableHead>Recipient</TableHead><TableHead className="text-right">Before</TableHead>
           <TableHead className="text-right">Savings credit</TableHead><TableHead className="text-right">Patronage refund</TableHead>
           <TableHead className="text-right">After posting</TableHead>
@@ -121,9 +118,9 @@ export function DividendPostingDetails({ preview, journals }: { preview: Dividen
         </TableBody>
       </Table>
     </div>}
-    {preview.journalPreview.length > 0 && <div className="rounded-md border">
+    {preview.journalPreview.length > 0 && <div className="rounded-lg border">
       <Table aria-label={journals ? "Posted journals" : "Journal preview"}>
-        <TableHeader><TableRow>
+        <TableHeader><TableRow className="bg-muted/40 hover:bg-muted/40">
           <TableHead>{journals ? "Journal number" : "Journal"}</TableHead><TableHead>Debit account</TableHead>
           <TableHead>Credit account</TableHead><TableHead className="text-right">Amount</TableHead>
         </TableRow></TableHeader>
