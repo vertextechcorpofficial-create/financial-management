@@ -1,6 +1,7 @@
 "use client";
 
-import React from "react";
+import React, { useMemo, useState } from "react";
+import { useCashFlowStudio } from "../../../providers/CashFlowStudioProvider";
 import { formatPHP } from "../../../utils/cfs-format";
 import {
   Table,
@@ -11,370 +12,357 @@ import {
   TableRow,
 } from "@/components/ui/table";
 
-interface MonthlyRow {
-  month: string;
+function formatShortPHP(val: number): string {
+  const abs = Math.abs(val);
+  const sign = val < 0 ? "−" : "";
+  if (abs >= 1_000_000_000) return `${sign}₱${(abs / 1_000_000_000).toFixed(2)}B`;
+  if (abs >= 1_000_000) return `${sign}₱${(abs / 1_000_000).toFixed(2)}M`;
+  if (abs >= 1_000) return `${sign}₱${(abs / 1_000).toFixed(1)}K`;
+  return `${sign}₱${abs.toFixed(0)}`;
+}
+
+function computeNiceScale(rawMin: number, rawMax: number, targetTicks = 4) {
+  const minVal = Math.min(rawMin, 0);
+  const maxVal = Math.max(rawMax, 0);
+  const rawSpan = maxVal - minVal || 10_000;
+  const roughStep = rawSpan / targetTicks;
+  const magnitude = Math.pow(10, Math.floor(Math.log10(roughStep)));
+  const residual = roughStep / magnitude;
+
+  let niceStep: number;
+  if (residual <= 1) niceStep = 1 * magnitude;
+  else if (residual <= 2) niceStep = 2 * magnitude;
+  else if (residual <= 2.5) niceStep = 2.5 * magnitude;
+  else if (residual <= 5) niceStep = 5 * magnitude;
+  else niceStep = 10 * magnitude;
+
+  const niceMin = Math.floor(minVal / niceStep) * niceStep;
+  const niceMax = Math.ceil(maxVal / niceStep) * niceStep;
+
+  const ticks: number[] = [];
+  for (let v = niceMin; v <= niceMax + niceStep * 0.01; v += niceStep) {
+    ticks.push(Math.abs(v) < niceStep * 0.001 ? 0 : v);
+  }
+  return { minVal: niceMin, maxVal: niceMax, ticks };
+}
+
+interface TrendRow {
+  period: string;
   operating: number;
   investing: number;
   financing: number;
   netChange: number;
   closing: number;
-  isSelected?: boolean;
+  isLatest: boolean;
 }
 
 export function CFSMultiPeriodTrend() {
-  // 20 monthly rows matching design
-  const monthlyData: MonthlyRow[] = [
-    {
-      month: "Sep 2026",
-      operating: 828000,
-      investing: -286000,
-      financing: 396000,
-      netChange: 938000,
-      closing: 8891000,
-      isSelected: true,
-    },
-    {
-      month: "Aug 2026",
-      operating: 604000,
-      investing: -349000,
-      financing: 496000,
-      netChange: 751000,
-      closing: 7946000,
-    },
-    {
-      month: "Jul 2026",
-      operating: 615000,
-      investing: -277000,
-      financing: 368000,
-      netChange: 706000,
-      closing: 7189000,
-    },
-    {
-      month: "Jun 2026",
-      operating: 279000,
-      investing: -531000,
-      financing: -347000,
-      netChange: -599000,
-      closing: 6478000,
-    },
-    {
-      month: "May 2026",
-      operating: 377000,
-      investing: -618000,
-      financing: -384000,
-      netChange: -625000,
-      closing: 7074000,
-    },
-    {
-      month: "Apr 2026",
-      operating: 332000,
-      investing: -561000,
-      financing: -364000,
-      netChange: -593000,
-      closing: 7696000,
-    },
-    {
-      month: "Mar 2026",
-      operating: 280000,
-      investing: -422000,
-      financing: 324000,
-      netChange: 182000,
-      closing: 8286000,
-    },
-    {
-      month: "Feb 2026",
-      operating: 420000,
-      investing: -430000,
-      financing: 319000,
-      netChange: 309000,
-      closing: 8107000,
-    },
-    {
-      month: "Jan 2026",
-      operating: 393000,
-      investing: -349000,
-      financing: 198000,
-      netChange: 242000,
-      closing: 7803000,
-    },
-    {
-      month: "Dec 2025",
-      operating: 1043000,
-      investing: -707000,
-      financing: -228000,
-      netChange: 108000,
-      closing: 7565000,
-    },
-    {
-      month: "Nov 2025",
-      operating: 879000,
-      investing: -611000,
-      financing: -195000,
-      netChange: 73000,
-      closing: 7457000,
-    },
-    {
-      month: "Oct 2025",
-      operating: 916000,
-      investing: -676000,
-      financing: -203000,
-      netChange: 37000,
-      closing: 7385000,
-    },
-    {
-      month: "Sep 2025",
-      operating: 602000,
-      investing: -487000,
-      financing: 550000,
-      netChange: 665000,
-      closing: 7348000,
-    },
-    {
-      month: "Aug 2025",
-      operating: 290000,
-      investing: -409000,
-      financing: 454000,
-      netChange: 335000,
-      closing: 6677000,
-    },
-    {
-      month: "Jul 2025",
-      operating: 530000,
-      investing: -462000,
-      financing: 536000,
-      netChange: 604000,
-      closing: 6337000,
-    },
-    {
-      month: "Jun 2025",
-      operating: 156000,
-      investing: -585000,
-      financing: -357000,
-      netChange: -786000,
-      closing: 5727000,
-    },
-    {
-      month: "May 2025",
-      operating: 142000,
-      investing: -557000,
-      financing: -400000,
-      netChange: -815000,
-      closing: 6517000,
-    },
-    {
-      month: "Apr 2025",
-      operating: 82000,
-      investing: -528000,
-      financing: -322000,
-      netChange: -768000,
-      closing: 7335000,
-    },
-    {
-      month: "Mar 2025",
-      operating: 539000,
-      investing: -448000,
-      financing: 328000,
-      netChange: 419000,
-      closing: 8105000,
-    },
-    {
-      month: "Feb 2025",
-      operating: 756000,
-      investing: -483000,
-      financing: 378000,
-      netChange: 651000,
-      closing: 7682000,
-    },
-  ];
+  const { data, filters, liveSummaryData } = useCashFlowStudio();
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
-  // SVG Chart Dimensions
-  const chartWidth = 900;
-  const chartHeight = 220;
-  const chartPaddingTop = 20;
-  const chartPaddingBottom = 30;
+  const trendPoints = useMemo(() => liveSummaryData?.trend ?? [], [liveSummaryData?.trend]);
+  const openingCash = liveSummaryData?.openingCash ?? 0;
 
-  // Chart range: -500K to 1M
-  const minVal = -500000;
-  const maxVal = 1000000;
-  const range = maxVal - minVal;
+  // Build chronological series with running closing balance
+  const timeSeries: TrendRow[] = useMemo(() => {
+    let runningBalance = openingCash;
+    return trendPoints.map((pt, idx) => {
+      runningBalance += pt.net ?? 0;
+      return {
+        period: pt.period,
+        operating: pt.operating ?? 0,
+        investing: pt.investing ?? 0,
+        financing: pt.financing ?? 0,
+        netChange: pt.net ?? 0,
+        closing: runningBalance,
+        isLatest: idx === trendPoints.length - 1,
+      };
+    });
+  }, [trendPoints, openingCash]);
 
-  const getY = (val: number) => {
-    const usableH = chartHeight - chartPaddingTop - chartPaddingBottom;
-    return chartHeight - chartPaddingBottom - ((val - minVal) / range) * usableH;
-  };
+  // Reverse chronological order for the table (newest first)
+  const tableRows = useMemo(() => [...timeSeries].reverse(), [timeSeries]);
 
+  if (timeSeries.length === 0) {
+    return (
+      <div className="rounded-xl border border-border/80 bg-card p-6 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between pb-3 border-b border-muted">
+          <h3 className="text-sm font-bold text-foreground">Cash flow trend</h3>
+          <div className="text-xs text-muted-foreground">
+            {data.entity.name} · {filters.startDate} – {filters.endDate}
+          </div>
+        </div>
+        <div className="py-10 text-center text-xs text-muted-foreground">
+          No multi-period trend data available for the selected entity and date range.
+        </div>
+      </div>
+    );
+  }
+
+  // SVG Chart Dimensions (full width without crowded right callouts)
+  const chartWidth = 920;
+  const chartHeight = 250;
+  const padLeft = 72;
+  const padRight = 28;
+  const padTop = 20;
+  const padBottom = 34;
+  const plotWidth = chartWidth - padLeft - padRight;
+  const plotHeight = chartHeight - padTop - padBottom;
+
+  const allValues = timeSeries.flatMap((d) => [d.operating, d.investing, d.financing, 0]);
+  const { minVal, maxVal, ticks } = computeNiceScale(Math.min(...allValues), Math.max(...allValues), 4);
+  const range = maxVal - minVal || 1;
+
+  const getY = (val: number) => padTop + ((maxVal - val) / range) * plotHeight;
   const getX = (idx: number, total: number) => {
-    return 60 + (idx / (total - 1)) * (chartWidth - 100);
+    if (total <= 1) return padLeft + plotWidth / 2;
+    return padLeft + (idx / (total - 1)) * plotWidth;
   };
-
-  // Reverse chronological array for left-to-right time series (Feb 2025 -> Sep 2026)
-  const timeSeries = [...monthlyData].reverse();
 
   const operatingPoints = timeSeries.map((d, i) => `${getX(i, timeSeries.length)},${getY(d.operating)}`).join(" ");
   const investingPoints = timeSeries.map((d, i) => `${getX(i, timeSeries.length)},${getY(d.investing)}`).join(" ");
   const financingPoints = timeSeries.map((d, i) => `${getX(i, timeSeries.length)},${getY(d.financing)}`).join(" ");
 
+  const zeroY = getY(0);
+  const operatingAreaPath =
+    timeSeries.length > 1
+      ? `M ${getX(0, timeSeries.length)},${zeroY} ` +
+        timeSeries.map((d, i) => `L ${getX(i, timeSeries.length)},${getY(d.operating)}`).join(" ") +
+        ` L ${getX(timeSeries.length - 1, timeSeries.length)},${zeroY} Z`
+      : "";
+
   const latestIdx = timeSeries.length - 1;
+  const activeIdx = hoveredIdx ?? latestIdx;
+  const activePoint = timeSeries[activeIdx];
   const latestX = getX(latestIdx, timeSeries.length);
+
+  const colWidth = timeSeries.length > 1 ? plotWidth / (timeSeries.length - 1) : plotWidth;
 
   return (
     <div className="rounded-xl border border-border/80 bg-card p-6 shadow-sm overflow-hidden">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between pb-3 border-b border-muted">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-muted">
         <div>
-          <h3 className="text-sm font-bold text-foreground">Monthly cash flow trend</h3>
+          <h3 className="text-sm font-bold text-foreground">Cash flow trend</h3>
         </div>
         <div className="text-xs text-muted-foreground">
-          STC Group (consolidated) · Oct 2024 – Sep 2026
+          {data.entity.name} · {timeSeries[0].period} – {timeSeries[latestIdx].period}
         </div>
       </div>
 
-      {/* SVG Multi-Line Chart with Shaded Selected Area */}
+      {/* Active / Latest Period Summary Pill Bar (replaces overlapping right-side SVG labels) */}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/20 px-3.5 py-2 text-xs">
+        <div className="flex items-center gap-2">
+          <span className="font-semibold text-foreground">{activePoint.period}</span>
+          <span className="text-[11px] text-muted-foreground">
+            {hoveredIdx !== null ? "Hovered period" : "Latest period"}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-4 font-mono text-[11px]">
+          <span className="flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-blue-500" />
+            <span className="text-muted-foreground font-sans">Operating:</span>
+            <span className="font-semibold text-foreground">{formatPHP(activePoint.operating)}</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
+            <span className="text-muted-foreground font-sans">Investing:</span>
+            <span className="font-semibold text-foreground">{formatPHP(activePoint.investing)}</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-orange-500" />
+            <span className="text-muted-foreground font-sans">Financing:</span>
+            <span className="font-semibold text-foreground">{formatPHP(activePoint.financing)}</span>
+          </span>
+          <span className="flex items-center gap-1.5 border-l border-border/70 pl-3">
+            <span className="text-muted-foreground font-sans">Net:</span>
+            <span
+              className={`font-bold ${
+                activePoint.netChange >= 0 ? "text-emerald-500" : "text-rose-500"
+              }`}
+            >
+              {formatPHP(activePoint.netChange)}
+            </span>
+          </span>
+        </div>
+      </div>
+
+      {/* Interactive SVG Multi-Line Chart */}
       <div className="relative mt-4 w-full overflow-x-auto">
         <svg
           viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-          className="w-full min-w-[700px] h-[220px] select-none"
+          className="w-full min-w-[640px] h-[250px] select-none"
+          onMouseLeave={() => setHoveredIdx(null)}
         >
-          {/* Shaded Area for selected period (Sep 2026) */}
+          <defs>
+            <linearGradient id="cfsOperatingGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#3b82f6" stopOpacity="0.18" />
+              <stop offset="100%" stopColor="#3b82f6" stopOpacity="0.02" />
+            </linearGradient>
+          </defs>
+
+          {/* Shaded highlight for latest period */}
           <rect
-            x={latestX - 24}
-            y={chartPaddingTop}
-            width={38}
-            height={chartHeight - chartPaddingTop - chartPaddingBottom}
+            x={latestX - 18}
+            y={padTop}
+            width={36}
+            height={plotHeight}
             fill="#38bdf8"
             fillOpacity="0.08"
             rx="4"
           />
 
-          {/* Grid lines: 1M, 500K, 0, -500K */}
-          {[1000000, 500000, 0, -500000].map((level) => {
+          {/* Nice Y-axis Grid lines */}
+          {ticks.map((level, idx) => {
             const y = getY(level);
+            const isZero = level === 0;
             return (
-              <g key={level}>
+              <g key={`grid-${idx}`}>
                 <line
-                  x1={50}
+                  x1={padLeft}
                   y1={y}
-                  x2={chartWidth - 20}
+                  x2={chartWidth - padRight}
                   y2={y}
-                  stroke="#3f3f46"
-                  strokeDasharray={level === 0 ? "none" : "3,3"}
-                  strokeWidth={level === 0 ? "1.5" : "1"}
-                  strokeOpacity={level === 0 ? "0.6" : "0.3"}
+                  stroke="currentColor"
+                  className="text-border"
+                  strokeDasharray={isZero ? "none" : "3,4"}
+                  strokeWidth={isZero ? "1.5" : "1"}
+                  strokeOpacity={isZero ? "0.9" : "0.55"}
                 />
                 <text
-                  x={45}
+                  x={padLeft - 10}
                   y={y + 4}
-                  fill="#a1a1aa"
+                  fill="currentColor"
+                  className="text-muted-foreground"
                   fontSize="10"
                   textAnchor="end"
                   fontFamily="monospace"
                 >
-                  {level === 1000000
-                    ? "₱1.00M"
-                    : level === 500000
-                    ? "₱500.0K"
-                    : level === 0
-                    ? "₱0"
-                    : "−₱500.0K"}
+                  {isZero ? "₱0" : formatShortPHP(level)}
                 </text>
               </g>
             );
           })}
 
-          {/* Lines */}
-          <polyline
-            fill="none"
-            stroke="#2563eb"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            points={operatingPoints}
-          />
-          <polyline
-            fill="none"
-            stroke="#059669"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            points={investingPoints}
-          />
-          <polyline
-            fill="none"
-            stroke="#ea580c"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            points={financingPoints}
-          />
+          {/* Subtle Operating area fill */}
+          {operatingAreaPath && <path d={operatingAreaPath} fill="url(#cfsOperatingGrad)" />}
 
-          {/* Dots on all series */}
-          {timeSeries.map((d, i) => (
-            <g key={d.month}>
-              <circle cx={getX(i, timeSeries.length)} cy={getY(d.operating)} r="3" fill="#2563eb" />
-              <circle cx={getX(i, timeSeries.length)} cy={getY(d.investing)} r="3" fill="#059669" />
-              <circle cx={getX(i, timeSeries.length)} cy={getY(d.financing)} r="3" fill="#ea580c" />
-            </g>
-          ))}
+          {/* Series Polylines */}
+          {timeSeries.length > 1 && (
+            <>
+              <polyline
+                fill="none"
+                stroke="#3b82f6"
+                strokeWidth="2.25"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                points={operatingPoints}
+              />
+              <polyline
+                fill="none"
+                stroke="#10b981"
+                strokeWidth="2.25"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                points={investingPoints}
+              />
+              <polyline
+                fill="none"
+                stroke="#f97316"
+                strokeWidth="2.25"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                points={financingPoints}
+              />
+            </>
+          )}
 
-          {/* Right End Callout Pills for the latest selected period */}
-          <g>
-            {/* Operating */}
-            <circle cx={latestX} cy={getY(828000)} r="4.5" fill="#2563eb" />
-            <text x={latestX + 10} y={getY(828000) + 4} fill="#60a5fa" fontSize="11" fontWeight="bold">
-              ● Operating ₱828.0K
-            </text>
+          {/* Hover Crosshair */}
+          {hoveredIdx !== null && (
+            <line
+              x1={getX(hoveredIdx, timeSeries.length)}
+              y1={padTop}
+              x2={getX(hoveredIdx, timeSeries.length)}
+              y2={padTop + plotHeight}
+              stroke="currentColor"
+              className="text-muted-foreground"
+              strokeDasharray="2,3"
+              strokeWidth="1"
+              strokeOpacity="0.6"
+            />
+          )}
 
-            {/* Financing */}
-            <circle cx={latestX} cy={getY(396000)} r="4.5" fill="#ea580c" />
-            <text x={latestX + 10} y={getY(396000) + 4} fill="#fb923c" fontSize="11" fontWeight="bold">
-              ● Financing ₱396.0K
-            </text>
-
-            {/* Investing */}
-            <circle cx={latestX} cy={getY(-286000)} r="4.5" fill="#059669" />
-            <text x={latestX + 10} y={getY(-286000) + 4} fill="#34d399" fontSize="11" fontWeight="bold">
-              ● Investing −₱286.0K
-            </text>
-          </g>
+          {/* Data Point Dots */}
+          {timeSeries.map((d, i) => {
+            const x = getX(i, timeSeries.length);
+            const isActive = i === activeIdx;
+            const r = isActive ? 4.5 : 2.8;
+            return (
+              <g key={d.period}>
+                <circle cx={x} cy={getY(d.operating)} r={r} fill="#3b82f6" />
+                <circle cx={x} cy={getY(d.investing)} r={r} fill="#10b981" />
+                <circle cx={x} cy={getY(d.financing)} r={r} fill="#f97316" />
+              </g>
+            );
+          })}
 
           {/* X Axis Labels */}
           {timeSeries.map((d, i) => {
-            if (i % 2 !== 0 && i !== timeSeries.length - 1) return null;
+            const step = Math.max(1, Math.ceil(timeSeries.length / 8));
+            if (i % step !== 0 && i !== timeSeries.length - 1) return null;
             return (
               <text
-                key={d.month}
+                key={`x-${d.period}`}
                 x={getX(i, timeSeries.length)}
-                y={chartHeight - 8}
-                fill="#a1a1aa"
+                y={chartHeight - 10}
+                fill="currentColor"
+                className={i === activeIdx ? "text-foreground font-semibold" : "text-muted-foreground"}
                 fontSize="10"
                 textAnchor="middle"
               >
-                {d.month}
+                {d.period}
               </text>
+            );
+          })}
+
+          {/* Invisible Hover Hit Targets per Period */}
+          {timeSeries.map((d, i) => {
+            const x = getX(i, timeSeries.length);
+            return (
+              <rect
+                key={`hit-${d.period}`}
+                x={x - colWidth / 2}
+                y={padTop}
+                width={colWidth}
+                height={plotHeight}
+                fill="transparent"
+                className="cursor-pointer"
+                onMouseEnter={() => setHoveredIdx(i)}
+              />
             );
           })}
         </svg>
       </div>
 
-      {/* Legend & Note */}
-      <div className="flex flex-wrap items-center justify-between gap-3 mt-3 text-xs text-muted-foreground">
+      {/* Legend */}
+      <div className="flex flex-wrap items-center justify-between gap-3 mt-2 text-xs text-muted-foreground">
         <div className="flex items-center gap-4">
           <div className="flex items-center gap-1.5">
-            <span className="h-3 w-3 rounded-sm bg-[#2563eb]" />
+            <span className="h-2.5 w-2.5 rounded-sm bg-blue-500" />
             <span>Operating</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="h-3 w-3 rounded-sm bg-[#059669]" />
+            <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" />
             <span>Investing</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="h-3 w-3 rounded-sm bg-[#ea580c]" />
+            <span className="h-2.5 w-2.5 rounded-sm bg-orange-500" />
             <span>Financing</span>
           </div>
         </div>
 
         <span className="italic">
-          Ends at the selected period · shaded area = selected range · hover for values
+          Hover over any period on the chart to inspect exact figures
         </span>
       </div>
 
@@ -383,8 +371,8 @@ export function CFSMultiPeriodTrend() {
         <Table>
           <TableHeader>
             <TableRow className="border-b border-border/80">
-              <TableHead className="text-xs font-bold uppercase text-muted-foreground w-[120px]">
-                MONTH
+              <TableHead className="text-xs font-bold uppercase text-muted-foreground w-[140px]">
+                PERIOD
               </TableHead>
               <TableHead className="text-right text-xs font-bold uppercase text-muted-foreground">
                 OPERATING
@@ -404,15 +392,15 @@ export function CFSMultiPeriodTrend() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {monthlyData.map((row) => (
+            {tableRows.map((row) => (
               <TableRow
-                key={row.month}
+                key={row.period}
                 className={`border-b border-border/40 text-xs transition-colors ${
-                  row.isSelected ? "bg-primary/10 hover:bg-primary/15 font-semibold" : "hover:bg-muted/20"
+                  row.isLatest ? "bg-primary/10 hover:bg-primary/15 font-semibold" : "hover:bg-muted/20"
                 }`}
               >
                 <TableCell className="font-medium text-foreground py-2 pl-2">
-                  {row.month}
+                  {row.period}
                 </TableCell>
                 <TableCell className="text-right font-mono py-2">
                   {formatPHP(row.operating)}

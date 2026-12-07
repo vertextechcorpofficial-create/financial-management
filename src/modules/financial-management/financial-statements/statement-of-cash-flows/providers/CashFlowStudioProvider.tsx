@@ -10,7 +10,6 @@ import {
   CFSStatementLine,
   CFSSummaryResponse,
 } from "../types";
-import { CFS_ENTITIES } from "../constants/sample-data";
 import { getLiveCashFlowSummary } from "../services/cash-flow-direct.service";
 import { transformSummaryToDirectCFSData, createEmptyCFSData } from "../utils/cfs-direct-transformer";
 import {
@@ -67,7 +66,7 @@ export function CashFlowStudioProvider({ children }: { children: ReactNode }) {
         isConsolidated: liveSummaryData.companyCode === "GRP",
       };
     }
-    return CFS_ENTITIES.find((e) => e.code === filters.entity) || {
+    return {
       code: filters.entity,
       name: filters.entity === "GRP" ? "Group (Combined before eliminations)" : filters.entity,
       isConsolidated: filters.entity === "GRP",

@@ -53,6 +53,7 @@ export function aggregateLiveSCEData(
     oci: 0,
     treasuryShares: 0,
     totalEquity: 0,
+    pendingSecDeposits: 0,
   });
 
   // Helper to calculate account movements and component sums
@@ -93,7 +94,9 @@ export function aggregateLiveSCEData(
       const net = priorAccountMovements[acc.glCode].net;
       if (acc.componentKey !== "totalEquity") {
         begComponentAmounts[acc.componentKey] += net;
-        if (acc.componentKey === "treasuryShares") {
+        if (acc.componentKey === "pendingSecDeposits") {
+          // Excluded from Total Equity until SEC approval (included = 1)
+        } else if (acc.componentKey === "treasuryShares") {
           begComponentAmounts.totalEquity -= net;
         } else {
           begComponentAmounts.totalEquity += net;
@@ -133,7 +136,9 @@ export function aggregateLiveSCEData(
       if (accDef && accDef.componentKey !== "totalEquity") {
         const net = accDef.normalBalance === "debit" ? (item.debit - item.credit) : (item.credit - item.debit);
         movementRowsMap[tag][accDef.componentKey] += net;
-        if (accDef.componentKey === "treasuryShares") {
+        if (accDef.componentKey === "pendingSecDeposits") {
+          // Excluded from Total Equity until SEC approval (included = 1)
+        } else if (accDef.componentKey === "treasuryShares") {
           movementRowsMap[tag].totalEquity -= net;
         } else {
           movementRowsMap[tag].totalEquity += net;
@@ -153,6 +158,7 @@ export function aggregateLiveSCEData(
     componentSums.oci += row.oci;
     componentSums.treasuryShares += row.treasuryShares;
     componentSums.totalEquity += row.totalEquity;
+    componentSums.pendingSecDeposits += row.pendingSecDeposits;
   }
 
   // Live in-period totals
@@ -214,7 +220,9 @@ export function aggregateLiveSCEData(
     if (!isSegment) {
       for (const acc of EQUITY_GL_ACCOUNTS) {
         const net = compPriorMovements[acc.glCode].net;
-        if (acc.componentKey === "treasuryShares") {
+        if (acc.componentKey === "pendingSecDeposits") {
+          // Excluded from Total Equity
+        } else if (acc.componentKey === "treasuryShares") {
           compBegTotal -= net;
         } else if (acc.componentKey !== "totalEquity") {
           compBegTotal += net;
@@ -238,7 +246,9 @@ export function aggregateLiveSCEData(
         if (accDef && accDef.componentKey !== "totalEquity") {
           const net = accDef.normalBalance === "debit" ? (item.debit - item.credit) : (item.credit - item.debit);
           compMovementRowsMap[tag][accDef.componentKey] += net;
-          if (accDef.componentKey === "treasuryShares") {
+          if (accDef.componentKey === "pendingSecDeposits") {
+            // Excluded from Total Equity
+          } else if (accDef.componentKey === "treasuryShares") {
             compMovementRowsMap[tag].totalEquity -= net;
           } else {
             compMovementRowsMap[tag].totalEquity += net;
@@ -308,6 +318,7 @@ export function aggregateLiveSCEData(
         oci: begComponentAmounts.oci + movementRowsMap.prior_period_adjustment.oci,
         treasuryShares: begComponentAmounts.treasuryShares + movementRowsMap.prior_period_adjustment.treasuryShares,
         totalEquity: begTotal + ppaAmount,
+        pendingSecDeposits: begComponentAmounts.pendingSecDeposits + movementRowsMap.prior_period_adjustment.pendingSecDeposits,
       },
       comparisonAmounts: makeCompAmounts(
         begTotal + ppaAmount,
@@ -359,6 +370,7 @@ export function aggregateLiveSCEData(
         oci,
         treasuryShares: 0,
         totalEquity: netIncome + oci,
+        pendingSecDeposits: 0,
       },
       comparisonAmounts: makeCompAmounts(
         netIncome + oci,
@@ -436,6 +448,7 @@ export function aggregateLiveSCEData(
         oci: begComponentAmounts.oci + componentSums.oci,
         treasuryShares: begComponentAmounts.treasuryShares + componentSums.treasuryShares,
         totalEquity: endingTotal,
+        pendingSecDeposits: begComponentAmounts.pendingSecDeposits + componentSums.pendingSecDeposits,
       },
       comparisonAmounts: makeCompAmounts(endingTotal, compEndingTotal),
     },
@@ -453,6 +466,7 @@ export function aggregateLiveSCEData(
         oci: begComponentAmounts.oci + componentSums.oci,
         treasuryShares: begComponentAmounts.treasuryShares + componentSums.treasuryShares,
         totalEquity: endingTotal,
+        pendingSecDeposits: begComponentAmounts.pendingSecDeposits + componentSums.pendingSecDeposits,
       },
       comparisonAmounts: makeCompAmounts(endingTotal, compEndingTotal),
     },

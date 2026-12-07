@@ -55,7 +55,7 @@ export async function fetchMasterLedgerRange(
     url += `&sceCode=${encodeURIComponent(sceCode)}`;
   }
   if (source === "cgl") {
-    url += `&source=cgl`;
+    url += `&source=cgl&includePendingSec=true`;
   } else if (division && division !== "all") {
     url += `&division=${encodeURIComponent(division)}`;
   }
@@ -83,8 +83,7 @@ export async function fetchMasterLedgerRange(
 
     if (!res.ok) {
       console.warn(
-        `[SCE Backend] Failed to fetch equity entries (${startDate} to ${endDate}${
-          sceCode ? ` sceCode: ${sceCode}` : ""
+        `[SCE Backend] Failed to fetch equity entries (${startDate} to ${endDate}${sceCode ? ` sceCode: ${sceCode}` : ""
         }): ${res.status} ${res.statusText}`
       );
       return [];

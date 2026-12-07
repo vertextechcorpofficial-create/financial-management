@@ -9,6 +9,7 @@ export const EquityComponentKeySchema = z.enum([
   "oci",
   "treasuryShares",
   "totalEquity",
+  "pendingSecDeposits",
 ]);
 
 export type EquityComponentKey = z.infer<typeof EquityComponentKeySchema>;
@@ -21,6 +22,7 @@ export interface ComponentAmounts {
   oci: number;
   treasuryShares: number;
   totalEquity: number;
+  pendingSecDeposits?: number;
 }
 
 // ─── Movement Tag Schema ───
@@ -65,6 +67,7 @@ export const SCEStatementRowSchema = z.object({
     oci: z.number(),
     treasuryShares: z.number(),
     totalEquity: z.number(),
+    pendingSecDeposits: z.number().optional(),
   }),
   comparisonAmounts: z
     .object({
