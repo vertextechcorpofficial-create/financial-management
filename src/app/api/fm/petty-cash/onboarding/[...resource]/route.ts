@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { onboardingCompanies } from "@/modules/financial-management/petty-cash/server/onboarding-companies";
 import { AlertValidationError, saveOnboardingAlerts } from "@/modules/financial-management/petty-cash/server/onboarding-alerts";
+import { OnboardingReferenceValidation, saveOnboardingReference } from "@/modules/financial-management/petty-cash/server/onboarding-reference-commands";
+import { PostingSettingsValidation, saveOnboardingPostingSettings } from "@/modules/financial-management/petty-cash/server/onboarding-posting-settings";
+import { FundRequestValidation, writeOnboardingFund } from "@/modules/financial-management/petty-cash/server/onboarding-fund-request";
 import { OnboardingLookup, onboardingLookup } from "@/modules/financial-management/petty-cash/server/onboarding-lookups";
 import {
   onboardingFund, onboardingFunds, onboardingMasterLinks, onboardingPayee, onboardingPayeeAccountOptions, onboardingPayees,
@@ -8,7 +11,6 @@ import {
 } from "@/modules/financial-management/petty-cash/server/onboarding-reference-reads";
 import { FundCommandError } from "@/modules/financial-management/petty-cash/server/fund-commands";
 import { withDirectusPettyCashAccess } from "../../_directus-access";
-import { readPettyCash } from "../../_spring";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -55,17 +57,46 @@ async function forward(request: NextRequest, context: Context) {
   let body: unknown;
   try { body = await request.json(); }
   catch { return NextResponse.json({ code: "INVALID_REQUEST", message: "Send a valid JSON document.", requestId: crypto.randomUUID() }, { status: 400, headers: { "Cache-Control": "no-store" } }); }
-  if (name === "alerts") return withDirectusPettyCashAccess(request, "onboarding", async ({ context: access }) => {
-    try { return await saveOnboardingAlerts(body, access.actorId, request.signal); }
+  if (name === "alerts" || name === "settings") return withDirectusPettyCashAccess(request, "onboarding", async ({ context: access }) => {
+    try {
+      const save = name === "alerts" ? saveOnboardingAlerts : saveOnboardingPostingSettings;
+      return await save(body, access.actorId, request.signal);
+    }
     catch (failure) {
       if (!(failure instanceof FundCommandError)) throw failure;
       return NextResponse.json({ code: failure.code, message: failure.message, requestId: crypto.randomUUID(),
-        ...(failure instanceof AlertValidationError ? { fieldErrors: failure.fieldErrors } : {}),
+        ...(failure instanceof AlertValidationError || failure instanceof PostingSettingsValidation ? { fieldErrors: failure.fieldErrors } : {}),
       }, { status: failure.status, headers: { "Cache-Control": "no-store" } });
     }
   });
-  const suffix = query.toString();
-  return readPettyCash(`onboarding/${resource.join("/")}${suffix ? `?${suffix}` : ""}`, { method, body: JSON.stringify(body) });
+  if (name === "payees" || name === "tax-rules") return withDirectusPettyCashAccess(request, "onboarding", async ({ context: access }) => {
+    const headers = { "Cache-Control": "no-store" };
+    const id = recordId ? Number(recordId) : null;
+    if (id !== null && !Number.isSafeInteger(id)) return NextResponse.json({ code: "NOT_FOUND", message: "Unknown Onboarding resource." }, { status: 404, headers });
+    try {
+      return await saveOnboardingReference(name, id, body, access.actorId, request.signal);
+    } catch (failure) {
+      if (!(failure instanceof FundCommandError)) throw failure;
+      return NextResponse.json({ code: failure.code, message: failure.message, requestId: crypto.randomUUID(),
+        ...(failure instanceof OnboardingReferenceValidation ? { fieldErrors: failure.fieldErrors } : {}),
+      }, { status: failure.status, headers });
+    }
+  });
+  return withDirectusPettyCashAccess(request, "onboarding", async ({ context: access, activePersonnel }) => {
+    const headers = { "Cache-Control": "no-store" };
+    if (!activePersonnel) return NextResponse.json({ code: "ACCESS_DENIED", message: "Active personnel status is required." }, { status: 403, headers });
+    const id = recordId === "submit" ? null : Number(recordId);
+    if (id !== null && !Number.isSafeInteger(id)) return NextResponse.json({ code: "NOT_FOUND", message: "Unknown Onboarding resource." }, { status: 404, headers });
+    try {
+      const action = id === null ? "submit" : resource[2] === "delete" ? "delete" : "edit";
+      return await writeOnboardingFund(action, id, body, access.actorId, request.signal);
+    } catch (failure) {
+      if (!(failure instanceof FundCommandError)) throw failure;
+      return NextResponse.json({ code: failure.code, message: failure.message, requestId: crypto.randomUUID(),
+        ...(failure instanceof FundRequestValidation ? { fieldErrors: failure.fieldErrors } : {}),
+      }, { status: failure.status, headers });
+    }
+  });
 }
 export const GET = forward;
 export const POST = forward;

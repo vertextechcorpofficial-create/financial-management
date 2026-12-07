@@ -26,6 +26,9 @@ const Fund = z.object({
   company_id: z.object({ company_id: directusId, company_code: z.string().nullable(), company_name: z.string().nullable(), status: z.string().nullable(), is_deleted: Flag }).nullable(),
 });
 const detailFields = "id,doc_no,name,status,imprest_amount,per_voucher_limit,approval_threshold,expected_cash,version,created_at,policy_snapshot,account_snapshot,department_id,custodian_id,approved_at,approved_by.user_id,approved_by.user_fname,approved_by.user_mname,approved_by.user_lname,company_id.company_id,company_id.company_code,company_id.company_name,company_id.status,company_id.is_deleted";
+const MasterFund = Fund.extend({ created_timestamp_text: z.string(), name: z.string().nullable(),
+  imprest_amount: Money.nullable(), per_voucher_limit: Money.nullable(), approval_threshold: Money.nullable() });
+const masterFields = detailFields + ",created_timestamp_text";
 const Held = z.object({ id: directusId, doc_no: z.string(), name: z.string() });
 const History = z.object({ action: z.string(), reason: z.string().nullable(), occurred_at: z.string(), actor_user_id: z.object({
   user_id: directusId, user_fname: z.string().nullable(), user_mname: z.string().nullable(), user_lname: z.string().nullable(),
@@ -76,6 +79,63 @@ export async function pendingFundQueue(search: string, page: number, pageSize: n
     readPettyCashRows("petty_cash_funds", Count, { filter, "aggregate[count]": "*" }, signal),
   ]);
   return { items: rows.map(record), page, pageSize, total: total.count };
+}
+
+function localTimestamp(value: string) {
+  const [date, fraction = ""] = value.replace(" ", "T").split(".");
+  const significant = fraction.replace(/0+$/, "");
+  return significant ? `${date}.${significant.padEnd(significant.length > 3 ? 6 : 3, "0")}` : date.replace(/:00$/, "");
+}
+
+function masterFundRecord(row: z.output<typeof MasterFund>) {
+  const fund = record({ ...row, name: row.name ?? "", imprest_amount: row.imprest_amount ?? "0.00",
+    per_voucher_limit: row.per_voucher_limit ?? "0.00", approval_threshold: row.approval_threshold ?? "0.00",
+    created_at: localTimestamp(row.created_timestamp_text) });
+  return { ...fund, imprestAmount: row.imprest_amount, perVoucherLimit: row.per_voucher_limit,
+    approvalThreshold: row.approval_threshold, approvedAmount: row.approved_at ? row.imprest_amount : null,
+    approvedAt: fund.approvedAt ? localTimestamp(fund.approvedAt) : null };
+}
+
+export async function masterFundList(status: string, search: string, page: number, pageSize: number, signal: AbortSignal): Promise<Page<ReturnType<typeof masterFundRecord>>> {
+  const literal = search.replace(/[\\%_]/g, "\\$&");
+  const filter = JSON.stringify({ status: status === "ALL" ? { _nin: ["DRAFT", "DELETED"] } : { _eq: status },
+    ...(literal ? { _or: [{ doc_no: { _icontains: literal } }, { name: { _icontains: literal } }] } : {}) });
+  const [rows, [total]] = await Promise.all([
+    readPettyCashRows("petty_cash_funds", MasterFund, { fields: masterFields, filter, sort: "-id",
+      limit: String(pageSize), offset: String((page - 1) * pageSize) }, signal),
+    readPettyCashRows("petty_cash_funds", Count, { filter, "aggregate[count]": "*" }, signal),
+  ]);
+  return { items: rows.map(masterFundRecord), page, pageSize, total: total.count };
+}
+
+export async function masterFundDetails(id: string, signal: AbortSignal, canViewJournal: boolean) {
+  const [row] = await readPettyCashRows("petty_cash_funds", MasterFund, {
+    fields: masterFields, filter: JSON.stringify({ id: { _eq: id }, status: { _neq: "DELETED" } }), limit: "1",
+  }, signal);
+  if (!row) return null;
+  const fund_id = { _eq: id };
+  const [history, movements, [link]] = await Promise.all([
+    readAllPettyCashRows("petty_cash_audit_events", History.omit({ occurred_at: true }).extend({ audit_timestamp_text: z.string() }), {
+      fields: "action,reason,audit_timestamp_text,actor_user_id.user_id,actor_user_id.user_fname,actor_user_id.user_mname,actor_user_id.user_lname",
+      filter: JSON.stringify({ event_id: { fund_id } }), sort: "id",
+    }, signal),
+    readAllPettyCashRows("petty_cash_cash_movements", Movement, {
+      fields: "movement_kind,amount,effective_date,resulting_balance", filter: JSON.stringify({ fund_id }), sort: "id",
+    }, signal),
+    readPettyCashRows("petty_cash_journal_links", Journal.omit({ event_id: true }), {
+      fields: "journal_id.id,journal_id.je_no,accounting_date,amount",
+      filter: JSON.stringify({ event_id: { fund_id, event_kind: { _eq: "FUND_APPROVED" } }, journal_role: { _eq: "ORIGINAL" } }),
+      sort: "id", limit: "1",
+    }, signal),
+  ]);
+  return {
+    fund: masterFundRecord(row), canDecide: false, decisionBlocker: null, canViewJournal, preview: null, custodianActiveFunds: [],
+    journal: link ? { id: link.journal_id.id, number: link.journal_id.je_no, accountingDate: link.accounting_date, amount: link.amount } : null,
+    history: history.map(({ action, reason, audit_timestamp_text, actor_user_id: actor }) => ({
+      action, reason, occurredAt: localTimestamp(audit_timestamp_text), actorId: actor.user_id, actorName: person(actor),
+    })),
+    movements: movements.map(item => ({ kind: item.movement_kind, amount: item.amount, effectiveDate: item.effective_date, resultingBalance: item.resulting_balance })),
+  };
 }
 
 export type ApprovalFilters = {

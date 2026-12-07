@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { decidedFundQueue, fundReview, pendingFundQueue } from "@/modules/financial-management/petty-cash/server/fund-approval-reads";
 import { decideFund, FundCommandError, fundingReview } from "@/modules/financial-management/petty-cash/server/fund-commands";
-import { readPettyCash } from "../../../_spring";
+import { readMasterFunds } from "../../../master-list/_routes";
 import { approvalPage, invalidApprovalRead, missingApprovalFund, withApprovalRead } from "../../../onboarding-approval/_directus-reads";
 
 export const runtime = "nodejs";
@@ -14,13 +14,13 @@ async function forward(request: NextRequest, context: Context) {
   if (!valid) return NextResponse.json({ code: "NOT_FOUND", message: "Unknown fund resource." }, { status: 404, headers: { "Cache-Control": "no-store" } });
   const action = resource.length === 2;
   if (request.method === "GET" ? action : request.method !== "POST" || !action) return NextResponse.json({ message: "This action is unavailable." }, { status: 405, headers: { "Cache-Control": "no-store" } });
+  if (workspace === "master-list") return readMasterFunds(request, resource[0]);
   let body: unknown;
   if (request.method === "POST") {
     try { body = await request.json(); }
     catch { return NextResponse.json({ code: "INVALID_REQUEST", message: "Send a valid JSON document." }, { status: 400, headers: { "Cache-Control": "no-store" } }); }
   }
   const params = request.nextUrl.searchParams;
-  const query = params.toString();
   if (workspace === "onboarding-approval" && action) {
     return withApprovalRead(request, async (canViewJournal, actor) => {
       try {
@@ -53,7 +53,7 @@ async function forward(request: NextRequest, context: Context) {
       });
     }
   }
-  return readPettyCash(`${workspace}/funds${resource.length ? `/${resource.join("/")}` : ""}${query ? `?${query}` : ""}`);
+  return NextResponse.json({ code: "NOT_FOUND", message: "Unknown fund resource." }, { status: 404, headers: { "Cache-Control": "no-store" } });
 }
 export const GET = forward;
 export const POST = forward;

@@ -97,7 +97,7 @@ export async function pettyCashCompanySignatory(companyId: string, signal: Abort
   return { userId: record.user_id, name, title: record.title, tin: record.tin };
 }
 
-const CertificateSnapshot = z.looseObject({
+export const CertificateSnapshot = z.looseObject({
   quarter: z.string(), from: z.string(), to: z.string(), fundId: directusId.nullable(), fundLabel: z.string(),
   companyId: directusId.nullish(),
   company: z.record(z.string(), z.union([z.string(), z.boolean(), z.number(), z.null()])),

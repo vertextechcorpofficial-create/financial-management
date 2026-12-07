@@ -55,11 +55,16 @@ function accountReadiness(accounts: Settings["resolvedAccounts"], relevant: Acco
 }
 
 export async function onboardingSettings(signal: AbortSignal): Promise<Settings> {
+  return (await previewOnboardingSettings({}, signal)).before;
+}
+
+export async function previewOnboardingSettings(updates: Partial<Settings["accounts"]>, signal: AbortSignal) {
   const [[saved], mappings] = await Promise.all([
     readPettyCashRows("petty_cash_settings", Setting, { fields: Object.keys(Setting.shape).join(","), filter: JSON.stringify({ id: eq(1) }), limit: "1" }, signal),
     currentMappings(signal),
   ]);
-  const ids = [...new Set(mappings.map(row => row.coa_id))], choices = new Map<number, z.output<typeof ReplenishmentLedgerAccount>>();
+  const ids = [...new Set([...mappings.map(row => row.coa_id), ...Object.values(updates).flat()])];
+  const choices = new Map<number, z.output<typeof ReplenishmentLedgerAccount>>();
   for (let offset = 0; offset < ids.length; offset += 50) {
     const batch = ids.slice(offset, offset + 50);
     const rows = await readPettyCashRows("chart_of_accounts", ReplenishmentLedgerAccount, {
@@ -67,18 +72,23 @@ export async function onboardingSettings(signal: AbortSignal): Promise<Settings>
     }, signal);
     for (const row of rows) choices.set(row.coa_id, row);
   }
-  const accounts = Object.fromEntries(roles.map(role => [role, mappings.filter(row => row.role === role).map(row => row.coa_id)])) as Settings["accounts"];
-  const resolvedAccounts = Object.fromEntries(roles.map(role => [role, accounts[role].flatMap(id => {
-    const account = choices.get(id);
-    return account ? [replenishmentAccountChoice(account, role)] : [];
-  })])) as Settings["resolvedAccounts"];
-  return { usageWarning: saved?.usage_warning ?? 60, usageCritical: saved?.usage_critical ?? 85, staleDays: saved?.stale_days ?? 30,
-    accounts, resolvedAccounts, readiness: {
-      FUNDING: accountReadiness(resolvedAccounts, ["FUNDING_CASH", "PETTY_CASH_FUND"]), EXPENSE: accountReadiness(resolvedAccounts, ["EXPENSE"]),
-      INPUT_VAT: accountReadiness(resolvedAccounts, ["INPUT_VAT"]), EWT: accountReadiness(resolvedAccounts, ["EWT_PAYABLE"]),
-      VARIANCE: accountReadiness(resolvedAccounts, ["CASH_OVER_SHORT"]),
-    },
-  };
+  const current = Object.fromEntries(roles.map(role => [role, mappings.filter(row => row.role === role).map(row => row.coa_id)])) as Settings["accounts"];
+  function project(accounts: Settings["accounts"]): Settings {
+    const resolvedAccounts = Object.fromEntries(roles.map(role => [role, accounts[role].flatMap(id => {
+      const account = choices.get(id);
+      return account ? [replenishmentAccountChoice(account, role)] : [];
+    })])) as Settings["resolvedAccounts"];
+    return { usageWarning: saved?.usage_warning ?? 60, usageCritical: saved?.usage_critical ?? 85, staleDays: saved?.stale_days ?? 30,
+      accounts, resolvedAccounts, readiness: {
+        FUNDING: accountReadiness(resolvedAccounts, ["FUNDING_CASH", "PETTY_CASH_FUND"]), EXPENSE: accountReadiness(resolvedAccounts, ["EXPENSE"]),
+        INPUT_VAT: accountReadiness(resolvedAccounts, ["INPUT_VAT"]), EWT: accountReadiness(resolvedAccounts, ["EWT_PAYABLE"]),
+        VARIANCE: accountReadiness(resolvedAccounts, ["CASH_OVER_SHORT"]),
+      },
+    };
+  }
+  const before = project(current);
+  const after = Object.keys(updates).length ? project({ ...current, ...updates }) : before;
+  return { before, after };
 }
 
 function payeeProfile(row: z.output<typeof Payee>, allowedExpenses: Set<number>): Profile {
@@ -112,6 +122,20 @@ async function payeeRow(id: string, signal: AbortSignal) {
 export async function onboardingPayee(id: string, signal: AbortSignal) {
   const [row, accounts] = await Promise.all([payeeRow(id, signal), currentMappings(signal, "EXPENSE")]);
   return payeeProfile(row, new Set(accounts.map(account => account.coa_id)));
+}
+
+export async function previewOnboardingPayee(values: Pick<Profile, "payeeName" | "tin" | "payeeKind" | "vatRegistered"
+  | "taxAddress" | "postalCode" | "defaultExpenseCoaId" | "active">, id: number, version: number, signal: AbortSignal) {
+  const [mappings, [expense]] = await Promise.all([
+    currentMappings(signal, "EXPENSE"),
+    values.defaultExpenseCoaId !== null ? readPettyCashRows("chart_of_accounts", ReplenishmentLedgerAccount, {
+      fields: replenishmentLedgerFields, filter: JSON.stringify({ coa_id: eq(values.defaultExpenseCoaId) }), limit: "1",
+    }, signal) : [],
+  ]);
+  if (values.defaultExpenseCoaId !== null && !expense) return null;
+  return payeeProfile({ id, version, payee_name: values.payeeName, tin: values.tin, payee_kind: values.payeeKind,
+    vat_registered: values.vatRegistered, tax_address: values.taxAddress, postal_code: values.postalCode,
+    default_expense_coa_id: expense ?? null, is_active: values.active }, new Set(mappings.map(row => row.coa_id)));
 }
 const OptionalBoolean = z.union([z.literal("true"), z.literal("1"), z.literal("on"), z.literal("yes"), z.literal("false"),
   z.literal("0"), z.literal("off"), z.literal("no")]).transform(value => ["true", "1", "on", "yes"].includes(value));

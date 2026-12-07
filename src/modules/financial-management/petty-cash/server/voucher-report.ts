@@ -30,7 +30,16 @@ const Line = ReceiptLine.extend({
   gross: Money, expense_base: Money, input_vat: Money, ewt: Money, net_cash: Money,
   tax_snapshot: z.object({ ewt: TaxDetail.nullish() }),
 });
-const WithholdingLine = Line.pick({ id: true, revision_id: true, expense_base: true, ewt: true, tax_snapshot: true });
+export const WithholdingLine = Line.pick({ id: true, revision_id: true, expense_base: true, ewt: true, tax_snapshot: true });
+const months = ["month1", "month2", "month3"] as const;
+export function withholdingQuarterRange(quarter: string) {
+  if (!/^[1-9]\d{3}-Q[1-4]$/.test(quarter) || quarter.slice(0, 4) > "9998")
+    throw new ReportFilterError("Select a valid reporting quarter.");
+  const firstMonth = (Number(quarter.at(-1)) - 1) * 3, year = Number(quarter.slice(0, 4));
+  const dateAt = (offset: number) => new Date(Date.UTC(year, firstMonth + offset, 1));
+  return { start: dateAt(0).toISOString().slice(0, 10), end: dateAt(3).toISOString().slice(0, 10),
+    lastDay: new Date(dateAt(3).getTime() - 86_400_000).toISOString().slice(0, 10), dateAt };
+}
 const columns: ReportTable["columns"] = [
   { key: "voucher", label: "Voucher", kind: "text" }, { key: "date", label: "Date", kind: "text" },
   { key: "fund", label: "Fund", kind: "text" }, { key: "payee", label: "Payee", kind: "text" },
@@ -159,6 +168,30 @@ export async function pettyCashVoucherLineReport(query: URLSearchParams, full: b
   return { report, companyId: scope.companyId };
 }
 
+export function withholdingLineTotals(revisions: Map<number, { payeeId: number | null; payee: string | null; tin: string | null; date: string }>,
+  lines: z.output<typeof WithholdingLine>[]) {
+  const groups = new Map<string, { id: number; payeeId: number | null; payee: string | null; tin: string | null; atc: string | null;
+    month1: bigint; month2: bigint; month3: bigint; income: bigint; tax: bigint }>();
+  for (const line of lines) {
+    const revision = revisions.get(line.revision_id);
+    if (!revision) continue;
+    const { payeeId, payee, tin, date } = revision, atc = line.tax_snapshot.ewt?.code ?? null;
+    const key = JSON.stringify([payeeId, payee, tin, atc]);
+    const group = groups.get(key) ?? { id: line.id, payeeId, payee, tin, atc, month1: 0n, month2: 0n, month3: 0n, income: 0n, tax: 0n };
+    group.id = Math.min(group.id, line.id);
+    group[months[(Number(date.slice(5, 7)) - 1) % 3]] += line.expense_base;
+    group.income += line.expense_base;
+    group.tax += line.ewt;
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a,b) => sortText(a.payee, b.payee) || sortText(a.atc, b.atc) || sortText(a.tin, b.tin) || a.id - b.id);
+}
+
+export function formatWithholdingRows(rows: ReturnType<typeof withholdingLineTotals>) {
+  return rows.map(row => ({ ...row, month1: countMoney(row.month1), month2: countMoney(row.month2), month3: countMoney(row.month3),
+    income: countMoney(row.income), tax: countMoney(row.tax) }));
+}
+
 export async function pettyCashWithholdingReport(query: URLSearchParams, full: boolean, signal: AbortSignal) {
   let quarter = query.get("quarter") ?? "";
   if (!quarter.trim()) {
@@ -169,19 +202,13 @@ export async function pettyCashWithholdingReport(query: URLSearchParams, full: b
     const date = latest?.current_revision_id.voucher_date ?? reportNow();
     quarter = date.slice(0, 4) + "-Q" + Math.ceil(Number(date.slice(5, 7)) / 3);
   }
-  if (!/^[1-9]\d{3}-Q[1-4]$/.test(quarter) || quarter.slice(0, 4) > "9998")
-    throw new ReportFilterError("Select a valid reporting quarter.");
-  const firstMonth = (Number(quarter.at(-1)) - 1) * 3, year = Number(quarter.slice(0, 4));
-  const dateAt = (offset: number) => new Date(Date.UTC(year, firstMonth + offset, 1));
-  const { scope, rows } = await voucherReportSource(query, full, true, signal, {
-    start: dateAt(0).toISOString().slice(0, 10), end: dateAt(3).toISOString().slice(0, 10),
-  });
-  const months = ["month1", "month2", "month3"] as const;
-  const groups = new Map<string, { id: number; payeeId: number | null; payee: string | null; tin: string | null; atc: string | null;
-    month1: bigint; month2: bigint; month3: bigint; income: bigint; tax: bigint }>();
+  const range = withholdingQuarterRange(quarter);
+  const { scope, rows } = await voucherReportSource(query, full, true, signal, range);
+  const revisions = new Map<number, { payeeId: number | null; payee: string | null; tin: string | null; date: string }>();
+  const withholdingLines: z.output<typeof WithholdingLine>[] = [];
   for (let start = 0; start < rows.length; start += 50) {
-    const revisions = new Map(rows.slice(start, start + 50).map(row => [row.current_revision_id.id, row.current_revision_id]));
-    const ids = [...revisions.keys()];
+    const batch = rows.slice(start, start + 50).map(row => row.current_revision_id);
+    const ids = batch.map(row => row.id);
     const [lines, identities] = await Promise.all([
       readAllPettyCashRows("petty_cash_voucher_lines", WithholdingLine, {
         fields: Object.keys(WithholdingLine.shape).join(","), sort: "id",
@@ -192,25 +219,14 @@ export async function pettyCashWithholdingReport(query: URLSearchParams, full: b
       }, signal),
     ]);
     const tins = new Map(identities.map(row => [row.id, textOrNull(row.source_snapshot.payee?.details?.tin)]));
-    for (const line of lines) {
-      const revision = revisions.get(line.revision_id);
-      if (!revision) continue;
-      const payeeId = revision.payee_profile_id, payee = revision.search_payee, tin = tins.get(revision.id) ?? null;
-      const atc = line.tax_snapshot.ewt?.code ?? null;
-      const key = JSON.stringify([payeeId, payee, tin, atc]);
-      const group = groups.get(key) ?? { id: line.id, payeeId, payee, tin, atc, month1: 0n, month2: 0n, month3: 0n, income: 0n, tax: 0n };
-      group.id = Math.min(group.id, line.id);
-      group[months[(Number(revision.voucher_date.slice(5, 7)) - 1) % 3]] += line.expense_base;
-      group.income += line.expense_base;
-      group.tax += line.ewt;
-      groups.set(key, group);
-    }
+    for (const revision of batch) revisions.set(revision.id, {
+      payeeId: revision.payee_profile_id, payee: revision.search_payee, tin: tins.get(revision.id) ?? null, date: revision.voucher_date,
+    });
+    withholdingLines.push(...lines);
   }
-  const sorted = [...groups.values()].sort((a,b) => sortText(a.payee, b.payee) || sortText(a.atc, b.atc) || sortText(a.tin, b.tin) || a.id - b.id);
-  const items = sorted.map(row => ({ ...row, month1: countMoney(row.month1), month2: countMoney(row.month2), month3: countMoney(row.month3),
-    income: countMoney(row.income), tax: countMoney(row.tax) }));
+  const sorted = withholdingLineTotals(revisions, withholdingLines), items = formatWithholdingRows(sorted);
   const columns = [...textColumns([["payee", "Payee"], ["tin", "TIN"], ["atc", "ATC"]]),
-    ...moneyColumns([...months.map((name, index): [string, string] => [name, "Income " + dateAt(index).toLocaleString("en-US", { month: "long", timeZone: "UTC" }).toUpperCase()]),
+    ...moneyColumns([...months.map((name, index): [string, string] => [name, "Income " + range.dateAt(index).toLocaleString("en-US", { month: "long", timeZone: "UTC" }).toUpperCase()]),
       ["income", "Total income payment"], ["tax", "Tax withheld"]])];
   const taxes = new Map<string, bigint>();
   for (const row of sorted) taxes.set(row.atc ?? "", (taxes.get(row.atc ?? "") ?? 0n) + row.tax);

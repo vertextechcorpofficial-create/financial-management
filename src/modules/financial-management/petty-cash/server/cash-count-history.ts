@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { CashCount, CountPreview } from "../master-types";
 import type { Choice, Page } from "../onboarding-types";
 import { directusId, readAllPettyCashRows, readPettyCashRows } from "./directus";
+import { replenishmentTimestamp } from "./replenishment-reads";
 
 const Person = z.object({
   user_id: directusId, user_fname: z.string().nullable(), user_mname: z.string().nullable(), user_lname: z.string().nullable(),
@@ -80,4 +81,21 @@ async function readCountPage(conditions: object, sort: string, page: number, pag
 export async function cashCountDetail(id: number, signal: AbortSignal) {
   const rows = await readPettyCashRows("petty_cash_counts", Count, { fields, filter: JSON.stringify({ id: { _eq: id } }), limit: "1" }, signal);
   return (await materialize(rows, signal))[0] ?? null;
+}
+
+export async function cashCountDetails(ids: number[], signal: AbortSignal) {
+  const counts: CashCount[] = [];
+  const PreciseCount = Count.extend({ recorded_timestamp_text: z.string(), decided_timestamp_text: z.string().nullable() });
+  for (let offset = 0; offset < ids.length; offset += 50) {
+    const rows = await readPettyCashRows("petty_cash_counts", PreciseCount, {
+      fields: fields + ",recorded_timestamp_text,decided_timestamp_text",
+      filter: JSON.stringify({ id: { _in: ids.slice(offset, offset + 50) } }), limit: "50",
+    }, signal);
+    counts.push(...await materialize(rows.map(row => ({
+      ...row, recorded_at: replenishmentTimestamp(row.recorded_timestamp_text),
+      decided_at: row.decided_timestamp_text ? replenishmentTimestamp(row.decided_timestamp_text) : null,
+      snapshot_json: { company: null, ...row.snapshot_json },
+    })), signal));
+  }
+  return counts;
 }

@@ -1,19 +1,35 @@
 import "server-only";
 
 import { z } from "zod";
+import type { FundPosition } from "../master-types";
 import type { ReportPosition, ReportRow, ReportTable } from "../report-types";
 import { countCents, countMoney } from "./cash-count-command";
+import { cashCountDetails } from "./cash-count-history";
 import { directusId, readAllPettyCashRows, readPettyCashRows } from "./directus";
+import { FundCommandError } from "./fund-commands";
 import { reportNow, reportScope, reportVoucherFilters } from "./report-filters";
 
 const Money = z.union([z.string(), z.number().transform(String)]).transform(countCents);
 const Key = z.object({ id: directusId });
+const Person = z.object({ user_fname: z.string().nullable(), user_mname: z.string().nullable(), user_lname: z.string().nullable() });
+const FundAccount = z.looseObject({ id: directusId.nullish(), code: z.string().optional(), name: z.string().optional() });
 const Fund = Key.extend({
-  doc_no: z.string(), name: z.string(), status: z.string(), imprest_amount: Money, expected_cash: Money,
-  per_voucher_limit: Money, approval_threshold: Money, account_snapshot: z.object({ id: directusId.nullish() }).nullable(),
-  custodian_id: z.object({ user_fname: z.string().nullable(), user_mname: z.string().nullable(), user_lname: z.string().nullable() }).nullable(),
+  doc_no: z.string(), name: z.string().nullable().transform(value => value ?? ""), status: z.string(),
+  imprest_amount: Money.nullable(), expected_cash: Money,
+  per_voucher_limit: Money.nullable(), approval_threshold: Money.nullable(), account_snapshot: FundAccount.nullable(),
+  custodian_id: Person.nullable(),
   department_id: z.object({ department_name: z.string().nullable() }).nullable(),
 });
+const RegisterFund = Fund.extend({
+  version: z.coerce.number().int().nonnegative(),
+  custodian_id: Person.extend({ user_id: directusId }).nullable(),
+  department_id: Fund.shape.department_id.unwrap().extend({ department_id: directusId }).nullable(),
+  requested_by: Person.nullable(), approved_by: Person.nullable(),
+});
+const fundFields = "id,doc_no,name,status,imprest_amount,expected_cash,per_voucher_limit,approval_threshold,account_snapshot,"
+  + "custodian_id.user_fname,custodian_id.user_mname,custodian_id.user_lname,department_id.department_name";
+const registerFields = fundFields + ",version,custodian_id.user_id,department_id.department_id,"
+  + ["requested_by", "approved_by"].flatMap(field => Object.keys(Person.shape).map(key => field + "." + key)).join(",");
 const Open = z.object({ fund_id: directusId, sum: z.object({ paid_net_cash: Money.nullable() }) });
 const Accrual = z.object({ fund_id: directusId, sum: z.object({ amount: Money.nullable() }) });
 const Count = Key.extend({ fund_id: directusId, variance: Money, recorded_at: z.string() });
@@ -32,11 +48,14 @@ const eq = (id: number) => ({ _eq: id });
 
 async function fundPositions(status: object, fundId: number | null, companyId: number | null, date: string, signal: AbortSignal) {
   const funds = await readAllPettyCashRows("petty_cash_funds", Fund, {
-    fields: "id,doc_no,name,status,imprest_amount,expected_cash,per_voucher_limit,approval_threshold,account_snapshot,"
-      + "custodian_id.user_fname,custodian_id.user_mname,custodian_id.user_lname,department_id.department_name",
+    fields: fundFields,
     filter: JSON.stringify({ status, ...(fundId !== null ? { id: eq(fundId) } : {}), ...(companyId !== null ? { company_id: eq(companyId) } : {}) }),
     sort: "id",
   }, signal);
+  return materializeFundPositions(funds, date, signal);
+}
+
+async function materializeFundPositions<T extends z.output<typeof Fund>>(funds: T[], date: string, signal: AbortSignal) {
   const positions = [];
   for (let offset = 0; offset < funds.length; offset += 50) {
     const batch = funds.slice(offset, offset + 50), fund_id = group(batch.map(row => row.id));
@@ -80,12 +99,64 @@ async function fundPositions(status: object, fundId: number | null, companyId: n
     for (const row of batch) {
       const last = latest.get(row.id), openVouchers = openByFund.get(row.id) ?? 0n;
       const outstanding = accrualByFund.get(row.id) ?? 0n, glBalance = ledger.get(row.id) ?? 0n;
-      const lastCount = last ? { date: last.recorded_at.slice(0, 10), variance: last.variance, resolved: resolved.has(last.id) } : null;
-      const glDifference = glBalance + outstanding - (row.status === "CLOSED" ? 0n : row.imprest_amount);
+      const lastCount = last ? { id: last.id, date: last.recorded_at.slice(0, 10), variance: last.variance, resolved: resolved.has(last.id) } : null;
+      const glDifference = glBalance + outstanding - (row.status === "CLOSED" ? 0n : row.imprest_amount ?? 0n);
       positions.push({ row, openVouchers, outstanding, glBalance, glDifference, lastCount });
     }
   }
   return positions;
+}
+
+function registerUsage(open: bigint, imprest: bigint) {
+  const numerator = open * 10000n;
+  return imprest > 0n ? (numerator < 0n ? -((-numerator + imprest / 2n) / imprest) : (numerator + imprest / 2n) / imprest) : 0n;
+}
+
+export async function pettyCashMasterRegister(query: URLSearchParams, full: boolean, signal: AbortSignal) {
+  const status = query.get("status") || "ALL", search = query.get("search") ?? "";
+  if (!["ALL", "PENDING", "ACTIVE", "REJECTED", "CLOSED"].includes(status) || search.length > 200)
+    throw new FundCommandError(400, "INVALID_REQUEST", "Invalid fund filter.");
+  const page = Number(query.get("page") || "1"), pageSize = Number(query.get("pageSize") || "25");
+  if (!full && (!Number.isInteger(page) || page < 1 || page > 2147483647 || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 50))
+    throw new FundCommandError(400, "INVALID_REQUEST", "Invalid register page.");
+  const term = search.trim().replace(/[\\%_]/g, "\\$&");
+  const filter = JSON.stringify({ status: status === "ALL" ? { _nin: ["DRAFT", "DELETED"] } : { _eq: status },
+    ...(term ? { _or: [{ doc_no: { _icontains: term } }, { name: { _icontains: term } }] } : {}) });
+  const args = { fields: registerFields, filter, sort: "-id" };
+  const [funds, counts] = await Promise.all([
+    full ? readAllPettyCashRows("petty_cash_funds", RegisterFund, args, signal)
+      : readPettyCashRows("petty_cash_funds", RegisterFund, { ...args, limit: String(pageSize), offset: String((page - 1) * pageSize) }, signal),
+    full ? [] : readPettyCashRows("petty_cash_funds", SummaryCount, { "aggregate[count]": "*", filter }, signal),
+  ]);
+  const asOf = reportNow(), items = await registerPositions(funds, asOf, signal);
+  return { items, total: full ? items.length : counts[0].count, page, pageSize, asOf, status, search };
+}
+
+export async function pettyCashMasterFundPosition(id: number, asOf: string, signal: AbortSignal) {
+  const funds = await readPettyCashRows("petty_cash_funds", RegisterFund, {
+    fields: registerFields, limit: "1", filter: JSON.stringify({ id: eq(id), status: { _neq: "DELETED" } }),
+  }, signal);
+  return (await registerPositions(funds, asOf, signal))[0] ?? null;
+}
+
+async function registerPositions(funds: z.output<typeof RegisterFund>[], asOf: string, signal: AbortSignal): Promise<FundPosition[]> {
+  const positions = await materializeFundPositions(funds, asOf.slice(0, 10), signal);
+  const countIds = positions.flatMap(position => position.lastCount?.id ?? []);
+  const observations = await cashCountDetails(countIds, signal);
+  const byId = new Map(observations.map(row => [row.id, row]));
+  return positions.map(({ row, openVouchers, outstanding, glBalance, glDifference, lastCount }) => {
+    const account = row.account_snapshot;
+    return {
+      fund: { id: row.id, docNo: row.doc_no, name: row.name, status: row.status, imprest: countMoney(row.imprest_amount ?? 0n),
+        expectedCash: countMoney(row.expected_cash), perVoucherLimit: countMoney(row.per_voucher_limit ?? 0n), approvalThreshold: countMoney(row.approval_threshold ?? 0n),
+        custodianId: row.custodian_id?.user_id ?? 0, custodian: textName(row.custodian_id), department: row.department_id?.department_name ?? "",
+        departmentId: row.department_id?.department_id ?? null, version: row.version, requestedBy: textName(row.requested_by),
+        approvedBy: textName(row.approved_by), account: account ? { ...account, ...(account.id == null ? { id: undefined } : { id: account.id }) } : {} },
+      openVouchers: countMoney(openVouchers), usage: countMoney(registerUsage(openVouchers, row.imprest_amount ?? 0n)),
+      glBalance: countMoney(glBalance), outstandingAccrual: countMoney(outstanding), glDifference: countMoney(glDifference),
+      lastCount: lastCount ? byId.get(lastCount.id) ?? null : null,
+    };
+  });
 }
 
 const ordinaryColumns = [
@@ -164,9 +235,7 @@ async function activeFundPosition(query: URLSearchParams, signal: AbortSignal) {
   const alerts: string[] = [];
   const warning = settings ? settings.usage_warning : 6000n, critical = settings ? settings.usage_critical : 8500n;
   const usage = positions.map(({ row, openVouchers, glDifference, lastCount }) => {
-    const numerator = openVouchers * 10000n, denominator = row.imprest_amount;
-    const fraction = denominator > 0n ? (numerator < 0n ? -((-numerator + denominator / 2n) / denominator)
-      : (numerator + denominator / 2n) / denominator) : 0n;
+    const fraction = registerUsage(openVouchers, row.imprest_amount ?? 0n);
     const value = countMoney(fraction);
     if (warning !== null && fraction >= warning)
       alerts.push(`${row.doc_no} is ${value}% used. Request replenishment.${critical !== null && fraction >= critical ? " Critical usage." : ""}`);
@@ -193,7 +262,7 @@ export async function pettyCashMasterSummary(signal: AbortSignal) {
   const { position, funds } = await activeFundPosition(new URLSearchParams(), signal);
   let imprest = 0n, cash = 0n, openVouchers = 0n;
   for (const fund of funds) {
-    imprest += fund.row.imprest_amount;
+    imprest += fund.row.imprest_amount ?? 0n;
     cash += fund.row.expected_cash;
     openVouchers += fund.openVouchers;
   }
