@@ -176,17 +176,15 @@ function ProductEditor({ context, product, close }: { context: PolicyContext; pr
       <h3 className="text-sm font-semibold">Required documents</h3>
       {draft.documentRules.map(rule => {
         const label = context.state.documentTypes.find(type => type.id === rule.documentTypeId)?.name ?? "Document type";
-        return <div key={rule.documentTypeId} className="flex flex-wrap items-end justify-between gap-2 rounded-md border p-2">
-          <span className="self-center text-sm font-medium">{label}</span>
-          <div className="flex flex-wrap items-end gap-2">
-            <PolicySelect label={`Enforcement for ${label}`} value={rule.enforcement} onChange={e =>
-              update("documentRules", draft.documentRules.map(row => row.documentTypeId === rule.documentTypeId
-                ? { ...row, enforcement: e.target.value as "WARN" | "BLOCK" } : row))}>
-              <option value="WARN">Warn</option><option value="BLOCK">Block</option>
-            </PolicySelect>
-            <Button type="button" size="sm" variant="outline" onClick={() =>
-              update("documentRules", draft.documentRules.filter(row => row.documentTypeId !== rule.documentTypeId))}>Remove</Button>
-          </div>
+        return <div key={rule.documentTypeId} className="grid grid-cols-[minmax(0,1fr)_8rem_auto] items-end gap-2 rounded-md border p-2">
+          <span className="min-w-0 self-center break-words text-sm font-medium">{label}</span>
+          <PolicySelect label="Enforcement" aria-label={`Enforcement for ${label}`} value={rule.enforcement} onChange={e =>
+            update("documentRules", draft.documentRules.map(row => row.documentTypeId === rule.documentTypeId
+              ? { ...row, enforcement: e.target.value as "WARN" | "BLOCK" } : row))}>
+            <option value="WARN">Warn</option><option value="BLOCK">Block</option>
+          </PolicySelect>
+          <Button type="button" size="sm" variant="outline" onClick={() =>
+            update("documentRules", draft.documentRules.filter(row => row.documentTypeId !== rule.documentTypeId))}>Remove</Button>
         </div>;
       })}
       <div className="flex flex-wrap items-end gap-2">

@@ -10,6 +10,7 @@ import { readDirectusItems } from "./directus";
 import { loanDigest, loanPostingEnabled } from "./loan-commands";
 import { LoanError, readMemberLoans, type MemberLoanView } from "./loans";
 import { readPostedSavingsThrough, todayManila } from "./member-read";
+import { missingClearanceDocumentIssue } from "../console/clearance/document-requirements";
 import { readWithdrawalRequests } from "./withdrawal-store";
 
 const latest = "9999-12-31";
@@ -102,8 +103,8 @@ export async function reviewSettlement(id: number) {
     });
   const issues: string[] = [];
   const warnings = required.filter(rule => rule.enforcement === "WARN").map(rule => rule.name);
-  const blocks = required.filter(rule => rule.enforcement === "BLOCK").map(rule => rule.name);
-  if (blocks.length) issues.push("Attach required documents before settlement. " + blocks.join(", "));
+  const documentIssue = missingClearanceDocumentIssue(required);
+  if (documentIssue) issues.push(documentIssue);
   if (!finalPay) issues.push("Verify the final-pay amount against an active document. Enter zero if no amount is available.");
   if (annualRate === null) issues.push("Set the approved annual savings rate for the separation year.");
   if (estimated) issues.push("Posting becomes available on the separation date.");
