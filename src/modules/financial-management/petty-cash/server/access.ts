@@ -16,7 +16,7 @@ const definitions = {
   reports: ["Reports & Audit Trail", "REPORTS", ["READ_REPORTS", "EXPORT_REPORTS", "GENERATE_CERTIFICATES"]],
 } as const;
 
-const Flag = z.union([
+export const personnelFlag = z.union([
   z.boolean(), z.literal(0), z.literal(1), z.literal("0"), z.literal("1"), z.null(),
   z.object({ type: z.literal("Buffer"), data: z.tuple([z.union([z.literal(0), z.literal(1)])]) }),
 ]).transform(value => value !== null && typeof value === "object"
@@ -24,7 +24,7 @@ const Flag = z.union([
   : value === true || value === 1 || value === "1");
 const User = z.object({
   user_fname: z.string().nullable(), user_mname: z.string().nullable(), user_lname: z.string().nullable(),
-  role: z.string().nullable(), isAdmin: Flag, is_deleted: Flag, is_blocked: Flag, separation_date: z.string().nullable(),
+  role: z.string().nullable(), isAdmin: personnelFlag, is_deleted: personnelFlag, is_blocked: personnelFlag, separation_date: z.string().nullable(),
 });
 const Module = z.object({
   id: directusId, slug: z.string(), title: z.string(), base_path: z.string(),

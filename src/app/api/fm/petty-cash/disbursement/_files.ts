@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
-import { readPettyCash } from "../_spring";
 import { voucherFileError, VOUCHER_FILE_LIMIT } from "@/modules/financial-management/petty-cash/utils/voucherFiles";
 import type { VoucherAttachment } from "@/modules/financial-management/petty-cash/voucher-types";
 
@@ -63,13 +62,6 @@ export async function uploadVoucherFile(voucherId: string, form: FormData, owner
     // Keep the reservation for an explicit retry; an uncertain completion must never delete a READY file.
     return cookiesFrom(reserve, fileError("The draft is saved, but this file has not finished uploading. Retry it or remove the pending upload after reopening the draft.", 503));
   }
-}
-export async function readVoucherFile(voucherId: string, fileId: string, preview: boolean, owner: FileOwner | "replenishment-approval/requests" | "disbursement-approval/requests" | "disbursement-approval/decisions" = "disbursement/vouchers") {
-  const metadataResponse = await readPettyCash(`${owner}/${voucherId}/attachments/${fileId}`);
-  if (!metadataResponse.ok) return metadataResponse;
-  const file = await metadataResponse.json() as VoucherAttachment;
-  if (file.state !== "READY") return cookiesFrom(metadataResponse, fileError("This upload is not yet available as supporting evidence.", 404));
-  return cookiesFrom(metadataResponse, await readPrivatePettyCashFile(file, preview));
 }
 export async function readPrivatePettyCashFile(file: Pick<VoucherAttachment, "fileId" | "mimeType" | "fileSize" | "sha256" | "filename">, preview: boolean) {
   try {

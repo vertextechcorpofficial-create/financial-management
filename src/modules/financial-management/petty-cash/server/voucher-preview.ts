@@ -98,7 +98,7 @@ async function claimedReceipts(payee: number, owner: number | null, receipts: st
   return claimed;
 }
 
-export async function previewVoucher(data: unknown, signal: AbortSignal) {
+export async function evaluateVoucher(data: unknown, signal: AbortSignal) {
   const parsed = Input.safeParse(data);
   if (!parsed.success) throw invalidRequest("Enter valid identifiers, decimal amounts and dates (YYYY-MM-DD).");
   const input = parsed.data, errors: Record<string, string> = {};
@@ -211,5 +211,16 @@ export async function previewVoucher(data: unknown, signal: AbortSignal) {
   const preview = { token: "", fundId, payeeProfileId, payee: voucherPayeeChoice(payee), date, particulars, lines, totals: formatAmounts(totals) };
   const token = replenishmentPreviewToken({ data: preview, fundVersion: fund.version, limit: replenishmentTokenDecimal(fund.per_voucher_limit),
     payeeVersion: payee.version, taxAccounts: sources });
-  return { ...preview, token };
+  const defaultAccount = payee.default_expense_coa_id;
+  return { preview: { ...preview, token }, sources: {
+    fundVersion: fund.version, limit: fund.per_voucher_limit, payeeVersion: payee.version, mappings,
+    accounts: [...accounts, ...(defaultAccount && !ledger.has(defaultAccount.coa_id) ? [defaultAccount] : [])]
+      .map(row => replenishmentAccountChoice(row, "EXPENSE")),
+    rules: rules.map(row => ({ id: row.id, version: row.version, rate: row.rate })),
+    receipts: lines.map(line => normalizeReceipt(line.receiptNo)),
+  } };
+}
+
+export async function previewVoucher(data: unknown, signal: AbortSignal) {
+  return (await evaluateVoucher(data, signal)).preview;
 }

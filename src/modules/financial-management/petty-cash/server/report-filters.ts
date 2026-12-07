@@ -4,6 +4,8 @@ import { z } from "zod";
 import { directusId, readPettyCashRows } from "./directus";
 
 const Fund = z.object({ doc_no: z.string(), name: z.string(), company_id: directusId.nullable() });
+export const reportVoucherStates = ["FOR_APPROVAL", "UNREPLENISHED", "SUBMITTED", "REPLENISHED", "REJECTED", "VOID"];
+export const ReportAccount = z.object({ gl_code: z.string().nullable(), account_title: z.string().nullable() });
 
 export const reportNow = () => new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, -1);
 
@@ -59,4 +61,31 @@ export async function reportScope(query: URLSearchParams, full: boolean, signal:
   if (from) labels.From = from;
   if (to) labels.To = to;
   return { page, size, fundId, companyId, fundLabel, labels, dateFilter, hasDates: Boolean(from || to) };
+}
+
+export async function reportVoucherFilters(query: URLSearchParams, signal: AbortSignal) {
+  const status = (query.get("status") ?? "").trim();
+  if (status && !reportVoucherStates.includes(status)) throw new ReportFilterError("Select a valid voucher status.");
+  const quarter = query.get("quarter");
+  if (quarter?.trim() && (!/^[1-9]\d{3}-Q[1-4]$/.test(quarter) || quarter.slice(0, 4) > "9998"))
+    throw new ReportFilterError("Select a valid reporting quarter.");
+  function identifier(name: string) {
+    const value = query.get(name);
+    if (!value) return null;
+    const result = directusId.safeParse(value);
+    if (!result.success) throw new ReportFilterError("Use valid fund, account and payee identifiers.");
+    return result.data;
+  }
+  const accountId = identifier("accountId"), payeeId = identifier("payeeId");
+  const [accounts, payees] = await Promise.all([
+    accountId ? readPettyCashRows("chart_of_accounts", ReportAccount, {
+      fields: "gl_code,account_title", filter: JSON.stringify({ coa_id: { _eq: accountId } }), limit: "1",
+    }, signal) : [],
+    payeeId ? readPettyCashRows("petty_cash_payee_profiles", z.object({ payee_name: z.string() }), {
+      fields: "payee_name", filter: JSON.stringify({ id: { _eq: payeeId } }), limit: "1",
+    }, signal) : [],
+  ]);
+  if (accountId && !accounts.length) throw new ReportFilterError("The selected account is unavailable.");
+  if (payeeId && !payees.length) throw new ReportFilterError("The selected payee is unavailable.");
+  return { accountId, payeeId, status, account: accounts[0], payee: payees[0] };
 }

@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Choice } from "../onboarding-types";
 import { directusId, readAllPettyCashRows } from "./directus";
 
-const Company = z.object({
+export const OnboardingCompany = z.object({
   company_id: directusId,
   company_name: z.string().nullable(),
   company_code: z.string().nullable(),
@@ -17,8 +17,8 @@ const Company = z.object({
 });
 
 export async function onboardingCompanies(signal: AbortSignal): Promise<Choice[]> {
-  const companies = await readAllPettyCashRows("company_list", Company, {
-    fields: Object.keys(Company.shape).join(","), sort: "company_name,company_id",
+  const companies = await readAllPettyCashRows("company_list", OnboardingCompany, {
+    fields: Object.keys(OnboardingCompany.shape).join(","), sort: "company_name,company_id",
     filter: JSON.stringify({ status: { _eq: "ACTIVE" }, is_deleted: { _eq: 0 } }),
   }, signal);
   return companies.map(company => ({

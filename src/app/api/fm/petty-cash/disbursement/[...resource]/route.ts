@@ -1,11 +1,14 @@
 import { NextRequest } from "next/server";
-import { readPettyCash } from "../../_spring";
 import { fileError, readPrivatePettyCashFile, removeVoucherFile, uploadVoucherFile } from "../_files";
 import { withDirectusPettyCashAccess } from "../../_directus-access";
-import { disbursementFunds, readyVoucherAttachment, savedVoucher, voucherDraftPage } from "@/modules/financial-management/petty-cash/server/voucher-reads";
+import { disbursementFunds, readyVoucherAttachment, savedVoucher, voucherDraftPage, voucherWorkflow } from "@/modules/financial-management/petty-cash/server/voucher-reads";
 import { voucherLookup } from "@/modules/financial-management/petty-cash/server/voucher-lookups";
 import { runVoucherFileCommand, voucherFileMetadata } from "@/modules/financial-management/petty-cash/server/voucher-file-command";
 import { previewVoucher, VoucherValidationError } from "@/modules/financial-management/petty-cash/server/voucher-preview";
+import { discardVoucher } from "@/modules/financial-management/petty-cash/server/voucher-discard";
+import { saveVoucherDraft } from "@/modules/financial-management/petty-cash/server/voucher-draft";
+import { voucherPrintList, voucherRegister } from "@/modules/financial-management/petty-cash/server/voucher-queues";
+import { decideVoucher, type VoucherAction } from "@/modules/financial-management/petty-cash/server/voucher-decision-command";
 import { FundCommandError } from "@/modules/financial-management/petty-cash/server/fund-commands";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,13 +27,19 @@ async function forward(request: NextRequest, { params }: Context) {
   const voucher = parts[0] === "vouchers" && id(parts[1] || "");
   const collection = parts.length === 1 && ["funds", "vouchers"].includes(parts[0]);
   const lookup = parts.length === 2 && parts[0] === "lookups" && ["payees", "accounts", "tax-rules"].includes(parts[1]);
-  if (method === "GET" && (collection || lookup || voucher && (parts.length === 2 || parts.length === 4 && parts[2] === "attachments" && id(parts[3])))) {
-    return withDirectusPettyCashAccess(request, "disbursement", async ({ activePersonnel }) => {
+  const workflow = voucher && parts.length === 3 && parts[2] === "workflow";
+  const list = parts.length === 1 && ["register", "approvals", "print-list"].includes(parts[0]);
+  if (method === "GET" && (collection || lookup || workflow || list || voucher && (parts.length === 2 || parts.length === 4 && parts[2] === "attachments" && id(parts[3])))) {
+    const workspace = list && parts[0] === "approvals" ? "disbursement-approval" : "disbursement";
+    return withDirectusPettyCashAccess(request, workspace, async ({ context, activePersonnel }) => {
       if (!activePersonnel) return fileError("Active personnel status is required to access voucher drafts.", 403);
       try {
         if (parts[0] === "funds") return await disbursementFunds(request.signal);
         if (collection) return await voucherDraftPage(request.nextUrl.searchParams, request.signal);
         if (lookup) return await voucherLookup(parts[1], request.nextUrl.searchParams, request.signal);
+        if (list) return parts[0] === "print-list" ? await voucherPrintList(request.nextUrl.searchParams, context.actorName, request.signal)
+          : await voucherRegister(request.nextUrl.searchParams, parts[0] === "approvals", request.signal);
+        if (workflow) return await voucherWorkflow(parts[1], false, request.signal) ?? fileError("Voucher draft not found.", 404);
         if (parts.length === 2) return await savedVoucher(parts[1], request.signal) ?? fileError("Voucher draft not found.", 404);
         const file = await readyVoucherAttachment(parts[1], parts[3], request.signal);
         return file ? readPrivatePettyCashFile(file, request.nextUrl.searchParams.get("view") === "preview") : fileError("Supporting file not found.", 404);
@@ -61,23 +70,34 @@ async function forward(request: NextRequest, { params }: Context) {
         : fileError("Send a valid attachment command.", 400);
     });
   }
-  if (method === "POST" && parts.length === 2 && parts[0] === "vouchers" && parts[1] === "preview") {
-    return withDirectusPettyCashAccess(request, "disbursement", async ({ activePersonnel }) => {
+  const preview = parts.length === 2 && parts[0] === "vouchers" && parts[1] === "preview";
+  const discard = voucher && parts.length === 3 && parts[2] === "discard";
+  const createDraft = method === "POST" && parts.length === 2 && parts[0] === "vouchers" && parts[1] === "drafts";
+  const updateDraft = method === "PUT" && voucher && parts.length === 3 && parts[2] === "draft";
+  if (method === "POST" && (preview || discard) || createDraft || updateDraft) {
+    return withDirectusPettyCashAccess(request, "disbursement", async ({ context, activePersonnel }) => {
       if (!activePersonnel) return fileError("Active personnel status is required to prepare a voucher.", 403);
       let input: unknown;
       try { input = await request.json(); } catch { return fileError("Send a valid JSON document.", 400); }
-      try { return await previewVoucher(input, request.signal); }
+      try {
+        if (discard) return await discardVoucher(parts[1], input, context.actorId, request.signal);
+        if (preview) return await previewVoucher(input, request.signal);
+        return await saveVoucherDraft(updateDraft ? parts[1] : null, input, context.actorId, request.signal);
+      }
       catch (failure) { return commandFailure(failure); }
     });
   }
-  const validGet = method === "GET" && (parts.length === 1 && ["register", "approvals", "print-list"].includes(parts[0]) || voucher && parts.length === 3 && parts[2] === "workflow");
-  const validWrite = method === "POST" && parts.length === 2 && parts[0] === "vouchers" && parts[1] === "drafts"
-    || voucher && parts.length === 3 && (method === "PUT" && parts[2] === "draft" || method === "POST" && ["discard", "finalize", "approve", "reject", "void"].includes(parts[2]));
-  if (!validGet && !validWrite) return fileError("Unknown voucher resource or action.", 404);
-  let body: string | undefined;
-  if (method !== "GET") { try { body = JSON.stringify(await request.json()); } catch { return fileError("Send a valid JSON document.", 400); } }
-  const query = request.nextUrl.searchParams.toString();
-  return readPettyCash(`disbursement/${parts.join("/")}${query ? `?${query}` : ""}`, { method, body, signal: request.signal });
+  const validWrite = method === "POST" && voucher && parts.length === 3 && ["finalize", "approve", "reject", "void"].includes(parts[2]);
+  if (!validWrite) return fileError("Unknown voucher resource or action.", 404);
+  const action = parts[2] as VoucherAction;
+  const workspace = action === "approve" || action === "reject" ? "disbursement-approval" : "disbursement";
+  return withDirectusPettyCashAccess(request, workspace, async ({ context, activePersonnel }) => {
+    if (!activePersonnel) return fileError("Active personnel status is required to change a voucher.", 403);
+    let body: unknown;
+    try { body = await request.json(); } catch { return fileError("Send a valid JSON document.", 400); }
+    try { return await decideVoucher(parts[1], action, body, context.actorId, request.signal); }
+    catch (failure) { return commandFailure(failure); }
+  });
 }
 export const GET = forward;
 export const POST = forward;

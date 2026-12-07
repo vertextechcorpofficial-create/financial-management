@@ -1,5 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { onboardingCompanies } from "@/modules/financial-management/petty-cash/server/onboarding-companies";
+import { AlertValidationError, saveOnboardingAlerts } from "@/modules/financial-management/petty-cash/server/onboarding-alerts";
+import { OnboardingLookup, onboardingLookup } from "@/modules/financial-management/petty-cash/server/onboarding-lookups";
+import {
+  onboardingFund, onboardingFunds, onboardingMasterLinks, onboardingPayee, onboardingPayeeAccountOptions, onboardingPayees,
+  onboardingReadiness, onboardingSettings, onboardingTaxRule, onboardingTaxRules,
+} from "@/modules/financial-management/petty-cash/server/onboarding-reference-reads";
+import { FundCommandError } from "@/modules/financial-management/petty-cash/server/fund-commands";
 import { withDirectusPettyCashAccess } from "../../_directus-access";
 import { readPettyCash } from "../../_spring";
 
@@ -7,11 +14,11 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ resource: string[] }> };
 const lists = new Set(["settings", "companies", "alerts", "master-links", "funds", "payees", "payee-account-options", "tax-rules", "readiness"]);
-const lookup = new Set(["accounts", "personnel", "departments", "branches", "companies"]);
 async function forward(request: NextRequest, context: Context) {
   const { resource } = await context.params;
+  const lookup = OnboardingLookup.safeParse(resource[0] === "lookups" ? resource[1] : undefined);
   const valid = resource.length === 1 && lists.has(resource[0])
-    || resource.length === 2 && (resource[0] === "lookups" && lookup.has(resource[1])
+    || resource.length === 2 && (lookup.success
       || ["funds", "payees", "tax-rules"].includes(resource[0]) && /^[1-9]\d{0,17}$/.test(resource[1])
       || resource[0] === "funds" && resource[1] === "submit")
     || resource.length === 3 && resource[0] === "funds" && /^[1-9]\d{0,17}$/.test(resource[1]) && resource[2] === "delete";
@@ -21,16 +28,44 @@ async function forward(request: NextRequest, context: Context) {
     || method === "POST" && (resource.length === 1 && ["payees", "tax-rules"].includes(resource[0]) || resource.length === 2 && resource[0] === "funds" && resource[1] === "submit" || resource.length === 3 && resource[0] === "funds" && resource[2] === "delete");
   if (method === "GET" && resource[0] === "funds" && resource[1] === "submit") return NextResponse.json({ message: "This action is unavailable." }, { status: 405, headers: { "Cache-Control": "no-store" } });
   if (!writable) return NextResponse.json({ message: "This action is unavailable." }, { status: 405, headers: { "Cache-Control": "no-store" } });
-  if (method === "GET" && resource.length === 1 && resource[0] === "companies") {
-    return withDirectusPettyCashAccess(request, "onboarding", () => onboardingCompanies(request.signal));
+  const [name, recordId] = resource, query = request.nextUrl.searchParams;
+  if (method === "GET") {
+    return withDirectusPettyCashAccess(request, "onboarding", async ({ context: access, isAdmin }) => {
+      try {
+        switch (name) {
+          case "lookups": if (lookup.success) return await onboardingLookup(lookup.data, query, request.signal); break;
+          case "companies": return await onboardingCompanies(request.signal);
+          case "settings": return await onboardingSettings(request.signal);
+          case "master-links": return await onboardingMasterLinks(access.actorId, isAdmin, request.signal);
+          case "payees": return recordId ? await onboardingPayee(recordId, request.signal) : await onboardingPayees(query, request.signal);
+          case "payee-account-options": return await onboardingPayeeAccountOptions(request.signal);
+          case "tax-rules": return recordId ? await onboardingTaxRule(recordId, request.signal) : await onboardingTaxRules(query, request.signal);
+          case "funds": return recordId ? await onboardingFund(recordId, request.signal) : await onboardingFunds(query, request.signal);
+          case "readiness": return await onboardingReadiness(query, request.signal);
+        }
+        return NextResponse.json({ code: "NOT_FOUND", message: "Unknown Onboarding resource." }, { status: 404 });
+      } catch (failure) {
+        if (!(failure instanceof FundCommandError)) throw failure;
+        return NextResponse.json({ code: failure.code, message: failure.message, requestId: crypto.randomUUID() }, {
+          status: failure.status, headers: { "Cache-Control": "no-store" },
+        });
+      }
+    });
   }
-  let body: string | undefined;
-  if (method !== "GET") {
-    try { body = JSON.stringify(await request.json()); }
-    catch { return NextResponse.json({ code: "INVALID_REQUEST", message: "Send a valid JSON document.", requestId: crypto.randomUUID() }, { status: 400, headers: { "Cache-Control": "no-store" } }); }
-  }
-  const query = request.nextUrl.searchParams.toString();
-  return readPettyCash(`onboarding/${resource.join("/")}${query ? `?${query}` : ""}`, { method, ...(body ? { body } : {}) });
+  let body: unknown;
+  try { body = await request.json(); }
+  catch { return NextResponse.json({ code: "INVALID_REQUEST", message: "Send a valid JSON document.", requestId: crypto.randomUUID() }, { status: 400, headers: { "Cache-Control": "no-store" } }); }
+  if (name === "alerts") return withDirectusPettyCashAccess(request, "onboarding", async ({ context: access }) => {
+    try { return await saveOnboardingAlerts(body, access.actorId, request.signal); }
+    catch (failure) {
+      if (!(failure instanceof FundCommandError)) throw failure;
+      return NextResponse.json({ code: failure.code, message: failure.message, requestId: crypto.randomUUID(),
+        ...(failure instanceof AlertValidationError ? { fieldErrors: failure.fieldErrors } : {}),
+      }, { status: failure.status, headers: { "Cache-Control": "no-store" } });
+    }
+  });
+  const suffix = query.toString();
+  return readPettyCash(`onboarding/${resource.join("/")}${suffix ? `?${suffix}` : ""}`, { method, body: JSON.stringify(body) });
 }
 export const GET = forward;
 export const POST = forward;

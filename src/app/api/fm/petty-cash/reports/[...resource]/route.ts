@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { pettyCashAuditDetail, pettyCashAuditReport, verifyPettyCashAudit } from "@/modules/financial-management/petty-cash/server/audit-reads";
 import { pettyCashCountReport } from "@/modules/financial-management/petty-cash/server/count-report";
+import { pettyCashCountVarianceReport } from "@/modules/financial-management/petty-cash/server/count-variance-report";
+import { pettyCashCurrentPosition, pettyCashFundPositionReport } from "@/modules/financial-management/petty-cash/server/fund-position-report";
+import { pettyCashJournalReport } from "@/modules/financial-management/petty-cash/server/journal-report";
 import { ReportFilterError } from "@/modules/financial-management/petty-cash/server/report-filters";
 import { pettyCashReplenishmentReport } from "@/modules/financial-management/petty-cash/server/replenishment-report";
+import { pettyCashVoucherLineReport, pettyCashVoucherOverview, pettyCashVoucherReport, pettyCashWithholdingReport } from "@/modules/financial-management/petty-cash/server/voucher-report";
 import { onboardingCompanies } from "@/modules/financial-management/petty-cash/server/onboarding-companies";
-import { pettyCashCompanySignatory, pettyCashReportLookup, pettyCashReportMetadata } from "@/modules/financial-management/petty-cash/server/report-reference-reads";
+import { pettyCashCertificateDocument, pettyCashCompanySignatory, pettyCashReportLookup, pettyCashReportMetadata } from "@/modules/financial-management/petty-cash/server/report-reference-reads";
 import { withDirectusPettyCashAccess } from "../../_directus-access";
 import { readPettyCash } from "../../_spring";
 import { readPrintCompany } from "../../_company";
@@ -20,10 +24,15 @@ export async function GET(request: NextRequest, context: Context) {
   if (!allowed) return missing();
   if (path === "companies") return withDirectusPettyCashAccess(request, "reports", () => onboardingCompanies(request.signal));
   if (path === "metadata") return withDirectusPettyCashAccess(request, "reports", ({ isAdmin }) => pettyCashReportMetadata(isAdmin, request.signal));
-  if (path === "lookups/funds" || path === "lookups/accounts") {
-    return withDirectusPettyCashAccess(request, "reports", async () => {
+  const lookup = path === "lookups/funds" ? "funds" : path === "lookups/accounts" ? "accounts"
+    : path === "lookups/payees" ? "payees" : path === "lookups/personnel" ? "personnel" : null;
+  if (lookup) {
+    return withDirectusPettyCashAccess(request, "reports", async ({ isAdmin }) => {
+      if (lookup === "personnel" && !isAdmin) return NextResponse.json({
+        code: "ACCESS_DENIED", message: "Administrator access is required for company setup.",
+      }, { status: 403, headers: { "Cache-Control": "no-store" } });
       try {
-        return await pettyCashReportLookup(path === "lookups/funds" ? "funds" : "accounts", request.nextUrl.searchParams, request.signal);
+        return await pettyCashReportLookup(lookup, request.nextUrl.searchParams, request.signal);
       } catch (failure) {
         if (!(failure instanceof ReportFilterError)) throw failure;
         return NextResponse.json({ code: "INVALID_REQUEST", message: failure.message }, { status: 400, headers: { "Cache-Control": "no-store" } });
@@ -50,14 +59,46 @@ export async function GET(request: NextRequest, context: Context) {
       });
     });
   }
-  const nativeReport = /^(tables|print|print-data|export)\/(audit|counts|reps)$/.exec(path);
+  const certificate = new RegExp(`^certificates/(${id})(/print)?$`).exec(path);
+  if (certificate) return withDirectusPettyCashAccess(request, "reports", async () => {
+    const [, recordId, print] = certificate;
+    const data = await pettyCashCertificateDocument(recordId, request.signal);
+    if (!data) return NextResponse.json({ code: "NOT_FOUND", message: "Certificate batch not found." }, {
+      status: 404, headers: { "Cache-Control": "no-store" },
+    });
+    if (!print) return data;
+    const company = await readPrintCompany({ companyId: data.snapshot.companyId, fundId: data.snapshot.fundId });
+    if (company instanceof Response) return company;
+    const document = { ...data, snapshot: { ...data.snapshot, company: { ...data.snapshot.company, ...company } } };
+    return new NextResponse(Buffer.from(certificatePdf(document)), { headers: {
+      "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Content-Type": "application/pdf",
+      "Content-Disposition": `inline; filename="petty-cash-certificates-${recordId}-print.pdf"`,
+    } });
+  });
+  if (path === "overview" || path === "current-position") return withDirectusPettyCashAccess(request, "reports", async () => {
+    try {
+      const read = path === "overview" ? pettyCashVoucherOverview : pettyCashCurrentPosition;
+      return await read(request.nextUrl.searchParams, AbortSignal.any([request.signal, AbortSignal.timeout(60_000)]));
+    } catch (failure) {
+      if (!(failure instanceof ReportFilterError)) throw failure;
+      return NextResponse.json({ code: "INVALID_REQUEST", message: failure.message }, { status: 400, headers: { "Cache-Control": "no-store" } });
+    }
+  });
+  const nativeReport = /^(tables|print|print-data|export)\/(audit|counts|reps|vouchers|voucher-lines|ewt|journal|gl-lines|tb|liquidation|custodian-accountability|funds|fund-master)$/.exec(path);
   if (nativeReport) {
     return withDirectusPettyCashAccess(request, "reports", async ({ context: actor }) => {
       try {
         const [, mode, kind] = nativeReport;
         const signal = AbortSignal.any([request.signal, AbortSignal.timeout(60_000)]);
-        const readReport = kind === "audit" ? pettyCashAuditReport : kind === "counts" ? pettyCashCountReport : pettyCashReplenishmentReport;
-        const { report, companyId } = await readReport(request.nextUrl.searchParams, mode !== "tables", signal);
+        const readReport = kind === "audit" ? pettyCashAuditReport : kind === "counts" ? pettyCashCountReport
+          : kind === "vouchers" ? pettyCashVoucherReport : kind === "voucher-lines" ? pettyCashVoucherLineReport
+            : kind === "ewt" ? pettyCashWithholdingReport : pettyCashReplenishmentReport;
+        const query = request.nextUrl.searchParams, full = mode !== "tables";
+        const { report, companyId } = kind === "journal" || kind === "gl-lines" || kind === "tb"
+          ? await pettyCashJournalReport(kind, query, full, signal)
+          : kind === "liquidation" || kind === "custodian-accountability" ? await pettyCashCountVarianceReport(kind, query, full, signal)
+            : kind === "funds" || kind === "fund-master" ? await pettyCashFundPositionReport(kind, query, full, signal)
+            : await readReport(query, full, signal);
         if (mode === "tables") return report;
         const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
         if (mode === "export") {
@@ -90,27 +131,18 @@ export async function GET(request: NextRequest, context: Context) {
     if (!source.ok) { const body = await source.json().catch(() => null); const failure = NextResponse.json({ code: "EXPORT_FAILED", message: typeof body?.message === "string" && body.message.length <= 500 ? body.message : "Unable to export this report.", requestId: typeof body?.requestId === "string" && /^[\w-]{1,80}$/.test(body.requestId) ? body.requestId : source.headers.get("X-Request-Id") }, { status: source.status >= 500 ? 503 : source.status, headers: { "Cache-Control": "no-store" } }); for (const cookie of source.headers.getSetCookie()) failure.headers.append("Set-Cookie", cookie); return failure; }
     const headers = new Headers(source.headers); headers.set("Cache-Control", "private, no-store"); headers.set("X-Content-Type-Options", "nosniff"); return new NextResponse(source.body, { status: source.status, headers });
   }
-  const print = path.startsWith("print/") || path.endsWith("/print"), sourcePath = path.startsWith("print/") ? path.replace(/^print\//, "print-data/") : path.replace(/\/print$/, "");
+  const print = path.startsWith("print/"), sourcePath = print ? path.replace(/^print\//, "print-data/") : path;
   const source = await readPettyCash(`reports/${sourcePath}${tail}`, { signal: request.signal }, undefined, 60_000);
   if (!print || !source.ok) return source;
   try {
-    const data = await source.json(), isReport = path.startsWith("print/");
-    if (isReport) {
-      const rawCompanyId = Number(data?.filters?.companyId), rawFundId = Number(data?.filters?.fundId);
-      const companyId = Number.isSafeInteger(rawCompanyId) && rawCompanyId > 0 ? rawCompanyId : null;
-      const fundId = Number.isSafeInteger(rawFundId) && rawFundId > 0 ? rawFundId : null;
-      const company = await readPrintCompany({ companyId, fundId });
-      if (company instanceof Response) return company;
-      data.company = company;
-    } else {
-      const rawCompanyId = Number(data?.snapshot?.companyId), rawFundId = Number(data?.snapshot?.fundId);
-      const companyId = Number.isSafeInteger(rawCompanyId) && rawCompanyId > 0 ? rawCompanyId : null;
-      const fundId = Number.isSafeInteger(rawFundId) && rawFundId > 0 ? rawFundId : null;
-      const company = await readPrintCompany({ companyId, fundId });
-      if (company instanceof Response) return company;
-      data.snapshot.company = { ...(data.snapshot.company || {}), ...company };
-    }
-    const bytes = isReport ? reportPdf(data) : certificatePdf(data), headers = new Headers(source.headers);
+    const data = await source.json();
+    const rawCompanyId = Number(data?.filters?.companyId), rawFundId = Number(data?.filters?.fundId);
+    const companyId = Number.isSafeInteger(rawCompanyId) && rawCompanyId > 0 ? rawCompanyId : null;
+    const fundId = Number.isSafeInteger(rawFundId) && rawFundId > 0 ? rawFundId : null;
+    const company = await readPrintCompany({ companyId, fundId });
+    if (company instanceof Response) return company;
+    data.company = company;
+    const bytes = reportPdf(data), headers = new Headers(source.headers);
     headers.set("Content-Type", "application/pdf"); headers.set("Content-Disposition", `inline; filename="petty-cash-${path.replace(/\//g, "-")}.pdf"`); headers.set("Cache-Control", "private, no-store"); headers.set("X-Content-Type-Options", "nosniff"); headers.delete("Content-Length"); return new NextResponse(Buffer.from(bytes), { headers });
   } catch { return NextResponse.json({ code: "FOUNDATION_UNAVAILABLE", message: "Unable to generate the report PDF. Retry the document link." }, { status: 503, headers: { "Cache-Control": "no-store" } }); }
 }

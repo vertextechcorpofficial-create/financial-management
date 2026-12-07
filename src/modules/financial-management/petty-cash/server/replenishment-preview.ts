@@ -47,18 +47,18 @@ export function replenishmentTokenDecimal(value: string) {
   return { [exactDecimal]: value };
 }
 
-export function replenishmentPreviewToken(value: unknown): string {
-  function canonical(node: unknown): string {
-    if (typeof node === "number") return legacyDecimal(node);
-    if (Array.isArray(node)) return "[" + node.map(canonical).join(",") + "]";
-    if (node !== null && typeof node === "object") {
-      if (exactDecimal in node) return legacyDecimal((node as ReturnType<typeof replenishmentTokenDecimal>)[exactDecimal]);
-      const fields = node as Record<string, unknown>;
-      return "{" + Object.keys(fields).sort().map(key => JSON.stringify(key) + ":" + canonical(fields[key])).join(",") + "}";
-    }
-    return JSON.stringify(node);
+export function pettyCashCanonicalJson(node: unknown): string {
+  if (typeof node === "number") return legacyDecimal(node);
+  if (Array.isArray(node)) return "[" + node.map(pettyCashCanonicalJson).join(",") + "]";
+  if (node !== null && typeof node === "object") {
+    if (exactDecimal in node) return legacyDecimal((node as ReturnType<typeof replenishmentTokenDecimal>)[exactDecimal]);
+    const fields = node as Record<string, unknown>;
+    return "{" + Object.keys(fields).sort().map(key => JSON.stringify(key) + ":" + pettyCashCanonicalJson(fields[key])).join(",") + "}";
   }
-  return createHash("sha256").update(canonical(value)).digest("hex");
+  return JSON.stringify(node);
+}
+export function replenishmentPreviewToken(value: unknown): string {
+  return createHash("sha256").update(pettyCashCanonicalJson(value)).digest("hex");
 }
 
 export function replenishmentAccountChoice(row: z.output<typeof ReplenishmentLedgerAccount>, role: string): Choice {
