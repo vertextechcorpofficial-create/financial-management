@@ -146,6 +146,7 @@ function payload(check: EnrollmentCheck, key: string, hash: string, actor: { act
       agreementNo, journalNo: lines.length ? journalNo : null, orNo, userId: check.employee.userId,
       savingsPerCutoff: check.inputs.savingsPerCutoff, openingDeposit: deposit,
       membershipFee: fee, feeChannel: check.inputs.feeChannel,
+      policyRevision: check.policy.revision, policyVersionId: check.policy.policyVersionId,
     },
     reason: null,
     occurred_at: now,
@@ -170,7 +171,8 @@ function payload(check: EnrollmentCheck, key: string, hash: string, actor: { act
     status: "ACTIVE", joinedAt: check.inputs.signedAt, savingsPerCutoff: check.inputs.savingsPerCutoff,
     openingDeposit: deposit, membershipFee: fee, feeChannel: check.inputs.feeChannel,
     beneficiary: check.inputs.beneficiary || null, savingsBalance: deposit,
-    policyRevision: check.policy.revision, agreementNo, signedAt: check.inputs.signedAt,
+    policyRevision: check.policy.revision, policyVersionId: check.policy.policyVersionId,
+    agreementNo, signedAt: check.inputs.signedAt,
     journalNo: journal ? journalNo : null, orNo, journalId: journal ? journalId : null,
   };
   const terms = {
@@ -201,10 +203,12 @@ function payload(check: EnrollmentCheck, key: string, hash: string, actor: { act
       beneficiary: check.inputs.beneficiary || null,
       savings_balance: deposit,
       policy_revision: check.policy.revision,
+      policy_version_id: check.policy.policyVersionId,
       created_at: now,
       created_by: actor.actorId,
       agreement: { create: [{
         agreement_no: agreementNo, signed_at: check.inputs.signedAt, policy_revision: check.policy.revision,
+        policy_version_id: check.policy.policyVersionId,
         terms_snapshot: terms, created_at: now, created_by: actor.actorId,
       }] },
       ...(journal ? { journal_id: journal } : {}),

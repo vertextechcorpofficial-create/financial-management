@@ -15,7 +15,7 @@ import { loanPostingEnabled } from "./loan-commands";
 import { LoanError, loanInstallmentAmount, readLoanAssessmentRecords, type MemberLoanView } from "./loans";
 import { amountToCents, latestPayrollReference, percentOfCents, readActiveEmployeeUserIds, readCooperativePayrollDeductions, signedCentsToAmount, todayManila } from "./member-read";
 import { remapPostedPayrollItems } from "./payroll-record-links";
-import { getPolicies } from "./policies";
+import { readActivePolicy } from "./policies";
 
 const id = z.number().int().positive().max(4_294_967_295);
 const memberFields = z.object({
@@ -83,10 +83,10 @@ export async function listActiveCooperativeMembers(params: URLSearchParams) {
 }
 
 export async function loanEnrollmentChoices(params: URLSearchParams) {
-  const [choices, policy] = await Promise.all([listActiveCooperativeMembers(params), getPolicies()]);
+  const [choices, policy] = await Promise.all([listActiveCooperativeMembers(params), readActivePolicy()]);
   return {
     ...choices,
-    products: policy.products.filter(product => product.isOpen),
+    products: policy.state.products.filter(product => product.isOpen),
     releaseAvailable: loanPostingEnabled(),
   };
 }
@@ -115,7 +115,7 @@ function meetsTenure(joined: string, asOf: string, months: number) {
   return elapsed > months || (elapsed === months && day >= Math.min(d, lastDayOfMonth(year, month)));
 }
 
-const openCommitments = ["PENDING", "APPROVED", "ACTIVE"];
+const openCommitments = ["DRAFT", "PENDING", "APPROVED", "ACTIVE"];
 
 async function assessPayroll(
   member: Borrower, settings: Settings, date: string, frequency: "MONTHLY" | "CUTOFF",
@@ -215,7 +215,8 @@ export async function assessBorrower(input: {
 
 export async function assessLoanEnrollment(draft: z.infer<typeof loanDraftSchema>) {
   const date = todayManila();
-  const policy = await getPolicies();
+  const active = await readActivePolicy();
+  const policy = active.state;
   if (!policy.settings) throw new LoanError(503, "Configure the Cooperative membership settings before enrolling a loan.");
   const product = policy.products.find(row => row.id === draft.productId);
   if (!product?.isOpen) throw new LoanError(409, "Choose a product that is open for new loans.", "PRODUCT_CLOSED");
@@ -224,7 +225,11 @@ export async function assessLoanEnrollment(draft: z.infer<typeof loanDraftSchema
   if (product.kind === "CASH" && releaseMethod === "VENDOR") throw new LoanError(422, "Choose cash at the office or the payroll bank account.");
   let terms;
   try {
-    terms = createLoanTermsSnapshot(product, policy.documentTypes, policy.revision, draft);
+    terms = {
+      ...createLoanTermsSnapshot(product, policy.documentTypes, policy.revision, draft),
+      policyVersionId: active.id,
+      policyVersionLabel: active.label,
+    };
   } catch (error) {
     throw new LoanError(422, error instanceof Error ? error.message : "Check the loan details.", "LOAN_INPUT");
   }

@@ -26,7 +26,13 @@ export function SaleDialog({ asset, portfolio, saving, onSave, onClose }: {
         try {
           const allocations = Object.fromEntries(buildings.filter(b => !excluded[b.id]).map(b => [b.id, Number(prices[b.id] || 0)]));
           if (await onSave(saveSale(portfolio, asset, { date, price: Number(price), note: note.trim() }, allocations))) onClose();
-        } catch (e) { setError(e instanceof Error ? e.message : "Sale could not be recorded."); }
+        } catch (e) {
+          const message = e instanceof Error ? e.message : "Sale could not be recorded.";
+          try {
+            const details = JSON.parse(message) as Array<{ message?: string }>;
+            setError(Array.isArray(details) ? details.map(detail => detail.message).filter(Boolean).join(" ") || "Sale could not be recorded." : message);
+          } catch { setError(message); }
+        }
       }}>
         <Field label="Sale month"><Input required type="month" min={asset.acquired} value={date} onChange={e => setDate(e.target.value)} /></Field>
         <Field label="Sale price"><Input required type="number" min={0} step="0.01" value={price} onChange={e => setPrice(e.target.value)} /></Field>
