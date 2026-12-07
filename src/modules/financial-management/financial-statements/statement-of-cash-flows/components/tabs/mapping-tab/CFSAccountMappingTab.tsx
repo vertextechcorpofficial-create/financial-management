@@ -27,19 +27,26 @@ const SECTION_LABELS: Record<string, string> = {
 export function CFSAccountMappingTab() {
   const { data, filters, liveSummaryData } = useCashFlowStudio();
   const unmapped = data.unmappedAccounts;
-  const [unclassifiedEntries, setUnclassifiedEntries] = useState<CFSEntryItem[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
+  const fetchKey =
+    unmapped.length > 0 ? `${filters.entity}|${filters.startDate}|${filters.endDate}` : null;
+  const [fetchResult, setFetchResult] = useState<{
+    key: string;
+    entries: CFSEntryItem[];
+  } | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
 
+  const isLoading = fetchKey !== null && fetchResult?.key !== fetchKey;
+  const unclassifiedEntries = useMemo(
+    () => (fetchKey !== null && fetchResult?.key === fetchKey ? fetchResult.entries : []),
+    [fetchKey, fetchResult]
+  );
+
   useEffect(() => {
-    if (unmapped.length === 0) {
-      setUnclassifiedEntries([]);
-      setIsLoading(false);
+    if (!fetchKey) {
       return;
     }
 
     const controller = new AbortController();
-    setIsLoading(true);
 
     getLiveCashFlowEntries({
       startDate: filters.startDate,
@@ -51,22 +58,17 @@ export function CFSAccountMappingTab() {
     })
       .then((res) => {
         if (!controller.signal.aborted) {
-          setUnclassifiedEntries(res.items || []);
+          setFetchResult({ key: fetchKey, entries: res.items || [] });
         }
       })
       .catch(() => {
         if (!controller.signal.aborted) {
-          setUnclassifiedEntries([]);
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setIsLoading(false);
+          setFetchResult({ key: fetchKey, entries: [] });
         }
       });
 
     return () => controller.abort();
-  }, [filters.startDate, filters.endDate, filters.entity, unmapped.length]);
+  }, [fetchKey, filters.startDate, filters.endDate, filters.entity]);
 
   // Aggregate document references per unclassified category
   const exceptions = useMemo(() => {

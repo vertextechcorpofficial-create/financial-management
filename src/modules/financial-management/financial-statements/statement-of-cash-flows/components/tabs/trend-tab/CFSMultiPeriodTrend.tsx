@@ -65,19 +65,20 @@ export function CFSMultiPeriodTrend() {
 
   // Build chronological series with running closing balance
   const timeSeries: TrendRow[] = useMemo(() => {
-    let runningBalance = openingCash;
-    return trendPoints.map((pt, idx) => {
-      runningBalance += pt.net ?? 0;
-      return {
+    return trendPoints.reduce<TrendRow[]>((acc, pt, idx) => {
+      const prevClosing = idx === 0 ? openingCash : acc[idx - 1].closing;
+      const netChange = pt.net ?? 0;
+      acc.push({
         period: pt.period,
         operating: pt.operating ?? 0,
         investing: pt.investing ?? 0,
         financing: pt.financing ?? 0,
-        netChange: pt.net ?? 0,
-        closing: runningBalance,
+        netChange,
+        closing: prevClosing + netChange,
         isLatest: idx === trendPoints.length - 1,
-      };
-    });
+      });
+      return acc;
+    }, []);
   }, [trendPoints, openingCash]);
 
   // Reverse chronological order for the table (newest first)
