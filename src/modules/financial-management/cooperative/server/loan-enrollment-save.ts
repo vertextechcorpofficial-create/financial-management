@@ -88,7 +88,8 @@ export async function saveLoanEnrollment(payload: unknown, actor: Actor) {
     const audit = cooperativeAuditEvent(actor, {
       subject: { type: "LOAN", id }, action: "LOAN_ENROLLED",
       after: { loanNo: result.loanNo, agreementNo: result.agreementNo, memberId: member.id, status: result.status,
-        principal: snapshot.principal, product: snapshot.productCode, policyRevision: snapshot.policyRevision },
+        principal: snapshot.principal, product: snapshot.productCode, policyRevision: snapshot.policyRevision,
+        policyVersionId: snapshot.policyVersionId },
     });
     const body = {
       id, loan_no: result.loanNo, agreement_no: result.agreementNo, status: result.status,
@@ -101,6 +102,7 @@ export async function saveLoanEnrollment(payload: unknown, actor: Actor) {
       release_method: snapshot.releaseMethod, processing_fee: snapshot.processingFee, penalty_percent: snapshot.penaltyPercent,
       grace_days: snapshot.graceDays, total_payable: snapshot.pricing.totalPayable, applied_on: snapshot.signingDate,
       agreement_signed: true, terms_snapshot: { ...snapshot, ...result, signed: true, recordedBy: actor.actorId },
+      policy_version_id: snapshot.policyVersionId ?? null,
       revision: 0, created_at: createdAt, created_by: actor.actorId, updated_at: createdAt, updated_by: actor.actorId,
       last_event_id: { ...audit, actor_name: actor.actorName },
       enrollment_receipts: { create: [{

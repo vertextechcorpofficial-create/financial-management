@@ -5,12 +5,11 @@ import { calculateSettlement } from "../console/clearance/settlement-calculation
 import { projectLoanLedger } from "../loans/loan-activity";
 import { amountToCents } from "../loans/loan-schedule";
 import { prepareSettlementEntries, type ReviewedLoan, type SettlementJournalDraft } from "./clearance-journals";
-import { ClearanceError, readClearance, type ClearanceRow } from "./clearance-store";
+import { ClearanceError, readClearance, readClearancePolicy, type ClearanceRow } from "./clearance-store";
 import { readDirectusItems } from "./directus";
 import { loanDigest, loanPostingEnabled } from "./loan-commands";
 import { LoanError, readMemberLoans, type MemberLoanView } from "./loans";
 import { readPostedSavingsThrough, todayManila } from "./member-read";
-import { getPolicies } from "./policies";
 import { readWithdrawalRequests } from "./withdrawal-store";
 
 const latest = "9999-12-31";
@@ -81,7 +80,7 @@ export async function reviewSettlement(id: number) {
   const date = row.separation_date;
   const memberId = row.membership_id.id;
   const [policy, savings, source, documents, pending] = await Promise.all([
-    getPolicies(), loadSavings(memberId, date), readMemberLoans([memberId], latest), activeDocuments(id),
+    readClearancePolicy(row), loadSavings(memberId, date), readMemberLoans([memberId], latest), activeDocuments(id),
     readWithdrawalRequests({ membership_id: { _eq: memberId }, status: { _eq: "PENDING" } }, -1),
   ]);
   if (source.state !== "ready") throw new ClearanceError(503, source.message);
