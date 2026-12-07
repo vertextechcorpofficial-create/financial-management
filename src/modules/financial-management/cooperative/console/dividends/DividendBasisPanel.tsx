@@ -1,13 +1,16 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
+import { Search, SearchX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { CooperativeFilterBar, CooperativeFilterField, CooperativeFilterSummary } from "../../components/CooperativeFilterBar";
+import { CooperativePager } from "../../components/CooperativePager";
 import { centsToAmount } from "../../loans/loan-schedule";
 import { date, peso } from "../../members/format";
-import { EmptyState, Panel, StatusChip } from "../components/ui";
+import { Panel, StatusChip } from "../components/ui";
 import type { DividendPreview } from "./allocation";
 import type { DividendBasis } from "./types";
 
@@ -62,32 +65,38 @@ export function DividendBasisPanel({ data, loading, error, onRefresh, preview, a
           {data.provisional && <StatusChip status="DRAFT" label="Provisional" />}
           <span>{date(data.from)} through {date(data.through)} (Manila) · {data.days} days</span>
         </div>
-        <div className="grid gap-3 sm:grid-cols-[2fr_1fr_1fr]">
-          <label className="space-y-1 text-sm font-medium">
-            <span className="block">Search member</span>
-            <Input value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} placeholder="Name or employee ID" />
-          </label>
-          <label className="space-y-1 text-sm font-medium">
-            <span className="block">Department</span>
-            <NativeSelect className="w-full" value={activeDepartment}
-              onChange={event => { setDepartment(event.target.value); setPage(1); }}>
-              <option value="">All departments</option>
-              {departments.map(name => <option key={name}>{name}</option>)}
-            </NativeSelect>
-          </label>
-          <label className="space-y-1 text-sm font-medium">
-            <span className="block">Patronage</span>
-            <NativeSelect className="w-full" value={patronage}
-              onChange={event => { setPatronage(event.target.value); setPage(1); }}>
-              <option value="">Any</option>
-              <option value="eligible">Eligible</option>
-              <option value="ineligible">No eligible interest</option>
-            </NativeSelect>
-          </label>
-        </div>
+        <CooperativeFilterBar>
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
+            <CooperativeFilterField label="Search member">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input value={search} onChange={event => { setSearch(event.target.value); setPage(1); }}
+                  placeholder="Name or employee ID" className="h-9 pl-8" />
+              </div>
+            </CooperativeFilterField>
+            <CooperativeFilterField label="Department">
+              <NativeSelect className="h-9 w-full" value={activeDepartment}
+                onChange={event => { setDepartment(event.target.value); setPage(1); }}>
+                <option value="">All departments</option>
+                {departments.map(name => <option key={name}>{name}</option>)}
+              </NativeSelect>
+            </CooperativeFilterField>
+            <CooperativeFilterField label="Patronage">
+              <NativeSelect className="h-9 w-full" value={patronage}
+                onChange={event => { setPatronage(event.target.value); setPage(1); }}>
+                <option value="">Any</option>
+                <option value="eligible">Eligible</option>
+                <option value="ineligible">No eligible interest</option>
+              </NativeSelect>
+            </CooperativeFilterField>
+          </div>
+          <CooperativeFilterSummary count={filtered.length} noun="members"
+            hasFilters={Boolean(search.trim() || activeDepartment || patronage)}
+            onClear={() => { setSearch(""); setDepartment(""); setPatronage(""); setPage(1); }} />
+        </CooperativeFilterBar>
         <div className="overflow-auto rounded-md border">
           <Table aria-label="Member distribution">
-            <TableHeader><TableRow>
+            <TableHeader><TableRow className="bg-muted/40 hover:bg-muted/40">
               <TableHead scope="col">Member</TableHead>
               <TableHead scope="col">Department</TableHead>
               <TableHead scope="col" className="text-right">Average savings</TableHead>
@@ -98,8 +107,14 @@ export function DividendBasisPanel({ data, loading, error, onRefresh, preview, a
               <TableHead scope="col" className="text-right">Total credit</TableHead>
             </TableRow></TableHeader>
             <TableBody>
-              {!rows.length && <TableRow><TableCell colSpan={8}>
-                <EmptyState>{data.rows.length ? "No members match these filters." : "No active members for this period."}</EmptyState>
+              {!rows.length && <TableRow className="hover:bg-transparent"><TableCell colSpan={8}>
+                <div className="flex flex-col items-center gap-2 py-10 text-center">
+                  <span className="grid size-11 place-items-center rounded-full bg-muted text-muted-foreground"><SearchX className="size-5" /></span>
+                  <p className="text-sm font-medium">{data.rows.length ? "No members match these filters" : "No active members for this period"}</p>
+                  <p className="max-w-sm text-xs text-muted-foreground">{data.rows.length ? "Try a different member, department, or patronage filter." : "The member basis is empty for the selected year."}</p>
+                  {data.rows.length && <Button type="button" variant="outline" size="sm" className="mt-1"
+                    onClick={() => { setSearch(""); setDepartment(""); setPatronage(""); setPage(1); }}>Clear filters</Button>}
+                </div>
               </TableCell></TableRow>}
               {rows.map(row => {
                 const credit = preview?.credits.get(row.membershipId);
@@ -130,14 +145,8 @@ export function DividendBasisPanel({ data, loading, error, onRefresh, preview, a
             </TableFooter>}
           </Table>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-          <span>{filtered.length} of {data.rows.length} members</span>
-          {pages > 1 && <div className="flex items-center gap-2">
-            <Button type="button" variant="outline" size="sm" disabled={current === 1} onClick={() => setPage(current - 1)}>Previous</Button>
-            <span>Page {current} of {pages}</span>
-            <Button type="button" variant="outline" size="sm" disabled={current === pages} onClick={() => setPage(current + 1)}>Next</Button>
-          </div>}
-        </div>
+        <CooperativePager page={current} pageSize={pageSize} total={filtered.length}
+          hasMore={current < pages} onPage={setPage} />
       </div>}
   </Panel>;
 }

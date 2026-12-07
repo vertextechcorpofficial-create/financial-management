@@ -50,7 +50,12 @@ const chipStyles: Record<string, string> = {
   DEFAULTED: "border-transparent bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300",
   INVALID: "border-transparent bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300",
   DUPLICATE: "border-transparent bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300",
+  BLOCK: "border-transparent bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300",
+  WARN: "border-transparent bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
+  UNMAPPED: "border-transparent bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
+  CHECK: "border-transparent bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300",
   CANCELLED: "border-transparent bg-muted text-muted-foreground",
+  ARCHIVED: "border-transparent bg-muted text-muted-foreground",
   SEPARATED: "border-transparent bg-muted text-muted-foreground",
   NON_MEMBER: "border-transparent bg-muted text-muted-foreground",
   INACTIVE: "border-transparent bg-muted text-muted-foreground",
@@ -125,11 +130,11 @@ export function Panel({
     <section className={`min-w-0 rounded-lg border bg-card p-4 ${className}`}>
       {(title || actions) && (
         <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
-          <div>
+          <div className="min-w-0 flex-1">
             {title && <h2 className="text-base font-semibold">{title}</h2>}
             {description && <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>}
           </div>
-          {actions}
+          {actions && <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">{actions}</div>}
         </div>
       )}
       {children}

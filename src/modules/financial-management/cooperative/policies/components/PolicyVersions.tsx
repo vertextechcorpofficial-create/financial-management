@@ -3,18 +3,10 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { ConsoleDialog, Kv, Panel } from "../../console/components/ui";
+import { ConsoleDialog, Kv, Panel, StatusChip } from "../../console/components/ui";
 import { policiesApi, policyRequest } from "../policy-client";
 import { policyVersionDate } from "../policy-labels";
 import type { PolicySnapshot, PolicyVersionDetail, PolicyVersionSummary } from "../policy-types";
-
-function StatusChip({ status }: { status: "ACTIVE" | "ARCHIVED" }) {
-  return <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-medium ${
-    status === "ACTIVE"
-      ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-200"
-      : "border-border bg-muted/40 text-muted-foreground"
-  }`}>{status === "ACTIVE" ? "Active" : "Archived"}</span>;
-}
 
 export function SnapshotView({ snapshot }: { snapshot: PolicySnapshot }) {
   const documentNames = new Map(snapshot.documentTypes.map(type => [type.id, type.name]));
@@ -112,23 +104,20 @@ export function PolicyVersions({ versions }: { versions: PolicyVersionSummary[] 
     }
   }
 
-  return <section className="space-y-3 rounded-lg border bg-card p-4">
-    <div>
-      <h2 className="font-semibold">Policy version history</h2>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Each save publishes an immutable snapshot. Public versions stay read-only, and records keep the version they were created under.
-      </p>
-    </div>
+  return <Panel
+    title="Policy version history"
+    description="Each save publishes an immutable snapshot. Public versions stay read-only, and records keep the version they were created under."
+  >
     {versions.length === 0
       ? <p className="text-sm text-muted-foreground">No policy versions have been published yet.</p>
       : <div className="overflow-x-auto"><Table>
-        <TableHeader><TableRow>
+        <TableHeader><TableRow className="bg-muted/40 hover:bg-muted/40">
           <TableHead>Version</TableHead><TableHead>Status</TableHead><TableHead>Effective</TableHead>
           <TableHead>Modified by</TableHead><TableHead>Summary</TableHead><TableHead className="w-16" />
         </TableRow></TableHeader>
         <TableBody>{versions.map(version => <TableRow key={version.id}>
           <TableCell className="font-mono font-medium">{version.label}</TableCell>
-          <TableCell><StatusChip status={version.status} /></TableCell>
+          <TableCell><StatusChip status={version.status} label={version.status === "ACTIVE" ? "Active" : "Archived"} /></TableCell>
           <TableCell className="whitespace-normal text-xs text-muted-foreground">{policyVersionDate(version.effectiveAt)}</TableCell>
           <TableCell className="whitespace-normal text-xs">{version.createdByName ?? "System migration"}</TableCell>
           <TableCell className="max-w-[26rem] whitespace-normal text-xs text-muted-foreground">
@@ -150,5 +139,5 @@ export function PolicyVersions({ versions }: { versions: PolicyVersionSummary[] 
       {!error && !detail && <p role="status" className="text-sm text-muted-foreground">Loading the snapshot…</p>}
       {detail && <SnapshotView snapshot={detail.snapshot} />}
     </ConsoleDialog>
-  </section>;
+  </Panel>;
 }
