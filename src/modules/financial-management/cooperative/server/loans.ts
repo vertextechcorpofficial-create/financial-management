@@ -286,6 +286,14 @@ function documentStatus(snapshot: Row | null, documents: Row[]) {
   };
 }
 
+/**
+ * A loan may not be submitted for approval while a BLOCK document is missing.
+ * WARN rules stay advisory, matching the approval check in loan-decisions.
+ */
+export function hasBlockingDocumentGap(snapshot: unknown, documents: Row[] = []) {
+  return documentStatus(objectValue(snapshot), documents).blocks.length > 0;
+}
+
 export async function readLoanDocumentStatuses(loans: Array<{ id: number; terms_snapshot: unknown }>) {
   const files = await readByIds("cooperative_documents", "owner_id", loans.map(loan => loan.id),
     "owner_id,document_type_id,removed_at", { owner_type: { _eq: "LOAN" }, removed_at: { _null: true } });
@@ -413,10 +421,10 @@ export async function readLoansForRemittance(ids: number[], date: string) {
 export async function readLoanAssessmentRecords(memberId: number, asOf: string) {
   const loans = await readByIds("cooperative_loans", "member_id", [memberId], "*");
   if (loans.some(row => !idOf(row.id) || idOf(row.member_id) !== memberId ||
-    !["PENDING", "APPROVED", "ACTIVE", "DEFAULTED", "FULLY_PAID", "REJECTED"].includes(text(row.status)))) {
+    !["DRAFT", "PENDING", "APPROVED", "ACTIVE", "DEFAULTED", "FULLY_PAID", "REJECTED"].includes(text(row.status)))) {
     throw new LoanError(503, loanHistoryError);
   }
-  const open = loans.filter(row => ["PENDING", "APPROVED", "ACTIVE", "DEFAULTED"].includes(text(row.status)));
+  const open = loans.filter(row => ["DRAFT", "PENDING", "APPROVED", "ACTIVE", "DEFAULTED"].includes(text(row.status)));
   for (const row of open) postedAmount(row.principal);
   const views = await readLoanViews(open, asOf, false);
   if (views.some(({ loan, position }) =>
@@ -538,6 +546,7 @@ export async function getLoanRegister(params: URLSearchParams) {
   const mapped = views.map(view => view.loan);
 
   const active = mapped.filter(loan => loan.status === "ACTIVE");
+  const draft = mapped.filter(loan => loan.status === "DRAFT");
   const pending = mapped.filter(loan => loan.status === "PENDING");
   const approved = mapped.filter(loan => loan.status === "APPROVED");
   const pastDue = active.filter(loan => amountToCents(loan.pastDue) > 0n);
@@ -569,6 +578,7 @@ export async function getLoanRegister(params: URLSearchParams) {
   return {
     tiles: {
       active: { count: active.length, balance: sum(active, "balance") },
+      draft: { count: draft.length, principal: sum(draft, "principal") },
       pending: { count: pending.length, principal: sum(pending, "principal") },
       approved: { count: approved.length },
       pastDue: { count: pastDue.length, amount: sum(pastDue, "pastDue"), penalties: sum(pastDue, "penalties") },
@@ -580,7 +590,7 @@ export async function getLoanRegister(params: URLSearchParams) {
     hasMore: start + filtered.length < total,
     filterOptions: {
       products,
-      statuses: ["PENDING", "APPROVED", "ACTIVE", "FULLY_PAID", "REJECTED", "DEFAULTED", "PAST_DUE", "MISSING_DOCS"],
+      statuses: ["DRAFT", "PENDING", "APPROVED", "ACTIVE", "FULLY_PAID", "REJECTED", "DEFAULTED", "PAST_DUE", "MISSING_DOCS"],
       modes: ["PAYROLL", "OTC"],
     },
   };
