@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { voucherFileError, VOUCHER_FILE_LIMIT } from "@/modules/financial-management/petty-cash/utils/voucherFiles";
 import type { VoucherAttachment } from "@/modules/financial-management/petty-cash/voucher-types";
 
@@ -9,6 +10,47 @@ function directus() {
   const token = process.env.DIRECTUS_STATIC_TOKEN || process.env.DIRECTUS_SERVICE_TOKEN;
   if (!base || !token) throw new Error("Supporting file storage is not configured.");
   return { base, headers: { Authorization: `Bearer ${token}` } };
+}
+
+const attachmentFolder = "7e821a76-313c-4f4b-82ed-458aae43f54d";
+const ruleObject = z.record(z.string(), z.unknown());
+const folderId = z.uuid().transform(value => value.toLowerCase());
+
+function excludesAttachments(rule: unknown): boolean {
+  const parsed = ruleObject.safeParse(rule);
+  if (!parsed.success) return false;
+  const { _and, _or, folder } = parsed.data;
+  if (Array.isArray(_or)) return _or.length > 0 && _or.every(excludesAttachments);
+  if (Array.isArray(_and) && _and.some(excludesAttachments)) return true;
+  const filter = ruleObject.safeParse(folder);
+  if (!filter.success) return false;
+  const { _null, _neq, _eq, _in, _nin } = filter.data;
+  const equal = folderId.safeParse(_eq);
+  const include = folderId.array().safeParse(_in);
+  const exclude = folderId.array().safeParse(_nin);
+  return _null === true || folderId.safeParse(_neq).data === attachmentFolder ||
+    (equal.success && equal.data !== attachmentFolder) ||
+    (include.success && !include.data.includes(attachmentFolder)) ||
+    (exclude.success && exclude.data.includes(attachmentFolder));
+}
+
+async function verifyPrivateAttachmentFolder(service: ReturnType<typeof directus>) {
+  const options = { headers: service.headers, cache: "no-store" as const, signal: AbortSignal.timeout(10_000) };
+  const folder = await fetch(`${service.base}/folders/${attachmentFolder}?fields=id,name,parent`, options);
+  if (!folder.ok || !z.object({ data: z.object({
+    id: z.literal(attachmentFolder), name: z.literal("Petty Cash Documents"), parent: z.null(),
+  }) }).safeParse(await folder.json()).success) throw new Error("Missing private Petty Cash folder.");
+  const query = new URLSearchParams({ fields: "permissions", sort: "id", limit: "100",
+    "filter[collection][_in]": "directus_files,*", "filter[action][_in]": "read,update,delete,share",
+  });
+  for (let offset = 0; ; offset += 100) {
+    query.set("offset", String(offset));
+    const permissions = await fetch(`${service.base}/permissions?${query}`, options);
+    if (!permissions.ok) throw new Error("Unable to verify private Petty Cash storage.");
+    const { data } = z.object({ data: z.array(z.object({ permissions: z.unknown() })) }).parse(await permissions.json());
+    if (!data.every(rule => excludesAttachments(rule.permissions))) throw new Error("Petty Cash folder is accessible outside the service.");
+    if (data.length < 100) return;
+  }
 }
 export function signature(bytes: Uint8Array): string | null {
   if (bytes.length >= 8 && [137,80,78,71,13,10,26,10].every((value, i) => bytes[i] === value)) return "image/png";
@@ -36,6 +78,13 @@ export async function uploadVoucherFile(voucherId: string, form: FormData, owner
   const bytes = new Uint8Array(await file.arrayBuffer()), mimeType = signature(bytes);
   const extensionMime = /\.png$/i.test(file.name) ? "image/png" : /\.pdf$/i.test(file.name) ? "application/pdf" : "image/jpeg";
   if (!mimeType || mimeType !== extensionMime || file.type && file.type !== mimeType) return fileError("The file contents do not match a supported JPG, PNG, or PDF format.", 415);
+  let service;
+  try {
+    service = directus();
+    await verifyPrivateAttachmentFolder(service);
+  } catch {
+    return fileError("Private Petty Cash file storage is unavailable. Retry after storage access is restored.", 503);
+  }
   const path = `${owner}/${voucherId}/attachments`;
   const reserve = await backend(`${path}/reserve`, { method: "POST", body: JSON.stringify({ requestId, version, ...(owner === "disbursement/vouchers" ? { lineId } : {}), filename: file.name, mimeType, fileSize: bytes.length, sha256: checksum(bytes) }) });
   if (!reserve.ok) return reserve;
@@ -46,11 +95,15 @@ export async function uploadVoucherFile(voucherId: string, form: FormData, owner
     if (!current.ok) return cookiesFrom(reserve, current);
     const metadata = await current.json() as VoucherAttachment;
     if (metadata.state === "READY") return cookiesFrom(reserve, NextResponse.json(metadata, { headers: { "Cache-Control": "no-store" } }));
-    const service = directus(); const asset = `${service.base}/assets/${encodeURIComponent(metadata.fileId)}`;
+    const asset = `${service.base}/assets/${encodeURIComponent(metadata.fileId)}`;
     if (!metadata.stored) {
-      const data = new FormData(); data.append("id", metadata.fileId); data.append("file", new File([bytes], file.name, { type: mimeType }));
+      const data = new FormData();
+      data.append("id", metadata.fileId);
+      data.append("folder", attachmentFolder);
+      data.append("file", new File([bytes], file.name, { type: mimeType }));
       const uploaded = await fetch(`${service.base}/files`, { method: "POST", headers: service.headers, body: data, cache: "no-store", signal: AbortSignal.timeout(60_000) });
-      if (!uploaded.ok || (await uploaded.json())?.data?.id !== metadata.fileId) throw new Error("The supporting file could not be uploaded. Retry this file.");
+      const storedFile = uploaded.ok ? (await uploaded.json())?.data : null;
+      if (storedFile?.id !== metadata.fileId || storedFile.folder !== attachmentFolder) throw new Error("The supporting file could not be uploaded to private storage.");
     }
     const stored = await fetch(asset, { headers: service.headers, cache: "no-store", signal: AbortSignal.timeout(30_000) });
     if (!stored.ok) throw new Error("The supporting file could not be verified. Retry this file.");
