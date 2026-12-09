@@ -14,7 +14,9 @@ import { LoanRequestError, parseInput, positiveId } from "./request-input";
 import { csvReport, moneyCents, moneyTotal, pageReport, reportQuery, sortReport } from "./report-output";
 
 const query = z.object({ year: z.string().regex(/^[1-9]\d{3}$/).optional(), ...reportQuery("year", "name"),
-  q: z.string().trim().max(120).default(""), department: positiveId.optional() });
+  agencySort: z.enum(["agency", "withheld", "remitted", "outstanding", "late", "penalties"]).default("agency"),
+  agencyDirection: z.enum(["asc", "desc"]).default("asc"),
+  q: z.string().trim().max(120).default(""), department: positiveId.optional(), employeeId: positiveId.optional() });
 const resultRow = z.object({ employee_id: positiveId, agency_id: positiveId, amount: payrollMoney });
 const employeeRow = z.object({ user_id: positiveId, user_fname: z.string().nullable(), user_mname: z.string().nullable(),
   user_lname: z.string().nullable(), user_department: positiveId.nullish() });
@@ -91,7 +93,10 @@ export async function reportYearEnd(params: URLSearchParams, full = false) {
       code: agency?.short_code ?? group[0]?.agency_code ?? String(id), withheld: amountFromCentavos(withheld),
       remitted: amountFromCentavos(remitted), outstanding: amountFromCentavos(withheld - remitted),
       late: payrollYear.filter(row => row.daysLate > 0).length, penalties: amountFromCentavos(penalties), payments: rows };
-  }).sort((a, b) => a.agency.localeCompare(b.agency) || a.id - b.id);
+  });
+  sortReport(summaries, row => filters.agencySort === "agency" ? row.agency :
+    filters.agencySort === "late" ? row.late : moneyCents(row[filters.agencySort]),
+    row => String(row.id), filters.agencyDirection);
 
   const words = filters.q.toLowerCase().split(/\s+/).filter(Boolean);
   const matches = [...employeeAmounts].flatMap(([id, amounts]) => {
@@ -99,6 +104,7 @@ export async function reportYearEnd(params: URLSearchParams, full = false) {
     const name = person ? employeeName(person) : "Employee " + id;
     const departmentId = person?.user_department ?? null;
     if ((filters.department && filters.department !== departmentId) ||
+        (filters.employeeId && filters.employeeId !== id) ||
         !words.every(word => (name + " " + id).toLowerCase().includes(word))) return [];
     return [{ id, name, department: departmentId === null ? null : deptById.get(departmentId) ?? null,
       agencies: [...amounts].map(([agencyId, amount]) => ({ agencyId, amount: amountFromCentavos(amount) })),

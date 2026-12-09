@@ -1,6 +1,7 @@
 import "server-only";
 
 import { z } from "zod";
+import { todayManila } from "@/modules/financial-management/cooperative/members/format";
 import { AGENCY_HISTORY_FIELDS } from "../remittances/agencies/types";
 import {
   GOVERNMENT_LOAN_AGENCIES, GOVERNMENT_LOAN_AGENCY_HISTORY, GOVERNMENT_LOAN_BILLING_REVISIONS, GOVERNMENT_LOAN_CLOSES,
@@ -10,7 +11,7 @@ import {
 } from "./directus";
 import { readEnrollmentRows, readGroups } from "./enrollment-sources";
 import { isoDateTime, referenceFor } from "./loan-requests";
-import { LoanRequestError, parseInput, positiveId } from "./request-input";
+import { LoanRequestError, pageNumber, parseInput, positiveId } from "./request-input";
 import { csvReport, pageReport, reportQuery, sortReport } from "./report-output";
 
 type Values = Record<string, unknown>;
@@ -298,6 +299,38 @@ export async function reportAuditTrail(params: URLSearchParams, full = false) {
   total, hasMore: total > filters.page * filters.size,
   nextCursor: !full && useNewestOrder && total > filters.page * filters.size && last ?
     Buffer.from(JSON.stringify({ at: last.at, source: last.source, id: last.id })).toString("base64url") : null };
+}
+
+const actorChoice = z.object({
+  user_id: positiveId, user_fname: z.string().nullable(), user_mname: z.string().nullable(), user_lname: z.string().nullable(),
+});
+const actorPageSize = 12;
+
+/**
+ * Audit actors are staff (approvers, accounting, the Payroll system), not only borrowers, so this
+ * searches the whole active user directory instead of the loan-enrolled employees the ledger uses.
+ */
+export async function reportAuditActors(params: URLSearchParams) {
+  const { q, page } = parseInput(z.object({ q: z.string().trim().max(120).default(""), page: pageNumber }),
+    Object.fromEntries(params));
+  const filter = { _and: [
+    { _or: [{ is_deleted: { _null: true } }, { is_deleted: { _eq: false } }] },
+    { _or: [{ is_blocked: { _null: true } }, { is_blocked: { _eq: false } }] },
+    { _or: [{ separation_date: { _null: true } }, { separation_date: { _gt: todayManila() } }] },
+    ...q.split(/\s+/).filter(Boolean).map(word => ({ _or: [
+      ...["user_fname", "user_mname", "user_lname"].map(field => ({ [field]: { _icontains: word } })),
+      ...(/^[1-9]\d{0,9}$/.test(word) ? [{ user_id: { _eq: Number(word) } }] : []),
+    ] })),
+  ] };
+  const matches = await readEnrollmentRows("user", actorChoice, Object.keys(actorChoice.shape).join(","), filter,
+    actorPageSize + 1, "user_lname,user_fname,user_id", (page - 1) * actorPageSize);
+  return {
+    items: matches.slice(0, actorPageSize).map(row => ({
+      id: row.user_id,
+      name: [row.user_fname, row.user_mname, row.user_lname].filter(part => part?.trim()).join(" ") || "User " + row.user_id,
+    })),
+    page, hasMore: matches.length > actorPageSize,
+  };
 }
 
 export async function exportAuditTrail(params: URLSearchParams) {
