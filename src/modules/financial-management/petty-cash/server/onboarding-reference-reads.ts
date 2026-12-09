@@ -385,7 +385,7 @@ export async function onboardingMasterLinks(actorId: number, isAdmin: boolean, s
   const granted = new Set(grants.map(grant => grant.module_id));
   return Object.fromEntries(Object.entries(slugs).map(([key, slug]) => {
     const matches = rows.filter(row => row.slug === slug);
-    const module = matches.length === 1 ? matches[0] : null;
-    return [key, { path: module?.base_path ?? null, allowed: module !== null && (isAdmin || granted.has(module.id)) }];
+    const matchedModule = matches.length === 1 ? matches[0] : null;
+    return [key, { path: matchedModule?.base_path ?? null, allowed: matchedModule !== null && (isAdmin || granted.has(matchedModule.id)) }];
   }));
 }

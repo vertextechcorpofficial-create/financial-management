@@ -73,38 +73,37 @@ export async function saveOnboardingReference(kind: "payees" | "tax-rules", id: 
   const prior = await replay();
   if (prior) return prior;
   const marker = crypto.randomUUID();
+  const { requestId, version, ...values } = input;
   let before: Profile | TaxRule | null = null;
   let after: object;
   try {
-    if ("payeeName" in input) {
-      if (input.vatRegistered && input.tin === null) throw new OnboardingReferenceValidation({ tin: "A VAT-registered payee requires a TIN." });
+    if ("payeeName" in values) {
+      if (values.vatRegistered && values.tin === null) throw new OnboardingReferenceValidation({ tin: "A VAT-registered payee requires a TIN." });
       before = id === null ? null : await onboardingPayee(String(id), signal);
-      const profile = await previewOnboardingPayee(input, id ?? 0, input.version + 1, signal);
+      const profile = await previewOnboardingPayee(values, id ?? 0, version + 1, signal);
       if (!profile) throw new OnboardingReferenceValidation({ defaultExpenseCoaId: "Select an existing accounts record." });
       after = id === null ? { ...profile, id: marker, payee: { ...profile.payee, id: marker, code: "PC-" + marker,
         details: { ...profile.payee.details, profileId: marker } } } : profile;
     } else {
       const errors: Record<string, string> = {};
-      if (input.ruleKind === "EWT" && input.payeeKind === "BOTH") errors.payeeKind = "EWT rules require an explicit Individual or Corporation classification.";
-      if (input.ruleKind === "EWT" && !input.code.startsWith(input.payeeKind === "INDIVIDUAL" ? "WI" : "WC"))
+      if (values.ruleKind === "EWT" && values.payeeKind === "BOTH") errors.payeeKind = "EWT rules require an explicit Individual or Corporation classification.";
+      if (values.ruleKind === "EWT" && !values.code.startsWith(values.payeeKind === "INDIVIDUAL" ? "WI" : "WC"))
         errors.code = "Individual ATCs must start WI; Corporation ATCs must start WC.";
-      if (input.effectiveTo && input.effectiveTo < input.effectiveFrom) errors.effectiveFrom = "Enter a valid effective date range.";
-      if (input.state === "VERIFIED" && input.ruleKind === "VAT" && !input.documentTypes.length)
+      if (values.effectiveTo && values.effectiveTo < values.effectiveFrom) errors.effectiveFrom = "Enter a valid effective date range.";
+      if (values.state === "VERIFIED" && values.ruleKind === "VAT" && !values.documentTypes.length)
         errors.documentTypes = "Select the reviewed eligible document types for VAT.";
-      if (input.state === "VERIFIED" && !input.sourceReference) errors.sourceReference = "Record the Accounting-reviewed source reference before verification.";
+      if (values.state === "VERIFIED" && !values.sourceReference) errors.sourceReference = "Record the Accounting-reviewed source reference before verification.";
       if (Object.keys(errors).length) throw new OnboardingReferenceValidation(errors);
       const old = id === null ? null : await onboardingTaxRule(String(id), signal);
       before = old;
-      const { requestId: _requestId, version, ...rule } = input;
-      after = { ...rule, id: id ?? marker, version: version + 1,
-        verifiedBy: input.state === "VERIFIED" ? actor : old?.verifiedBy ?? null,
-        verifiedAt: input.state === "VERIFIED" ? replenishmentTimestamp(reportNow()) : old?.verifiedAt ?? null };
+      after = { ...values, id: id ?? marker, version: version + 1,
+        verifiedBy: values.state === "VERIFIED" ? actor : old?.verifiedBy ?? null,
+        verifiedAt: values.state === "VERIFIED" ? replenishmentTimestamp(reportNow()) : old?.verifiedAt ?? null };
     }
-    if ((before?.version ?? 0) !== input.version)
+    if ((before?.version ?? 0) !== version)
       throw conflict(id === null ? "New records must start at version zero." : "This record changed. Reload it before trying again.");
-    const { requestId: _key, version: _version, ...values } = input;
     const result = await submitPettyCashCommand("petty_cash_reference_commands", z.object({ result_json: Outcome }), {
-      request_key: input.requestId, actor_user_id: actor, operation, input_hash: hash, source_id: id, source_version: input.version,
+      request_key: requestId, actor_user_id: actor, operation, input_hash: hash, source_id: id, source_version: version,
       proposed: values, before_json: pettyCashCanonicalJson(before ?? {}), after_json: pettyCashCanonicalJson(after), id_marker: marker,
     }, signal);
     return result.result_json.record;
