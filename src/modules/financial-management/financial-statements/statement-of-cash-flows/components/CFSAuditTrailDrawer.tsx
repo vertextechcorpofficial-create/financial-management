@@ -168,10 +168,43 @@ export function CFSAuditTrailDrawer() {
             </div>
           </div>
 
-          <div className="flex items-center justify-center -my-3 text-emerald-500">
-            <CheckCircle2 className="h-4 w-4" />
-            <span className="text-[11px] font-semibold ml-1">vouchers tie out to statement amount</span>
-          </div>
+          {(() => {
+            if (isLoadingEntries) {
+              return (
+                <div className="flex items-center justify-center -my-3 text-muted-foreground">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span className="text-[11px] font-medium ml-1.5">Checking voucher tie-out...</span>
+                </div>
+              );
+            }
+            if (totalItems > entries.length) {
+              return (
+                <div className="flex items-center justify-center -my-3 text-muted-foreground">
+                  <span className="text-[11px] font-medium">
+                    Showing {entries.length} of {totalItems} vouchers (paginated)
+                  </span>
+                </div>
+              );
+            }
+            const entriesNetSum = entries.reduce((acc, e) => acc + (e.net ?? 0), 0);
+            const lineNet = line.currentAmount ?? 0;
+            const diff = Math.abs(entriesNetSum - lineNet);
+            const tiedOut = diff < 0.01;
+            return (
+              <div
+                className={`flex items-center justify-center -my-3 ${
+                  tiedOut ? "text-emerald-500" : "text-rose-500"
+                }`}
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                <span className="text-[11px] font-semibold ml-1">
+                  {tiedOut
+                    ? "vouchers tie out to statement amount"
+                    : `variance of ₱${formatPHP(diff)} between listed vouchers and statement line`}
+                </span>
+              </div>
+            );
+          })()}
 
           {/* LEVEL 2: Entries List (Vouchers) */}
           <div className="rounded-lg border bg-card p-4 shadow-sm">

@@ -1,11 +1,11 @@
-import { readPettyCash } from "./_spring";
+import { pettyCashCompany } from "@/modules/financial-management/petty-cash/server/company-identity";
 
 export type PrintCompany = Record<string, string>;
 
 const DIRECTUS_URL = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim().replace(/\/$/, "");
 const DIRECTUS_TOKEN = (process.env.DIRECTUS_STATIC_TOKEN || "").trim();
 
-async function logoDataUrl(value: string): Promise<string | null> {
+export async function logoDataUrl(value: string): Promise<string | null> {
   if (!value) return null;
   if (value.startsWith("data:image/")) return value;
   if (!DIRECTUS_URL || !DIRECTUS_TOKEN) return null;
@@ -27,20 +27,19 @@ async function logoDataUrl(value: string): Promise<string | null> {
 
 /**
  * Resolve the assigned company header for a Petty Cash print.
- * Returns the upstream error response when printing is blocked.
+ * Print callers authorize and load the report or source document before resolving its header.
  */
-export async function readPrintCompany(input: { workspace: string; fundId?: number | null; companyId?: number | null; allowDefault?: boolean }): Promise<PrintCompany | Response> {
-  if (input.fundId == null && input.companyId == null && !input.allowDefault)
-    return Response.json({ code: "CONFLICT", message: "Assign a company to this fund before printing." }, { status: 409 });
-  const query = new URLSearchParams({ workspace: input.workspace });
-  if (input.fundId != null) query.set("fundId", String(input.fundId));
-  if (input.companyId != null) query.set("companyId", String(input.companyId));
-  const response = await readPettyCash(`master-list/print-company?${query}`);
-  if (!response.ok) return response;
-  const company = await response.json() as PrintCompany;
-  if (company.logo) {
-    const logo = await logoDataUrl(company.logo);
-    if (logo) company.logoDataUrl = logo;
+export async function readPrintCompany(input: { fundId?: number | null; companyId?: number | null; allowDefault?: boolean }): Promise<PrintCompany | Response> {
+  try {
+    const { company, message } = await pettyCashCompany(input);
+    if (!company) return Response.json({ code: "CONFLICT", message }, { status: 409, headers: { "Cache-Control": "no-store" } });
+    if (company.logo) {
+      const logo = await logoDataUrl(company.logo);
+      if (logo) company.logoDataUrl = logo;
+    }
+    return company;
+  } catch {
+    return Response.json({ code: "FOUNDATION_UNAVAILABLE", message: "The company print details are temporarily unavailable." },
+      { status: 503, headers: { "Cache-Control": "no-store" } });
   }
-  return company;
 }

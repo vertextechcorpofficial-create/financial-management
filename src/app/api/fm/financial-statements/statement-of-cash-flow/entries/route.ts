@@ -27,8 +27,8 @@ export async function GET(request: NextRequest) {
   if (activity) query.set("activity", activity);
   if (coaId) query.set("coaId", coaId);
 
-  // If GRP is passed to entries, default to MEN2 or own company
-  const targetCompany = companyCode?.toUpperCase() === "GRP" ? "MEN2" : companyCode;
+  // If GRP is passed to entries, route to the user's own company session
+  const targetCompany = companyCode?.toUpperCase() === "GRP" ? undefined : companyCode;
 
   const routing = await resolveTargetRouting(targetCompany);
   if (routing instanceof NextResponse) {

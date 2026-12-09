@@ -123,7 +123,17 @@ export function SCESummaryCards() {
           </div>
           <button
             type="button"
-            onClick={() => openDrillDown("3510", "Dividends & Capital Movements")}
+            onClick={() => {
+              if (cards?.dividends) {
+                openDrillDown("3510", "Cash Dividends Declared");
+              } else if (cards?.issuances) {
+                openDrillDown("3010", "Share Capital / Issuances");
+              } else if (cards?.treasuryNet) {
+                openDrillDown("3410", "Treasury Shares");
+              } else {
+                openDrillDown("3010", "Capital & Dividend Movements");
+              }
+            }}
             className="mt-3 flex items-center gap-1 text-xs font-medium text-primary hover:underline text-left cursor-pointer"
           >
             View breakdown <ArrowUpRight className="h-3 w-3" />

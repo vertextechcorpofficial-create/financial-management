@@ -1,4 +1,4 @@
-export type CFSViewBy = "Monthly" | "Quarterly" | "Annually";
+export type CFSViewBy = "Monthly" | "Quarterly" | "Annually" | "Custom";
 
 export type CFSCompareOption = "previous_year" | "previous_period" | "custom";
 

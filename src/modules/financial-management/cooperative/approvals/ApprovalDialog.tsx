@@ -3,26 +3,29 @@
 import { useEffect, useState } from "react";
 import {
   AlertTriangle, CalendarDays, FolderClosed, HandCoins, History, Landmark,
-  LayoutDashboard, ShieldCheck, Wallet,
+  LayoutDashboard, PieChart, ShieldCheck, Wallet,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ConsoleDialog, EmptyState, Kv, Panel, StatusChip } from "../console/components/ui";
 import { LoanDecisionActions, LoanDecisionProvider, LoanDecisionReview, LoanReleaseDetails } from "../loans/LoanDecisionPanel";
 import { loanStatusLabel } from "../loans/loan-status";
 import { MetricCard, PersonAvatar } from "../members/components";
 import { date, peso, statusText } from "../members/format";
-import { requestStatusLabel } from "../status-labels";
+import { dividendStatusLabel, requestStatusLabel } from "../status-labels";
 import type { LoanDecisionResult } from "../server/loan-decisions";
 import type { ApprovalDetail, ApprovalQueue } from "../server/approvals";
 import type { WithdrawalDecision } from "../server/withdrawals";
 import { ApprovalDetailSkeleton, HistoryTimeline } from "./components";
+import { DividendDecisionPanel } from "./DividendDecisionPanel";
 import { WithdrawalDecisionPanel } from "./WithdrawalDecisionPanel";
 
 type Row = ApprovalQueue["rows"][number];
 type LoanDetail = Extract<ApprovalDetail, { type: "loan" }>["detail"];
 type Withdrawal = Extract<ApprovalDetail, { type: "withdrawal" }>["detail"];
+type DividendDetail = Extract<ApprovalDetail, { type: "dividend" }>["detail"];
 type LoadResult<T> = { key: string; data?: T; error?: string };
 const tabTriggerClass = "shrink-0 gap-1.5 whitespace-nowrap data-[state=active]:bg-background";
 
@@ -59,19 +62,23 @@ export function ApprovalDialog({ row, onChanged, onClose }: {
   const detail = current?.data;
   const loanDetail = detail?.type === "loan" ? detail.detail : null;
   const withdrawalDetail = detail?.type === "withdrawal" ? detail.detail : null;
+  const dividendDetail = detail?.type === "dividend" ? detail.detail : null;
   const loan = loanDetail?.loan;
   const request = withdrawalDetail?.request;
-  const memberName = loan?.memberName ?? request?.memberName ?? row.memberName;
-  const typeLabel = row.type === "loan" ? "Loan" : "Withdrawal";
-  const chipStatus = loan ? (loan.releasedOn ? "ACTIVE" : loan.status)
-    : request ? (request.status === "RELEASED" ? "ACTIVE" : request.status)
-      : row.released ? "ACTIVE" : row.status;
-  const chipLabel = loan
-    ? (loan.releasedOn ? "Released" : loan.status === "APPROVED" ? "For release" : loan.status === "REJECTED" ? "For revision" : undefined)
-    : request
-      ? (request.status === "RELEASED" ? "Released" : request.status === "REJECTED" ? "For revision" : undefined)
-      : row.status === "APPROVED" ? (row.released ? "Released" : "For release")
-        : row.status === "REJECTED" ? "For revision" : undefined;
+  const dividendApproval = dividendDetail?.approval;
+  const memberName = loan?.memberName ?? request?.memberName ?? (dividendDetail ? "All members" : row.memberName);
+  const typeLabel = row.type === "loan" ? "Loan" : row.type === "withdrawal" ? "Withdrawal" : "Dividend";
+  const chipStatus = dividendApproval ? dividendApproval.status
+    : loan ? (loan.releasedOn ? "ACTIVE" : loan.status)
+      : request ? (request.status === "RELEASED" ? "ACTIVE" : request.status)
+        : row.released ? "ACTIVE" : row.status;
+  const chipLabel = dividendApproval ? dividendStatusLabel(dividendApproval.status)
+    : loan
+      ? (loan.releasedOn ? "Released" : loan.status === "APPROVED" ? "For release" : loan.status === "REJECTED" ? "For revision" : undefined)
+      : request
+        ? (request.status === "RELEASED" ? "Released" : request.status === "REJECTED" ? "For revision" : undefined)
+        : row.status === "APPROVED" ? (row.released ? "Released" : "For release")
+          : row.status === "REJECTED" ? "For revision" : undefined;
   const showLoanDecision = Boolean(loan && (loan.status === "PENDING" || loan.status === "APPROVED"));
   const decisionEndpoint = showLoanDecision ? `${path}/decision` : undefined;
   const retry = () => setAttempt(value => value + 1);
@@ -91,10 +98,14 @@ export function ApprovalDialog({ row, onChanged, onClose }: {
       onOpenChange={open => { if (!open) onClose(); }}
       title={(
         <span className="flex min-w-0 items-center gap-3">
-          <PersonAvatar name={memberName} size="lg" />
+          {dividendDetail ? (
+            <span className="grid size-12 shrink-0 place-items-center rounded-full bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300">
+              <PieChart className="size-5" />
+            </span>
+          ) : <PersonAvatar name={memberName} size="lg" />}
           <span className="min-w-0">
             <span className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className="min-w-0 truncate">{memberName}</span>
+              <span className="min-w-0 truncate">{dividendDetail ? `Year-end dividend ${dividendDetail.draft.year}` : memberName}</span>
               <StatusChip status={chipStatus} label={chipLabel} />
             </span>
             <span className="mt-0.5 block truncate text-xs font-normal text-muted-foreground">
@@ -103,7 +114,9 @@ export function ApprovalDialog({ row, onChanged, onClose }: {
           </span>
         </span>
       )}
-      description={`${typeLabel} request · Filed ${date(row.filedAt)}`}
+      description={dividendDetail
+        ? `Dividend approval · Filed ${date(row.filedAt)}`
+        : `${typeLabel} request · Filed ${date(row.filedAt)}`}
       footer={<>
         <Button variant="outline" className="sm:mr-auto" onClick={onClose}>Close</Button>
         {showLoanDecision && <LoanDecisionActions onChoose={() => setTab("summary")} />}
@@ -145,6 +158,17 @@ export function ApprovalDialog({ row, onChanged, onClose }: {
               }}
             />
           )}
+          {dividendDetail && (
+            <DividendSummary
+              detail={dividendDetail}
+              endpoint={`${path}/decision`}
+              onChanged={() => {
+                setAttempt(current => current + 1);
+                onChanged();
+              }}
+              onStale={() => setAttempt(current => current + 1)}
+            />
+          )}
         </TabsContent>
 
         {detail.type === "loan" && (
@@ -155,7 +179,9 @@ export function ApprovalDialog({ row, onChanged, onClose }: {
 
         <TabsContent value="history" className="mt-4">
           <Panel title="History">
-            <HistoryTimeline entries={detail.type === "loan" ? detail.detail.history : withdrawalHistory(detail.detail.history)} />
+            <HistoryTimeline entries={detail.type === "loan" ? detail.detail.history
+              : detail.type === "withdrawal" ? withdrawalHistory(detail.detail.history)
+                : dividendHistory(detail.detail.history)} />
           </Panel>
         </TabsContent>
       </Tabs>}
@@ -286,6 +312,92 @@ function withdrawalHistory(entries: Withdrawal["history"]) {
         : statusText(entry.action)}${entry.reason ? ` · ${entry.reason}` : ""}`,
     actor: entry.actorName ?? (entry.actorId ? `User ${entry.actorId}` : null),
   }));
+}
+
+const dividendActionLabels: Record<string, string> = {
+  DIVIDEND_DRAFT_SAVED: "Draft saved",
+  DIVIDEND_SUBMITTED: "Submitted for approval",
+  DIVIDEND_APPROVED: "Approved",
+  DIVIDEND_REJECTED: "Rejected",
+  DIVIDEND_REVISION_REQUESTED: "Revision requested",
+};
+
+function dividendHistory(entries: DividendDetail["history"]) {
+  return entries.map(entry => ({
+    date: entry.occurredAt.slice(0, 10),
+    text: `${dividendActionLabels[entry.action] ?? statusText(entry.action)}${entry.reason ? ` · ${entry.reason}` : ""}`,
+    actor: entry.actorName ?? (entry.actorId ? `User ${entry.actorId}` : null),
+  }));
+}
+
+function DividendSummary({ detail, endpoint, onChanged, onStale }: {
+  detail: DividendDetail;
+  endpoint: string;
+  onChanged: () => void;
+  onStale: () => void;
+}) {
+  const { approval, draft, basis, allocation } = detail;
+  const members = new Map(basis.rows.map(row => [row.membershipId, row]));
+  const actor = approval.decidedByName ?? approval.submittedByName;
+  const when = approval.decidedAt ?? approval.submittedAt;
+  const reason = approval.reason ? ` Reason: ${approval.reason}` : "";
+  const status = approval.status;
+  const notice = status === "PENDING"
+    ? `Submitted by ${actor} · ${date(when)}. Waiting for approval.`
+    : `${dividendStatusLabel(status)} by ${actor} · ${date(when)}.${reason}`;
+  const tone = status === "REJECTED"
+    ? "border-rose-200 bg-rose-50/70 text-rose-900 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200"
+    : status === "APPROVED"
+      ? "border-emerald-200 bg-emerald-50/70 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200"
+      : status === "REVISION"
+        ? "border-amber-300 bg-amber-50/70 text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+        : "border-sky-200 bg-sky-50/70 text-sky-900 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-200";
+
+  return <>
+    <div role="status" className={`rounded-xl border p-3 text-sm ${tone}`}>{notice}</div>
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <MetricCard icon={Wallet} label="Net surplus" value={peso(allocation.netSurplus)} tone="emerald" />
+      <MetricCard icon={Landmark} label="Distributable" value={peso(allocation.distributable)} tone="sky" />
+      <MetricCard icon={HandCoins} label="Savings interest" value={peso(allocation.savings.allocated)} tone="sky" />
+      <MetricCard icon={PieChart} label="Patronage refund" value={peso(allocation.patronage.allocated)} tone="amber" />
+    </div>
+    <Panel title="Allocation">
+      <Kv rows={[
+        ["Dividend year", String(draft.year)],
+        ["Draft revision", String(draft.revision)],
+        ["Net operating surplus", peso(allocation.netSurplus)],
+        ["Reserve fund", peso(allocation.reserve)],
+        ["Education and training fund", peso(allocation.education)],
+        ["Distributable surplus", peso(allocation.distributable)],
+        ["Interest on savings allocated", peso(allocation.savings.allocated)],
+        ["Patronage refunds allocated", peso(allocation.patronage.allocated)],
+        ["Undivided surplus", peso(allocation.undividedSurplus)],
+      ]} />
+    </Panel>
+    <Panel title="Member distribution" description={`${allocation.credits.length} recipients`}>
+      <div className="max-h-96 overflow-auto rounded-lg border">
+        <Table>
+          <TableHeader><TableRow>
+            <TableHead>Member</TableHead>
+            <TableHead className="text-right">Savings credit</TableHead>
+            <TableHead className="text-right">Patronage</TableHead>
+            <TableHead className="text-right">Total</TableHead>
+          </TableRow></TableHeader>
+          <TableBody>
+            {allocation.credits.map(credit => <TableRow key={credit.membershipId}>
+              <TableCell className="whitespace-normal">{members.get(credit.membershipId)?.name ?? credit.membershipId}</TableCell>
+              <TableCell className="text-right font-mono tabular-nums">{peso(credit.savingsCredit)}</TableCell>
+              <TableCell className="text-right font-mono tabular-nums">{peso(credit.patronageRefund)}</TableCell>
+              <TableCell className="text-right font-mono tabular-nums">{peso(credit.total)}</TableCell>
+            </TableRow>)}
+          </TableBody>
+        </Table>
+      </div>
+    </Panel>
+    {status === "PENDING" && (
+      <DividendDecisionPanel endpoint={endpoint} approval={approval} onChanged={onChanged} onStale={onStale} />
+    )}
+  </>;
 }
 
 function WithdrawalSummary({ detail, endpoint, result, onChanged, onStale }: {

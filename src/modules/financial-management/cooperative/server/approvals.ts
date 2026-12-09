@@ -7,6 +7,8 @@ import { readDirectusItems } from "./directus";
 import { getLoanDetail, readLoanDocumentStatuses } from "./loans";
 import { getWithdrawalDetail } from "./withdrawals";
 import { countWithdrawalRequests, readWithdrawalRequests, withdrawalPostingEnabled, withdrawalSearch } from "./withdrawal-store";
+import { countDividendApprovals, readDividendApprovalPage } from "./dividend-approval-store";
+import { getDividendApprovalDetail } from "./dividend-approvals";
 
 export class ApprovalError extends Error {
   constructor(readonly status: number, message: string, readonly code?: string) {
@@ -118,8 +120,43 @@ async function readWithdrawalApprovalPage(filter: object, limit: number, offset:
   } as const));
 }
 
-type QueueRow = Awaited<ReturnType<typeof readLoanApprovalPage | typeof readWithdrawalApprovalPage>>[number];
-const queueCursor = z.object({ type: z.enum(["loan", "withdrawal"]), id, filedAt: z.iso.date().nullable() });
+function dividendSearch(search: string) {
+  const terms: object[] = [{ submitted_by_name: { _icontains: search } }];
+  if (/^[1-9]\d{3}$/.test(search)) terms.push({ calendar_year: { _eq: Number(search) } });
+  return { _or: terms };
+}
+
+function dividendFilter(status: ApprovalStatusFilter, search: string) {
+  const statuses = status === "PENDING" ? { status: { _eq: "PENDING" } }
+    : status === "APPROVED" ? { status: { _in: ["APPROVED", "POSTED"] } }
+      : status === "REJECTED" ? { status: { _in: ["REJECTED", "REVISION"] } }
+        : {};
+  return search ? { _and: [statuses, dividendSearch(search)] } : statuses;
+}
+
+async function readDividendApprovalPageRows(filter: object, limit: number, offset: number) {
+  const approvals = await readDividendApprovalPage(filter, limit, offset);
+  return approvals.map(approval => ({
+    type: "dividend",
+    id: approval.draftId,
+    reference: `DIV-${approval.year}`,
+    title: "Year-end dividend distribution",
+    memberId: 0,
+    memberNo: null,
+    memberName: "All members",
+    department: null,
+    amount: approval.netSurplus,
+    filedAt: approval.submittedOn,
+    status: approval.status === "PENDING" ? "PENDING" as const
+      : approval.status === "APPROVED" || approval.status === "POSTED" ? "APPROVED" as const
+        : "REJECTED" as const,
+    released: approval.status === "POSTED",
+    documents: null,
+  }));
+}
+
+type QueueRow = Awaited<ReturnType<typeof readLoanApprovalPage | typeof readWithdrawalApprovalPage | typeof readDividendApprovalPageRows>>[number];
+const queueCursor = z.object({ type: z.enum(["dividend", "loan", "withdrawal"]), id, filedAt: z.iso.date().nullable() });
 type Cursor = z.output<typeof queueCursor>;
 
 function parseCursor(value: string | null): Cursor | null {
@@ -132,7 +169,7 @@ function parseCursor(value: string | null): Cursor | null {
   }
 }
 
-function afterCursor(filter: object, field: "applied_on" | "requested_on", type: Cursor["type"], cursor: Cursor | null) {
+function afterCursor(filter: object, field: "applied_on" | "requested_on" | "submitted_on", type: Cursor["type"], cursor: Cursor | null) {
   if (!cursor) return filter;
   const afterId = { id: { [type > cursor.type ? "_lte" : "_lt"]: cursor.id } };
   const rows = cursor.filedAt === null
@@ -146,7 +183,7 @@ async function readQueueSource<T extends QueueRow>({
   type, label, filter, pendingFilter, reusedCount, requestedPage, mixed, cursor, dateField, count, readRows,
 }: {
   type: Cursor["type"]; label: string; filter: object | null; pendingFilter: object; reusedCount: boolean;
-  requestedPage: number; mixed: boolean; cursor: Cursor | null; dateField: "applied_on" | "requested_on";
+  requestedPage: number; mixed: boolean; cursor: Cursor | null; dateField: "applied_on" | "requested_on" | "submitted_on";
   count: (filter: object) => Promise<number>; readRows: (filter: object, limit: number, offset: number) => Promise<T[]>;
 }): Promise<{ source: Source; rows: T[]; total: number; page: number }> {
   try {
@@ -166,7 +203,7 @@ async function readQueueSource<T extends QueueRow>({
 }
 
 const approvalFilters = z.object({
-  type: z.enum(["", "membership", "loan", "withdrawal"]),
+  type: z.enum(["", "membership", "loan", "withdrawal", "dividend"]),
   status: z.enum(approvalStatuses),
   page: z.number().int().positive(),
 });
@@ -186,8 +223,9 @@ export async function getApprovalQueue(params: URLSearchParams) {
   if (mixed && requestedPage > 1 && !cursor) throw new ApprovalError(400, "Reload the queue before changing pages.");
   const loanSelected = (!type || type === "loan") && status !== "CANCELLED";
   const withdrawalSelected = enabled && (!type || type === "withdrawal");
+  const dividendSelected = (!type || type === "dividend") && status !== "CANCELLED";
   const withdrawnStatus = status === "APPROVED" ? "RELEASED" : status;
-  const [loans, withdrawals] = await Promise.all([
+  const [loans, withdrawals, dividends] = await Promise.all([
     readQueueSource({
       type: "loan", label: "Loan", filter: loanSelected ? loanFilter(status, search) : null, pendingFilter: pendingLoans,
       reusedCount: status === "PENDING" && !search, requestedPage, mixed, cursor, dateField: "applied_on",
@@ -202,20 +240,30 @@ export async function getApprovalQueue(params: URLSearchParams) {
       pendingFilter: { status: { _eq: "PENDING" } }, reusedCount: status === "PENDING" && !search,
       requestedPage, mixed, cursor, dateField: "requested_on", count: countWithdrawalRequests, readRows: readWithdrawalApprovalPage,
     }) : null,
+    readQueueSource({
+      type: "dividend", label: "Dividend",
+      filter: dividendSelected ? dividendFilter(status, search) : null,
+      pendingFilter: { status: { _eq: "PENDING" } }, reusedCount: status === "PENDING" && !search,
+      requestedPage, mixed, cursor, dateField: "submitted_on", count: countDividendApprovals, readRows: readDividendApprovalPageRows,
+    }),
   ]);
-  const candidates = [...loans.rows, ...(withdrawals?.rows ?? [])]
+  const candidates = [...loans.rows, ...(withdrawals?.rows ?? []), ...dividends.rows]
     .sort((a, b) => (b.filedAt ?? "").localeCompare(a.filedAt ?? "") || b.id - a.id || a.type.localeCompare(b.type));
   const shown = candidates.slice(0, pageSize);
-  const documents = await readLoanDocumentStatuses(shown.filter(row => row.type === "loan"));
+  const loanRows = shown.filter((row): row is Extract<QueueRow, { type: "loan" }> => row.type === "loan");
+  const documents = await readLoanDocumentStatuses(loanRows);
   const rows = shown.map(row => {
-    if (row.type === "withdrawal") return row;
+    if (row.type !== "loan") return row;
     return { ...row, terms_snapshot: undefined, documents: documents.get(row.id) ?? null };
   });
   const last = rows.at(-1);
   const nextCursor = mixed && last && candidates.length > pageSize
     ? Buffer.from(JSON.stringify(queueCursor.parse(last))).toString("base64url") : null;
-  const total = loans.total + (withdrawals?.total ?? 0);
-  const page = mixed ? requestedPage : withdrawalSelected ? withdrawals?.page ?? 1 : loanSelected ? loans.page : 1;
+  const total = loans.total + (withdrawals?.total ?? 0) + dividends.total;
+  const page = mixed ? requestedPage
+    : type === "dividend" ? dividends.page
+      : withdrawalSelected ? withdrawals?.page ?? 1
+        : loanSelected ? loans.page : 1;
 
   const membership: Source = {
     type: "membership", label: "Membership", state: "pending_rollout", count: null,
@@ -226,8 +274,8 @@ export async function getApprovalQueue(params: URLSearchParams) {
     message: "Withdrawal requests will appear when Record withdrawal request is available in Transactions.",
   };
   return {
-    sources: [membership, loans.source, withdrawal],
-    tiles: { membership, loan: loans.source, withdrawal },
+    sources: [membership, loans.source, dividends.source, withdrawal],
+    tiles: { membership, loan: loans.source, withdrawal, dividend: dividends.source },
     rows,
     page,
     pageSize,
@@ -244,6 +292,10 @@ export async function getApprovalDetail(type: string, id: number) {
     const detail = await getLoanDetail(id);
     if (!detail) throw new ApprovalError(404, "The loan is unavailable.");
     return { type: "loan" as const, sourceState: "ready" as const, detail };
+  }
+  if (type === "dividend") {
+    if (!Number.isSafeInteger(id) || id <= 0) throw new ApprovalError(400, "Choose a valid dividend request.");
+    return { type: "dividend" as const, sourceState: "ready" as const, detail: await getDividendApprovalDetail(id) };
   }
   if (type === "withdrawal" && withdrawalPostingEnabled()) {
     return { type: "withdrawal" as const, sourceState: "ready" as const, detail: await getWithdrawalDetail(id) };

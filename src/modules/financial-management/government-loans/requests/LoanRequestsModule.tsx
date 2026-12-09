@@ -3,7 +3,7 @@
 import { useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
 import { useEffect, useState, type ComponentType } from "react";
-import { CheckCircle2, Clock3, FileText, Plus, RotateCcw, Search, SearchX, X } from "lucide-react";
+import { CheckCircle2, Clock3, FileText, Plus, RotateCcw, Search, SearchX } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,55 +26,11 @@ const RequestEditor = dynamic(() => import("./RequestEditor").then(module => mod
 
 type Filters = { q: string; agency: string; status: string };
 type Direction = "asc" | "desc";
-type SavedView = { name: string; view: RequestView; filters: Filters; sort: RequestSort; direction: Direction; size: number };
 type Loaded = { key: string; data?: RequestPage; error?: string };
 
 const initialFilters: Filters = { q: "", agency: "", status: "" };
 const viewLabels: Record<RequestView, string> = { "in-progress": "In progress", drafts: "Drafts", decided: "Decided & enrolled" };
-const viewStorage = "government-loans:application-request-views:v1";
 const defaultView = "in-progress" as RequestView;
-
-function signature(value: Pick<SavedView, "view" | "filters" | "sort" | "direction" | "size">) {
-  return JSON.stringify([value.view, Object.entries(value.filters).filter(([, entry]) => entry), value.sort, value.direction, value.size]);
-}
-
-function defaultViews(): SavedView[] {
-  const base: Omit<SavedView, "name"> = { view: defaultView, filters: initialFilters, sort: "filed", direction: "desc", size: 25 };
-  return [
-    { ...base, name: "In progress" },
-    { ...base, name: "Awaiting approval", filters: { ...initialFilters, status: "REQUESTED" } },
-    { ...base, name: "Approved · awaiting agency", filters: { ...initialFilters, status: "APPROVED" } },
-    { ...base, name: "Returned for correction", view: "decided", filters: { ...initialFilters, status: "RETURNED" }, sort: "updated" },
-    { ...base, name: "Drafts", view: "drafts", sort: "updated" },
-  ];
-}
-
-function readViews(): SavedView[] {
-  try {
-    const raw = localStorage.getItem(viewStorage);
-    if (!raw) return defaultViews();
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return defaultViews();
-    const views = parsed.flatMap(item => {
-      if (!item || typeof item !== "object") return [];
-      const view = item as SavedView;
-      if (typeof view.name !== "string" || !(view.view in requestViews)) return [];
-      return [{
-        ...view, filters: { ...initialFilters, ...view.filters },
-        sort: (view.sort in requestSorts ? view.sort : "filed") as RequestSort,
-        direction: (view.direction === "asc" ? "asc" : "desc") as Direction,
-        size: (applicationPageSizes as readonly number[]).includes(Number(view.size)) ? Number(view.size) : 25,
-      }];
-    });
-    return views.length ? views : defaultViews();
-  } catch {
-    return defaultViews();
-  }
-}
-
-function writeViews(views: SavedView[]) {
-  try { localStorage.setItem(viewStorage, JSON.stringify(views)); } catch { /* Keep the in-memory views. */ }
-}
 
 function seedFrom(params: { get(name: string): string | null } | null) {
   const text = (name: string, max = 120) => (params?.get(name) ?? "").trim().slice(0, max);
@@ -157,10 +113,7 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
   const [agencyAttempt, setAgencyAttempt] = useState(0);
   const [agencies, setAgencies] = useState<{ items: AgencyChoice[]; error?: string }>({ items: [] });
   const [loaded, setLoaded] = useState<Loaded>();
-  const [data, setData] = useState<RequestPage>();
   const [detail, setDetail] = useState<{ id: number; attempt: number; record?: LoanRequest; error?: string }>();
-  const [saved, setSaved] = useState<SavedView[]>([]);
-  const [saving, setSaving] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const isDrafts = view === "drafts";
 
@@ -171,26 +124,25 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
   }).toString();
   const listKey = query + ":" + attempt;
   const current = loaded?.key === listKey ? loaded : undefined;
-  const pending = !!data && !current?.data && !current?.error;
-  const firstLoad = !data && !current?.error;
+  // Only the result that matches the current query may render. Falling back to a
+  // previous payload would show another view's rows while this one loads.
+  const pending = !current;
+  const firstLoad = !current;
   const options = { agencies: agencies.items };
-  const total = data?.total ?? 0;
+  const rows = current?.data?.items ?? [];
+  const total = current?.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / size));
   const start = total ? (page - 1) * size + 1 : 0;
   const end = Math.min(page * size, total);
   const filterCount = [filters.agency, filters.status].filter(Boolean).length;
   const hasFilters = filterCount > 0 || !!filters.q;
-  const currentSignature = signature({ view, filters, sort, direction, size });
-  const matchingSaved = saved.some(item => signature(item) === currentSignature);
   const statusOptions = requestViews[view].statuses.map(status => [status, requestStatusLabels[status]] as const);
 
-  useEffect(() => {
-    setSaved(readViews());
-  }, []);
+  const summary = current?.data?.summary;
 
   useEffect(() => {
-    if (data?.summary) onSummary?.(data.summary);
-  }, [data?.summary, onSummary]);
+    if (summary) onSummary?.(summary);
+  }, [summary, onSummary]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -216,11 +168,9 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
       getRequests(query, controller.signal).then(result => {
         if (controller.signal.aborted) return;
         setLoaded({ key: listKey, data: result });
-        setData(result);
       }).catch(error => {
         if (!controller.signal.aborted) {
           setLoaded({ key: listKey, error: error instanceof Error ? error.message : "Requests could not be loaded." });
-          setData(undefined);
         }
       });
     }, 160);
@@ -255,8 +205,8 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
   }, [direction, filters, page, size, sort, view]);
 
   useEffect(() => {
-    if (data && page > pages) setPage(1);
-  }, [data, page, pages]);
+    if (current?.data && page > pages) setPage(1);
+  }, [current?.data, page, pages]);
 
   function update(name: keyof Filters, value: string) {
     setFilters(previous => ({ ...previous, [name]: value }));
@@ -269,27 +219,6 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
     setFilters(previous => ({ ...previous, status: "" }));
     setSort(next === "in-progress" ? "filed" : "updated");
     setDirection("desc");
-  }
-
-  function applyView(item: SavedView) {
-    setView(item.view);
-    setFilters({ ...initialFilters, ...item.filters });
-    setSort(item.sort);
-    setDirection(item.direction);
-    setSize(item.size);
-    setPage(1);
-  }
-
-  function saveView() {
-    const name = viewLabels[view] + (filters.status ? ` · ${requestStatusLabels[filters.status as keyof typeof requestStatusLabels]}` : "");
-    const item: SavedView = { name: name.slice(0, 40), view, filters: { ...filters }, sort, direction, size };
-    const next = [...saved.filter(existing => existing.name !== item.name), item];
-    setSaved(next); writeViews(next); setSaving(false);
-  }
-
-  function removeView(name: string) {
-    const next = saved.filter(item => item.name !== name);
-    setSaved(next); writeViews(next);
   }
 
   function toggleSort(next: RequestSort) {
@@ -317,7 +246,6 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
       </div>}
   </div>;
 
-  const summary = data?.summary;
   const summaryActive = (nextView: RequestView, status: string) => view === nextView && filters.status === status;
   const dateLabel = view === "in-progress" ? "Filed" : "Last updated";
 
@@ -370,31 +298,13 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
           onClick={() => setShowFilters(value => !value)}>Filters{filterCount ? ` (${filterCount})` : ""}</Button>
         <div className="hidden flex-wrap items-center gap-2 md:flex">{filterControls()}</div>
         <div className="ml-auto flex items-center gap-2 text-sm text-muted-foreground">
-          <span className="whitespace-nowrap" aria-live="polite">{pending ? "Updating…" : data ? (total ? `Showing ${start}–${end} of ${total}` : "No requests") : "—"}</span>
+          <span className="whitespace-nowrap" aria-live="polite">{pending ? "Updating…" : current?.data ? (total ? `Showing ${start}–${end} of ${total}` : "No requests") : "—"}</span>
           {hasFilters && <Button type="button" variant="ghost" size="sm" onClick={() => { setFilters(initialFilters); setPage(1); }}>Clear</Button>}
         </div>
       </div>
       {showFilters && <div className="flex flex-wrap items-center gap-2 md:hidden">{filterControls()}</div>}
       {pending && <div className="h-0.5 overflow-hidden rounded-full bg-muted" aria-hidden="true"><div className="h-full w-1/3 animate-pulse rounded-full bg-primary" /></div>}
     </div>
-
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span className="text-xs font-medium text-muted-foreground">Views</span>
-      {saved.map(item => {
-        const active = signature(item) === currentSignature;
-        return <span key={item.name} className={cn("inline-flex items-center rounded-full border bg-muted/40 pl-2.5 text-xs",
-          active && "border-primary/40 bg-primary/10 text-primary")}>
-          <button type="button" className="py-1" onClick={() => applyView(item)}>{item.name}</button>
-          <button type="button" className="px-1.5 py-1 text-muted-foreground hover:text-foreground" aria-label={`Remove saved view ${item.name}`}
-            onClick={() => removeView(item.name)}><X className="size-3" /></button>
-        </span>;
-      })}
-      {!saving && !matchingSaved && <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setSaving(true)}>Save view</Button>}
-    </div>
-    {saving && <form className="flex flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); saveView(); }}>
-      <span className="text-sm text-muted-foreground">Save “{viewLabels[view]}{filters.status ? ` · ${requestStatusLabels[filters.status as keyof typeof requestStatusLabels]}` : ""}”</span>
-      <Button type="submit" size="sm">Save</Button><Button type="button" size="sm" variant="ghost" onClick={() => setSaving(false)}>Cancel</Button>
-    </form>}
 
     {current?.error && <LoadError message={current.error} retry={() => setAttempt(value => value + 1)} />}
 
@@ -413,7 +323,7 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
         </TableRow></TableHeader>
         <TableBody>
           {firstLoad && <TableRowsSkeleton rows={6} columns={(applicant ? 6 : 7) + (isDrafts ? 1 : 0)} />}
-          {!firstLoad && data?.items.map(item => <TableRow key={item.id} className="cursor-pointer hover:bg-muted/50" onClick={() => setSelected(item.id)}>
+          {!firstLoad && rows.map(item => <TableRow key={item.id} className="cursor-pointer hover:bg-muted/50" onClick={() => setSelected(item.id)}>
             <TableCell>
               <Button variant="link" type="button" className="h-auto p-0 font-medium" onClick={event => { event.stopPropagation(); setSelected(item.id); }}>{item.reference}</Button>
             </TableCell>
@@ -434,7 +344,7 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
             {isDrafts && <TableCell className="text-right"><Button type="button" variant="outline" size="sm"
               onClick={event => { event.stopPropagation(); setSelected(item.id); }}>Continue</Button></TableCell>}
           </TableRow>)}
-          {!firstLoad && data && !data.items.length && <TableRow><TableCell colSpan={applicant ? (isDrafts ? 7 : 6) : isDrafts ? 8 : 7} className="p-0">
+          {!firstLoad && current?.data && !rows.length && <TableRow><TableCell colSpan={applicant ? (isDrafts ? 7 : 6) : isDrafts ? 8 : 7} className="p-0">
             <EmptyState icon={SearchX}
               title={isDrafts ? "No drafts" : view === "decided" ? "No decided requests" : "No requests in progress"}
               description={hasFilters ? "Try a different search or clear the filters." : "New requests appear here once they are filed."}
