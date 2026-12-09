@@ -19,7 +19,19 @@ export interface ComplianceAlert {
   message: string;
   badge?: string;
   assetTag?: string;
-  href?: string;
+}
+
+export interface RecentAccountingEventAssetDetails {
+  assetTag: string;
+  itemName: string;
+  classification: string;
+  condition: string;
+  status: string;
+  dateAcquired: string | null;
+  usefulLifeMonths: number;
+  acquisitionCost: number;
+  accumulatedDepAndImp: number;
+  carryingAmount: number;
 }
 
 export interface RecentAccountingEvent {
@@ -28,8 +40,11 @@ export interface RecentAccountingEvent {
   assetTag: string;
   assetId: number | string;
   event: string;
+  eventType?: string;
+  remarks?: string | null;
   basis: string;
   amount: number;
+  assetDetails?: RecentAccountingEventAssetDetails;
 }
 
 export interface AssetDashboardData {

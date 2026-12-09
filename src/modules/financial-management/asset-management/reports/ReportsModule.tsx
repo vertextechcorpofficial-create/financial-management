@@ -14,7 +14,11 @@ import DepreciationByDeptTab from "./components/DepreciationByDeptTab";
 import DepreciationForecastTab from "./components/DepreciationForecastTab";
 import MaintenanceLogTab from "./components/MaintenanceLogTab";
 import ActivityLogTab from "./components/ActivityLogTab";
-import PdfPreviewModal from "./components/PdfPreviewModal";
+import dynamic from "next/dynamic";
+
+const PdfPreviewModal = dynamic(() => import("./components/PdfPreviewModal"), {
+  ssr: false,
+});
 import { exportReportCSV } from "./utils/exportReports";
 import type { ReportTabKey } from "./types";
 
@@ -200,13 +204,15 @@ export default function ReportsModule() {
       </Tabs>
 
       {/* PDF Preview Modal with PDF Layout Template header */}
-      <PdfPreviewModal
-        open={pdfPreviewOpen}
-        onOpenChange={setPdfPreviewOpen}
-        activeTab={activeTab}
-        data={data}
-        filteredActivityRows={filteredActivityRows}
-      />
+      {pdfPreviewOpen && (
+        <PdfPreviewModal
+          open={pdfPreviewOpen}
+          onOpenChange={setPdfPreviewOpen}
+          activeTab={activeTab}
+          data={data}
+          filteredActivityRows={filteredActivityRows}
+        />
+      )}
     </div>
   );
 }
