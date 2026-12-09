@@ -61,15 +61,19 @@ export async function POST(req: Request) {
 
     // Locate clearance_request record
     let requestId = body.clearanceRequestId ? Number(body.clearanceRequestId) : null;
+    let resignationId: number | null = null;
     if (!requestId) {
       const findRes = await fetch(
-        `${API_BASE_URL}/items/clearance_request?filter[employee_id][_eq]=${employeeId}&sort=-id&limit=1`,
+        `${API_BASE_URL}/items/clearance_request?filter[user_id][_eq]=${employeeId}&sort=-id&limit=1`,
         { headers: AUTH_HEADERS, cache: "no-store" }
       );
       if (findRes.ok) {
-        const findJson = (await findRes.json()) as { data?: Array<{ id?: number }> };
+        const findJson = (await findRes.json()) as {
+          data?: Array<{ id?: number; resignation_id?: number }>;
+        };
         if (findJson.data?.[0]?.id) {
           requestId = Number(findJson.data[0].id);
+          resignationId = findJson.data[0].resignation_id ? Number(findJson.data[0].resignation_id) : null;
         }
       }
     }
@@ -82,8 +86,9 @@ export async function POST(req: Request) {
         headers: AUTH_HEADERS,
         body: JSON.stringify({
           status: "cleared",
-          cleared_by: recorderId,
-          cleared_at: clearedAt,
+          confirmed_by: recorderId,
+          confirmed_at: clearedAt,
+          updated_by: recorderId,
         }),
       });
 
@@ -102,22 +107,19 @@ export async function POST(req: Request) {
           { status: 400 }
         );
       }
-    } else {
-      const createRes = await fetch(`${API_BASE_URL}/items/clearance_request`, {
-        method: "POST",
-        headers: AUTH_HEADERS,
-        body: JSON.stringify({
-          employee_id: employeeId,
-          status: "cleared",
-        }),
-      });
-      if (!createRes.ok) {
-        const errJson = await createRes.json().catch(() => ({}));
-        return NextResponse.json(
-          { error: extractError(errJson, "Failed to save cleared status in database.") },
-          { status: 400 }
-        );
+
+      if (resignationId) {
+        await fetch(`${API_BASE_URL}/items/resignation_request/${resignationId}`, {
+          method: "PATCH",
+          headers: AUTH_HEADERS,
+          body: JSON.stringify({ status: "cleared", updated_by: recorderId }),
+        }).catch(() => null);
       }
+    } else {
+      return NextResponse.json(
+        { error: "No active clearance request found. Please start clearance first." },
+        { status: 400 }
+      );
     }
 
     // Append audit log: 13 = EMPLOYEE_CLEARED

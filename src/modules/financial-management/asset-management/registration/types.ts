@@ -46,6 +46,12 @@ export const assetConditionSchema = z.object({
   is_active: z.number().optional(),
 });
 
+export interface DepreciationMethodOption {
+  id: number;
+  code?: string;
+  name: string;
+}
+
 export const assetSettingsSchema = z.object({
   id: z.number().optional(),
   capitalisation_threshold: z.number().default(15000),
@@ -62,7 +68,7 @@ export const assetFormSchema = z.object({
   item_type: z.string().min(1, "Item type is required"),
   item_classification: z.string().min(1, "Classification is required"),
   asset_tag: z.string().optional().nullable().or(z.literal("")),
-  rfid_code: z.string().min(1, "RFID Tag (EPC) is required"),
+  rfid_code: z.string().optional().nullable().or(z.literal("")),
   barcode: z.string().optional().nullable().or(z.literal("")),
   serial: z.string().optional().nullable().or(z.literal("")),
   brand: z.string().optional().nullable().or(z.literal("")),
@@ -73,8 +79,8 @@ export const assetFormSchema = z.object({
   date_acquired: z.date(),
   available_for_use_date: z.date(),
   warranty_until: z.date().optional().nullable(),
-  cost_per_item: z.number().min(0, "Acquisition cost is required"),
-  life_span: z.number().min(1, "Life span in years is required"),
+  cost_per_item: z.number({ message: "Acquisition cost is required" }).min(0.01, "Acquisition cost is required"),
+  life_span: z.number({ message: "Life span in years is required" }).min(1, "Life span in years is required"),
   condition: z.string().min(1, "Condition is required"),
   quantity: z.number().default(1).optional(),
   security_tag: z.string().optional().nullable().or(z.literal("")),
@@ -102,7 +108,7 @@ export const assetSubmissionSchema = z.object({
   item_type: z.union([z.string(), z.number()]),
   item_classification: z.union([z.string(), z.number()]),
   asset_tag: z.string().optional().nullable(),
-  rfid_code: z.string(),
+  rfid_code: z.string().optional().nullable(),
   barcode: z.string().optional().nullable(),
   serial: z.string().optional().nullable(),
   brand: z.string().optional().nullable(),

@@ -99,7 +99,7 @@ export default async function Page({
               <BreadcrumbSeparator className="hidden md:block" />
               <BreadcrumbItem className="hidden md:block">
                 <BreadcrumbLink href="/fm/asset-management/physical-count">
-                  Physical Count
+                  Asset Count
                 </BreadcrumbLink>
               </BreadcrumbItem>
               <BreadcrumbSeparator className="hidden md:block" />

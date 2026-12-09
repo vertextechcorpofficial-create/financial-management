@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Loader2 } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useAssetDashboard } from "./hooks/useAssetDashboard";
 import DashboardKPICards from "./components/DashboardKPICards";
 import CarryingAmountByClass from "./components/CarryingAmountByClass";
@@ -13,9 +13,44 @@ export default function AssetDashboardModule() {
 
   if (isLoading) {
     return (
-      <div className="flex flex-col items-center justify-center p-20 space-y-3">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-        <p className="text-xs text-muted-foreground">Loading asset metrics & alerts...</p>
+      <div className="p-6 md:p-8 space-y-6 max-w-[1400px] mx-auto bg-[#faf8f5]/40 min-h-screen">
+        <div className="space-y-2">
+          <Skeleton className="h-9 w-48" />
+          <Skeleton className="h-3.5 w-72" />
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div key={i} className="bg-card border rounded-xl p-4 space-y-3 shadow-2xs">
+              <Skeleton className="h-3 w-24" />
+              <Skeleton className="h-7 w-28" />
+            </div>
+          ))}
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-5 bg-card border rounded-xl p-5 space-y-4 shadow-2xs">
+            <Skeleton className="h-4 w-44" />
+            {Array.from({ length: 5 }).map((_, i) => (
+              <div key={i} className="space-y-2">
+                <div className="flex justify-between">
+                  <Skeleton className="h-3 w-28" />
+                  <Skeleton className="h-3 w-20" />
+                </div>
+                <Skeleton className="h-2 w-full rounded-full" />
+              </div>
+            ))}
+          </div>
+          <div className="lg:col-span-7 bg-card border rounded-xl p-5 space-y-3 shadow-2xs">
+            <Skeleton className="h-4 w-48" />
+            <Skeleton className="h-14 w-full rounded-lg" />
+            <Skeleton className="h-12 w-full rounded-lg" />
+          </div>
+        </div>
+        <div className="bg-card border rounded-xl p-5 space-y-3 shadow-2xs">
+          <Skeleton className="h-4 w-44" />
+          {Array.from({ length: 5 }).map((_, i) => (
+            <Skeleton key={i} className="h-10 w-full rounded-md" />
+          ))}
+        </div>
       </div>
     );
   }

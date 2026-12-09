@@ -1,5 +1,4 @@
 import React from "react";
-import Link from "next/link";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
 import type { ComplianceAlert } from "../types";
@@ -35,34 +34,24 @@ export default function ComplianceReviewAlerts({ alerts }: ComplianceReviewAlert
                 alert.message.includes("clearance") ||
                 alert.message.includes("physical count");
 
-              const containerClass = `block px-3.5 py-2.5 rounded-lg text-xs leading-relaxed border transition-colors ${
+              const containerClass = `block px-3.5 py-2.5 rounded-lg text-xs leading-relaxed border select-text ${
                 isBlue
-                  ? "bg-primary/10 text-primary border-primary/20 hover:bg-primary/15"
-                  : "bg-amber-500/10 text-amber-800 dark:text-amber-300 border-amber-500/25 hover:bg-amber-500/15"
+                  ? "bg-[#eef4ff] text-[#1e3a8a] border-[#dbeafe]"
+                  : "bg-[#fef9ee] text-[#854d0e] border-[#fef08a]/80"
               }`;
 
-              const inner = alert.assetTag ? (
-                <span>
-                  <span className="font-mono underline font-semibold mr-1.5">
-                    {alert.assetTag}
-                  </span>
-                  {alert.message}
-                </span>
-              ) : (
-                <span>{alert.message}</span>
-              );
-
-              if (alert.href) {
-                return (
-                  <Link key={alert.id} href={alert.href} className={containerClass}>
-                    {inner}
-                  </Link>
-                );
-              }
-
               return (
-                <div key={alert.id} className={containerClass}>
-                  {inner}
+                <div key={alert.id} className={containerClass} role="status">
+                  {alert.assetTag ? (
+                    <span>
+                      <span className="font-mono font-semibold mr-1.5">
+                        {alert.assetTag}
+                      </span>
+                      {alert.message}
+                    </span>
+                  ) : (
+                    <span>{alert.message}</span>
+                  )}
                 </div>
               );
             })}

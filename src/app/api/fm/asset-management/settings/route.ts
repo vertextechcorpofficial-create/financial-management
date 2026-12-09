@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { cachedDirectusList } from "../_lib/lookupCache";
 import type {
   AssetSettingsPayload,
   AssetClassRow,
@@ -102,9 +103,21 @@ export async function GET() {
       safeList<DirectusAssetSettings>("/items/asset_settings?limit=1"),
       safeList<DirectusAssetClass>("/items/asset_classes?filter[is_active][_eq]=1&sort=id&limit=200"),
       safeList<DirectusEventType>("/items/asset_event_types?sort=sort_order,id&limit=50"),
-      safeList<LookupOption>("/items/asset_depreciation_conventions?sort=sort_order,id&limit=20"),
-      safeList<LookupOption>("/items/asset_measurement_models?sort=sort_order,id&limit=20"),
-      safeList<LookupOption>("/items/asset_depreciation_methods?sort=sort_order,id&limit=20"),
+      cachedDirectusList<LookupOption>(
+        API_BASE_URL,
+        AUTH_HEADERS,
+        "/items/asset_depreciation_conventions?sort=sort_order,id&limit=20"
+      ),
+      cachedDirectusList<LookupOption>(
+        API_BASE_URL,
+        AUTH_HEADERS,
+        "/items/asset_measurement_models?sort=sort_order,id&limit=20"
+      ),
+      cachedDirectusList<LookupOption>(
+        API_BASE_URL,
+        AUTH_HEADERS,
+        "/items/asset_depreciation_methods?sort=sort_order,id&limit=20"
+      ),
       safeList<DirectusPeriodClose>(
         "/items/asset_period_closes?filter[reopened_at][_null]=true&sort=-closed_through&limit=1"
       ),
