@@ -14,8 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import type { CollectionSummaryReportDto, PouchReportDto } from "@/modules/financial-management/treasury/collection/report/hooks/useCollectionReport";
-import type { RawTreasuryPouch } from "@/modules/financial-management/treasury/collection/settlement/utils/settlement-printable-data";
+import type { CollectionSummaryReportDto, PouchReportDto } from "@/modules/financial-management/treasury/collection-posting/report/types";
 
 export type RelatedMemoReference = {
     type: "collection" | "invoice";
@@ -149,8 +148,8 @@ export function RelatedTransactionDetailDialog({
                     return;
                 }
 
-                const rawCollection = await getJson<RawTreasuryPouch>(
-                    `/api/fm/treasury/collections/${reference.id}`,
+                const rawCollection = await getJson<{ collectionDate?: string | null }>(
+                    `/api/fm/treasury/collection-posting/report/collections/${reference.id}`,
                     controller.signal,
                 );
                 const reportDate = rawCollection.collectionDate?.slice(0, 10);
@@ -160,7 +159,7 @@ export function RelatedTransactionDetailDialog({
 
                 const query = new URLSearchParams({ startDate: reportDate, endDate: reportDate });
                 const report = await getJson<CollectionSummaryReportDto>(
-                    `/api/fm/treasury/collections/report?${query.toString()}`,
+                    `/api/fm/treasury/collection-posting/report?${query.toString()}`,
                     controller.signal,
                 );
                 const matchedCollection = report.pouches?.find((pouch) => Number(pouch.id) === reference.id);
