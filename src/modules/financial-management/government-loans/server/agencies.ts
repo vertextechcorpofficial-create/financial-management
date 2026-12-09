@@ -38,11 +38,24 @@ const listItems = z.array(z.string().trim().max(160).regex(/^[^,]*$/, "Separate 
     });
   });
 
+const programPolicy = z.object({
+  program: z.string().trim().min(1, "Enter the loan program.").max(160),
+  referenceExample: nullableText(160),
+  paymentReferenceLabel: z.string().trim().max(80).optional().transform(value => value || "Payment reference"),
+  payoutOptions: listItems.default([]),
+  deadlineRule,
+  deadlineDay: z.number().int("Enter a whole deadline day.").nullable(),
+  penaltyBasis,
+  penaltyRatePercent: z.string().trim().nullable(),
+  reminderDays: z.number().int().min(0).max(30).default(5),
+});
+
 const settings = z.strictObject({
   displayName: z.string().trim().min(1, "Enter the display name.").max(160),
   fullName: z.string().trim().min(1, "Enter the full name.").max(160),
   agencyType,
   programs: listItems.refine(values => values.length > 0, "Enter at least one loan program."),
+  programPolicies: z.array(programPolicy).min(1, "Add at least one loan program.").max(100),
   referenceExample: nullableText(160),
   paymentReferenceLabel: z.string().trim().max(80).optional().transform(value => value || "Payment reference"),
   payoutOptions: listItems.default([]),
@@ -57,12 +70,18 @@ const settings = z.strictObject({
 });
 
 function validatePolicy(input: AgencySettings, context: z.RefinementCtx) {
-  if (input.deadlineRule === "FIXED_DAY" && (input.deadlineDay == null || input.deadlineDay < 1 || input.deadlineDay > 28)) {
-    context.addIssue({ code: "custom", path: ["deadlineDay"], message: "Enter the deadline day (1–28)." });
-  }
-  const rate = input.penaltyRatePercent ?? "";
-  if (input.penaltyBasis !== "NONE" && (!/^\d{1,8}(?:\.\d{1,2})?$/.test(rate) || Number(rate) <= 0)) {
-    context.addIssue({ code: "custom", path: ["penaltyRatePercent"], message: "Enter a positive penalty rate with up to two decimal places." });
+  const seen = new Set<string>();
+  for (const [index, row] of input.programPolicies.entries()) {
+    const key = row.program.toLowerCase();
+    if (seen.has(key)) context.addIssue({ code: "custom", path: ["programPolicies", index, "program"], message: "Use each loan program only once." });
+    seen.add(key);
+    if (row.deadlineRule === "FIXED_DAY" && (row.deadlineDay == null || row.deadlineDay < 1 || row.deadlineDay > 28)) {
+      context.addIssue({ code: "custom", path: ["programPolicies", index, "deadlineDay"], message: "Enter the deadline day (1–28)." });
+    }
+    const rate = row.penaltyRatePercent ?? "";
+    if (row.penaltyBasis !== "NONE" && (!/^\d{1,8}(?:\.\d{1,2})?$/.test(rate) || Number(rate) <= 0)) {
+      context.addIssue({ code: "custom", path: ["programPolicies", index, "penaltyRatePercent"], message: "Enter a positive penalty rate with up to two decimal places." });
+    }
   }
 }
 
@@ -85,6 +104,7 @@ const storedAgency = z.object({
   full_name: z.string(),
   agency_type: agencyType,
   programs: z.string(),
+  program_policies: z.unknown().nullable(),
   reference_example: z.string().nullable(),
   payment_reference_label: z.string(),
   payout_options: z.string().nullable(),
@@ -103,7 +123,22 @@ const fields = Object.keys(storedAgency.shape).join(",");
 const agencyRows = z.object({ data: z.array(storedAgency) });
 const formatRate = (value: string | number | null) => value == null ? null : Number(value).toFixed(2);
 
+function legacyProgramPolicies(row: z.infer<typeof storedAgency>): AgencySettings["programPolicies"] {
+  const payoutOptions = parseAgencyList(row.payout_options ?? "");
+  return parseAgencyList(row.programs).map(program => ({
+    program, referenceExample: row.reference_example, paymentReferenceLabel: row.payment_reference_label,
+    payoutOptions, deadlineRule: row.deadline_rule, deadlineDay: row.deadline_day,
+    penaltyBasis: row.penalty_basis, penaltyRatePercent: formatRate(row.penalty_rate_percent), reminderDays: row.reminder_days,
+  }));
+}
+
+function readProgramPolicies(row: z.infer<typeof storedAgency>) {
+  const parsed = z.array(programPolicy).safeParse(row.program_policies);
+  return parsed.success && parsed.data.length ? parsed.data : legacyProgramPolicies(row);
+}
+
 function toAgency(row: z.infer<typeof storedAgency>): Agency {
+  const programPolicies = readProgramPolicies(row);
   return {
     id: row.id,
     shortCode: row.short_code,
@@ -111,6 +146,7 @@ function toAgency(row: z.infer<typeof storedAgency>): Agency {
     fullName: row.full_name,
     agencyType: row.agency_type,
     programs: parseAgencyList(row.programs),
+    programPolicies,
     referenceExample: row.reference_example,
     paymentReferenceLabel: row.payment_reference_label,
     payoutOptions: parseAgencyList(row.payout_options ?? ""),
@@ -153,10 +189,24 @@ export async function listAgencies(params: URLSearchParams): Promise<AgencyPage>
 }
 
 function normalizePolicy(input: AgencyPolicy): AgencyPolicy {
+  const programPolicies = input.programPolicies.map(row => ({
+    ...row,
+    deadlineDay: row.deadlineRule === "FIXED_DAY" ? row.deadlineDay : null,
+    penaltyRatePercent: row.penaltyBasis === "NONE" ? null : formatRate(row.penaltyRatePercent),
+  }));
+  const first = programPolicies[0];
   return {
     ...input,
-    deadlineDay: input.deadlineRule === "FIXED_DAY" ? input.deadlineDay : null,
-    penaltyRatePercent: input.penaltyBasis === "NONE" ? null : formatRate(input.penaltyRatePercent),
+    programPolicies,
+    programs: programPolicies.map(row => row.program),
+    referenceExample: first.referenceExample,
+    paymentReferenceLabel: first.paymentReferenceLabel,
+    payoutOptions: first.payoutOptions,
+    deadlineRule: first.deadlineRule,
+    deadlineDay: first.deadlineDay,
+    penaltyBasis: first.penaltyBasis,
+    penaltyRatePercent: first.penaltyRatePercent,
+    reminderDays: first.reminderDays,
   };
 }
 
@@ -166,6 +216,7 @@ function writeFields(input: AgencyPolicy, actorId: number, now: string) {
     full_name: input.fullName,
     agency_type: input.agencyType,
     programs: input.programs.join(", "),
+    program_policies: input.programPolicies,
     reference_example: input.referenceExample,
     payment_reference_label: input.paymentReferenceLabel,
     payout_options: input.payoutOptions.join(", ") || null,

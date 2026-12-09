@@ -1,21 +1,22 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, Clock3, Inbox, SearchX } from "lucide-react";
+import { AlertTriangle, CalendarClock, CheckCircle2, Clock3, FileText, Inbox, SearchX, Users, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { date, dateTime, isCalendarDate, peso } from "@/modules/financial-management/cooperative/members/format";
 import { copyText } from "@/modules/financial-management/property-ledger/utils/clipboard";
-import { CardGridSkeleton, DetailSkeleton, EmptyState, MetricCard, MetricCardsSkeleton, StatusChip, TableRowsSkeleton } from "../../components/ui";
+import { DetailSkeleton, EmptyState, MetricCard, MetricCardsSkeleton, StatusChip, TableRowsSkeleton } from "../../components/ui";
 import { useLifecycleCommand, useLifecycleRead } from "../../loans/lifecycle-client";
 import type { listRemittanceDeductions, listRemittancePreparation, previewRemittancePreparation, readPreparedRemittance } from "../../server/remittance-preparation";
-import { maxRemittanceProofBytes, maxRemittanceSelection, remittanceChannels, remittancePenalty, remittanceStatuses, remittanceTotals,
+import { dayDifference, maxRemittanceProofBytes, maxRemittanceSelection, remittanceChannels, remittancePenalty, remittanceStatuses, remittanceTotals,
   type RemittanceChannel } from "./rules";
+import { AGENCY_TYPES } from "../agencies/types";
 
 const endpoint = "/api/fm/government-loans/remittances/preparation";
 type View = Awaited<ReturnType<typeof listRemittancePreparation>>;
@@ -28,24 +29,27 @@ const monthLabel = (month: string) => new Intl.DateTimeFormat("en-PH", {
   timeZone: "Asia/Manila", month: "short", year: "numeric",
 }).format(new Date(month + "-01T00:00:00Z"));
 
-function agencyTone(name: string) {
-  const value = name.toLowerCase();
-  if (value.includes("pag-ibig") || value.includes("hdmf")) return "border-orange-200 bg-orange-50 text-orange-800 dark:border-orange-900 dark:bg-orange-950/40 dark:text-orange-300";
-  if (value.includes("sss") || value.includes("social security")) return "border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300";
-  if (value.includes("bank")) return "border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-900 dark:bg-violet-950/40 dark:text-violet-300";
-  return "text-muted-foreground";
+const agencyTypeTone: Record<string, string> = {
+  GOVERNMENT: "border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300",
+  BANK: "border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-900 dark:bg-violet-950/40 dark:text-violet-300",
+  OTHER: "text-muted-foreground",
+};
+
+function AgencyCell({ row }: { row: Item }) {
+  return <div className="min-w-0">
+    <p className="break-words font-medium">{row.agency}</p>
+    <div className="mt-1 flex flex-wrap items-center gap-1">
+      <Badge variant="outline" className={agencyTypeTone[row.agencyType] ?? agencyTypeTone.OTHER}>{AGENCY_TYPES[row.agencyType]}</Badge>
+      <span className="font-mono text-xs text-muted-foreground">{row.agencyCode}</span>
+    </div>
+  </div>;
 }
 
-function AgencyBadge({ name, code }: { name: string; code: string }) {
-  return <Badge variant="outline" className={agencyTone(name)}>{code || name}</Badge>;
+function penaltyLabel(policy: Item["policy"]) {
+  return policy.penaltyBasis === "NONE" ? "No penalty" : `${policy.penaltyRatePercent ?? "0"}% · ${policy.penaltyBasis.replaceAll("_", " ").toLowerCase()}`;
 }
 
-function policyLabel(policy: Item["policy"]) {
-  const deadline = policy.deadlineRule === "FIXED_DAY" ? `day ${policy.deadlineDay} of the following month` : "end of the following month";
-  const penalty = policy.penaltyBasis === "NONE" ? "no penalty"
-    : `${policy.penaltyRatePercent}% · ${policy.penaltyBasis.replaceAll("_", " ").toLowerCase()}`;
-  return `${deadline} · ${penalty}`;
-}
+const deductionTypeLabel = (status: string) => status === "X" ? "Final pay" : status === "P" ? "Partial" : status === "F" ? "Not deducted" : "Regular";
 
 function statusDetail(row: Item) {
   if (row.status === "due" || row.status === "overdue" || row.status === "approved") return row.deadlineLabel;
@@ -85,9 +89,8 @@ export function IncludedDeductions({ url, initiallyExpanded = false }: { url: st
   const loaded = useLifecycleRead<Awaited<ReturnType<typeof listRemittanceDeductions>>>(expanded ? url + "&page=" + page : null, refresh);
   function copyList() {
     const rows = loaded?.data?.items ?? [];
-    const label = (status: string) => status === "X" ? "Final pay" : status === "P" ? "Partial" : "Full";
-    const csv = [["Employee", "Loan", "Result", "Withheld"],
-      ...rows.map(row => [row.employee, row.loanReference, label(row.status), row.amount])]
+    const csv = [["Member / Employee No.", "Employee", "Program", "Loan Account No.", "Type", "Amount"],
+      ...rows.map(row => [row.employeeId, row.employee, row.program, row.loanReference, deductionTypeLabel(row.status), row.amount])]
       .map(row => row.map(value => `"${String(value).replaceAll('"', '""')}"`).join(",")).join("\r\n");
     void copyText(csv).then(() => {
       setCopied(true);
@@ -102,7 +105,7 @@ export function IncludedDeductions({ url, initiallyExpanded = false }: { url: st
           <span className="min-w-0 flex-1">{loaded.error}</span>
           <Button type="button" variant="outline" size="sm" onClick={() => reload(value => value + 1)}>Retry</Button>
         </div>
-        : <div className="rounded-md border"><Table><TableBody><TableRowsSkeleton rows={4} columns={4} /></TableBody></Table></div>)}
+        : <div className="rounded-md border"><Table><TableBody><TableRowsSkeleton rows={4} columns={6} /></TableBody></Table></div>)}
       {loaded?.data && <>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-muted-foreground">{loaded.data.items.length} deduction line(s) on this page</p>
@@ -111,13 +114,15 @@ export function IncludedDeductions({ url, initiallyExpanded = false }: { url: st
           </Button>
         </div>
         <div className="rounded-md border"><Table>
-          <TableHeader><TableRow>{["Employee", "Loan", "Result", "Withheld"].map(label => <TableHead key={label}>{label}</TableHead>)}</TableRow></TableHeader>
+          <TableHeader><TableRow>{["Member / Employee No.", "Employee", "Program", "Loan Account No.", "Type", "Amount"].map(label =>
+            <TableHead key={label} className={label === "Amount" ? "text-right" : undefined}>{label}</TableHead>)}</TableRow></TableHeader>
           <TableBody>{loaded.data.items.map((row, index) => <TableRow key={row.loanId + ":" + row.status + ":" + index}>
-            <TableCell>{row.employee}</TableCell><TableCell>{row.loanReference}</TableCell>
-            <TableCell>{row.status === "X" ? "Final pay" : row.status === "P" ? "Partial" : "Full"}</TableCell>
+            <TableCell>{row.employeeId}</TableCell><TableCell>{row.employee}</TableCell>
+            <TableCell>{row.program}</TableCell><TableCell>{row.loanReference}</TableCell>
+            <TableCell>{deductionTypeLabel(row.status)}</TableCell>
             <TableCell className="text-right tabular-nums">{peso(row.amount)}</TableCell>
           </TableRow>)}
-            {!loaded.data.items.length && <TableRow><TableCell colSpan={4}>No withholding lines.</TableCell></TableRow>}
+            {!loaded.data.items.length && <TableRow><TableCell colSpan={6}>No withholding lines.</TableCell></TableRow>}
           </TableBody>
         </Table></div>
       </>}
@@ -317,33 +322,92 @@ function SavedRemittanceDialog({ id, close }: { id: string; close: () => void })
   </Dialog>;
 }
 
-function DeductionsDialog({ row, close }: { row: Item; close: () => void }) {
+function DeductionsDialog({ row, businessDate, close }: { row: Item; businessDate: string; close: () => void }) {
+  const [page, setPage] = useState(1);
+  const [refresh, reload] = useState(0);
+  const query = new URLSearchParams({ deductions: "1", agencyId: String(row.agencyId), month: row.month, page: String(page) });
+  const result = useLifecycleRead<Awaited<ReturnType<typeof listRemittanceDeductions>>>(endpoint + "?" + query, refresh);
+  const data = result?.data;
+  const items = data?.items ?? [];
+  const summary = data?.summary;
+  const agency = data?.agency;
+  const billing = data?.billing;
+  const remaining = businessDate ? dayDifference(businessDate, row.due) : null;
+  const deadlineDetail = remaining === null ? "Deadline unavailable" : remaining === 0 ? "Due today"
+    : remaining > 0 ? `In ${remaining} day(s)` : `${-remaining} day(s) late`;
+
   return <Dialog open onOpenChange={open => { if (!open) close(); }}>
-    <DialogContent className="flex max-h-[90dvh] flex-col overflow-hidden sm:max-w-4xl">
+    <DialogContent className="flex max-h-[90dvh] flex-col overflow-hidden sm:max-w-6xl">
       <DialogHeader>
-        <DialogTitle>Remittance list · {row.agency} · {row.month}</DialogTitle>
-        <DialogDescription>Withheld {money(row.withheld)} · due {date(row.due)} · {remittanceStatuses[row.status]}</DialogDescription>
+        <DialogTitle>Remittance list · {row.agency} · {monthLabel(row.month)}</DialogTitle>
+        <DialogDescription>{agency?.fullName ?? row.agency} · Employer No. {agency?.employerNumber ?? "Unavailable"}</DialogDescription>
       </DialogHeader>
-      <div className="min-h-0 overflow-y-auto px-1">
-        <IncludedDeductions url={endpoint + "?" + new URLSearchParams({ deductions: "1",
-          agencyId: String(row.agencyId), month: row.month })} initiallyExpanded />
+      <div className="min-h-0 space-y-3 overflow-y-auto px-1 text-sm">
+        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+          <MetricCard icon={Users} label="Employees" value={summary ? String(summary.employees) : "—"}
+            detail={summary ? `Regular ${summary.regular} · Partial ${summary.partial} · Final ${summary.final}` : "Loading…"} tone="sky" />
+          <MetricCard icon={Wallet} label="Total withheld" value={money(row.withheld)}
+            detail={summary ? summary.employees + " employee(s)" : "Loading…"} tone="emerald" />
+          <MetricCard icon={FileText} label="Agency billing" value={billing?.billed ? money(billing.billed) : "No billing"}
+            detail={billing ? `${billing.discrepancies} variance(s)` : agency ? "Agency does not send billing" : "Loading…"} tone="amber" />
+          <MetricCard icon={CalendarClock} label="Deadline" value={date(row.due)} detail={deadlineDetail}
+            tone={remaining !== null && remaining < 0 ? "rose" : "slate"} />
+        </div>
+        <section className="rounded-lg border p-3">
+          <h3 className="mb-2 text-sm font-semibold">REMIT TO</h3>
+          <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <div><dt className="text-xs text-muted-foreground">Agency / lender</dt>
+              <dd className="font-medium">{agency?.fullName ?? row.agency}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">Employer account</dt>
+              <dd className="font-medium">{agency?.employerNumber ?? "Unavailable"}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">Payment reference type</dt>
+              <dd className="font-medium">{agency?.paymentReferenceLabel ?? row.referenceLabel}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">Penalty if late</dt>
+              <dd className="font-medium">{penaltyLabel(row.policy)}</dd></div>
+          </dl>
+        </section>
+        {result?.error && <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
+          <span className="min-w-0 flex-1">{result.error}</span>
+          <Button type="button" variant="outline" size="sm" onClick={() => reload(value => value + 1)}>Retry</Button>
+        </div>}
+        {!data && !result?.error && <DetailSkeleton />}
+        {data && <>
+          <div className="overflow-x-auto rounded-lg border">
+            <Table>
+              <TableHeader><TableRow>{["Member / Employee No.", "Employee", "Program", "Loan Account No.", "Type", "Amount"].map(label =>
+                <TableHead key={label} className={label === "Amount" ? "text-right" : undefined}>{label}</TableHead>)}</TableRow></TableHeader>
+              <TableBody>
+                {items.map((item, index) => <TableRow key={item.loanId + ":" + item.status + ":" + index}>
+                  <TableCell>{item.employeeId}</TableCell><TableCell>{item.employee}</TableCell><TableCell>{item.program}</TableCell>
+                  <TableCell>{item.loanReference}</TableCell><TableCell>{deductionTypeLabel(item.status)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{peso(item.amount)}</TableCell>
+                </TableRow>)}
+                {!items.length && <TableRow><TableCell colSpan={6}>No withholding lines.</TableCell></TableRow>}
+              </TableBody>
+              <TableFooter><TableRow>
+                <TableCell colSpan={5}>Total withheld</TableCell>
+                <TableCell className="text-right tabular-nums">{money(summary?.total ?? "0.00")}</TableCell>
+              </TableRow></TableFooter>
+            </Table>
+          </div>
+          {(page > 1 || data.hasMore) && <nav aria-label="Remittance list pages" className="flex flex-wrap items-center justify-end gap-2">
+            <Button type="button" size="sm" variant="outline" disabled={page === 1} onClick={() => setPage(value => value - 1)}>Previous</Button>
+            <span className="text-sm text-muted-foreground">Page {page}</span>
+            <Button type="button" size="sm" variant="outline" disabled={!data.hasMore} onClick={() => setPage(value => value + 1)}>Next</Button>
+          </nav>}
+        </>}
       </div>
     </DialogContent>
   </Dialog>;
 }
 
-type ViewMode = "cards" | "rows";
-
-function RemittanceSkeleton({ cards }: { cards: boolean }) {
+function RemittanceSkeleton() {
   return <div className="space-y-3" aria-busy="true" aria-label="Loading remittances">
-    {cards
-      ? <CardGridSkeleton count={6} height="h-40" />
-      : <div className="rounded-md border"><Table><TableBody><TableRowsSkeleton rows={6} columns={8} /></TableBody></Table></div>}
+    <div className="rounded-md border"><Table><TableBody><TableRowsSkeleton rows={6} columns={8} /></TableBody></Table></div>
   </div>;
 }
 
 export function RemittancePreparationModule() {
-  const [viewMode, setViewMode] = useState<ViewMode>("cards");
   const [month, setMonth] = useState("");
   const [agencyId, setAgencyId] = useState("");
   const [status, setStatus] = useState("");
@@ -356,9 +420,8 @@ export function RemittancePreparationModule() {
   const [listRow, setListRow] = useState<Item>();
   const [refresh, setRefresh] = useState(0);
   const skipUrlWrite = useRef(true);
-  const grouped = viewMode === "cards";
   const query = new URLSearchParams({ page: String(page), ...(month ? { month } : {}), ...(agencyId ? { agencyId } : {}), ...(status ? { status } : {}),
-    ...(grouped ? { grouped: "1" } : {}), ...(!grouped && !showAll && !status ? { action: "1" } : {}) });
+    ...(!showAll && !status ? { action: "1" } : {}) });
   const result = useLifecycleRead<View>(endpoint + "?" + query, refresh);
   const data = result?.data;
   const items = data?.items ?? [];
@@ -369,18 +432,9 @@ export function RemittancePreparationModule() {
   const activeFilters = [month, agencyId, status].filter(Boolean).length;
   const reload = () => setRefresh(value => value + 1);
 
-  const groups = new Map<number, { agencyId: number; agency: string; agencyCode: string; policy: Item["policy"]; rows: Item[] }>();
-  for (const row of items) {
-    const group = groups.get(row.agencyId) ?? { agencyId: row.agencyId, agency: row.agency, agencyCode: row.agencyCode, policy: row.policy, rows: [] };
-    group.rows.push(row);
-    groups.set(row.agencyId, group);
-  }
-  const agencyGroups = [...groups.values()];
-
   useEffect(() => {
     const syncFromLocation = () => {
       const params = new URLSearchParams(window.location.search);
-      setViewMode(params.get("view") === "rows" ? "rows" : "cards");
       setMonth(params.get("month") ?? "");
       setAgencyId(params.get("agencyId") ?? "");
       setStatus(params.get("status") ?? "");
@@ -397,7 +451,6 @@ export function RemittancePreparationModule() {
     if (skipUrlWrite.current) { skipUrlWrite.current = false; return; }
     const params = new URLSearchParams(window.location.search);
     const setOrDelete = (key: string, value: string) => value ? params.set(key, value) : params.delete(key);
-    setOrDelete("view", viewMode === "rows" ? "rows" : "");
     setOrDelete("month", month);
     setOrDelete("agencyId", agencyId);
     setOrDelete("status", status);
@@ -407,7 +460,7 @@ export function RemittancePreparationModule() {
     const target = window.location.pathname + (search ? "?" + search : "") + window.location.hash;
     const current = window.location.pathname + window.location.search + window.location.hash;
     if (target !== current) window.history.replaceState(window.history.state, "", target);
-  }, [month, agencyId, status, page, showAll, viewMode]);
+  }, [month, agencyId, status, page, showAll]);
 
   function toggle(row: Item) {
     setSelection(current => current.some(item => item.key === row.key)
@@ -426,12 +479,6 @@ export function RemittancePreparationModule() {
     setMonth(""); setAgencyId(""); setStatus(""); setPage(1); setShowAll(false);
   }
 
-  function changeView(next: ViewMode) {
-    setViewMode(next);
-    setPage(1);
-    setShowAll(false);
-  }
-
   function openPreparing() {
     setPreparing(true);
   }
@@ -445,11 +492,6 @@ export function RemittancePreparationModule() {
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex gap-1" role="group" aria-label="Remittance view">
-          {([["cards", "Agency cards"], ["rows", "All rows"]] as const).map(([value, label]) =>
-            <Button key={value} type="button" size="sm" variant={viewMode === value ? "default" : "outline"}
-              aria-pressed={viewMode === value} onClick={() => changeView(value)}>{label}</Button>)}
-        </div>
         <Button variant="outline" onClick={reload}>Refresh</Button>
       </div>
     </div>
@@ -468,14 +510,14 @@ export function RemittancePreparationModule() {
           <NativeSelect value={status} onChange={event => { setStatus(event.target.value); setPage(1); }}>
             <option value="">All statuses</option>{Object.entries(remittanceStatuses).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </NativeSelect></label>
-        {!grouped && <label className="flex items-center gap-2 self-end py-2 text-sm">
+        <label className="flex items-center gap-2 self-end py-2 text-sm">
           <input type="checkbox" className="size-4 accent-primary" checked={!showAll} disabled={!!status}
             onChange={event => setShowAll(!event.target.checked)} />Action needed only
-        </label>}
+        </label>
         {activeFilters > 0 && <Button type="button" variant="ghost" size="sm" onClick={clearFilters}>Clear filters</Button>}
       </div>
     </div>
-    {!data && !result?.error && <RemittanceSkeleton cards={grouped} />}
+    {!data && !result?.error && <RemittanceSkeleton />}
     {!data && result?.error && <div className="flex flex-wrap items-center gap-2 text-sm">
       <p role="alert" className="text-destructive">{result.error}</p>
       <Button variant="outline" size="sm" onClick={reload}>Retry</Button>
@@ -485,61 +527,9 @@ export function RemittancePreparationModule() {
         title={activeFilters ? "No agency-months match these filters" : "No agency-months need remittance right now"}
         description={activeFilters ? "Try a different filter or clear the filters." : "Remittances appear here when Payroll confirms withholding."}
         action={activeFilters ? <Button variant="outline" size="sm" onClick={clearFilters}>Clear filters</Button>
-          : !grouped ? <Button variant="outline" size="sm" onClick={() => setShowAll(true)}>Show all months</Button> : undefined} />
+          : <Button variant="outline" size="sm" onClick={() => setShowAll(true)}>Show all months</Button>} />
     </div>}
-    {data && items.length > 0 && grouped && <div className="space-y-3">
-      {agencyGroups.map(group => {
-        const groupRows = group.rows;
-        const groupSelectable = groupRows.filter(row => row.canSelect);
-        const allGroupSelected = groupSelectable.length > 0 && groupSelectable.every(row => selection.some(item => item.key === row.key));
-        const liability = remittanceTotals(groupRows.filter(row => row.withheld !== null && row.status !== "approved")
-          .map(row => ({ withheld: row.withheld!, penalty: null }))).withheld;
-        return <article key={group.agencyId} className="rounded-xl border bg-card p-4 shadow-xs">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <AgencyBadge name={group.agency} code={group.agencyCode} />
-                <h3 className="break-all font-semibold">{group.agency}</h3>
-              </div>
-              <p className="mt-1 text-xs text-muted-foreground">{policyLabel(group.policy)}</p>
-            </div>
-            <div className="text-right">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Withheld, not yet remitted</p>
-              <p className="text-xl font-semibold tabular-nums">{peso(liability)}</p>
-            </div>
-          </div>
-          <div className="mt-3 overflow-x-auto rounded-md border">
-            <Table>
-              <TableHeader><TableRow>
-                <TableHead className="w-10"><input type="checkbox" className="size-4 accent-primary" aria-label={`Select all ${group.agency} months`}
-                  checked={allGroupSelected} disabled={!groupSelectable.length} onChange={() => toggleRows(groupRows)} /></TableHead>
-                {["Month", "Withheld", "Due", "Status", "Paid", "Reference", "Penalty", "Action"].map(label =>
-                  <TableHead key={label} className={label === "Withheld" || label === "Penalty" ? "text-right" : undefined}>{label}</TableHead>)}
-              </TableRow></TableHeader>
-              <TableBody>{groupRows.map(row => {
-                const checked = selection.some(item => item.key === row.key);
-                return <TableRow key={row.key}>
-                  <TableCell>{row.canSelect && <input type="checkbox" className="size-4 accent-primary" aria-label={"Select " + row.agency + " " + row.month}
-                    checked={checked} disabled={!checked && selection.length >= maxRemittanceSelection} onChange={() => toggle(row)} />}</TableCell>
-                  <TableCell className="whitespace-nowrap">{monthLabel(row.month)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{money(row.withheld)}</TableCell>
-                  <TableCell className="whitespace-nowrap">{date(row.due)}</TableCell>
-                  <TableCell><StatusBadge row={row} /></TableCell>
-                  <TableCell className="whitespace-nowrap">{row.payment ? date(row.payment.paymentDate) : "—"}</TableCell>
-                  <TableCell className="font-mono text-xs">{row.payment?.reference ?? "—"}</TableCell>
-                  <TableCell className="text-right tabular-nums">{row.payment ? money(row.payment.penalty) : "—"}</TableCell>
-                  <TableCell><div className="flex flex-wrap gap-1">
-                    <Button size="sm" variant="outline" onClick={() => setListRow(row)}>List</Button>
-                    {row.payment && <Button size="sm" variant="ghost" onClick={() => setDetailId(row.payment?.id)}>View</Button>}
-                  </div></TableCell>
-                </TableRow>;
-              })}</TableBody>
-            </Table>
-          </div>
-        </article>;
-      })}
-    </div>}
-    {data && items.length > 0 && !grouped && <>
+    {data && items.length > 0 && <>
       <div className="hidden overflow-x-auto rounded-md border md:block">
         <Table>
           <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-card">
@@ -555,7 +545,7 @@ export function RemittancePreparationModule() {
             return <TableRow key={row.key}>
               <TableCell>{row.canSelect && <input type="checkbox" className="size-4 accent-primary" aria-label={"Select " + row.agency + " " + row.month}
                 checked={checked} disabled={!checked && selection.length >= maxRemittanceSelection} onChange={() => toggle(row)} />}</TableCell>
-              <TableCell><AgencyBadge name={row.agency} code={row.agencyCode} /></TableCell>
+              <TableCell><AgencyCell row={row} /></TableCell>
               <TableCell className="whitespace-nowrap">{monthLabel(row.month)}</TableCell>
               <TableCell className="text-right tabular-nums">{money(row.withheld)}</TableCell>
               <TableCell className="whitespace-nowrap">{date(row.due)}</TableCell>
@@ -575,7 +565,7 @@ export function RemittancePreparationModule() {
         const checked = selection.some(item => item.key === row.key);
         return <article key={row.key} className="space-y-3 rounded-lg border p-3 text-sm">
           <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0"><AgencyBadge name={row.agency} code={row.agencyCode} /><p className="mt-1 text-xs text-muted-foreground">Payroll month {monthLabel(row.month)}</p></div>
+            <div className="min-w-0"><AgencyCell row={row} /><p className="mt-1 text-xs text-muted-foreground">Payroll month {monthLabel(row.month)}</p></div>
             {row.canSelect ? <label className="flex items-center gap-2 text-xs">
               <input type="checkbox" className="size-4 accent-primary" aria-label={"Select " + row.agency + " " + row.month}
                 checked={checked} disabled={!checked && selection.length >= maxRemittanceSelection} onChange={() => toggle(row)} />Select
@@ -597,7 +587,7 @@ export function RemittancePreparationModule() {
         </article>;
       })}</div>
     </>}
-    {!grouped && (page > 1 || data?.hasMore) && <nav aria-label="Remittance pages" className="flex items-center gap-2">
+    {(page > 1 || data?.hasMore) && <nav aria-label="Remittance pages" className="flex items-center gap-2">
       <Button size="sm" variant="outline" disabled={page === 1} onClick={() => setPage(value => value - 1)}>Previous</Button>
       <span className="text-sm">Page {page}</span>
       <Button size="sm" variant="outline" disabled={!data?.hasMore} onClick={() => setPage(value => value + 1)}>Next</Button>
@@ -616,6 +606,6 @@ export function RemittancePreparationModule() {
         setPreparing(false); setSelection([]); toast.success("Remittances submitted for approval."); reload();
       }} />}
     {detailId && <SavedRemittanceDialog id={detailId} close={() => setDetailId(undefined)} />}
-    {listRow && <DeductionsDialog row={listRow} close={() => setListRow(undefined)} />}
+    {listRow && <DeductionsDialog row={listRow} businessDate={data?.businessDate ?? ""} close={() => setListRow(undefined)} />}
   </section>;
 }

@@ -17,11 +17,24 @@ export const PENALTY_BASES = {
 
 export const AGENCY_PAGE_SIZE = 50;
 
+export type AgencyProgramPolicy = {
+  program: string;
+  referenceExample: string | null;
+  paymentReferenceLabel: string;
+  payoutOptions: string[];
+  deadlineRule: keyof typeof DEADLINE_RULES;
+  deadlineDay: number | null;
+  penaltyBasis: keyof typeof PENALTY_BASES;
+  penaltyRatePercent: string | null;
+  reminderDays: number;
+};
+
 export type AgencySettings = {
   displayName: string;
   fullName: string;
   agencyType: keyof typeof AGENCY_TYPES;
   programs: string[];
+  programPolicies: AgencyProgramPolicy[];
   referenceExample: string | null;
   paymentReferenceLabel: string;
   payoutOptions: string[];
@@ -49,6 +62,7 @@ export const AGENCY_HISTORY_FIELDS = {
   fullName: "Full name",
   agencyType: "Agency type",
   programs: "Loan programs",
+  programPolicies: "Loan programs and remittance policies",
   referenceExample: "Reference example",
   paymentReferenceLabel: "Payment reference label",
   payoutOptions: "Payout options",
@@ -71,7 +85,7 @@ export const AGENCY_HISTORY_ACTIONS = {
 } as const;
 
 export type AgencyHistoryField = keyof typeof AGENCY_HISTORY_FIELDS;
-export type AgencyHistoryValue = string | number | boolean | string[] | null;
+export type AgencyHistoryValue = string | number | boolean | string[] | AgencyProgramPolicy[] | null;
 export type AgencyHistoryValues = Partial<Record<AgencyHistoryField, AgencyHistoryValue>>;
 
 export type AgencyHistoryEntry = {
