@@ -170,6 +170,39 @@ export type PolicyState = {
   accounts: PolicyAccount[];
   mappings: PolicyMapping[];
 };
+
+/**
+ * A published policy version stores the whole editor state. The snapshot has the
+ * same shape as `PolicyState`, so the history viewer can reuse the policy UI
+ * projections.
+ */
+export const policySnapshotSchema = z.object({
+  revision,
+  settings: settingsSchema.nullable(),
+  products: z.array(z.intersection(productSchema, z.object({ id, code: z.string() }))),
+  documentTypes: z.array(z.intersection(documentTypeSchema, z.object({ id, code: z.string() }))),
+  documentRules: z.array(z.intersection(documentRuleSchema, z.object({ id }))),
+  accounts: z.array(z.intersection(accountSchema, z.object({ id }))),
+  mappings: z.array(z.intersection(mappingSchema, z.object({ id }))),
+});
+export type PolicySnapshot = z.output<typeof policySnapshotSchema>;
+
+export type PolicyVersionStatus = "ACTIVE" | "ARCHIVED";
+
+export type PolicyVersionSummary = {
+  id: number;
+  versionNumber: number;
+  label: string;
+  revision: number;
+  status: PolicyVersionStatus;
+  effectiveAt: string;
+  summary: string | null;
+  createdBy: number | null;
+  createdByName: string | null;
+  createdAt: string;
+};
+
+export type PolicyVersionDetail = PolicyVersionSummary & { snapshot: PolicySnapshot };
 export type HistoryEntry = {
   id: number;
   revision: number;

@@ -10,9 +10,15 @@ import {
   CFSStatementLine,
   CFSSummaryResponse,
 } from "../types";
-import { CFS_ENTITIES } from "../constants/sample-data";
 import { getLiveCashFlowSummary } from "../services/cash-flow-direct.service";
 import { transformSummaryToDirectCFSData, createEmptyCFSData } from "../utils/cfs-direct-transformer";
+import {
+  buildAnnualPeriod,
+  buildMonthlyPeriod,
+  buildQuarterlyPeriod,
+  buildCustomPeriod,
+  computeCFSComparison,
+} from "../utils/cfs-periods";
 
 interface CashFlowStudioContextType {
   filters: CFSFilterState;
@@ -35,18 +41,11 @@ interface CashFlowStudioContextType {
 const CashFlowStudioContext = createContext<CashFlowStudioContextType | undefined>(undefined);
 
 export function CashFlowStudioProvider({ children }: { children: ReactNode }) {
+  const initialPeriod = buildAnnualPeriod(2026, "previous_year");
   const [filters, setFilters] = useState<CFSFilterState>({
-    viewBy: "Annually",
-    periodDate: "2026-06-30",
-    periodLabel: "FY 2026 H1",
-    dateRangeLabel: "Jan 1 – Jun 30, 2026",
-    startDate: "2026-01-01",
-    endDate: "2026-06-30",
+    ...initialPeriod,
     compare: false,
     compareOption: "previous_year",
-    comparePeriodLabel: "Previous year (FY 2025)",
-    compareStartDate: "2025-01-01",
-    compareEndDate: "2025-06-30",
     entity: "GRP",
     showChangeColumns: true,
     simulateUnmapped: false,
@@ -67,7 +66,7 @@ export function CashFlowStudioProvider({ children }: { children: ReactNode }) {
         isConsolidated: liveSummaryData.companyCode === "GRP",
       };
     }
-    return CFS_ENTITIES.find((e) => e.code === filters.entity) || {
+    return {
       code: filters.entity,
       name: filters.entity === "GRP" ? "Group (Combined before eliminations)" : filters.entity,
       isConsolidated: filters.entity === "GRP",
@@ -126,43 +125,22 @@ export function CashFlowStudioProvider({ children }: { children: ReactNode }) {
   }, [liveSummaryData, liveComparisonData, currentEntity, filters.endDate, lastUpdated]);
 
   const setViewBy = (viewBy: CFSViewBy) => {
-    let periodLabel = "FY 2026 H1";
-    let dateRangeLabel = "Jan 1 – Jun 30, 2026";
-    let comparePeriodLabel = "Previous year (FY 2025)";
-    let startDate = "2026-01-01";
-    let endDate = "2026-06-30";
-    let compareStartDate = "2025-01-01";
-    let compareEndDate = "2025-06-30";
-
-    if (viewBy === "Monthly") {
-      periodLabel = "May 2026";
-      dateRangeLabel = "May 1 – May 31, 2026";
-      comparePeriodLabel = "Previous month (Apr 2026)";
-      startDate = "2026-05-01";
-      endDate = "2026-05-31";
-      compareStartDate = "2026-04-01";
-      compareEndDate = "2026-04-30";
-    } else if (viewBy === "Quarterly") {
-      periodLabel = "Q1 2026";
-      dateRangeLabel = "Jan 1 – Mar 31, 2026";
-      comparePeriodLabel = "Previous quarter (Q4 2025)";
-      startDate = "2026-01-01";
-      endDate = "2026-03-31";
-      compareStartDate = "2025-10-01";
-      compareEndDate = "2025-12-31";
-    }
-
-    setFilters((prev) => ({
-      ...prev,
-      viewBy,
-      periodLabel,
-      dateRangeLabel,
-      comparePeriodLabel,
-      startDate,
-      endDate,
-      compareStartDate,
-      compareEndDate,
-    }));
+    setFilters((prev) => {
+      const refYear = Number(prev.startDate.slice(0, 4)) || 2026;
+      const refMonth = Number(prev.startDate.slice(5, 7)) || 1;
+      let computed;
+      if (viewBy === "Monthly") {
+        computed = buildMonthlyPeriod(refYear, refMonth, prev.compareOption);
+      } else if (viewBy === "Quarterly") {
+        const q = Math.floor((refMonth - 1) / 3) + 1;
+        computed = buildQuarterlyPeriod(refYear, q, prev.compareOption);
+      } else if (viewBy === "Custom") {
+        computed = buildCustomPeriod(prev.startDate, prev.endDate, prev.compareOption);
+      } else {
+        computed = buildAnnualPeriod(refYear, prev.compareOption);
+      }
+      return { ...prev, ...computed };
+    });
   };
 
   const setPeriodDate = (periodDate: string, periodLabel: string) => {
@@ -174,10 +152,10 @@ export function CashFlowStudioProvider({ children }: { children: ReactNode }) {
   };
 
   const setCompareOption = (compareOption: CFSCompareOption) => {
-    let comparePeriodLabel = "Previous year (FY 2025)";
-    if (compareOption === "previous_period") comparePeriodLabel = "Previous period";
-    if (compareOption === "custom") comparePeriodLabel = "Custom period";
-    setFilters((prev) => ({ ...prev, compareOption, comparePeriodLabel }));
+    setFilters((prev) => {
+      const comp = computeCFSComparison(prev.viewBy, prev.startDate, prev.endDate, compareOption);
+      return { ...prev, compareOption, ...comp };
+    });
   };
 
   const setEntity = (entity: CFSEntityCode) => {

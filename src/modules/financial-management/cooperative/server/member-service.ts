@@ -16,10 +16,12 @@ import {
   documentsToView,
   latestPayrollReference,
   loadMemberDataset,
+  memberPolicyFor,
   memberRegisterStatus,
   membershipDocumentStatus,
   percentOfCents,
   readPostedPayroll,
+  readMembershipPosting,
   readSavingsEntries,
   readStatementMember,
   signedCentsToAmount,
@@ -27,6 +29,7 @@ import {
   type MemberDataset,
 } from "./member-read";
 import { readSavingsStatement, statementPeriod } from "./member-statement";
+import { readPolicyVersions } from "./policy-versions";
 import { privateCooperativeFolder } from "./document-storage";
 import type {
   EnrollmentCheck,
@@ -88,10 +91,10 @@ function enrollmentPay(
   };
 }
 
-function documentStatus(dataset: MemberDataset, membershipId: number) {
+function documentStatus(dataset: MemberDataset, membership: { id: number; policy_version_id: number | null }) {
   return membershipDocumentStatus(
-    dataset.policy.requiredDocuments,
-    (dataset.documentsByMembership.get(membershipId) ?? []).map(row => row.document_type_id),
+    memberPolicyFor(dataset, membership).requiredDocuments,
+    (dataset.documentsByMembership.get(membership.id) ?? []).map(row => row.document_type_id),
   );
 }
 
@@ -112,7 +115,7 @@ function itemForEmployee(dataset: MemberDataset, userId: number): RegisterItem {
     agreementNo: agreement?.agreement_no ?? null,
     joinedAt: current?.joined_at ?? null,
     savingsBalance: current?.savings_balance ?? null,
-    documents: current ? documentStatus(dataset, current.id) : null,
+    documents: current ? documentStatus(dataset, current) : null,
     hasCurrent,
     activeEmployee: employee.active,
     canEnroll: employee.active && !hasCurrent,
@@ -370,6 +373,7 @@ export async function buildEnrollmentCheck(draft: EnrollmentDraft, loadedDataset
     employeeId: employee.userId,
     employeeNumber: employee.employeeNumber,
     policyRevision: policy.revision,
+    policyVersionId: policy.policyVersionId,
     payroll: payroll.state === "verified" ? payroll : null,
     signedAt,
     savingsPerCutoff,
@@ -462,37 +466,23 @@ export async function submitMembership(payload: unknown, actor: { actorId: numbe
   return { ...result, check };
 }
 
-async function readPosting(journalId: number | null) {
-  if (!journalId) return { journalNo: null, orNo: null };
-  const journalQuery = new URLSearchParams({
-    fields: "journal_no", limit: "1", filter: JSON.stringify({ id: { _eq: journalId } }),
-  });
-  const receiptQuery = new URLSearchParams({
-    fields: "or_no", limit: "1", filter: JSON.stringify({ journal_id: { _eq: journalId } }),
-  });
-  const [journal, receipt] = await Promise.all([
-    readDirectusItems("cooperative_journals", journalQuery),
-    readDirectusItems("cooperative_official_receipts", receiptQuery),
-  ]);
-  const journals = z.object({ data: z.array(z.object({ journal_no: z.string() })) }).parse(journal).data;
-  const receipts = z.object({ data: z.array(z.object({ or_no: z.string() })) }).parse(receipt).data;
-  return { journalNo: journals[0]?.journal_no ?? null, orNo: receipts[0]?.or_no ?? null };
-}
-
 export async function getMemberDetail(userId: number): Promise<MemberDetail> {
   const dataset = await loadMemberDataset();
   const item = itemForEmployee(dataset, userId);
   const current = dataset.currentByUser.get(userId);
   const agreement = current ? dataset.agreementByMembership.get(current.id) : undefined;
-  const documents: MemberDocument[] = current ? documentsToView(dataset, current.id) : [];
+  const policy = current ? memberPolicyFor(dataset, current) : dataset.policy;
+  const documents: MemberDocument[] = current ? documentsToView(dataset, current.id, policy) : [];
   const asOf = todayManila();
-  const [payroll, savingsEntries, posting, loanViews, withdrawalSource] = await Promise.all([
+  const [payroll, savingsEntries, posting, loanViews, withdrawalSource, version] = await Promise.all([
     latestPayrollReference(userId, asOf),
     current ? readSavingsEntries(current.id) : [],
-    readPosting(current?.journal_id ?? null),
+    readMembershipPosting(current?.journal_id ?? null),
     current ? readMemberLoans([current.id], asOf, true) : null,
     current ? readWithdrawalBalances([current.id]) : null,
+    current?.policy_version_id ? readPolicyVersions([current.policy_version_id]).catch(() => new Map()) : new Map(),
   ]);
+  const versionDetail = current?.policy_version_id ? version.get(current.policy_version_id) : undefined;
   let withdrawals: MemberDetail["withdrawals"] = null;
   if (current && withdrawalSource) {
     if (withdrawalSource.state === "ready") {
@@ -537,7 +527,7 @@ export async function getMemberDetail(userId: number): Promise<MemberDetail> {
     withdrawalsUnavailable: true,
   };
   if (current && payroll.state === "verified") {
-    const floor = floorCents(dataset.policy, payroll.grossPay);
+    const floor = floorCents(policy, payroll.grossPay);
     takeHome = await memberPayrollAssessment({
       userId, membershipId: current.id, savings: current.savings_per_cutoff, payroll, floor, loans, asOf,
     }, loanViews?.state === "ready" ? loanViews.data : []);
@@ -551,13 +541,25 @@ export async function getMemberDetail(userId: number): Promise<MemberDetail> {
       agreementNo: agreement.agreement_no,
       signedAt: agreement.signed_at,
       policyRevision: agreement.policy_revision,
+      policyVersionId: agreement.policy_version_id,
       termsSnapshot: agreement.terms_snapshot,
       createdAt: agreement.created_at,
     } : null,
-    policy: dataset.policy,
+    policy,
     documents,
     documentStorageReady,
-    requiredDocuments: dataset.policy.requiredDocuments,
+    requiredDocuments: policy.requiredDocuments,
+    policyVersion: current?.policy_version_id ? {
+      versionId: current.policy_version_id,
+      label: versionDetail?.label ?? policy.policyVersionLabel ?? `Policy ${current.policy_version_id}`,
+      status: versionDetail?.status ?? "ACTIVE",
+      effectiveAt: versionDetail?.effectiveAt ?? "",
+      assignedAt: current.policy_version_assigned_at
+        ? (current.policy_version_assigned_at.endsWith("Z") ? current.policy_version_assigned_at : `${current.policy_version_assigned_at}Z`)
+        : null,
+      assignedByName: current.policy_version_assigned_by_name,
+      isActive: (versionDetail?.status ?? "ACTIVE") === "ACTIVE",
+    } : null,
     savingsEntries,
     payroll,
     takeHome: { ...takeHome, withdrawalsUnavailable: withdrawals?.state !== "ready" || withdrawals.data.availableSavings === null },

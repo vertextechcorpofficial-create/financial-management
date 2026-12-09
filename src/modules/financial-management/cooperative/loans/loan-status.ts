@@ -2,6 +2,7 @@ import { statusText } from "../members/format";
 
 // Loan status labels. The stored value stays REJECTED; only the wording changes.
 export const LOAN_STATUS_LABEL: Record<string, string> = {
+  DRAFT: "Draft",
   PENDING: "For approval",
   APPROVED: "For release",
   ACTIVE: "Active",

@@ -20,7 +20,7 @@ const EMPTY: AssetRegistryResponse = {
   total: 0,
   page: 1,
   pageSize: 10,
-  lookups: { classes: [], offices: [], fundSources: [], conditions: [] },
+  lookups: { classes: [], offices: [], fundSources: [], conditions: [], itemTypes: [] },
 };
 
 export function useAssetRegistry(initial?: Partial<AssetRegistryQuery>) {
@@ -32,7 +32,7 @@ export function useAssetRegistry(initial?: Partial<AssetRegistryQuery>) {
     sort: "property_no",
     dir: "asc",
     page: 1,
-    pageSize: 10,
+    pageSize: 50,
     ...initial,
   });
   const [data, setData] = React.useState<AssetRegistryResponse>(EMPTY);

@@ -70,9 +70,9 @@ export function withPeriodEvents(registers, periods, history) {
     const month = dateOnly(period.month_start).slice(0, 7);
     next.periods[month] = { ...next.periods[month], closedAt: period.closed_at ?? null };
   }
-  next.periodEvents = history.sort((a, b) => Number(a.id) - Number(b.id)).map(row => ({
+  next.periodEvents = [...history].sort((a, b) => +new Date(a.occurred_at) - +new Date(b.occurred_at) || Number(a.id) - Number(b.id)).map(row => ({
     id: Number(row.id), month: dateOnly(row.month_start).slice(0, 7), actor: Number(row.actor),
-    action: row.action, entryId: row.entry_id, reason: row.reason, occurredAt: row.occurred_at,
+    action: row.action, entryId: row.source_entry_id ?? row.entry_id, reason: row.reason, occurredAt: row.occurred_at,
   }));
   for (const event of next.periodEvents) {
     const period = next.periods[event.month] ??= { closedAt: null };

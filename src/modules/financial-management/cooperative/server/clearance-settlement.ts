@@ -5,12 +5,12 @@ import { calculateSettlement } from "../console/clearance/settlement-calculation
 import { projectLoanLedger } from "../loans/loan-activity";
 import { amountToCents } from "../loans/loan-schedule";
 import { prepareSettlementEntries, type ReviewedLoan, type SettlementJournalDraft } from "./clearance-journals";
-import { ClearanceError, readClearance, type ClearanceRow } from "./clearance-store";
+import { ClearanceError, readClearance, readClearancePolicy, type ClearanceRow } from "./clearance-store";
 import { readDirectusItems } from "./directus";
 import { loanDigest, loanPostingEnabled } from "./loan-commands";
 import { LoanError, readMemberLoans, type MemberLoanView } from "./loans";
 import { readPostedSavingsThrough, todayManila } from "./member-read";
-import { getPolicies } from "./policies";
+import { missingClearanceDocumentIssue } from "../console/clearance/document-requirements";
 import { readWithdrawalRequests } from "./withdrawal-store";
 
 const latest = "9999-12-31";
@@ -81,7 +81,7 @@ export async function reviewSettlement(id: number) {
   const date = row.separation_date;
   const memberId = row.membership_id.id;
   const [policy, savings, source, documents, pending] = await Promise.all([
-    getPolicies(), loadSavings(memberId, date), readMemberLoans([memberId], latest), activeDocuments(id),
+    readClearancePolicy(row), loadSavings(memberId, date), readMemberLoans([memberId], latest), activeDocuments(id),
     readWithdrawalRequests({ membership_id: { _eq: memberId }, status: { _eq: "PENDING" } }, -1),
   ]);
   if (source.state !== "ready") throw new ClearanceError(503, source.message);
@@ -93,6 +93,8 @@ export async function reviewSettlement(id: number) {
   const annualRate = policy.settings?.exitSavingsAnnualRates?.[date.slice(0, 4)] ?? null;
   const savedPay = clearanceFinalPay(row);
   const finalPay = documents.some(file => file.id === savedPay?.documentId) ? savedPay : null;
+  const calculationFinalPay = finalPay?.amount ?? row.final_pay_available ?? null;
+  const finalPayPending = row.final_pay_available !== null && finalPay === null;
   const required = policy.documentRules.filter(rule => rule.isActive && rule.scope === "CLEARANCE")
     .filter(rule => !documents.some(file => file.document_type_id === rule.documentTypeId))
     .flatMap(rule => {
@@ -101,8 +103,8 @@ export async function reviewSettlement(id: number) {
     });
   const issues: string[] = [];
   const warnings = required.filter(rule => rule.enforcement === "WARN").map(rule => rule.name);
-  const blocks = required.filter(rule => rule.enforcement === "BLOCK").map(rule => rule.name);
-  if (blocks.length) issues.push("Attach required documents before settlement. " + blocks.join(", "));
+  const documentIssue = missingClearanceDocumentIssue(required);
+  if (documentIssue) issues.push(documentIssue);
   if (!finalPay) issues.push("Verify the final-pay amount against an active document. Enter zero if no amount is available.");
   if (annualRate === null) issues.push("Set the approved annual savings rate for the separation year.");
   if (estimated) issues.push("Posting becomes available on the separation date.");
@@ -116,7 +118,7 @@ export async function reviewSettlement(id: number) {
   if (later.length) issues.push("Reconcile the listed activity dated after separation before posting.");
 
   const amounts = calculateSettlement({
-    separationDate: date, savings, annualRate, finalPay: finalPay?.amount ?? null,
+    separationDate: date, savings, annualRate, finalPay: calculationFinalPay,
     penaltiesFirst: policy.settings?.paymentOrder === "PENALTIES_FIRST",
     loans: reviewed.map(({ view, ledger, position }) => ({
       id: view.loan.id, reference: view.loan.loanNo, kind: view.loan.productKind,
@@ -140,7 +142,8 @@ export async function reviewSettlement(id: number) {
   const withdrawals = pending.map(request => ({ id: request.id, reference: request.reference, amount: request.amount }))
     .sort((a, b) => a.id - b.id);
   const fingerprint = loanDigest([id, row.revision, row.membership_id.savings_revision,
-    views.map(({ loan, revision }) => [loan.id, revision]), policy.revision, date, postingDate, documents, withdrawals, finalPay, amounts, journals]);
+    views.map(({ loan, revision }) => [loan.id, revision]), policy.revision, date, postingDate, documents, withdrawals,
+    finalPay, finalPayPending, amounts, journals]);
   const account = (id: number) => {
     const match = policy.accounts.find(row => row.id === id);
     return match ? `${match.code} · ${match.name}` : String(id);
@@ -149,6 +152,7 @@ export async function reviewSettlement(id: number) {
     row, amounts, journals, provision, reviewed, views, policyRevision: policy.revision, withdrawals, documents,
     preview: {
       ...amounts, finalPay: finalPay && { amount: finalPay.amount, source: finalPay.source, reference: finalPay.reference },
+      finalPayPending, finalPayEntered: row.final_pay_available,
       caseRevision: row.revision, separationDate: date, estimated, calculatedAt: now.toISOString(),
       postingDate, confirmable: !issues.length, fingerprint, issues, warnings, later, withdrawals,
       journalPreview: journals.map(({ category, amount, pairs }) => ({

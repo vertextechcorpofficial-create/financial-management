@@ -51,11 +51,9 @@ export function VarianceModule() {
   const provisionalList = board.provisional ?? [];
 
   const ruleText = policy.sustainedRule
-    ? `Percentage KPIs confirm after ${policy.confirmPeriods} ${
-        policy.confirmPeriods === 1 ? "period" : "periods"
-      } in a row over threshold, or at once at ${policy.spikeMultiple}× threshold.`
-    : "Any single period over threshold confirms a breach.";
-  const deadlineText = `Memos are due ${policy.memoDeadlineDays} business days after period close. Absolute limits confirm immediately.`;
+    ? `Confirms after ${policy.confirmPeriods} ${policy.confirmPeriods === 1 ? "period" : "periods"} over threshold or ${policy.spikeMultiple}× spike.`
+    : "Single period over threshold confirms a breach.";
+  const deadlineText = `Memos due ${policy.memoDeadlineDays} business days after close.`;
 
   const handleScan = async () => {
     try {
@@ -82,9 +80,8 @@ export function VarianceModule() {
   return (
     <div className="space-y-4">
       <BoardHeader
-        eyebrow="Management Analytics · Remediation"
         title="Variance Protocol"
-        subtitle="Each confirmed breach needs a root-cause memo and an accountable owner position by the deadline. Missing memos escalate to the company GM, then to Group ExCo."
+        subtitle="Confirmed breaches requiring a root-cause memo and owner."
         meta={
           failedRead ? undefined : (
             <>
@@ -92,7 +89,7 @@ export function VarianceModule() {
                 As of {board.asOf || "today"}
               </span>
               <span className="rounded-full border border-border/70 bg-muted/50 px-2.5 py-1 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
-                {board.open} {board.open === 1 ? "open" : "open"}
+                {board.open} open
               </span>
               <span className="rounded-full border border-border/70 bg-muted/50 px-2.5 py-1 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
                 {board.overdue} past deadline
@@ -116,14 +113,14 @@ export function VarianceModule() {
         }
       />
 
-      <ErpSlaContextStrip period={period} />
+      <ErpSlaContextStrip period={period} companyCode={searchParams.get("company") || "ALL"} />
 
       {variance.error ? (
-        <Callout tone="danger" title="The board could not be read">
+        <Callout tone="danger" title="Unable to load exception register">
           {variance.error}
           {failedRead
-            ? " Nothing is drawn from that read, because an empty register and a clean month look the same."
-            : " Figures below reflect the last successful read."}
+            ? " Retry to load the register."
+            : " Showing figures from the last successful load."}
         </Callout>
       ) : null}
 
@@ -133,7 +130,7 @@ export function VarianceModule() {
             <Panel>
               <PanelHead
                 title="Variance calculator"
-                description="Test a reading against its target under the policy in force."
+                description="Test a reading against current policy."
               />
               <div className="border-t border-border/60" />
               <VarianceCalculator policy={policy} />
@@ -142,7 +139,6 @@ export function VarianceModule() {
             <Panel>
               <PanelHead
                 title="Remediation pipeline"
-                description="Where every exception on the register stands right now."
                 count={`${board.total} ${board.total === 1 ? "exception" : "exceptions"}`}
               />
               <div className="grid gap-x-5 gap-y-4 border-t border-border/60 px-4 py-4 sm:grid-cols-3">
@@ -162,7 +158,6 @@ export function VarianceModule() {
                   <div className="mt-1.5">
                     <StackBar
                       height={10}
-                      legend
                       segments={STAGES.map((stage) => ({
                         label: stage.label,
                         tone: stage.tone,
@@ -197,7 +192,7 @@ export function VarianceModule() {
           <Panel>
             <PanelHead
               title="Exception register"
-              description="Confirmed and recurrent breaches requiring an accountable owner position, root-cause memo, and post-fix verification readings."
+              description="Confirmed and recurrent breaches."
               count={`${board.total} ${board.total === 1 ? "exception" : "exceptions"}`}
             />
             <VarianceFilters
@@ -227,14 +222,14 @@ export function VarianceModule() {
               title="Provisional breaches & forecast risk"
               description={
                 policy.sustainedRule
-                  ? `Watchlist KPIs over threshold awaiting confirmation (${policy.confirmPeriods} consecutive periods or ${policy.spikeMultiple}× spike), plus KPIs with ≥60% predicted breach risk. No memo required until confirmed.`
-                  : "Strict single-period mandate is enabled; watchlist shows forecast breach risks ≥60%."
+                  ? `Watchlist KPIs (${policy.confirmPeriods} periods or ${policy.spikeMultiple}× spike) and ≥60% forecast risk.`
+                  : "Forecast breach risks ≥60%."
               }
               count={provisionalList.length}
             />
             {provisionalList.length === 0 ? (
               <p className="px-4 py-6 text-center text-xs text-muted-foreground">
-                No provisional breach or elevated forecast risk detected in this scope.
+                No provisional breaches or forecast risks.
               </p>
             ) : (
               <div className="overflow-x-auto">

@@ -11,10 +11,12 @@ import {
 import { cooperativeDirectus, CooperativeDirectusError } from "./directus";
 import { loanDigest, nextCooperativeNumbers, type LoanActor } from "./loan-commands";
 import { todayManila } from "./member-read";
+import { readActivePolicyVersionId } from "./policy-versions";
 import { findSavingsCommand } from "./savings-commands";
 
 const details = z.object({
   separationDate: z.iso.date(), reason: clearanceReason, notes: z.string().trim().max(300).default(""),
+  finalPay: money.nullable().default(null),
 });
 const key = z.object({ requestKey: z.uuid() });
 const expected = key.extend({ revision: z.number().int().nonnegative() });
@@ -93,12 +95,15 @@ export async function startClearance(body: unknown, actor: LoanActor): Promise<C
     const now = new Date();
     const at = cooperativeAuditTime(now);
     const [series] = await nextCooperativeNumbers(Number(todayManila(now).slice(0, 4)), ["CL"]);
+    const policyVersion = await readActivePolicyVersionId().catch(() => null);
     const result = { id, reference: series.number, revision: 0, status: "DRAFT" as const };
     try {
       await mutate(null, {
         id, clearance_no: result.reference, membership_id: { id: data.memberId, savings_revision: membershipRevision + 1 },
         open_member_id: data.memberId, status: result.status,
-        separation_date: data.separationDate, reason: data.reason, notes: data.notes || null, revision: result.revision,
+        policy_version_id: policyVersion?.id ?? null,
+        separation_date: data.separationDate, reason: data.reason, notes: data.notes || null,
+        final_pay_available: data.finalPay, revision: result.revision,
         created_at: at, created_by: actor.actorId, updated_at: at, updated_by: actor.actorId,
         number_series_id: series.ref, last_command_id: {
           ...receipt(cmd, actor, result, now),
@@ -106,7 +111,7 @@ export async function startClearance(body: unknown, actor: LoanActor): Promise<C
         },
         last_event_id: event(actor, id, {
           action: cmd.type, after: { reference: result.reference, memberId: data.memberId, status: result.status,
-            reason: data.reason, separationDate: data.separationDate, notes: data.notes || null },
+            reason: data.reason, separationDate: data.separationDate, notes: data.notes || null, finalPay: data.finalPay },
         }, now),
       });
       return { ...result, duplicate: false };
@@ -181,21 +186,25 @@ async function applyClearanceChange(
   return writeClearanceChange(cmd, row, actor, now, prepared.changes, prepared.audit, prepared.status);
 }
 
-const noVerifiedPay = { final_pay_available: null, final_pay_evidence: null };
+const noVerifiedEvidence = { final_pay_evidence: null };
 
 export async function editClearance(id: number, body: unknown, actor: LoanActor) {
   const data = parse(editInput, body);
   const cmd = command("CLEARANCE_UPDATED", data.requestKey, actor, [id, data]);
   return applyClearanceChange(cmd, id, data.revision, actor, async row => {
-    const reset = data.separationDate !== row.separation_date && row.final_pay_evidence !== null;
+    const reset = (data.separationDate !== row.separation_date || data.finalPay !== row.final_pay_available)
+      && row.final_pay_evidence !== null;
     return {
-      changes: { separation_date: data.separationDate, reason: data.reason, notes: data.notes || null, ...(reset ? noVerifiedPay : {}) },
+      changes: {
+        separation_date: data.separationDate, reason: data.reason, notes: data.notes || null,
+        final_pay_available: data.finalPay, ...(reset ? noVerifiedEvidence : {}),
+      },
       audit: {
         action: cmd.type,
         before: { reason: row.reason, separationDate: row.separation_date, notes: row.notes,
-          ...(reset ? { finalPay: row.final_pay_available, evidence: row.final_pay_evidence } : {}) },
+          finalPay: row.final_pay_available, evidence: row.final_pay_evidence },
         after: { reason: data.reason, separationDate: data.separationDate, notes: data.notes || null,
-          ...(reset ? { finalPay: null, evidence: null } : {}) },
+          finalPay: data.finalPay, ...(reset ? { evidence: null } : {}) },
       },
     };
   });
@@ -243,11 +252,11 @@ export async function changeClearanceDocuments(
     return {
       changes: {
         documents: upload ? documents : { update: documents.update.map(file => ({ ...file, clearance_id: id })) },
-        ...(reset ? noVerifiedPay : {}),
+        ...(reset ? noVerifiedEvidence : {}),
       },
       audit: reset ? {
         action: "CLEARANCE_FINAL_PAY_RESET", before: { finalPay: row.final_pay_available, evidence: row.final_pay_evidence },
-        after: { finalPay: null, evidence: null }, reason: "Supporting document removed.",
+        after: { finalPay: row.final_pay_available, evidence: null }, reason: "Supporting document removed.",
       } : undefined,
     };
   });

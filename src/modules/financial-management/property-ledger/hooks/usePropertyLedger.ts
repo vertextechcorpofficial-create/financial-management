@@ -5,6 +5,7 @@ import { portfolioSchema, type LedgerState, type Portfolio } from "../types";
 import { ledgerService } from "../services/client";
 import type { LedgerPage } from "../navigation";
 import { assertRegistrations } from "../utils/registration";
+import type { PolicyScope } from "../types";
 
 export function usePropertyLedger(page: LedgerPage = "dashboard") {
   const [state, setState] = useState<LedgerState | null>(null);
@@ -24,7 +25,7 @@ export function usePropertyLedger(page: LedgerPage = "dashboard") {
     }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [page, refreshKey]);
-  async function save(portfolio: Portfolio) {
+  async function save(portfolio: Portfolio, policyScope?: Pick<PolicyScope, "entityId" | "group">) {
     if (!state || busy.current || loading) { toast.info("Wait for the current request to finish"); return false; }
     if (!["land-register", "building-register", "accounting-policies"].includes(page)) { toast.error("This view is read-only. Open the appropriate register to save changes."); return false; }
     const parsed = portfolioSchema.safeParse(portfolio);
@@ -33,7 +34,7 @@ export function usePropertyLedger(page: LedgerPage = "dashboard") {
     catch (error) { toast.error(error instanceof Error ? error.message : "Invalid registration"); return false; }
     busy.current = true; setSaving(true);
     try {
-      const result = await ledgerService.save(state.revision, parsed.data, page);
+      const result = await ledgerService.save(state.revision, parsed.data, page, policyScope);
       setState({ ...state, revision: result.revision, portfolio: parsed.data });
       toast.success("Property Ledger saved");
       // Refresh master-company data without discarding a successful save on read failure.

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { TableFooter } from "../../shared/TableFooter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -103,7 +104,7 @@ export function CountTab({
   }
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="text-sm font-medium">Yearly physical count</div>
@@ -225,7 +226,7 @@ export function CountTab({
         </div>
       ) : null}
 
-      <div className="rounded-md border">
+      <div className="mt-1 min-h-0 flex-1 overflow-auto rounded-xl border border-border/70 bg-card/40">
         <table className="w-full text-sm">
           <thead className="sticky top-0 z-10 bg-background">
             <tr className="border-b bg-muted/40 text-left">
@@ -262,6 +263,8 @@ export function CountTab({
           </tbody>
         </table>
       </div>
+
+      <TableFooter page={1} pageSize={50} total={visible.length} onPageChange={() => undefined} noun="count" />
 
       {openId ? (
         <CountSheet countId={openId} canCount={canCount} onClose={() => setOpenId(null)} setError={setError} onChanged={load} />

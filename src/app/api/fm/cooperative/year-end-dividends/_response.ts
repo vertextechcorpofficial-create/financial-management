@@ -12,7 +12,8 @@ export async function withDividends(run: (actor: Access) => Promise<unknown>) {
     response = Response.json({ message: access.message }, { status: access.status });
   } else {
     try {
-      response = Response.json(await run(access));
+      const result = await run(access);
+      response = result instanceof Response ? result : Response.json(result);
     } catch (error) {
       response = error instanceof MemberError
         ? Response.json({ message: error.message, code: error.code,

@@ -75,14 +75,17 @@ const TONE: Record<string, Tone> = {
 export function AnalyticsTaxonomyPanel({
   rows,
   allOptions = [],
+  companyCode = "ALL",
 }: {
   rows: CatalogRow[];
   allOptions?: CatalogOption[];
+  companyCode?: string;
 }) {
   const [tierIdx, setTierIdx] = useState(0);
   const [selectedKpiId, setSelectedKpiId] = useState<string>("");
   const [detail, setDetail] = useState<CatalogDetail | null>(null);
   const [loadedKpiId, setLoadedKpiId] = useState<string>("");
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [recoveryPct, setRecoveryPct] = useState(50);
 
   const activeKpiId = selectedKpiId || (allOptions[0] ? String(allOptions[0].id) : rows[0] ? String(rows[0].kpi.id) : "");
@@ -95,12 +98,14 @@ export function AnalyticsTaxonomyPanel({
       .then((res) => {
         if (!cancelled) {
           setDetail(res);
+          setFetchError(null);
           setLoadedKpiId(activeKpiId);
         }
       })
-      .catch(() => {
+      .catch((cause) => {
         if (!cancelled) {
           setDetail(null);
+          setFetchError(cause instanceof Error ? cause.message : "Failed to load KPI series.");
           setLoadedKpiId(activeKpiId);
         }
       });
@@ -207,6 +212,10 @@ export function AnalyticsTaxonomyPanel({
           <div className="flex items-center gap-2 py-8 text-xs text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" /> Loading KPI series…
           </div>
+        ) : fetchError ? (
+          <Callout tone="danger" title="Failed to load KPI series">
+            {fetchError}
+          </Callout>
         ) : !detail || !kpi ? (
           <p className="py-6 text-center text-xs text-muted-foreground">Select a KPI above to inspect its tier output.</p>
         ) : (
@@ -309,10 +318,11 @@ export function AnalyticsTaxonomyPanel({
                   kpiKey={kpi.kpi_key}
                   period={latest?.period ?? phtToday().slice(0, 7)}
                   sourceCodes={kpi.source_codes}
+                  companyCode={companyCode}
                 />
                 {kpi.domain === "WORKFORCE" ? (
                   <Callout tone="info" title="Data Privacy Act (RA 10173)">
-                    WorkSync attendance records are aggregated to unit and company level to protect employee personal data.
+                    Aggregated to unit and company level to protect personal data.
                   </Callout>
                 ) : null}
               </div>
@@ -366,7 +376,7 @@ export function AnalyticsTaxonomyPanel({
                     </div>
                     {(fc.breachProbability ?? 0) > 0.6 ? (
                       <Callout tone="danger" title="High breach probability (>60%)">
-                        Consider initiating preventive action before the variance confirms.
+                        Initiate preventive action before variance confirms.
                       </Callout>
                     ) : null}
                   </>
@@ -376,17 +386,17 @@ export function AnalyticsTaxonomyPanel({
 
             {tier.key === "presc" ? (
               <div className="space-y-4">
-                <Callout tone="primary" title={`Suggested owner: ${kpi.owner_position ?? "Company General Manager"}`}>
+                <Callout tone="primary" title={`Owner: ${kpi.owner_position ?? "Company General Manager"}`}>
                   {detail.status.memoRequired
-                    ? "This KPI is currently in breach. File a root-cause memo in Variance Protocol and monitor post-fix readings until verified closed."
-                    : "KPI is within tolerance. Use the sensitivity slider below to model impact of operational adjustments."}
+                    ? "In breach — file a root-cause memo in Variance Protocol."
+                    : "Within tolerance. Adjust slider to model recovery."}
                 </Callout>
                 <div className="rounded-lg border border-border/60 p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <div>
-                      <p className="text-sm font-semibold">Scenario: sensitivity analysis</p>
+                      <p className="text-sm font-semibold">Sensitivity Analysis</p>
                       <p className="text-xs text-muted-foreground">
-                        Drag to model what percentage of the variance gap is removed by remediation.
+                        Share of variance gap removed by remediation.
                       </p>
                     </div>
                     <Badge variant="outline" className="font-mono tabular-nums">

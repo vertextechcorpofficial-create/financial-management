@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { readPettyCash } from "../../_spring";
+import { readPrintCompany } from "../../_company";
 import { proxySpring } from "@/app/api/fm/financial-statements/adjusting-journal-entries/_spring";
 import { reportPdf, certificatePdf } from "../_print";
 export const runtime = "nodejs";
@@ -8,7 +9,7 @@ type Context = { params: Promise<{ resource: string[] }> };
 const reports = "(?:vouchers|funds|reps|ewt|journal|tb|counts|audit|gl-lines|voucher-lines|fund-master|liquidation|custodian-accountability|gl-reconciliation)", id = "[1-9]\\d{0,17}";
 export async function GET(request: NextRequest, context: Context) {
   const path = (await context.params).resource.join("/"), query = request.nextUrl.searchParams.toString(), tail = query ? `?${query}` : "";
-  const allowed = /^(metadata|overview|current-position|audit\/verify|lookups\/(funds|accounts|payees))$/.test(path) || new RegExp(`^(tables|print|print-data|export)/${reports}$`).test(path) || new RegExp(`^audit/${id}$`).test(path) || new RegExp(`^certificates/${id}(?:/print)?$`).test(path);
+  const allowed = /^(metadata|companies|overview|current-position|audit\/verify|lookups\/(funds|accounts|payees|personnel))$/.test(path) || new RegExp(`^(tables|print|print-data|export)/${reports}$`).test(path) || new RegExp(`^companies/${id}/signatory$`).test(path) || new RegExp(`^audit/${id}$`).test(path) || new RegExp(`^certificates/${id}(?:/print)?$`).test(path);
   if (!allowed) return missing();
   if (path.startsWith("export/")) {
     const source = await proxySpring(`/api/petty-cash/reports/${path}${tail}`, { headers: { Accept: "text/csv, application/json" }, cache: "no-store", signal: AbortSignal.any([request.signal, AbortSignal.timeout(60_000)]) });
@@ -19,13 +20,30 @@ export async function GET(request: NextRequest, context: Context) {
   const source = await readPettyCash(`reports/${sourcePath}${tail}`, { signal: request.signal }, undefined, 60_000);
   if (!print || !source.ok) return source;
   try {
-    const data = await source.json(), bytes = path.startsWith("print/") ? reportPdf(data) : certificatePdf(data), headers = new Headers(source.headers);
+    const data = await source.json(), isReport = path.startsWith("print/");
+    if (isReport) {
+      const rawCompanyId = Number(data?.filters?.companyId), rawFundId = Number(data?.filters?.fundId);
+      const companyId = Number.isSafeInteger(rawCompanyId) && rawCompanyId > 0 ? rawCompanyId : null;
+      const fundId = Number.isSafeInteger(rawFundId) && rawFundId > 0 ? rawFundId : null;
+      const company = await readPrintCompany({ workspace: "reports", companyId, fundId });
+      if (company instanceof Response) return company;
+      data.company = company;
+    } else {
+      const rawCompanyId = Number(data?.snapshot?.companyId), rawFundId = Number(data?.snapshot?.fundId);
+      const companyId = Number.isSafeInteger(rawCompanyId) && rawCompanyId > 0 ? rawCompanyId : null;
+      const fundId = Number.isSafeInteger(rawFundId) && rawFundId > 0 ? rawFundId : null;
+      const company = await readPrintCompany({ workspace: "reports", companyId, fundId });
+      if (company instanceof Response) return company;
+      data.snapshot.company = { ...(data.snapshot.company || {}), ...company };
+    }
+    const bytes = isReport ? reportPdf(data) : certificatePdf(data), headers = new Headers(source.headers);
     headers.set("Content-Type", "application/pdf"); headers.set("Content-Disposition", `inline; filename="petty-cash-${path.replace(/\//g, "-")}.pdf"`); headers.set("Cache-Control", "private, no-store"); headers.set("X-Content-Type-Options", "nosniff"); headers.delete("Content-Length"); return new NextResponse(Buffer.from(bytes), { headers });
   } catch { return NextResponse.json({ code: "FOUNDATION_UNAVAILABLE", message: "Unable to generate the report PDF. Retry the document link." }, { status: 503, headers: { "Cache-Control": "no-store" } }); }
 }
 function missing() { return NextResponse.json({ code: "NOT_FOUND", message: "Unknown Petty Cash report resource." }, { status: 404, headers: { "Cache-Control": "no-store" } }); }
 export async function POST(request: NextRequest, context: Context) {
-  if ((await context.params).resource.join("/") !== "certificates") return missing();
-  try { const body = JSON.stringify(await request.json()); return readPettyCash("reports/certificates", { method: "POST", body, signal: request.signal }); }
+  const path = (await context.params).resource.join("/");
+  if (path !== "certificates" && !new RegExp(`^(companies/${id}/signatory|funds/${id}/company)$`).test(path)) return missing();
+  try { const body = JSON.stringify(await request.json()); return readPettyCash(`reports/${path}`, { method: "POST", body, signal: request.signal }); }
   catch { return NextResponse.json({ code: "INVALID_REQUEST", message: "Send a valid certificate request." }, { status: 400, headers: { "Cache-Control": "no-store" } }); }
 }

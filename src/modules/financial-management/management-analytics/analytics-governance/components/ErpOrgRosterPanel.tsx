@@ -1,49 +1,91 @@
 "use client";
 
-import { Panel, PanelHead, SampleBadge } from "./BoardKit";
+import { useSearchParams } from "next/navigation";
+import { Panel, PanelHead } from "./BoardKit";
 import { useErpEndpoint } from "./useErpEndpoint";
 import { StatusBadge } from "./StatusBadge";
 
+interface OrgUnit {
+  companyCode?: string;
+  unitCode: string;
+  name: string;
+  site: string;
+  activeHeadcount?: number;
+  active?: boolean;
+}
+
 interface UnitsPayload {
   sample?: boolean;
+  companyCode?: string;
   sites?: string[];
-  units?: Array<{ unitCode: string; name: string; site: string; activeHeadcount?: number; active?: boolean }>;
+  units?: OrgUnit[];
+  companies?: UnitsPayload[];
+}
+
+interface OrgPosition {
+  companyCode?: string;
+  positionCode: string;
+  title: string;
+  department?: string;
+  isVacant?: boolean;
+  incumbent?: { fullName?: string; userId?: string } | null;
+  effectiveRecipient?: { fullName?: string; isFallback?: boolean } | null;
 }
 
 interface PositionsPayload {
   sample?: boolean;
-  positions?: Array<{
-    positionCode: string;
-    title: string;
-    department?: string;
-    isVacant?: boolean;
-    incumbent?: { fullName?: string; userId?: string } | null;
-    effectiveRecipient?: { fullName?: string; isFallback?: boolean } | null;
-  }>;
+  companyCode?: string;
+  positions?: OrgPosition[];
+  companies?: PositionsPayload[];
+}
+
+function flattenUnits(data: UnitsPayload | null): OrgUnit[] {
+  if (!data) return [];
+  if (data.companies?.length) {
+    return data.companies.flatMap((c) =>
+      (c.units ?? []).map((u) => ({ ...u, companyCode: u.companyCode ?? c.companyCode })),
+    );
+  }
+  return data.units ?? [];
+}
+
+function flattenPositions(data: PositionsPayload | null): OrgPosition[] {
+  if (!data) return [];
+  if (data.companies?.length) {
+    return data.companies.flatMap((c) =>
+      (c.positions ?? []).map((p) => ({ ...p, companyCode: p.companyCode ?? c.companyCode })),
+    );
+  }
+  return data.positions ?? [];
 }
 
 export function ErpOrgRosterPanel() {
-  const units = useErpEndpoint<UnitsPayload>("org/units");
-  const positions = useErpEndpoint<PositionsPayload>("org/positions");
+  const searchParams = useSearchParams();
+  const companyCode = searchParams.get("company") || "ALL";
+  const units = useErpEndpoint<UnitsPayload>("org/units", { companyCode });
+  const positions = useErpEndpoint<PositionsPayload>("org/positions", { companyCode });
 
   if (!units.loading && !positions.loading && !units.available && !positions.available) {
     return null;
   }
 
+  const allUnits = flattenUnits(units.data);
+  const allPositions = flattenPositions(positions.data);
+
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <Panel>
         <PanelHead
-          title="Organisational Units & Sites (ERP)"
-          description="Units used for Diagnostic breakdowns and RA 10173 Workforce aggregation."
-          count={units.data?.units?.length}
-          right={units.sample ? <SampleBadge /> : null}
+          title="ERP Units & Sites"
+          description="Diagnostic and workforce rollup units."
+          count={allUnits.length}
+          right={null}
         />
         <div className="overflow-x-auto px-4 py-2">
           {units.loading ? (
             <p className="py-4 text-xs text-muted-foreground">Loading ERP units…</p>
-          ) : !units.available || !units.data?.units?.length ? (
-            <p className="py-4 text-xs text-muted-foreground">Units endpoint not available on this server yet.</p>
+          ) : !units.available || !allUnits.length ? (
+            <p className="py-4 text-xs text-muted-foreground">No ERP units available.</p>
           ) : (
             <table className="w-full text-xs">
               <thead>
@@ -54,9 +96,16 @@ export function ErpOrgRosterPanel() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/50">
-                {units.data.units.map((u) => (
-                  <tr key={u.unitCode}>
-                    <td className="py-2 pr-3 font-medium">{u.name}</td>
+                {allUnits.map((u) => (
+                  <tr key={`${u.companyCode ?? ""}-${u.unitCode}`}>
+                    <td className="py-2 pr-3 font-medium">
+                      <span>{u.name}</span>
+                      {u.companyCode ? (
+                        <span className="ml-1.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                          {u.companyCode}
+                        </span>
+                      ) : null}
+                    </td>
                     <td className="py-2 pr-3 text-muted-foreground">{u.site}</td>
                     <td className="py-2 text-right font-mono tabular-nums">{u.activeHeadcount ?? "—"}</td>
                   </tr>
@@ -69,16 +118,16 @@ export function ErpOrgRosterPanel() {
 
       <Panel>
         <PanelHead
-          title="Accountable HR Positions & GM Fallback"
-          description="Remediation owners resolve by position; vacant roles escalate to General Manager."
-          count={positions.data?.positions?.length}
-          right={positions.sample ? <SampleBadge /> : null}
+          title="HR Positions & Fallback"
+          description="Vacant roles escalate to General Manager."
+          count={allPositions.length}
+          right={null}
         />
         <div className="overflow-x-auto px-4 py-2">
           {positions.loading ? (
             <p className="py-4 text-xs text-muted-foreground">Loading HR positions…</p>
-          ) : !positions.available || !positions.data?.positions?.length ? (
-            <p className="py-4 text-xs text-muted-foreground">Positions endpoint not available on this server yet.</p>
+          ) : !positions.available || !allPositions.length ? (
+            <p className="py-4 text-xs text-muted-foreground">No HR positions available.</p>
           ) : (
             <table className="w-full text-xs">
               <thead>
@@ -89,10 +138,15 @@ export function ErpOrgRosterPanel() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/50">
-                {positions.data.positions.map((p) => (
-                  <tr key={p.positionCode}>
+                {allPositions.map((p) => (
+                  <tr key={`${p.companyCode ?? ""}-${p.positionCode}`}>
                     <td className="py-2 pr-3">
                       <span className="font-medium">{p.title}</span>
+                      {p.companyCode ? (
+                        <span className="ml-1.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                          {p.companyCode}
+                        </span>
+                      ) : null}
                       {p.department ? <span className="block text-[11px] text-muted-foreground">{p.department}</span> : null}
                     </td>
                     <td className="py-2 pr-3 text-muted-foreground">

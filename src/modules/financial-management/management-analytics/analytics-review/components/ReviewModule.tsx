@@ -195,7 +195,8 @@ function ActiveItemWorkspace({
   useEffect(() => {
     if (!exception?.kpi_id) return;
     let cancelled = false;
-    fetch(`/api/fm/management-analytics/tiers/${exception.kpi_id}`, { cache: "no-store" })
+    const qs = new URLSearchParams({ period, companyCode: exception.companyCode || "ALL" });
+    fetch(`/api/fm/management-analytics/tiers/${exception.kpi_id}?${qs.toString()}`, { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((body: {
         data?: {
@@ -220,7 +221,7 @@ function ActiveItemWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [exception?.kpi_id, exception?.dp]);
+  }, [exception?.kpi_id, exception?.dp, exception?.companyCode, period]);
 
   const activePreview = exception && kpiPreview?.kpiId === exception.kpi_id ? kpiPreview : null;
 
@@ -320,7 +321,12 @@ function ActiveItemWorkspace({
             </div>
           ) : null}
 
-          <ErpFormulaPanel kpiKey={exception.kpiKey} period={period} sourceCodes={exception.sourceCodes} />
+          <ErpFormulaPanel
+            kpiKey={exception.kpiKey}
+            period={period}
+            sourceCodes={exception.sourceCodes}
+            companyCode={exception.companyCode}
+          />
 
           <div className="grid gap-3 rounded-lg border border-border/60 bg-muted/15 p-3 sm:grid-cols-2">
             <div>
@@ -380,7 +386,7 @@ function ActiveItemWorkspace({
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-muted-foreground">
-              Feeds past their freshness window during {period}. Confirm whether numbers on this agenda remain provisional.
+              Feeds past SLA for {period}.
             </p>
             <Link
               href={`/fm/management-analytics/analytics-data?period=${encodeURIComponent(period)}`}
@@ -427,7 +433,7 @@ function ActiveItemWorkspace({
       ) : item.kind === "SIGN_OFF" ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/15 px-3.5 py-3 text-xs">
           <span className="text-muted-foreground">
-            Pending governance or threshold changes queued for executive sign-off before the close lock.
+            Pending governance changes awaiting executive sign-off.
           </span>
           <Link
             href="/fm/management-analytics/analytics-governance"
@@ -441,7 +447,7 @@ function ActiveItemWorkspace({
       {!meetingOpen ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/25 bg-primary/5 px-3.5 py-3 text-xs">
           <span className="text-muted-foreground">
-            Previewing the generated agenda. Start the meeting to freeze the agenda and record decisions and actions.
+            Start the meeting to record decisions and actions.
           </span>
           <Button size="sm" className="gap-1.5" onClick={() => void onStartMeeting()} disabled={isSaving}>
             <Play className="h-3.5 w-3.5" />
@@ -799,7 +805,7 @@ export function ReviewModule() {
     <div className="space-y-4">
       <BoardHeader
         title={`Monthly Review — ${companyLabel}, ${period}`}
-        subtitle="Meeting mode. The agenda is built from open exceptions (most severe first), provisional breaches, forecast risks and standing items. Record decisions and action items with an owner and due date as you go; minutes are generated at the end."
+        subtitle="Run the monthly review, record decisions, and track action items."
         right={
           <div className="flex flex-wrap items-center gap-2">
             <OptionCombobox
@@ -991,7 +997,7 @@ export function ReviewModule() {
           {/* #mtgGrid — 2-column Split Pane (340px Agenda list | Active item workspace) */}
           {agenda.length === 0 ? (
             <Card className="px-4 py-10 text-center text-sm text-muted-foreground">
-              Nothing on the agenda for {detail.period}: no open exception and no stale source.
+              No agenda items for {detail.period}.
             </Card>
           ) : (
             <div className="grid items-start gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
@@ -1003,9 +1009,6 @@ export function ReviewModule() {
                     <span className="font-normal text-xs text-muted-foreground">
                       · {agenda.length} {agenda.length === 1 ? "item" : "items"} · {totalMinutes} min
                     </span>
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-muted-foreground">
-                    Built from exceptions, provisional breaches, forecast risks and standing items.
                   </p>
                 </div>
                 <ul className="divide-y divide-border/50">
@@ -1183,10 +1186,19 @@ export function ReviewModule() {
 
           {/* General meeting minutes summary (collapsed/compact when meeting is open) */}
           {meetingOpen ? (
-            <Panel className="space-y-2.5 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <MicroLabel>General meeting minutes (optional summary)</MicroLabel>
-                {!frozen ? (
+            <Panel className="space-y-3 p-4">
+              <MicroLabel>General meeting minutes</MicroLabel>
+              <Textarea
+                value={minutesValue}
+                onChange={(event) => setMinutesDraft(event.target.value)}
+                rows={3}
+                placeholder="Overall takeaways, cross-company decisions, or next meeting date."
+                aria-label="General meeting minutes"
+                readOnly={frozen}
+                className="min-h-[72px] resize-y text-sm read-only:cursor-not-allowed read-only:opacity-60"
+              />
+              {!frozen ? (
+                <div className="flex justify-end">
                   <Button
                     type="button"
                     size="sm"
@@ -1199,17 +1211,8 @@ export function ReviewModule() {
                   >
                     Save summary
                   </Button>
-                ) : null}
-              </div>
-              <Textarea
-                value={minutesValue}
-                onChange={(event) => setMinutesDraft(event.target.value)}
-                rows={3}
-                placeholder="Overall takeaways, cross-company decisions, or next meeting date."
-                aria-label="General meeting minutes"
-                readOnly={frozen}
-                className="min-h-[72px] resize-y text-sm read-only:cursor-not-allowed read-only:opacity-60"
-              />
+                </div>
+              ) : null}
             </Panel>
           ) : null}
         </>

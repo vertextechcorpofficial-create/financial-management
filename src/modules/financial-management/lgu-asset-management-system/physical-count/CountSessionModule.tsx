@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { TableFooter } from "../shared/TableFooter";
 import Link from "next/link";
 import { ArrowLeft, Check, RefreshCw, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -66,7 +67,7 @@ export default function CountSessionModule({ sessionId }: { sessionId: number })
   const [sheet, setSheet] = React.useState<{ rows: CountLineRow[]; total: number; pageSize: number }>({
     rows: [],
     total: 0,
-    pageSize: 100,
+    pageSize: 50,
   });
   const [sheetLoading, setSheetLoading] = React.useState(false);
   const [sheetToken, setSheetToken] = React.useState(0);
@@ -91,7 +92,6 @@ export default function CountSessionModule({ sessionId }: { sessionId: number })
   }, [sessionId, sheetPage, filter, q, sheetToken]);
 
   const rows = sheet.rows;
-  const sheetPages = Math.max(1, Math.ceil(sheet.total / sheet.pageSize));
 
   const progress = stats && stats.total > 0 ? Math.round((stats.counted / stats.total) * 100) : 0;
 
@@ -128,7 +128,7 @@ export default function CountSessionModule({ sessionId }: { sessionId: number })
   }
 
   return (
-    <div className="flex flex-col gap-4 p-6">
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-hidden p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-3">
           <Button asChild variant="ghost" size="icon" aria-label="Back">
@@ -238,14 +238,14 @@ export default function CountSessionModule({ sessionId }: { sessionId: number })
             </div>
           </div>
 
-          <div className="rounded-lg border">
+          <div className="min-h-0 flex-1 overflow-hidden rounded-xl border border-border/70 bg-card/40 [&>div]:h-full [&>div]:overflow-auto">
             {rows.length === 0 ? (
               <div className="p-8 text-center text-sm text-muted-foreground">
                 {sheetLoading ? "Loading this page..." : "Nothing matches this filter."}
               </div>
             ) : (
               <Table>
-                <TableHeader>
+                <TableHeader className="sticky top-0 z-10 bg-background">
                   <TableRow>
                     <TableHead>Property No.</TableHead>
                     <TableHead>Description</TableHead>
@@ -313,31 +313,14 @@ export default function CountSessionModule({ sessionId }: { sessionId: number })
               </Table>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t p-3 text-sm">
-              <span className="text-muted-foreground">
-                {sheet.total} line{sheet.total === 1 ? "" : "s"}
-                {sheetPages > 1 ? " · page " + sheetPage + " of " + sheetPages : ""}
-              </span>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={sheetPage <= 1 || sheetLoading}
-                  onClick={() => setSheetPage((p) => Math.max(1, p - 1))}
-                >
-                  Previous
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={sheetPage >= sheetPages || sheetLoading}
-                  onClick={() => setSheetPage((p) => Math.min(sheetPages, p + 1))}
-                >
-                  Next
-                </Button>
-              </div>
-            </div>
           </div>
+            <TableFooter
+              page={sheetPage}
+              pageSize={sheet.pageSize}
+              total={sheet.total}
+              onPageChange={(p) => setSheetPage(p)}
+              noun="line"
+            />
         </>
       ) : null}
 

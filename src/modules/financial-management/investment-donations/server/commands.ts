@@ -25,8 +25,9 @@ import { applyLedgerCommand, createLedgerState, StateEngineError } from "./state
 import { executeLocalLedgerCommand, checkLocalLedgerCommandStatus } from "./local-command-client";
 import type { LedgerCommandStatus } from "../client-idempotency";
 import { verifyPaymentEvidence } from "./filing-evidence";
+import { projectCommittedWorkflows } from "./workflow-projection.mjs";
 
-type CommandResult = { ok: false; message: string; state?: "unknown" | "failed" } | { ok: true; number?: number | null; revision?: number; id?: string };
+type CommandResult = { ok: false; message: string; state?: "unknown" | "failed" } | { ok: true; number?: number | null; revision?: number; id?: string; projection?: "complete" | "pending"; projectionMessage?: string };
 const failure = (message: string): { ok: false; message: string } => ({ ok: false, message });
 const operation = z.object({ operation: z.enum(["cash", "reverse", "reconciliation", "period", "donation-document", "trade", "annual-review", "issue-certificate", "giving", "cgt-reconcile", "cgt-filing", "subscribe", "capital", "master", "prices"]), input: z.unknown(), commandId: z.string().uuid().optional(), expectedActor: z.number().int().positive().optional() }).strict();
 
@@ -64,7 +65,9 @@ export async function executeLedgerCommand(input: unknown): Promise<CommandResul
         if (Number(existing.actor) !== access.id || existing.payload_hash !== postingHash(request.data.operation, request.data.input)) {
           return failure("This command ID was already used for different input or another user.");
         }
-        return { ok: true, id: String(existing.id), revision: Number(existing.state_revision), replayed: true } as CommandResult & { replayed: boolean };
+        const projection = await projectCommittedWorkflows();
+        return { ok: true, id: String(existing.id), revision: Number(existing.state_revision), replayed: true,
+          projection: projection.status, ...(projection.status === "pending" ? { projectionMessage: projection.message } : {}) } as CommandResult & { replayed: boolean };
       }
       directusPostingAbsent = true;
       if (request.data.operation === "cash" && prepared.payload.type === "taxpay") {
@@ -95,8 +98,10 @@ export async function executeLedgerCommand(input: unknown): Promise<CommandResul
         operation: request.data.operation, postingDate: String((request.data.input as { date?: string; month?: string })?.date ?? `${(request.data.input as { month?: string })?.month ?? new Date().toISOString().slice(0, 7)}-01`),
         input: request.data.input, snapshot: transition.snapshot });
       const transitionResult = transition.result as { number?: number; journalNumber?: number };
+      const projection = await projectCommittedWorkflows();
       return { ok: true, id: String(saved.id ?? request.data.commandId), revision: Number(saved.state_revision ?? currentRevision + 1),
-        number: transitionResult.number ?? transitionResult.journalNumber ?? null };
+        number: transitionResult.number ?? transitionResult.journalNumber ?? null, projection: projection.status as "complete" | "pending",
+        ...(projection.status === "pending" ? { projectionMessage: projection.message } : {}) };
     }
     if (kind === "master" || kind === "prices") {
       const parsed = kind === "master" ? masterCommand.safeParse(payload) : null;
@@ -245,9 +250,9 @@ export async function readLedgerActivity(limit = 100) {
     const sources = ["cgl_audit_events", "cgl_master_events", "cgl_period_events", "cgl_reconciliation_events", "cgl_annual_review_events"];
     const parse = (value: unknown): unknown => typeof value === "string" ? JSON.parse(value) : value ?? null;
     const batches = process.env.CGL_MYSQL_URL
-      ? await ledgerDatabase().transaction(async trx => Promise.all(sources.map(table => trx(table).orderBy("id", "desc").limit(limit).select("*"))),
+      ? await ledgerDatabase().transaction(async trx => Promise.all(sources.map(table => trx(table).orderBy("occurred_at", "desc").orderBy("id", "desc").limit(limit).select("*"))),
         { isolationLevel: "repeatable read", readOnly: true })
-      : await Promise.all(sources.map(table => ledgerClient()(table, { query: { sort: "-id", limit: String(limit) } })));
+      : await Promise.all(sources.map(table => ledgerClient()(table, { query: { sort: "-occurred_at,-id", limit: String(limit) } })));
     if (batches.some(rows => !Array.isArray(rows))) throw new Error("Invalid activity response.");
      const events = batches.flatMap((rows: unknown, index: number) => (rows as Record<string, unknown>[]).map((row: Record<string, unknown>) => ({
         id: `${sources[index]}:${String(row.id)}`,
@@ -287,3 +292,4 @@ export async function loadLedgerSample(input: unknown) {
     return failure(error instanceof MasterDataError ? error.message : "Sample import failed; no changes were committed.");
   }
 }
+// Source-sync marker: keep the ledger command server action in promotion deltas.

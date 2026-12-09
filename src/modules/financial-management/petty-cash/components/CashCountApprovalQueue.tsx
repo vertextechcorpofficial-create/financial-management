@@ -1,12 +1,12 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { useFundRead, useFundDecision } from "../hooks/useFunds";
 import { ErrorBox, Paging } from "./OnboardingCommon";
-import { DecisionConfirm } from "./DecisionConfirm";
 import { ReviewActions } from "./ReviewActions";
 import { ResponsiveListSkeleton, FormSkeleton } from "./PettyCashSkeletons";
 import { MasterTable } from "./MasterCommon";
@@ -37,25 +37,43 @@ function CountReview({ id, onClose, onChanged }: { id: number; onClose: () => vo
   const read = useFundRead<CountApproval>(`replenishment-approval/counts/${id}?${new URLSearchParams({ classification })}`), command = useFundDecision<CountApproval>();
   const p = read.data, pending = p?.count.review?.state === "PENDING", locked = command.busy || command.uncertain;
   const invalidShortage = Boolean(p && classification === "CASH_OVER_SHORT" && voucherCents(p.count.snapshot.variance) < 0n && p.account?.classification === "IS / OTHER INCOME");
+  const canApprove = Boolean(p?.canApprove) && !locked && !read.refreshing && !(classification === "CASH_OVER_SHORT" && !reason.trim());
+  const approveButton = useRef<HTMLButtonElement>(null), approvalInFlight = useRef(false);
   async function decide(action: "approve" | "reject") {
-    if (!p || !p.count.review) return;
+    if (!p || !p.count.review) return null;
     const result = await command.run(`replenishment-approval/counts/${id}/${action}`, { version: p.count.review.version, reviewToken: p.reviewToken, classification, reason });
     if (result) onChanged(result);
+    return result;
+  }
+  async function confirmApproval() {
+    if (!canApprove || approvalInFlight.current) return;
+    approvalInFlight.current = true;
+    try {
+      if (!await decide("approve")) setConfirming(false);
+    } finally {
+      approvalInFlight.current = false;
+    }
   }
   return <Dialog open onOpenChange={open => { if (!open && !locked) onClose(); }}><DialogContent showCloseButton={false} className="flex max-h-[90dvh] flex-col overflow-hidden sm:max-w-3xl"><DialogHeader><DialogTitle>{p?.count.docNo || "Review cash count"}</DialogTitle><DialogDescription>Verify denominations, custodian and variance before changing available cash. This decision does not post a journal.</DialogDescription></DialogHeader>
     <div role="region" aria-label="Cash count review details" className="min-h-0 flex-1 space-y-4 overflow-y-auto pb-4">
     {read.loading && <FormSkeleton label="Loading cash count review" fields={5} />}<ErrorBox error={read.error || null} retry={read.refresh} title="Could not load count review" /><ErrorBox error={command.error} retry={command.uncertain ? undefined : read.refresh} title="Could not decide cash count" />
     {p && <><dl className="grid gap-3 rounded-lg border p-3 text-sm sm:grid-cols-2"><div><dt className="text-muted-foreground">Fund / custodian</dt><dd>{p.count.snapshot.fund.docNo} - {p.count.snapshot.fund.name}<br />{p.count.snapshot.fund.custodian}</dd></div><div><dt className="text-muted-foreground">Counted by / witness</dt><dd>{p.count.snapshot.counter} / {p.count.snapshot.witness}<br />{dateTime(p.count.recordedAt)}</dd></div><div><dt className="text-muted-foreground">Cash before approval</dt><dd>{voucherMoney(p.cashBefore)}</dd></div><div><dt className="text-muted-foreground">Physical cash / cash after approval</dt><dd>{voucherMoney(p.cashAfter)}</dd></div><div><dt className="text-muted-foreground">Over / (short)</dt><dd>{voucherMoney(p.count.snapshot.variance)}</dd></div><div><dt className="text-muted-foreground">Status</dt><dd>{countStatus(p.count)}{p.count.resolution ? ` - ${p.count.resolution}` : ""}</dd></div></dl>
-      <MasterTable label="Counted denominations" headers={["Denomination", "Quantity", "Amount"]}>{p.count.snapshot.lines.filter(line => line.quantity > 0).map(line => <tr key={line.denominationId}><td>{line.kind} {voucherMoney(line.amount)}</td><td>{line.quantity}</td><td>{voucherMoney(line.total)}</td></tr>)}</MasterTable>
+      <MasterTable label="Counted denominations" headers={["Denomination", "Quantity", "Amount"]} footer={<tr className="border-t bg-muted/30"><td colSpan={2} className="font-semibold">Total</td><td className="whitespace-nowrap font-semibold">{voucherMoney(p.count.snapshot.countedCash)}</td></tr>}>{p.count.snapshot.lines.filter(line => line.quantity > 0).map(line => <tr key={line.denominationId}><td>{voucherMoney(line.amount)}</td><td>{line.quantity}</td><td>{voucherMoney(line.total)}</td></tr>)}</MasterTable>
       {p.count.snapshot.remarks && <p className="whitespace-pre-wrap text-sm">Count remarks: {p.count.snapshot.remarks}</p>}
       {p.count.snapshot.variance !== "0.00" && <div className="space-y-2"><label htmlFor="count-classification" className="text-sm font-medium">Variance classification</label><select id="count-classification" className="block h-9 w-full rounded-md border bg-background px-3 text-sm" value={pending ? classification : p.classification} disabled={!pending || !p.canReject || locked} onChange={event => { setClassification(event.target.value); command.clearError(); }}><option value="CUSTODIAN">Custodian receivable / payable</option><option value="CASH_OVER_SHORT">Cash Over/Short</option></select><p className="text-sm">{p.account ? `${p.account.code} - ${p.account.name}` : "Configure the required posting account in Onboarding."}</p>{invalidShortage && <p className="text-xs font-medium text-destructive">Other Income is only valid for overages. Select Custodian receivable / payable or an expense-type Cash Over/Short account.</p>}</div>}
       {p.blockers.length > 0 && <div role="alert" className="rounded-lg border border-amber-300 p-3 text-sm"><ul className="list-inside list-disc">{p.blockers.map(blocker => <li key={blocker}>{blocker}</li>)}</ul></div>}
       {pending ? <div className="space-y-2"><label htmlFor="count-decision-reason" className="text-sm font-medium">Reason / investigation notes</label><Input id="count-decision-reason" value={reason} maxLength={1000} disabled={locked || !p.canReject} onChange={event => { setReason(event.target.value); command.clearError(); }} /><p className="text-xs text-muted-foreground">Required for rejection or Cash Over/Short classification.</p></div> : <p className="text-sm">{p.count.review?.decidedBy} - {dateTime(p.count.review?.decidedAt || "")}{p.count.review?.reason ? ` - ${p.count.review.reason}` : ""}</p>}
     </>}
-    {confirming && p && pending && !command.uncertain && <DecisionConfirm title={`Approve ${p.count.docNo}?`} description="This updates available cash. No journal is posted until replenishment or closure." items={[["Fund", `${p.count.snapshot.fund.docNo} · ${p.count.snapshot.fund.name}`], ["Expected cash", voucherMoney(p.count.snapshot.fund.expectedCash)], ["Physical cash", voucherMoney(p.cashAfter)], ["Over / (short)", voucherMoney(p.count.snapshot.variance)], ["Classification", classification === "CASH_OVER_SHORT" ? "Cash Over/Short" : "Custodian receivable / payable"]]} confirmLabel="Approve count" busy={command.busy} onCancel={() => setConfirming(false)} onConfirm={() => { setConfirming(false); void decide("approve"); }} />}
     </div>
+    <AlertDialog open={confirming} onOpenChange={open => { if (locked || approvalInFlight.current) return; setConfirming(open); }}>
     <div className="shrink-0 [&>div]:static [&>div]:mt-0">
-    <ReviewActions>{command.uncertain ? <Button disabled={command.busy} onClick={async () => { const result = await command.retry(); if (result) onChanged(result); }}>Check / retry decision</Button> : pending && !confirming && <><Button disabled={locked || read.refreshing || !p?.canApprove || classification === "CASH_OVER_SHORT" && !reason.trim()} onClick={() => setConfirming(true)}>Approve count</Button><Button variant="destructive" disabled={locked || !p?.canReject || !reason.trim()} onClick={() => void decide("reject")}>Reject count</Button></>}{p && <Button asChild variant="outline"><a target="_blank" rel="noreferrer" href={`/api/fm/petty-cash/replenishment-approval/counts/${id}/print`}>Print count</a></Button>}<Button variant="outline" disabled={locked} onClick={onClose}>Close</Button></ReviewActions>
+    <ReviewActions>{command.uncertain ? <Button disabled={command.busy} onClick={async () => { const result = await command.retry(); if (result) onChanged(result); }}>Check / retry decision</Button> : pending && <><AlertDialogTrigger asChild><Button ref={approveButton} disabled={!canApprove}>Approve count</Button></AlertDialogTrigger><Button variant="destructive" disabled={locked || !p?.canReject || !reason.trim()} onClick={() => void decide("reject")}>Reject count</Button></>}{p && <Button asChild variant="outline"><a target="_blank" rel="noreferrer" href={`/api/fm/petty-cash/replenishment-approval/counts/${id}/print`}>Print count</a></Button>}<Button variant="outline" disabled={locked} onClick={onClose}>Close</Button></ReviewActions>
     </div>
+    {p && pending && <AlertDialogContent className="max-h-[90dvh] overflow-y-auto" onEscapeKeyDown={event => { if (locked || approvalInFlight.current) event.preventDefault(); }} onCloseAutoFocus={event => { if (!approveButton.current) return; event.preventDefault(); approveButton.current.focus({ preventScroll: true }); }}>
+      <AlertDialogHeader><AlertDialogTitle>{`Approve ${p.count.docNo}?`}</AlertDialogTitle><AlertDialogDescription>This updates available cash. No journal is posted until replenishment or closure.</AlertDialogDescription></AlertDialogHeader>
+      <dl className="grid gap-3 text-sm sm:grid-cols-2">{[["Fund", `${p.count.snapshot.fund.docNo} · ${p.count.snapshot.fund.name}`], ["Expected cash", voucherMoney(p.count.snapshot.fund.expectedCash)], ["Physical cash", voucherMoney(p.count.snapshot.countedCash)], ["Over / (short)", voucherMoney(p.count.snapshot.variance)], ["Classification", classification === "CASH_OVER_SHORT" ? "Cash Over/Short" : "Custodian receivable / payable"]].map(([label, value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd className="mt-1 font-medium">{value}</dd></div>)}</dl>
+      <AlertDialogFooter><AlertDialogCancel type="button" disabled={locked}>Cancel</AlertDialogCancel><Button type="button" disabled={!canApprove} onClick={() => void confirmApproval()}>{command.busy ? "Approving..." : "Approve count"}</Button></AlertDialogFooter>
+    </AlertDialogContent>}
+    </AlertDialog>
   </DialogContent></Dialog>;
 }

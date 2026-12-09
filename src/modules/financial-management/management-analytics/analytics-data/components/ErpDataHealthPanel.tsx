@@ -1,74 +1,165 @@
 "use client";
 
-import { CheckCircle2, XCircle } from "lucide-react";
+import { CheckCircle2, MinusCircle, XCircle } from "lucide-react";
 
-import { Panel, PanelHead, SampleBadge } from "./BoardKit";
+import { Panel, PanelHead } from "./BoardKit";
 import { useErpEndpoint } from "./useErpEndpoint";
 import { StatusBadge } from "./StatusBadge";
 
+interface GlReconciliationItem {
+  companyCode?: string;
+  checkKey: string;
+  label: string;
+  variancePct: number;
+  passed: boolean;
+}
+
+interface IntercompanyBalanceItem {
+  companyCode?: string;
+  counterpartyCode: string;
+  ourRecordedAmount: number;
+}
+
 interface ReconciliationPayload {
   sample?: boolean;
+  companyCode?: string;
   checkedAt?: string;
   completeness?: { passed: boolean; unmappedFieldCount?: number };
-  glReconciliation?: Array<{ checkKey: string; label: string; variancePct: number; passed: boolean }>;
-  intercompanyBalances?: Array<{ counterpartyCode: string; ourRecordedAmount: number }>;
+  glReconciliation?: GlReconciliationItem[];
+  intercompanyBalances?: IntercompanyBalanceItem[];
   deduplication?: { passed: boolean; duplicatesRemovedCount?: number; note?: string };
   referentialIntegrity?: { passed: boolean; orphanRecordCount?: number };
+  companies?: ReconciliationPayload[];
+}
+
+interface HealthStream {
+  companyCode?: string;
+  streamKey: string;
+  name: string;
+  stewardPosition?: string | null;
+  lastRecordAt?: string | null;
+  status: string | null;
+  pendingCount?: number;
+  note?: string | null;
 }
 
 interface SourcesHealthPayload {
   sample?: boolean;
+  companyCode?: string;
   checkedAt?: string;
-  streams?: Array<{
-    streamKey: string;
-    name: string;
-    stewardPosition?: string;
-    lastRecordAt?: string;
-    status: string;
-    pendingCount?: number;
-    note?: string;
-  }>;
+  streams?: HealthStream[];
+  companies?: SourcesHealthPayload[];
 }
 
-export function ErpDataHealthPanel({ period }: { period: string }) {
-  const recon = useErpEndpoint<ReconciliationPayload>("reconciliation", { period });
-  const health = useErpEndpoint<SourcesHealthPayload>("sources/health");
+function normalizeReconciliation(data: ReconciliationPayload | null): ReconciliationPayload | null {
+  if (!data) return null;
+  if (!data.companies?.length) return data;
+  const comps = data.companies;
+  return {
+    sample: data.sample,
+    companyCode: data.companyCode,
+    checkedAt: data.checkedAt,
+    completeness: {
+      passed: comps.every((c) => Boolean(c.completeness?.passed)),
+      unmappedFieldCount: comps.reduce((sum, c) => sum + (c.completeness?.unmappedFieldCount ?? 0), 0),
+    },
+    glReconciliation: comps.flatMap((c) =>
+      (c.glReconciliation ?? []).map((g) => ({ ...g, companyCode: g.companyCode ?? c.companyCode })),
+    ),
+    intercompanyBalances: comps.flatMap((c) =>
+      (c.intercompanyBalances ?? []).map((b) => ({ ...b, companyCode: b.companyCode ?? c.companyCode })),
+    ),
+    deduplication: {
+      passed: comps.every((c) => Boolean(c.deduplication?.passed)),
+      duplicatesRemovedCount: comps.reduce((sum, c) => sum + (c.deduplication?.duplicatesRemovedCount ?? 0), 0),
+    },
+    referentialIntegrity: {
+      passed: comps.every((c) => Boolean(c.referentialIntegrity?.passed)),
+      orphanRecordCount: comps.reduce((sum, c) => sum + (c.referentialIntegrity?.orphanRecordCount ?? 0), 0),
+    },
+  };
+}
+
+function flattenStreams(data: SourcesHealthPayload | null): HealthStream[] {
+  if (!data) return [];
+  if (data.companies?.length) {
+    return data.companies.flatMap((c) =>
+      (c.streams ?? []).map((s) => ({ ...s, companyCode: s.companyCode ?? c.companyCode })),
+    );
+  }
+  return data.streams ?? [];
+}
+
+export function ErpDataHealthPanel({ period, companyCode = "ALL" }: { period: string; companyCode?: string }) {
+  const resolvedCompany = companyCode?.trim() || "ALL";
+  const recon = useErpEndpoint<ReconciliationPayload>("reconciliation", { period, companyCode: resolvedCompany });
+  const health = useErpEndpoint<SourcesHealthPayload>("sources/health", { companyCode: resolvedCompany });
 
   if (!recon.loading && !health.loading && !recon.available && !health.available) {
     return null;
   }
 
-  const gates = recon.data
+  const reconData = normalizeReconciliation(recon.data);
+  const allStreams = flattenStreams(health.data);
+
+  const intercompanyBalances = reconData?.intercompanyBalances ?? [];
+  const gates = reconData
     ? [
         {
           key: "COMPLETENESS",
           label: "Completeness",
-          passed: Boolean(recon.data.completeness?.passed),
-          detail: `${recon.data.completeness?.unmappedFieldCount ?? 0} unmapped critical fields`,
+          state: reconData.completeness ? (reconData.completeness.passed ? "PASS" : "FAIL") : "PENDING",
+          detail: reconData.completeness
+            ? `${reconData.completeness.unmappedFieldCount ?? 0} unmapped critical fields`
+            : "Not checked yet",
         },
         {
           key: "RECONCILIATION",
           label: "GL Reconciliation",
-          passed: (recon.data.glReconciliation ?? []).every((g) => g.passed),
-          detail: `${recon.data.glReconciliation?.length ?? 0} subledger-to-GL ties checked`,
+          state:
+            reconData.glReconciliation && reconData.glReconciliation.length > 0
+              ? reconData.glReconciliation.every((g) => g.passed)
+                ? "PASS"
+                : "FAIL"
+              : "PENDING",
+          detail:
+            reconData.glReconciliation && reconData.glReconciliation.length > 0
+              ? `${reconData.glReconciliation.length} subledger-to-GL ties checked`
+              : "Pending GL tie-out",
         },
         {
           key: "INTERCOMPANY",
           label: "Intercompany Matching",
-          passed: true,
-          detail: `${recon.data.intercompanyBalances?.length ?? 0} counterparty balances reported`,
+          state:
+            intercompanyBalances.length > 0
+              ? intercompanyBalances.every((b) => Number.isFinite(b.ourRecordedAmount))
+                ? "PASS"
+                : "FAIL"
+              : "PENDING",
+          detail:
+            intercompanyBalances.length > 0
+              ? `${intercompanyBalances.length} counterparty balances reported`
+              : "No intercompany balances reported",
         },
         {
           key: "DEDUPLICATION",
           label: "Deduplication",
-          passed: Boolean(recon.data.deduplication?.passed),
-          detail: recon.data.deduplication?.note || `${recon.data.deduplication?.duplicatesRemovedCount ?? 0} duplicates removed`,
+          state: reconData.deduplication ? (reconData.deduplication.passed ? "PASS" : "FAIL") : "PENDING",
+          detail: reconData.deduplication
+            ? reconData.deduplication.note || `${reconData.deduplication.duplicatesRemovedCount ?? 0} duplicates removed`
+            : "Not checked yet",
         },
         {
           key: "REFERENTIAL_INTEGRITY",
           label: "Referential Integrity",
-          passed: Boolean(recon.data.referentialIntegrity?.passed),
-          detail: `${recon.data.referentialIntegrity?.orphanRecordCount ?? 0} orphan unit/site records`,
+          state: reconData.referentialIntegrity
+            ? reconData.referentialIntegrity.passed
+              ? "PASS"
+              : "FAIL"
+            : "PENDING",
+          detail: reconData.referentialIntegrity
+            ? `${reconData.referentialIntegrity.orphanRecordCount ?? 0} orphan unit/site records`
+            : "Not checked yet",
         },
       ]
     : [];
@@ -78,8 +169,8 @@ export function ErpDataHealthPanel({ period }: { period: string }) {
       <Panel>
         <PanelHead
           title="ERP Pipeline Validation Gates"
-          description={`5-gate QA verification from ERP_SERVER for ${period}.`}
-          right={recon.sample ? <SampleBadge /> : null}
+          description={period}
+          right={null}
         />
         <div className="divide-y divide-border/50 px-4">
           {recon.loading ? (
@@ -90,17 +181,21 @@ export function ErpDataHealthPanel({ period }: { period: string }) {
             gates.map((g) => (
               <div key={g.key} className="flex items-center justify-between gap-3 py-2.5 text-xs">
                 <div className="flex items-center gap-2 min-w-0">
-                  {g.passed ? (
+                  {g.state === "PASS" ? (
                     <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
-                  ) : (
+                  ) : g.state === "FAIL" ? (
                     <XCircle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden />
+                  ) : (
+                    <MinusCircle className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
                   )}
                   <div className="min-w-0">
                     <p className="font-medium text-foreground">{g.label}</p>
                     <p className="truncate text-[11px] text-muted-foreground">{g.detail}</p>
                   </div>
                 </div>
-                <StatusBadge tone={g.passed ? "success" : "danger"}>{g.passed ? "Pass" : "Fail"}</StatusBadge>
+                <StatusBadge tone={g.state === "PASS" ? "success" : g.state === "FAIL" ? "danger" : "neutral"}>
+                  {g.state === "PASS" ? "Pass" : g.state === "FAIL" ? "Fail" : "Not run"}
+                </StatusBadge>
               </div>
             ))
           )}
@@ -110,26 +205,33 @@ export function ErpDataHealthPanel({ period }: { period: string }) {
       <Panel>
         <PanelHead
           title="ERP Upstream Stream Freshness"
-          description="Live table activity and unposted pending queue per source."
-          right={health.sample ? <SampleBadge /> : null}
+          description="Live activity and pending queue."
+          right={null}
         />
         <div className="divide-y divide-border/50 px-4">
           {health.loading ? (
             <p className="py-5 text-xs text-muted-foreground">Checking ERP stream freshness…</p>
-          ) : !health.available || !health.data?.streams?.length ? (
+          ) : !health.available || !allStreams.length ? (
             <p className="py-5 text-xs text-muted-foreground">ERP source health endpoint not available yet.</p>
           ) : (
-            health.data.streams.map((s) => (
-              <div key={s.streamKey} className="flex items-center justify-between gap-3 py-2.5 text-xs">
+            allStreams.map((s) => (
+              <div key={`${s.companyCode ?? ""}-${s.streamKey}`} className="flex items-center justify-between gap-3 py-2.5 text-xs">
                 <div className="min-w-0">
-                  <p className="font-medium text-foreground">{s.name}</p>
+                  <p className="font-medium text-foreground">
+                    <span>{s.name}</span>
+                    {s.companyCode ? (
+                      <span className="ml-1.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                        {s.companyCode}
+                      </span>
+                    ) : null}
+                  </p>
                   <p className="truncate text-[11px] text-muted-foreground">
                     {s.note || s.stewardPosition || s.streamKey}
                     {s.pendingCount ? ` · ${s.pendingCount} pending` : ""}
                   </p>
                 </div>
-                <StatusBadge tone={s.status === "OK" ? "success" : "warning"}>
-                  {s.status === "OK" ? "Fresh" : s.status}
+                <StatusBadge tone={s.status === "OK" ? "success" : s.status ? "warning" : "neutral"}>
+                  {s.status === "OK" ? "Fresh" : (s.status ?? "Unknown")}
                 </StatusBadge>
               </div>
             ))

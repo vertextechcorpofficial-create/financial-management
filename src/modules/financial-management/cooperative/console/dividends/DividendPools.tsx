@@ -13,7 +13,7 @@ export function DividendPools({ preview, pending, unsaved, revision, posted }: {
 }) {
   const status = posted ? "Posted" : unsaved ? "Unsaved preview" : `Saved revision ${revision}`;
   const format = (value: bigint) => peso(centsToAmount(value));
-  return <Panel title="Pools" actions={preview && <div role="status">
+  return <Panel title="Pools" description="How the distributable surplus is apportioned between savings interest and patronage refund." actions={preview && <div role="status">
     <StatusChip status={posted ? "POSTED" : unsaved ? "DRAFT" : "READY"} label={status} />
   </div>}>
     {!preview ? <p role="status" className="text-sm text-muted-foreground">{pending}</p> :

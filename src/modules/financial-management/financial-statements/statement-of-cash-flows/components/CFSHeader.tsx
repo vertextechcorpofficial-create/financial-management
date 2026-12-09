@@ -33,7 +33,6 @@ export function CFSHeader() {
   const [openCombobox, setOpenCombobox] = useState(false);
   const [companies, setCompanies] = useState<CompanyItem[]>([
     { code: "GRP", name: "Group (Combined before eliminations)", hasKey: true, isOwnCompany: false },
-    { code: "MEN2", name: "MEN2 (Dummy ERP)", hasKey: true, isOwnCompany: false },
   ]);
 
   useEffect(() => {

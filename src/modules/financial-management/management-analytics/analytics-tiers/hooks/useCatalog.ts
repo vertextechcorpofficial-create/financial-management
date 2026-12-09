@@ -88,7 +88,7 @@ export function useCatalog() {
       setError(null);
     } catch (cause) {
       if (requestSeq.current !== seq) return;
-      setError(cause instanceof Error ? cause.message : "The catalogue could not be read.");
+      setError(cause instanceof Error ? cause.message : "Failed to load KPI catalogue.");
     } finally {
       if (requestSeq.current === seq) setLoading(false);
     }

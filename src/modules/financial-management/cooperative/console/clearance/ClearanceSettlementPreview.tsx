@@ -19,12 +19,11 @@ import { useClearanceData, useClearanceMutation } from "./useClearanceData";
 const amount = (value: string | null) => value === null ? "—" : peso(value);
 const rateText = (value: string | null) => value === null ? "Rate required" : `${value.replace(/\.0+$|(\.\d*?[1-9])0+$/, "$1")}%`;
 
-export function ClearanceSettlementPreview({ path, revision, canConfirm, onRefresh, onOpenDocuments }: {
+export function ClearanceSettlementPreview({ path, revision, canConfirm, onRefresh }: {
   path: string;
   revision: number;
   canConfirm: boolean;
   onRefresh: (message?: string) => void;
-  onOpenDocuments?: () => void;
 }) {
   const [confirmed, setConfirmed] = useState(false);
   const mutation = useClearanceMutation(error => {
@@ -33,16 +32,18 @@ export function ClearanceSettlementPreview({ path, revision, canConfirm, onRefre
   const { data, error, loading, reload } = useClearanceData<SettlementPreview>(path + "/settlement-preview");
   const stale = data !== undefined && data.caseRevision !== revision;
   const preview = !loading && !error && !stale ? data : undefined;
-  const pendingPay = preview?.funding !== null && preview?.funding !== undefined && preview.funding.finalPayApplied === null;
+  const payPending = preview?.finalPayPending ?? false;
+  const payEntryMissing = preview !== undefined && preview.finalPayEntered === null;
 
   return <>
     <Panel title="Settlement preview"
       description={preview
         ? `${preview.estimated ? "Estimate for" : "Balances as of"} ${formatDate(preview.separationDate)} · Calculated ${dateTime(preview.calculatedAt)}`
-        : "Calculated from the current savings, loans, and verified final pay."}
+        : "Calculated from the current savings, loans, and final pay."}
       actions={<Button type="button" variant="outline" size="sm" disabled={loading || mutation.busy} onClick={() => reload()}>
         <RefreshCw className={cn("size-3.5", loading && "animate-spin")} /> Refresh preview
       </Button>}>
+      <div className="space-y-4">
       {loading && !preview && <SettlementPreviewSkeleton />}
       {error && <div role="alert" className="flex flex-wrap items-center gap-2 rounded-xl border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
         <AlertTriangle className="size-4 shrink-0" />
@@ -59,14 +60,18 @@ export function ClearanceSettlementPreview({ path, revision, canConfirm, onRefre
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
           Rate required. Add the approved {preview.year}{" "}annual savings rate in Policies → Savings &amp; membership to calculate the dividend and offsets.
         </p>}
-        {pendingPay && <p role="status" className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50/70 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-          <AlertTriangle className="size-4 shrink-0" />
-          <span className="min-w-0 flex-1">Verify final pay to calculate the remaining recovery. The amounts applied from savings and dividend are shown below.</span>
-          {onOpenDocuments && <Button type="button" size="sm" variant="outline" onClick={onOpenDocuments}>Open documents</Button>}
+        {payPending && <p role="status" className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50/70 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+          <span className="min-w-0 flex-1">Final pay of {peso(preview.finalPayEntered ?? "0.00")} is entered but not verified. The figures below are provisional; posting remains blocked until it is verified against an active HR or payroll document.</span>
         </p>}
-        <SettlementSummaryCards preview={preview} pendingPay={pendingPay} />
-        {preview.issues.length > 0 && <IssueList issues={preview.issues} onOpenDocuments={onOpenDocuments} />}
+        {!payPending && payEntryMissing && <p role="status" className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50/70 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+          <span className="min-w-0 flex-1">Enter the final pay for withholding in Edit draft, then verify it against an active document. Enter 0.00 if no amount is available. The amounts applied from savings and dividend are shown below.</span>
+        </p>}
+        <SettlementSummaryCards preview={preview} pendingPay={payPending} />
+        {preview.issues.length > 0 && <IssueList issues={preview.issues} />}
       </>}
+      </div>
     </Panel>
 
     {preview && <>
@@ -84,9 +89,10 @@ export function ClearanceSettlementPreview({ path, revision, canConfirm, onRefre
           {preview.funding ? <Kv rows={[
             ["Applied from savings and dividend", peso(preview.funding.savingsApplied)],
             ["Debt after savings and dividend", peso(preview.funding.remainingAfterSavings)],
-            ["Applied from verified final pay", pendingPay ? "Pending verification" : amount(preview.funding.finalPayApplied)],
+            ["Applied from verified final pay", preview.funding.finalPayApplied === null ? "Pending verification"
+              : `${amount(preview.funding.finalPayApplied)}${payPending ? " · pending" : ""}`],
             ["Savings refund due", peso(preview.funding.refund), "total"],
-            ["Debt still owed after final pay", pendingPay ? "Pending verification" : amount(preview.funding.remaining), "total"],
+            ["Debt still owed after final pay", preview.funding.remaining === null ? "Pending verification" : amount(preview.funding.remaining), "total"],
           ]} /> : <p className="text-sm text-muted-foreground">
             {preview.annualRate === null
               ? "Set the annual savings rate to calculate the application of funds."
@@ -203,15 +209,13 @@ function SettlementSummaryCards({ preview, pendingPay }: { preview: SettlementPr
   const funding = preview.funding;
   const loanCount = preview.loans.length;
   const noDebt = preview.debt === "0.00";
-  const stillOwed = funding && !pendingPay && funding.remaining !== null ? funding.remaining : null;
   const savingsValue = funding ? peso(funding.available) : preview.annualRate === null ? "Rate required" : "—";
-  const owedValue = funding
-    ? (pendingPay || funding.remaining === null ? "Pending" : peso(funding.remaining))
-    : peso(preview.debt);
+  const owedValue = funding ? (funding.remaining === null ? "Pending" : peso(funding.remaining)) : peso(preview.debt);
   const owedDetail = noDebt ? "No unpaid loans" : !funding ? "Before savings and final pay"
-    : pendingPay ? "Waiting for final pay"
-      : stillOwed && stillOwed !== "0.00" ? "Endorsed for collection" : "Debt fully covered";
-  const owedTone = noDebt ? "slate" : !funding ? "amber" : stillOwed && stillOwed !== "0.00" ? "amber" : "slate";
+    : pendingPay ? "Includes unverified final pay"
+      : funding.remaining === null ? "Waiting for final pay"
+        : funding.remaining !== "0.00" ? "Endorsed for collection" : "Debt fully covered";
+  const owedTone = noDebt ? "slate" : !funding || pendingPay || funding.remaining === null || funding.remaining !== "0.00" ? "amber" : "slate";
   return <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
     <MetricCard icon={Wallet} label="Savings + dividend" value={savingsValue}
       detail={preview.annualRate === null ? "Set the annual rate" : "Available for offset"}
@@ -226,14 +230,12 @@ function SettlementSummaryCards({ preview, pendingPay }: { preview: SettlementPr
   </div>;
 }
 
-function IssueList({ issues, onOpenDocuments }: { issues: string[]; onOpenDocuments?: () => void }) {
-  const needsDocuments = issues.some(issue => /final-pay|documents/i.test(issue));
+function IssueList({ issues }: { issues: string[] }) {
   return <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50/70 p-3 text-sm text-rose-900 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
     <p className="font-medium">Posting requirements</p>
     <ul className="mt-1 list-disc space-y-1 pl-5">
       {issues.map(issue => <li key={issue}>{issue}</li>)}
     </ul>
-    {needsDocuments && onOpenDocuments && <Button type="button" size="sm" variant="outline" className="mt-2" onClick={onOpenDocuments}>Open documents</Button>}
   </div>;
 }
 

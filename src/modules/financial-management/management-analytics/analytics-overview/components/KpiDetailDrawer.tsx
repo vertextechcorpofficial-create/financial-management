@@ -16,7 +16,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 
 import { convertPhpValue, displayUnitForCurrency, type CurrencyCode } from "./analytics-screens";
-import { Callout, ErpTags, MicroLabel, Panel, SampleBadge, Stat } from "./BoardKit";
+import { Callout, ErpTags, MicroLabel, Panel, Stat } from "./BoardKit";
 import { TrendChart, type Tone } from "./Charts";
 import { ErpFormulaPanel } from "./ErpFormulaPanel";
 import { useErpEndpoint } from "./useErpEndpoint";
@@ -31,7 +31,17 @@ interface BreakdownPayload {
   sample?: boolean;
   aggregationMode?: string;
   orphanRecordCount?: number;
+  byCompany?: Array<{
+    companyCode: string;
+    companyName: string;
+    actual: number | null;
+    target: number | null;
+    variancePct: number | null;
+    sharePct: number | null;
+    volumeWeight?: number | null;
+  }>;
   byUnit?: Array<{
+    companyCode?: string;
     unitCode: string;
     unitName: string;
     site: string;
@@ -52,6 +62,8 @@ interface DriversPayload {
   sample?: boolean;
   driverSource?: string;
   drivers?: Array<{
+    companyCode?: string;
+    companyName?: string;
     code: string;
     label: string;
     sharePct: number;
@@ -64,6 +76,8 @@ interface TransactionsPayload {
   sample?: boolean;
   totalRecords?: number;
   rows?: Array<{
+    companyCode?: string;
+    companyName?: string;
     recordId: string;
     postedDate: string;
     unitName?: string;
@@ -104,6 +118,7 @@ function shortMonth(period: string): string {
 
 export function KpiDetailDrawer({
   row,
+  companyCode,
   companyName,
   asOf,
   currency,
@@ -111,6 +126,7 @@ export function KpiDetailDrawer({
   onOpenChange,
 }: {
   row: OverviewRow | null;
+  companyCode: string;
   companyName: string;
   asOf: string;
   currency: CurrencyCode;
@@ -126,19 +142,19 @@ export function KpiDetailDrawer({
 
   const breakdown = useErpEndpoint<BreakdownPayload>(
     activeKpiKey && tab === "diag" ? "kpi-readings/breakdown" : null,
-    activeKpiKey ? { kpiKey: activeKpiKey, period: asOf } : undefined,
+    activeKpiKey ? { kpiKey: activeKpiKey, period: asOf, companyCode } : undefined,
   );
   const drivers = useErpEndpoint<DriversPayload>(
     activeKpiKey && tab === "diag" ? "kpi-readings/drivers" : null,
-    activeKpiKey ? { kpiKey: activeKpiKey, period: asOf, limit: 6 } : undefined,
+    activeKpiKey ? { kpiKey: activeKpiKey, period: asOf, companyCode, limit: 6 } : undefined,
   );
   const transactions = useErpEndpoint<TransactionsPayload>(
     activeKpiKey && tab === "diag" ? "kpi-readings/transactions" : null,
-    activeKpiKey ? { kpiKey: activeKpiKey, period: asOf, page: 1, size: 10 } : undefined,
+    activeKpiKey ? { kpiKey: activeKpiKey, period: asOf, companyCode, page: 1, size: 10 } : undefined,
   );
   const targets = useErpEndpoint<TargetsPayload>(
     activeKpiKey && tab === "desc" ? "kpi-targets" : null,
-    activeKpiKey ? { year: curYear } : undefined,
+    activeKpiKey ? { year: curYear, companyCode } : undefined,
   );
 
   const fc = useMemo(() => (row ? forecast(row.points, row.kpi, 3) : null), [row]);
@@ -305,7 +321,7 @@ export function KpiDetailDrawer({
                 <Panel className="p-4">
                   <div className="mb-2.5 flex items-center justify-between gap-2">
                     <MicroLabel>{curYear} Monthly Target Calendar</MicroLabel>
-                    {targets.sample ? <SampleBadge /> : null}
+                    {null}
                   </div>
                   <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
                     {Object.entries(targetRecord.monthly).map(([m, val]) => (
@@ -332,6 +348,7 @@ export function KpiDetailDrawer({
                 kpiKey={row.kpi.kpi_key}
                 sourceCodes={row.kpi.source_codes}
                 period={asOf}
+                companyCode={companyCode}
               />
             </TabsContent>
 
@@ -346,7 +363,7 @@ export function KpiDetailDrawer({
                       Root-cause share contributing to current actual vs target gap.
                     </p>
                   </div>
-                  {drivers.sample ? <SampleBadge /> : null}
+                  {null}
                 </div>
                 {drivers.loading ? (
                   <p className="py-4 text-xs text-muted-foreground">Loading variance drivers…</p>
@@ -357,9 +374,16 @@ export function KpiDetailDrawer({
                 ) : drivers.data?.drivers?.length ? (
                   <div className="space-y-2.5">
                     {drivers.data.drivers.map((d) => (
-                      <div key={d.code} className="space-y-1">
+                      <div key={`${d.companyCode ?? ""}-${d.code}`} className="space-y-1">
                         <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="font-medium text-foreground">{d.label}</span>
+                          <span className="font-medium text-foreground">
+                            {d.label}
+                            {d.companyCode ? (
+                              <span className="ml-1.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                                {d.companyCode}
+                              </span>
+                            ) : null}
+                          </span>
                           <span className="font-mono tabular-nums text-muted-foreground">
                             {formatNumber(d.sharePct, 1)}%
                             {d.recordCount !== undefined ? ` · ${d.recordCount} rec` : ""}
@@ -381,6 +405,57 @@ export function KpiDetailDrawer({
                 )}
               </Panel>
 
+              {/* Company Breakdown (Group View) */}
+              {breakdown.data?.byCompany?.length ? (
+                <Panel className="p-4">
+                  <div className="mb-3 flex items-center justify-between gap-2">
+                    <div>
+                      <MicroLabel>Company Breakdown</MicroLabel>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        Entity-level contribution across consolidated group scope.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-border/60 text-left text-[10.5px] uppercase tracking-wider text-muted-foreground">
+                          <th className="py-2 pr-3">Company</th>
+                          <th className="py-2 pr-3 text-right">Actual</th>
+                          <th className="py-2 pr-3 text-right">Target</th>
+                          <th className="py-2 pr-3 text-right">Var.</th>
+                          <th className="py-2 text-right">Share</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border/50">
+                        {breakdown.data.byCompany.map((c) => (
+                          <tr key={c.companyCode}>
+                            <td className="py-2 pr-3 font-medium">
+                              <span>{c.companyName}</span>
+                              <span className="ml-1.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                                {c.companyCode}
+                              </span>
+                            </td>
+                            <td className="py-2 pr-3 text-right font-mono tabular-nums">{fmtDisplay(c.actual)}</td>
+                            <td className="py-2 pr-3 text-right font-mono tabular-nums text-muted-foreground">
+                              {fmtDisplay(c.target)}
+                            </td>
+                            <td className="py-2 pr-3 text-right font-mono tabular-nums">
+                              {c.variancePct !== null
+                                ? `${c.variancePct >= 0 ? "+" : ""}${formatNumber(c.variancePct, 1)}%`
+                                : "—"}
+                            </td>
+                            <td className="py-2 text-right font-mono tabular-nums text-muted-foreground">
+                              {c.sharePct !== null ? `${formatNumber(c.sharePct, 1)}%` : "—"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </Panel>
+              ) : null}
+
               {/* Unit & Site Breakdown */}
               <Panel className="p-4">
                 <div className="mb-3 flex items-center justify-between gap-2">
@@ -392,7 +467,7 @@ export function KpiDetailDrawer({
                         : "Unit rates compared against company target; site totals volume-weighted."}
                     </p>
                   </div>
-                  {breakdown.sample ? <SampleBadge /> : null}
+                  {null}
                 </div>
                 {breakdown.loading ? (
                   <p className="py-4 text-xs text-muted-foreground">Loading unit &amp; site breakdown…</p>
@@ -414,8 +489,15 @@ export function KpiDetailDrawer({
                       </thead>
                       <tbody className="divide-y divide-border/50">
                         {breakdown.data.byUnit.map((u) => (
-                          <tr key={u.unitCode}>
-                            <td className="py-2 pr-3 font-medium">{u.unitName}</td>
+                          <tr key={`${u.companyCode ?? ""}-${u.unitCode}`}>
+                            <td className="py-2 pr-3 font-medium">
+                              <span>{u.unitName}</span>
+                              {u.companyCode ? (
+                                <span className="ml-1.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                                  {u.companyCode}
+                                </span>
+                              ) : null}
+                            </td>
                             <td className="py-2 pr-3 text-muted-foreground">{u.site}</td>
                             <td className="py-2 pr-3 text-right font-mono tabular-nums">{fmtDisplay(u.actual)}</td>
                             <td className="py-2 pr-3 text-right font-mono tabular-nums text-muted-foreground">
@@ -438,7 +520,7 @@ export function KpiDetailDrawer({
               <Panel className="p-4">
                 <div className="mb-3 flex items-center justify-between gap-2">
                   <MicroLabel>Underlying Transactions (Audit Drill-Down)</MicroLabel>
-                  {transactions.sample ? <SampleBadge /> : null}
+                  {null}
                 </div>
                 {transactions.loading ? (
                   <p className="py-3 text-xs text-muted-foreground">Checking transaction access…</p>
@@ -467,8 +549,15 @@ export function KpiDetailDrawer({
                       </thead>
                       <tbody className="divide-y divide-border/50">
                         {transactions.data.rows.slice(0, 8).map((tx) => (
-                          <tr key={tx.recordId}>
-                            <td className="py-2 pr-2 font-mono text-[11px]">{tx.recordId}</td>
+                          <tr key={`${tx.companyCode ?? ""}-${tx.recordId}`}>
+                            <td className="py-2 pr-2 font-mono text-[11px]">
+                              <span>{tx.recordId}</span>
+                              {tx.companyCode ? (
+                                <span className="ml-1.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                                  {tx.companyCode}
+                                </span>
+                              ) : null}
+                            </td>
                             <td className="py-2 pr-2 font-mono text-[11px] text-muted-foreground">{tx.postedDate}</td>
                             <td className="py-2 pr-2">
                               <span className="font-medium">{tx.accountOrCause ?? "—"}</span>
@@ -544,9 +633,8 @@ export function KpiDetailDrawer({
                   </Panel>
                 </>
               ) : (
-                <Callout tone="info" title="More history needed for forecasting">
-                  At least 4 monthly readings are required to compute a 3-month Holt forecast and next-period breach
-                  probability.
+                <Callout tone="info" title="More history needed">
+                  Requires at least 4 monthly readings for forecasting.
                 </Callout>
               )}
             </TabsContent>
@@ -568,8 +656,8 @@ export function KpiDetailDrawer({
                   </Link>
                 </Callout>
               ) : (
-                <Callout tone="success" title="No open exception on this KPI">
-                  This measure does not currently require a corrective memo.
+                <Callout tone="success" title="No open exception">
+                  No corrective memo required.
                 </Callout>
               )}
 

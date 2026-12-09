@@ -24,7 +24,7 @@ export async function fetchCatalog(input: CatalogQuery): Promise<CatalogPayload>
   const response = await fetch(`/api/fm/management-analytics/tiers?${toQuery(input)}`, { cache: "no-store" });
   const body = (await response.json()) as { success: boolean; data?: CatalogPayload; error?: string };
   if (!response.ok || !body.success || !body.data) {
-    throw new Error(body.error ?? `The catalogue could not be read (${response.status}).`);
+    throw new Error(body.error ?? `Failed to load KPI catalogue (${response.status}).`);
   }
   return body.data;
 }
@@ -33,7 +33,7 @@ export async function fetchCatalogDetail(id: number): Promise<CatalogDetail> {
   const response = await fetch(`/api/fm/management-analytics/tiers/${id}`, { cache: "no-store" });
   const body = (await response.json()) as { success: boolean; data?: CatalogDetail; error?: string };
   if (!response.ok || !body.success || !body.data) {
-    throw new Error(body.error ?? `The KPI could not be read (${response.status}).`);
+    throw new Error(body.error ?? `Failed to load KPI details (${response.status}).`);
   }
   return body.data;
 }

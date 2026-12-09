@@ -1,8 +1,13 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { Landmark, PieChart, Scale, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { CooperativePageHero } from "../../components/CooperativePageHero";
+import { MetricCard } from "../../members/components";
+import { peso } from "../../members/format";
+import { centsToAmount } from "../../loans/loan-schedule";
 import { fieldErrorsFrom, MemberApiError, memberFetch } from "../../members/client";
 import { Panel, StatusChip } from "../components/ui";
 import { reportManilaTime } from "../reports/report-dates";
@@ -14,6 +19,21 @@ import { dividendActionDetails, dividendInputs, type DividendBasis, type Dividen
 import { useDividendRead } from "./useDividendRead";
 
 const empty: DividendInputs = { netSurplus: "", reservePercent: "", educationPercent: "", savingsSharePercent: "" };
+
+function cleanSurplus(value: string) {
+  const plain = value.replace(/,/g, "").replace(/[^\d.]/g, "");
+  if (!plain) return "";
+  const [whole = "", ...fraction] = plain.split(".");
+  return `${(whole || "0").slice(0, 10)}${fraction.length ? "." + fraction.join("").slice(0, 2) : ""}`;
+}
+
+function formatSurplus(value: string) {
+  const cleaned = cleanSurplus(value);
+  if (!cleaned) return "";
+  const [whole, fraction = ""] = cleaned.split(".");
+  return `${Number(whole || "0").toLocaleString("en-US")}.${(fraction + "00").slice(0, 2)}`;
+}
+
 const fields = [
   ["netSurplus", "Net operating surplus (₱)"],
   ["reservePercent", "Reserve fund (%)"],
@@ -35,10 +55,12 @@ export default function DividendsModule({ currentYear }: { currentYear: number }
   const posted = result.data?.posted;
   const basis = useDividendRead<DividendBasis>(result.data && !posted ? endpoint + "/basis" : null);
   const draft = result.data?.draft;
-  const saved = draft?.values ?? empty;
+  const saved = draft ? { ...draft.values, netSurplus: formatSurplus(draft.values.netSurplus) } : empty;
   const values = { ...saved, ...edits };
-  const parsed = dividendInputs.safeParse(values);
-  const dirty = fields.some(([key]) => values[key] !== saved[key]);
+  const normalized = { ...values, netSurplus: cleanSurplus(values.netSurplus) };
+  const savedNormalized = { ...saved, netSurplus: cleanSurplus(saved.netSurplus) };
+  const parsed = dividendInputs.safeParse(normalized);
+  const dirty = fields.some(([key]) => normalized[key] !== savedNormalized[key]);
   const editable = !posted && Boolean(result.data) && !result.loading && !result.error && !saving;
   const preview = posted ? readDividendAllocation(posted.allocation) :
     !result.loading && !result.error && !basis.loading && !basis.error && basis.data && parsed.success
@@ -47,6 +69,18 @@ export default function DividendsModule({ currentYear }: { currentYear: number }
     basis.error ? "Retry loading the posted member data to preview allocations." :
     result.loading || basis.loading ? "Loading data for the allocation preview…" :
     "Enter valid reviewed values to preview allocations.";
+  const previewDetail = result.loading || basis.loading ? "Loading allocation preview…" :
+    result.error || basis.error ? "Preview unavailable" : posted ? "Posted allocation" : "Draft preview";
+  const cardPending = result.loading || basis.loading ? "Loading preview…" :
+    result.error || basis.error ? "Preview unavailable" : "Enter valid values to preview";
+  const formatPeso = (value: bigint) => peso(centsToAmount(value));
+  const totals = preview ? {
+    netSurplus: formatPeso(preview.netSurplus),
+    distributable: formatPeso(preview.distributable),
+    allocated: formatPeso(preview.savings.allocated + preview.patronage.allocated),
+    undividedSurplus: formatPeso(preview.undividedSurplus),
+  } : null;
+  const previewLoading = result.loading || basis.loading;
 
   function openYear(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -69,7 +103,10 @@ export default function DividendsModule({ currentYear }: { currentYear: number }
   function openPosted(run: DividendPostedRun) {
     setEdits({});
     setFeedback(undefined);
-    result.replace({ draft: run.draft, posted: run, postingAvailable: true });
+    result.replace({
+      draft: run.draft, posted: run, postingAvailable: true,
+      workflow: { status: "POSTED", approval: null, resetValues: false },
+    });
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -108,25 +145,37 @@ export default function DividendsModule({ currentYear }: { currentYear: number }
   }
 
   return <main className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Year-end dividends</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Save the reviewed surplus and verify the savings and interest basis for {year}.</p>
-      </div>
-      <form onSubmit={openYear} className="space-y-1" noValidate>
-        <label htmlFor="dividend-year" className="block text-sm font-medium">Year</label>
+    <CooperativePageHero
+      icon={PieChart}
+      title="Year-end dividends"
+      description="Save the reviewed surplus, verify the member basis, and post the annual savings and patronage credits."
+      actions={<form onSubmit={openYear} className="w-full space-y-1 sm:w-auto" noValidate>
+        <label htmlFor="dividend-year" className="block text-[11px] font-medium text-muted-foreground">Year</label>
         <div className="flex items-center gap-2">
           <Input id="dividend-year" inputMode="numeric" maxLength={4} value={yearInput} disabled={saving}
             onChange={event => { setYearInput(event.target.value); setYearError(""); }}
-            aria-invalid={Boolean(yearError)} aria-describedby={yearError ? "dividend-year-error" : undefined} className="w-24" />
-          <Button type="submit" variant="outline" disabled={saving}>Open year</Button>
+            aria-invalid={Boolean(yearError)} aria-describedby={yearError ? "dividend-year-error" : undefined} className="h-9 w-24" />
+          <Button type="submit" variant="outline" className="h-9" disabled={saving}>Open year</Button>
         </div>
         {yearError && <p id="dividend-year-error" role="alert" className="text-sm text-destructive">{yearError}</p>}
-      </form>
-    </div>
+      </form>}
+    />
+
+    {previewLoading && !totals ? <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-hidden="true">
+      {Array.from({ length: 4 }, (_, index) => <div key={index} className="h-28 animate-pulse rounded-xl border bg-muted/30" />)}
+    </div> : <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <MetricCard icon={PieChart} label="Net surplus" value={totals?.netSurplus ?? "—"} detail={totals ? previewDetail : cardPending} tone="emerald" />
+      <MetricCard icon={Landmark} label="Distributable" value={totals?.distributable ?? "—"} detail={totals ? "After reserve and education funds" : cardPending} tone="sky" />
+      <MetricCard icon={Wallet} label="Allocated" value={totals?.allocated ?? "—"} detail={totals ? "Savings interest + patronage refund" : cardPending} tone="amber" />
+      <MetricCard icon={Scale} label="Undivided surplus" value={totals?.undividedSurplus ?? "—"} detail={totals ? "Retained in the Cooperative" : cardPending} tone="slate" />
+    </div>}
 
     <div className="grid items-start gap-4 lg:grid-cols-2">
-      <Panel title="Allocation" actions={<StatusChip status={posted ? "POSTED" : "DRAFT"} label={posted ? "Posted" : "Draft"} />}>
+      <Panel
+        title="Allocation"
+        description="Review the surplus split and save the draft before posting."
+        actions={<StatusChip status={posted ? "POSTED" : "DRAFT"} label={posted ? "Posted" : "Draft"} />}
+      >
         {result.loading && <p role="status" className="mb-3 text-sm text-muted-foreground">Loading draft…</p>}
         {result.error && <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-sm text-destructive">
           <span>{result.error}</span>
@@ -139,21 +188,33 @@ export default function DividendsModule({ currentYear }: { currentYear: number }
           <div className="grid gap-3 sm:grid-cols-2">
             {fields.map(([key, label]) => {
               const error = fieldErrors[key];
-              return <div key={key} className="space-y-1">
+              return <div key={key} className="space-y-1.5">
                 <label htmlFor={`dividend-${key}`} className="block text-sm font-medium">{label}</label>
                 <Input id={`dividend-${key}`} inputMode="decimal" value={values[key]} disabled={!editable}
+                  placeholder={key === "netSurplus" ? "0.00" : undefined}
+                  maxLength={key === "netSurplus" ? 17 : undefined}
                   aria-invalid={Boolean(error)} aria-describedby={error ? `dividend-${key}-error` : undefined}
                   onChange={event => {
-                    const value = event.target.value;
+                    const value = key === "netSurplus" ? cleanSurplus(event.target.value) : event.target.value;
                     setEdits(previous => {
                       const next = { ...previous };
-                      if (value === saved[key]) delete next[key];
+                      const savedValue = key === "netSurplus" ? cleanSurplus(saved[key]) : saved[key];
+                      if (value === savedValue) delete next[key];
                       else next[key] = value;
                       return next;
                     });
                     setFieldErrors(previous => ({ ...previous, [key]: undefined }));
                     setFeedback(previous => previous?.conflict ? previous : undefined);
-                  }} />
+                  }}
+                  onBlur={key === "netSurplus" ? event => {
+                    const formatted = formatSurplus(event.target.value);
+                    setEdits(previous => {
+                      const next = { ...previous };
+                      if (cleanSurplus(formatted) === cleanSurplus(saved[key])) delete next[key];
+                      else next[key] = formatted;
+                      return next;
+                    });
+                  } : undefined} />
                 {error && <span id={`dividend-${key}-error`} className="block text-sm text-destructive">{error}</span>}
               </div>;
             })}

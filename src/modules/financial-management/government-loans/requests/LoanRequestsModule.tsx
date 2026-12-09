@@ -171,7 +171,7 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
   }).toString();
   const listKey = query + ":" + attempt;
   const current = loaded?.key === listKey ? loaded : undefined;
-  const pending = !!data && !current?.data;
+  const pending = !!data && !current?.data && !current?.error;
   const firstLoad = !data && !current?.error;
   const options = { agencies: agencies.items };
   const total = data?.total ?? 0;
@@ -218,7 +218,10 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
         setLoaded({ key: listKey, data: result });
         setData(result);
       }).catch(error => {
-        if (!controller.signal.aborted) setLoaded({ key: listKey, error: error instanceof Error ? error.message : "Requests could not be loaded." });
+        if (!controller.signal.aborted) {
+          setLoaded({ key: listKey, error: error instanceof Error ? error.message : "Requests could not be loaded." });
+          setData(undefined);
+        }
       });
     }, 160);
     return () => { clearTimeout(timer); controller.abort(); };

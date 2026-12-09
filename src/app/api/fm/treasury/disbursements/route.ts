@@ -457,6 +457,8 @@ function buildDisbursementParams(
     const divisionId = searchParams.get("divisionId") || "";
     const departmentId = searchParams.get("departmentId") || "";
     const docNo = searchParams.get("docNo") || "";
+    const disbursementId = searchParams.get("disbursementId") || "";
+    const encoderId = searchParams.get("encoderId") || "";
     const source = searchParams.get("source") || "";
     const isPosted = searchParams.get("isPosted") || "";
     const params = new URLSearchParams();
@@ -508,6 +510,9 @@ function buildDisbursementParams(
     if (source.trim().toUpperCase() === "WER") {
         filterIndex = appendFilter(params, filterIndex, "source_type", "_eq", "LOGISTICS_WER");
     }
+    if (source.trim().toUpperCase() === "EXPENSE_V2") {
+        filterIndex = appendFilter(params, filterIndex, "source_type", "_eq", "EXPENSE_V2");
+    }
     if (status && status !== "All") {
         const op = status.includes(",") ? "_in" : "_eq";
         filterIndex = appendFilter(params, filterIndex, "status", op, status);
@@ -534,6 +539,12 @@ function buildDisbursementParams(
     }
     if (docNo) {
         appendFilter(params, filterIndex, "doc_no", "_contains", docNo);
+    }
+    if (disbursementId) {
+        appendFilter(params, filterIndex, "id", "_eq", disbursementId);
+    }
+    if (encoderId) {
+        appendFilter(params, filterIndex, "encoder_id", "_eq", encoderId);
     }
 
     return { page, size, params };

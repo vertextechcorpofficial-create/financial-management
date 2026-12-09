@@ -14,6 +14,16 @@ import type {
 
 const OPEN_STATUSES = ["OPEN", "MONITORING", "ESCALATED", "RECURRENCE"];
 const ERP_LIVE_KEYS = new Set([
+  "men2.opex",
+  "men2.ncr",
+  "men2.capa",
+  "men2.abs",
+  "men2.tardy",
+  "men2.ot",
+  "men2.fill",
+  "men2.otif",
+  "men2.pick",
+  "men2.freight",
   "dist.opex",
   "dist.ncr",
   "dist.capa",
@@ -221,7 +231,7 @@ async function loadContext() {
 
   const companies = companyRows.rows
     .map(mapCompany)
-    .filter((row) => row.is_active && row.code === "dist")
+    .filter((row) => row.is_active && (row.code === "men2" || row.code === "dist"))
     .map((row) => ({ ...row, name: men2Name, industry: "Distribution" }));
   const distCompany = companies[0] ?? null;
 
@@ -286,7 +296,7 @@ export function planAgenda(
     push("ESCALATED", `${row.companyCode} · ${row.kpiName} · escalated, memo overdue`, 5, "exception", row.id);
   }
   for (const row of exceptions.filter((item) => item.status === "RECURRENCE")) {
-    push("RECURRENCE", `${row.companyCode} · ${row.kpiName} · back over the limit after a fix`, 4, "exception", row.id);
+    push("RECURRENCE", `${row.companyCode} · ${row.kpiName} · recurrent breach`, 4, "exception", row.id);
   }
   for (const row of exceptions.filter((item) => item.status === "OPEN")) {
     push("OPEN", `${row.companyCode} · ${row.kpiName} · open, no memo yet`, 4, "exception", row.id);
@@ -393,7 +403,7 @@ export async function openReview(
   const draft = await loadReview(params);
   if (draft.review) return draft;
   if (draft.planned.length === 0) {
-    throw new Error("Nothing on the agenda for that month: no open exception and no stale source.");
+    throw new Error("No agenda items for this period (no open exceptions or stale feeds).");
   }
   const companyId = draft.company?.id ?? 0;
   const created = await createItem<Record<string, unknown>>("ma_review", {

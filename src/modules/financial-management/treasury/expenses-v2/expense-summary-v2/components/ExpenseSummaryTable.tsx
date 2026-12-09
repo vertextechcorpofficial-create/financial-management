@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useCallback } from "react";
+import React, { useState, useMemo, useCallback, useEffect } from "react";
 import {
   Table,
   TableBody,
@@ -11,11 +11,8 @@ import {
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
 } from "@/components/ui/tooltip";
 import {
   ExpenseSummaryItem,
@@ -23,7 +20,7 @@ import {
   ChartOfAccountOption,
   DivisionInfo,
   DepartmentOption,
-  ExpenseApproverOption,
+  CashIssuanceSummaryItem,
 } from "../types";
 import {
   Inbox,
@@ -39,7 +36,6 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
-  Check,
 } from "lucide-react";
 import { SummaryHistoryModal } from "./SummaryHistoryModal";
 
@@ -49,10 +45,12 @@ interface ExpenseSummaryTableProps {
   coas: ChartOfAccountOption[];
   divisions: DivisionInfo[];
   departments: DepartmentOption[];
-  approvers?: ExpenseApproverOption[];
   selectedEncoderName?: string;
   onBackToEncoders?: () => void;
+  initialGroupKey?: string;
+  initialExpenseId?: number;
   onViewDetails: (item: ExpenseSummaryItem) => void;
+  cashDisbursements?: CashIssuanceSummaryItem[];
 }
 
 export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
@@ -61,14 +59,20 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
   coas,
   divisions,
   departments,
-  approvers = [],
   selectedEncoderName,
   onBackToEncoders,
+  initialGroupKey,
+  initialExpenseId,
   onViewDetails,
+  cashDisbursements = [],
 }) => {
   const [groupBy, setGroupBy] = useState<"receipt" | "day" | "week">("week");
-  const [selectedGroupKey, setSelectedGroupKey] = useState<string>("");
+  const [selectedGroupKey, setSelectedGroupKey] = useState<string>(initialGroupKey || "");
   const [selectedHistoryItem, setSelectedHistoryItem] = useState<ExpenseSummaryItem | null>(null);
+  useEffect(() => {
+    if (!initialExpenseId) return;
+    requestAnimationFrame(() => document.getElementById(`expense-row-${initialExpenseId}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
+  }, [initialExpenseId, selectedGroupKey]);
 
   const getSupplierName = useCallback(
     (id: number) => {
@@ -222,131 +226,6 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
     return activeGroup.items;
   }, [activeGroup]);
 
-  const renderApprovalTierStepper = (
-    currentLevel: number = 1,
-    divisionId?: number | null,
-    itemStatus?: string,
-    isFinalApproved?: boolean | number
-  ) => {
-    // For Draft, show a dash
-    if (itemStatus === "Draft") {
-      return <span className="text-muted-foreground text-xs font-mono">-</span>;
-    }
-    if (itemStatus === "Rejected") {
-      return (
-        <Badge variant="outline" className="bg-rose-500/10 text-rose-500 border-rose-500/30 text-[10px] font-mono font-bold flex items-center gap-1 w-fit">
-          <AlertTriangle className="w-3 h-3" /> Rejected
-        </Badge>
-      );
-    }
-
-    const isApproved = itemStatus === "Submitted To Disbursement" || !!isFinalApproved;
-
-    // Filter approvers matching this expense's division
-    const divisionApprovers = approvers.filter((a) => {
-      if (!divisionId || !a.division_id) return false;
-      const divId = typeof a.division_id === "object" ? a.division_id.division_id : a.division_id;
-      return Number(divId) === Number(divisionId);
-    });
-
-    // Calculate maximum hierarchy for this division (default to 3 if none configured)
-    const highestHierarchy = divisionApprovers.reduce((max, a) => {
-      const levelNum = Number(a.approver_hierarchy || 0);
-      return levelNum > max ? levelNum : max;
-    }, 0);
-
-    const actualMaxLevels = highestHierarchy > 0 ? highestHierarchy : 3;
-    const levels = Array.from({ length: actualMaxLevels }, (_, i) => i + 1);
-
-    // If fully approved, all levels are considered passed
-    const safeCurrent = isApproved ? actualMaxLevels + 1 : Math.max(1, currentLevel);
-
-    const getApproverNameForLevel = (lvl: number) => {
-      const match = divisionApprovers.find((a) => Number(a.approver_hierarchy) === lvl);
-      if (match && match.approver_id && typeof match.approver_id === "object") {
-        const fname = match.approver_id.user_fname || "";
-        const lname = match.approver_id.user_lname || "";
-        const fullName = `${fname} ${lname}`.trim();
-        if (fullName) return fullName;
-      }
-      return null;
-    };
-
-    return (
-      <div className={`inline-flex items-center gap-1 px-2 py-1 rounded-full border shadow-2xs ${
-        isApproved
-          ? "bg-emerald-500/5 dark:bg-emerald-950/40 border-emerald-500/30"
-          : "bg-background/80 dark:bg-zinc-950/80 border-blue-200 dark:border-blue-900/60"
-      }`}>
-        {levels.map((lvl, index) => {
-          const isPassed = lvl < safeCurrent;
-          const isActive = !isApproved && lvl === safeCurrent;
-          const approverName = getApproverNameForLevel(lvl);
-
-          return (
-            <React.Fragment key={lvl}>
-              {/* Connector Line */}
-              {index > 0 && (
-                <div
-                  className={`h-0.5 w-1.5 transition-colors ${
-                    isPassed
-                      ? "bg-emerald-500"
-                      : isActive
-                      ? "bg-blue-500"
-                      : "bg-slate-200 dark:bg-slate-700"
-                  }`}
-                />
-              )}
-
-              {/* Individual Per-Node Tooltip */}
-              <TooltipProvider delayDuration={100}>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <div className="cursor-help transition-transform hover:scale-110">
-                      {isPassed ? (
-                        <div className="w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0 shadow-2xs" title={`Tier ${lvl} Approved`}>
-                          <Check className="w-2.5 h-2.5 stroke-[3]" />
-                        </div>
-                      ) : isActive ? (
-                        <div className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-[10px] shrink-0 font-mono shadow-md shadow-blue-500/30 animate-pulse ring-2 ring-blue-400/40">
-                          {lvl}
-                        </div>
-                      ) : (
-                        <div className="w-4 h-4 rounded-full border border-slate-300 dark:border-slate-700 bg-muted/40 text-slate-400 dark:text-slate-500 flex items-center justify-center text-[9px] shrink-0 font-mono font-medium">
-                          {lvl}
-                        </div>
-                      )}
-                    </div>
-                  </TooltipTrigger>
-                  <TooltipContent
-                    side="top"
-                    className="p-2 text-xs bg-zinc-900 text-zinc-100 dark:bg-zinc-100 dark:text-zinc-900 font-medium shadow-xl z-50"
-                  >
-                    <div className="space-y-1">
-                      <div className={`font-bold border-b pb-1 text-[11px] ${
-                        isPassed
-                          ? "text-emerald-400 dark:text-emerald-600 border-emerald-700/50"
-                          : "text-blue-400 dark:text-blue-600 border-zinc-700 dark:border-zinc-300"
-                      }`}>
-                        Tier {lvl} of {actualMaxLevels} {isPassed ? "Approved" : "Approval"}
-                      </div>
-                      <div className="text-[11px]">
-                        <span className="text-zinc-400 dark:text-zinc-500">Approver: </span>
-                        <span className="font-bold text-white dark:text-zinc-900">
-                          {approverName || `Tier ${lvl} Approver`}
-                        </span>
-                      </div>
-                    </div>
-                  </TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
-            </React.Fragment>
-          );
-        })}
-      </div>
-    );
-  };
-
   const renderStatusBadge = (item: ExpenseSummaryItem) => {
     if (item.status === "Submitted To Disbursement" || item.is_final_approved) {
       return (
@@ -381,6 +260,29 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
         <FileText className="w-3 h-3" /> {item.status || "Draft"}
       </Badge>
     );
+  };
+  const renderUnifiedApprovalTier = (item: ExpenseSummaryItem, cash?: CashIssuanceSummaryItem) => {
+    const stages = ["Tier 1", "Tier 2", "Finance-Draft", "Finance-Submitted", "Finance-Approved", "Finance-Released", "Finance-Posted"];
+    const formatDate = (value?: string | null) => value ? new Date(value).toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" }) : "Not recorded";
+    const elapsed = (from?: string | null, to?: string | null) => from && to ? Math.max(0, (Date.parse(to) - Date.parse(from)) / 3_600_000) : undefined;
+    const formatDuration = (hours?: number) => hours === undefined ? "Not recorded" : hours < 1 ? `${Math.max(1, Math.round(hours * 60))} minutes` : hours < 24 ? `${Math.round(hours * 10) / 10} hours` : `${Math.floor(hours / 24)} days${Math.round(hours % 24) ? ` ${Math.round(hours % 24)} hours` : ""}`;
+    const expenseTimeline = new Map((item.approval_timeline || []).map((entry) => [entry.level, entry]));
+    const cashDates = cash ? [cash.dateCreated, cash.dateSubmitted, cash.dateApproved, cash.dateReleased, cash.datePosted] : [];
+    const cashStage = cash ? Math.max(0, cash.status.toLowerCase() === "partially released" ? 3 : stages.slice(2).findIndex((stage) => stage.replace("Finance-", "").toLowerCase() === cash.status.toLowerCase())) : -1;
+    const stageInfo = stages.map((label, index) => {
+      if (index < 2) { const entry = expenseTimeline.get(index + 1); return { label, approver: entry?.approver_name || "Not recorded", date: entry?.completed_at || entry?.entered_at, duration: entry ? elapsed(entry.entered_at, entry.completed_at || undefined) : undefined }; }
+      if (cash) { const date = cashDates[index - 2]; const previous = [...cashDates.slice(0, index - 2)].reverse().find(Boolean); return { label, approver: cash.status === "Submitted" ? "Not assigned" : cash.approverName || "Not recorded", date, duration: date ? elapsed(previous, date) : undefined }; }
+      return { label, approver: "Not reached", date: null, duration: undefined };
+    });
+    let current = Math.max(0, Math.min(Number(item.current_approval_level || 1) - 1, 1));
+    if (cash) {
+      current = 2 + cashStage;
+    } else if (item.status === "Submitted To Disbursement" || item.is_final_approved) {
+      current = 3;
+    }
+    return <TooltipProvider><div className="flex items-center gap-0.5" title={cash ? `Cash Disbursement: ${cash.status}` : `Expense approval: ${item.status}`}>
+      {stages.map((stage, index) => <React.Fragment key={stage}><Tooltip><TooltipTrigger asChild><span className={`flex h-5 w-5 items-center justify-center rounded-full border text-[9px] font-bold ${index < current ? "border-emerald-500 bg-emerald-500 text-white" : index === current ? "border-primary bg-primary text-primary-foreground ring-1 ring-primary/30" : "border-border bg-muted text-muted-foreground"}`}>{index < current ? "✓" : index + 1}</span></TooltipTrigger><TooltipContent><p>{stageInfo[index].label}</p><p>Approver: {stageInfo[index].approver}</p><p>Date: {formatDate(stageInfo[index].date)}</p><p>Duration: {formatDuration(stageInfo[index].duration)}</p></TooltipContent></Tooltip>{index < stages.length - 1 && <span className={`h-px w-2 ${index < current ? "bg-emerald-500" : "bg-border"}`} />}</React.Fragment>)}
+     </div></TooltipProvider>;
   };
 
   return (
@@ -485,6 +387,8 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
               groupedData.map((group) => {
                 const isSelected = activeGroup?.key === group.key;
                 const groupHasConcern = group.items.some((i) => i.has_concern || i.status === "With Concern");
+                const unfinishedCount = group.items.filter((i) => i.status === "Pending Approval" || i.status === "With Concern").length;
+                const groupIsUnfinished = unfinishedCount > 0;
 
                 return (
                   <div
@@ -493,8 +397,8 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
                     className={`p-2.5 rounded-xl border text-xs cursor-pointer transition-all flex items-center justify-between gap-1.5 group ${
                       isSelected
                         ? "bg-primary/10 border-2 border-primary shadow-xs"
-                        : groupHasConcern
-                        ? "bg-amber-500/10 dark:bg-amber-950/40 border-amber-500/40 hover:bg-amber-500/20"
+                         : groupIsUnfinished
+                         ? "bg-amber-500/10 dark:bg-amber-950/40 border-amber-500/40 hover:bg-amber-500/20"
                         : "bg-muted/40 dark:bg-zinc-900/90 border-border/80 dark:border-zinc-700/80 hover:bg-muted/70 dark:hover:bg-zinc-800/90 hover:border-primary/50"
                     }`}
                   >
@@ -524,6 +428,11 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
                           {groupHasConcern && (
                             <Badge variant="outline" className="text-[9px] font-mono bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-500/40 px-1 py-0">
                               Concern
+                            </Badge>
+                          )}
+                          {unfinishedCount > 0 && (
+                            <Badge variant="outline" className="text-[9px] font-mono bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30 px-1 py-0">
+                              {unfinishedCount} unfinished
                             </Badge>
                           )}
                         </div>
@@ -569,6 +478,7 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
                     <TableHead className="font-bold text-foreground">Chart of Accounts</TableHead>
                     <TableHead className="w-[110px] font-bold text-foreground">Approval Tier</TableHead>
                     <TableHead className="w-[130px] font-bold text-foreground">Status</TableHead>
+                    <TableHead className="w-[160px] font-bold text-foreground">Cash Disbursement</TableHead>
                     <TableHead className="text-right font-bold text-foreground">Amount</TableHead>
                     <TableHead className="text-center w-[85px] font-bold text-foreground">Action</TableHead>
                   </TableRow>
@@ -592,7 +502,11 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
                       return (
                         <TableRow
                           key={item.id}
+                          id={`expense-row-${item.id}`}
                           className={`border-b border-border/60 dark:border-zinc-700/70 transition-colors ${
+                            initialExpenseId === item.id
+                              ? "bg-primary/10 ring-2 ring-inset ring-primary"
+                              :
                             hasConcern
                               ? "bg-amber-100/90 dark:bg-amber-950/70 border-l-4 border-l-amber-500 hover:bg-amber-200/90 dark:hover:bg-amber-900/80"
                               : "hover:bg-muted/50 dark:hover:bg-zinc-800/60"
@@ -629,19 +543,17 @@ export const ExpenseSummaryTable: React.FC<ExpenseSummaryTableProps> = ({
                           <TableCell className="text-xs max-w-[170px] truncate" title={getCoaName(item.coa_id)}>
                             {getCoaName(item.coa_id)}
                           </TableCell>
-                          <TableCell className="text-xs">
-                            {renderApprovalTierStepper(
-                              item.current_approval_level,
-                              item.division_id,
-                              item.status,
-                              item.is_final_approved
-                            )}
+                           <TableCell className="text-xs">
+                             {renderUnifiedApprovalTier(item, cashDisbursements.find((record) => Number(record.id) === Number(item.disbursement_id)))}
                           </TableCell>
                           <TableCell className="text-xs">
                             {renderStatusBadge(item)}
                           </TableCell>
+                          <TableCell className="text-xs">
+                            {(() => { const cash = cashDisbursements.find((record) => Number(record.id) === Number(item.disbursement_id)); return cash ? <div><p className="font-mono font-semibold text-primary">{cash.docNo}</p><Badge variant="outline" className="mt-1 text-[10px]">{cash.status}</Badge></div> : <span className="text-muted-foreground">Not in cash disbursement</span>; })()}
+                          </TableCell>
                           <TableCell className="text-right font-mono font-bold text-sm text-emerald-500">
-                            {formatCurrency(Number(item.amount))}
+                            {formatCurrency(Number(cashDisbursements.find((record) => Number(record.id) === Number(item.disbursement_id))?.totalAmount ?? item.amount))}
                           </TableCell>
                           <TableCell className="text-center">
                             <div className="flex items-center justify-center gap-1">

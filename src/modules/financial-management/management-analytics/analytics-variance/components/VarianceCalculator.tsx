@@ -30,7 +30,7 @@ function verdictOf(
     return {
       label: "Favorable, memo required",
       tone: "info",
-      note: `Past the ${threshold}% threshold in the good direction. The register still asks for a memo, because a favorable run needs its driver named too.`,
+      note: `Favorable variance beyond ${threshold}%. A memo is required to document the driver.`,
     };
   }
   if (confirms) {
@@ -108,7 +108,7 @@ export function VarianceCalculator({ policy }: { policy: Policy }) {
             <SelectTrigger id="calc-polarity" className="h-11 w-full sm:h-9" aria-label="Polarity">
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent position="popper" sideOffset={4} className="max-h-60 [&_[data-slot=select-item]]:whitespace-nowrap">
               <SelectItem value="LOW">Lower is better</SelectItem>
               <SelectItem value="HIGH">Higher is better</SelectItem>
             </SelectContent>
@@ -159,8 +159,7 @@ export function VarianceCalculator({ policy }: { policy: Policy }) {
       </div>
 
       <p className="text-[11.5px] leading-5 text-muted-foreground">
-        Safety, uptime, churn, floors and ceilings are absolute limits and always confirm on the first period. Memo
-        deadline is {policy.memoDeadlineDays} business days after the period ends.
+        Absolute limits confirm on the first period. Memos due {policy.memoDeadlineDays} business days after close.
       </p>
     </div>
   );

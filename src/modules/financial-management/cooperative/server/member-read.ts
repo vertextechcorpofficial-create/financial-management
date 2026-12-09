@@ -2,8 +2,10 @@ import "server-only";
 
 import { z } from "zod";
 import { readDirectusItems, readDirectusPages } from "./directus";
-import { getPolicies } from "./policies";
-import type { Product } from "../policies/policy-types";
+import { readActivePolicy } from "./policies";
+import { memberPolicyFromSnapshot } from "../policies/policy-projections";
+import { readPolicyVersions } from "./policy-versions";
+import type { PolicyVersionDetail, Product } from "../policies/policy-types";
 import { isSavingsOutflow } from "../members/format";
 import { MemberError } from "./member-errors";
 import {
@@ -66,6 +68,10 @@ const membershipSchema = z.object({
   savings_balance: decimal,
   journal_id: int.nullable(),
   policy_revision: policyRevision,
+  policy_version_id: int.nullable(),
+  policy_version_assigned_at: z.string().nullable(),
+  policy_version_assigned_by: int.nullable(),
+  policy_version_assigned_by_name: z.string().nullable(),
   created_at: z.string(),
 });
 const agreementSchema = z.object({
@@ -74,6 +80,7 @@ const agreementSchema = z.object({
   agreement_no: z.string(),
   signed_at: z.string(),
   policy_revision: policyRevision,
+  policy_version_id: int.nullable(),
   terms_snapshot: z.record(z.string(), z.unknown()),
   created_at: z.string(),
 });
@@ -135,7 +142,11 @@ export type MemberDataset = {
   currentByUser: Map<number, MembershipRow>;
   agreements: AgreementRow[];
   agreementByMembership: Map<number, AgreementRow>;
+  /** The policy a new membership inherits: the active version. */
   policy: MemberPolicy;
+  policyVersionId: number | null;
+  /** Assigned policy projections, keyed by policy version id. */
+  policies: Map<number, MemberPolicy>;
   salaryProduct: Product | null;
   policyRevision: number;
   documentsByMembership: Map<number, DocumentRow[]>;
@@ -162,39 +173,72 @@ export async function readMemberPages<T extends z.ZodObject>(
 }
 
 export async function readPolicySnapshot() {
-  let state;
+  let active;
   try {
-    state = await getPolicies();
+    active = await readActivePolicy();
   } catch {
     throw new MemberError(503, "Policies are unavailable. Configure the Cooperative Policies first.");
   }
-  if (!state.settings) throw new MemberError(503, "Configure the Cooperative membership settings before enrolling members.");
-  const documentTypes = new Map(state.documentTypes.filter(type => type.isActive).map(type => [type.id, type.name]));
-  const requiredDocuments: DocumentRequirement[] = state.documentRules
-    .filter(rule => rule.scope === "MEMBERSHIP" && rule.isActive && documentTypes.has(rule.documentTypeId))
-    .map(rule => ({ documentTypeId: rule.documentTypeId, name: documentTypes.get(rule.documentTypeId)!, enforcement: rule.enforcement }));
+  let policy;
+  try {
+    policy = memberPolicyFromSnapshot(
+      active.state,
+      active.id === null ? null : { id: active.id, label: active.label ?? `Policy ${active.id}` },
+    );
+  } catch {
+    throw new MemberError(503, "Configure the Cooperative membership settings before enrolling members.");
+  }
   return {
-    revision: state.revision,
-    salaryProduct: state.products.find(product => product.code === "SL") ?? null,
-    policy: {
-      revision: state.revision,
-      membershipFee: state.settings.membershipFee,
-      minimumSavings: state.settings.minimumSavings,
-      maintainingBalance: state.settings.maintainingBalance,
-      floorMode: state.settings.floorMode,
-      floorFixedAmount: state.settings.floorFixedAmount,
-      floorPercent: state.settings.floorPercent,
-      requiredDocuments,
-    } satisfies MemberPolicy,
+    revision: active.state.revision,
+    policyVersionId: active.id,
+    salaryProduct: active.state.products.find(product => product.code === "SL") ?? null,
+    policy,
   };
+}
+
+/** The policy assigned to a membership, falling back to the active policy. */
+export function memberPolicyFor(
+  dataset: MemberDataset,
+  membership: { policy_version_id: number | null } | null | undefined,
+): MemberPolicy {
+  const versionId = membership?.policy_version_id;
+  return (versionId === null || versionId === undefined ? undefined : dataset.policies.get(versionId)) ?? dataset.policy;
+}
+
+/** The employee fields the active-member rule depends on. */
+export type ActiveEmployeeFields = {
+  is_employee: unknown;
+  is_deleted: unknown;
+  is_blocked: unknown;
+  separation_date?: string | null;
+};
+
+/**
+ * The canonical test for a usable Cooperative member's employee record.
+ *
+ * A membership row alone is not enough: the linked VOS user must still be a
+ * current employee, not deleted, not blocked, and not separated. Every reader
+ * that offers a member for selection or enrolment must apply this, so the rule
+ * lives here and is exported rather than duplicated.
+ *
+ * Scope note: this deliberately tests employment state only. Accounts that look
+ * like fixtures ("Dummy Admin", "dev vertex") are intended to remain selectable
+ * while their employee record is active, so do not add name-based exclusions
+ * here. Restricting who may borrow is a data decision, made by separating,
+ * blocking, or deleting the employee record.
+ */
+export function isActiveEmployee(employee: ActiveEmployeeFields): boolean {
+  return isFlag(employee.is_employee, true)
+    && !isFlag(employee.is_deleted, true)
+    && !isFlag(employee.is_blocked, true)
+    && !employee.separation_date;
 }
 
 function projectEmployees(employees: EmployeeRow[], departments: z.output<typeof departmentSchema>[]): EmployeeRecord[] {
   const departmentNames = new Map(departments.filter(row => !isFlag(row.is_delete, true)).map(row => [row.department_id, row.department_name]));
   return employees.map(employee => {
     const isEmployee = isFlag(employee.is_employee, true);
-    const active = isEmployee && !isFlag(employee.is_deleted, true) &&
-      !isFlag(employee.is_blocked, true) && !employee.separation_date;
+    const active = isActiveEmployee(employee);
     const first = employee.user_fname?.trim() ?? "";
     const last = employee.user_lname?.trim() ?? "";
     return {
@@ -230,12 +274,27 @@ export async function readVosEmployeeDirectory() {
   return projectEmployees(employees, departments).filter(employee => employee.isEmployee);
 }
 
+/**
+ * User ids whose employee record passes the active-member rule.
+ *
+ * Directus has no relation from `cooperative_memberships.user_id` to `user`, so
+ * callers that must restrict a membership query to genuine members need the id
+ * list up front. Applying it in the query (rather than filtering rows in Node)
+ * keeps pagination and `hasMore` correct.
+ */
+export async function readActiveEmployeeUserIds(): Promise<number[]> {
+  const employees = await readMemberPages("user", employeeSchema, {
+    sort: "user_id", filter: { is_employee: { _eq: true } },
+  });
+  return employees.filter(isActiveEmployee).map(employee => employee.user_id);
+}
+
 export async function loadMemberDataset(): Promise<MemberDataset> {
   const [employees, departments, memberships, agreements, policyState] = await Promise.all([
     rows("user", employeeFields, employeeSchema, { sort: "user_lname,user_fname" }),
     rows("department", departmentFields, departmentSchema, { sort: "department_name" }),
-    rows("cooperative_memberships", "id,user_id,employee_name,department_name,status,joined_at,savings_per_cutoff,opening_deposit,membership_fee,fee_channel,beneficiary,savings_balance,journal_id,policy_revision,created_at", membershipSchema, { sort: "employee_name" }),
-    rows("cooperative_membership_agreements", "id,membership_id,agreement_no,signed_at,policy_revision,terms_snapshot,created_at", agreementSchema, { sort: "agreement_no" }),
+    rows("cooperative_memberships", "id,user_id,employee_name,department_name,status,joined_at,savings_per_cutoff,opening_deposit,membership_fee,fee_channel,beneficiary,savings_balance,journal_id,policy_revision,policy_version_id,policy_version_assigned_at,policy_version_assigned_by,policy_version_assigned_by_name,created_at", membershipSchema, { sort: "employee_name" }),
+    rows("cooperative_membership_agreements", "id,membership_id,agreement_no,signed_at,policy_revision,policy_version_id,terms_snapshot,created_at", agreementSchema, { sort: "agreement_no" }),
     readPolicySnapshot(),
   ]);
   const employeeRecords = projectEmployees(employees, departments);
@@ -243,12 +302,24 @@ export async function loadMemberDataset(): Promise<MemberDataset> {
   const currentByUser = new Map(memberships.map(row => [row.user_id, row]));
   const agreementByMembership = new Map(agreements.map(row => [row.membership_id, row]));
   const membershipIds = memberships.map(row => row.id);
-  const documentRows = membershipIds.length
-    ? await rows("cooperative_documents", "id,owner_id,document_type_id,file_name,mime_type,size_bytes,uploaded_at,removed_at", documentSchema, {
-        filter: { _and: [{ owner_type: { _eq: "MEMBER" } }, { owner_id: { _in: membershipIds } }, { removed_at: { _null: true } }] },
-        sort: "-uploaded_at",
-      })
-    : [];
+  const versionIds = [...new Set(memberships.flatMap(row => row.policy_version_id === null ? [] : [row.policy_version_id]))];
+  const [documentRows, versions] = await Promise.all([
+    membershipIds.length
+      ? rows("cooperative_documents", "id,owner_id,document_type_id,file_name,mime_type,size_bytes,uploaded_at,removed_at", documentSchema, {
+          filter: { _and: [{ owner_type: { _eq: "MEMBER" } }, { owner_id: { _in: membershipIds } }, { removed_at: { _null: true } }] },
+          sort: "-uploaded_at",
+        })
+      : [],
+    versionIds.length ? readPolicyVersions(versionIds).catch(() => new Map<number, PolicyVersionDetail>()) : new Map<number, PolicyVersionDetail>(),
+  ]);
+  const policies = new Map<number, MemberPolicy>();
+  for (const [versionId, version] of versions) {
+    try {
+      policies.set(versionId, memberPolicyFromSnapshot(version.snapshot, { id: version.id, label: version.label }));
+    } catch {
+      // A version without membership settings falls back to the active policy.
+    }
+  }
   const documentsByMembership = new Map<number, DocumentRow[]>();
   for (const row of documentRows) {
     const list = documentsByMembership.get(row.owner_id) ?? [];
@@ -263,6 +334,8 @@ export async function loadMemberDataset(): Promise<MemberDataset> {
     agreements,
     agreementByMembership,
     policy: policyState.policy,
+    policyVersionId: policyState.policyVersionId,
+    policies,
     salaryProduct: policyState.salaryProduct,
     policyRevision: policyState.revision,
     documentsByMembership,
@@ -288,12 +361,13 @@ export function currentMembershipToView(row: MembershipRow, posting?: { journalN
     journalNo: posting?.journalNo ?? null,
     orNo: posting?.orNo ?? null,
     policyRevision: row.policy_revision,
+    policyVersionId: row.policy_version_id,
     createdAt: row.created_at,
   };
 }
 
-export function documentsToView(dataset: MemberDataset, membershipId: number): MemberDocument[] {
-  const names = new Map(dataset.policy.requiredDocuments.map(row => [row.documentTypeId, row.name]));
+export function documentsToView(dataset: MemberDataset, membershipId: number, policy: MemberPolicy): MemberDocument[] {
+  const names = new Map(policy.requiredDocuments.map(row => [row.documentTypeId, row.name]));
   return (dataset.documentsByMembership.get(membershipId) ?? []).map(row => ({
     id: row.id,
     documentTypeId: row.document_type_id,
@@ -307,10 +381,28 @@ export function documentsToView(dataset: MemberDataset, membershipId: number): M
 }
 
 export async function readStatementMember(userId: number) {
-  const [member] = await rows("cooperative_memberships", "id,employee_name,department_name,status", membershipSchema.pick({
+  const [member] = await rows("cooperative_memberships", "id,employee_name,department_name,status,membership_fee,fee_channel,journal_id", membershipSchema.pick({
     id: true, employee_name: true, department_name: true, status: true,
+    membership_fee: true, fee_channel: true, journal_id: true,
   }), { filter: { user_id: { _eq: userId } }, limit: 1 });
   return member;
+}
+
+export async function readMembershipPosting(journalId: number | null) {
+  if (!journalId) return { journalNo: null, orNo: null };
+  const journalQuery = new URLSearchParams({
+    fields: "journal_no", limit: "1", filter: JSON.stringify({ id: { _eq: journalId } }),
+  });
+  const receiptQuery = new URLSearchParams({
+    fields: "or_no", limit: "1", filter: JSON.stringify({ journal_id: { _eq: journalId } }),
+  });
+  const [journal, receipt] = await Promise.all([
+    readDirectusItems("cooperative_journals", journalQuery),
+    readDirectusItems("cooperative_official_receipts", receiptQuery),
+  ]);
+  const journals = z.object({ data: z.array(z.object({ journal_no: z.string() })) }).parse(journal).data;
+  const receipts = z.object({ data: z.array(z.object({ or_no: z.string() })) }).parse(receipt).data;
+  return { journalNo: journals[0]?.journal_no ?? null, orNo: receipts[0]?.or_no ?? null };
 }
 
 export async function readAgreementNumber(membershipId: number) {

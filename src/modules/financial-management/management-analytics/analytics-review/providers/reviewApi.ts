@@ -16,7 +16,7 @@ export async function fetchReview(period: string, company: string): Promise<Revi
   const params = new URLSearchParams({ period });
   if (company && company !== "ALL") params.set("company", company);
   const response = await fetch(`${BASE}?${params.toString()}`, { cache: "no-store" });
-  return read<ReviewDetail>(response, "The meeting could not be read.");
+  return read<ReviewDetail>(response, "Failed to load review meeting.");
 }
 
 export async function openMeeting(period: string, company: string): Promise<ReviewDetail> {

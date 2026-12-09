@@ -135,9 +135,9 @@ function previewJson(row: AlertRow): string {
 async function copy(text: string, what: string) {
   try {
     await navigator.clipboard.writeText(text);
-    toast.success(`The ${what} is on the clipboard.`);
+    toast.success(`${what.charAt(0).toUpperCase() + what.slice(1)} copied to clipboard.`);
   } catch {
-    toast.error("This browser blocked clipboard access.");
+    toast.error("Clipboard access denied.");
   }
 }
 
@@ -205,10 +205,12 @@ export function AlertsModule() {
     const next = { ...state, [target]: !state[target] };
     if (!next.inApp && !next.email && !next.chat) next.inApp = true;
     const primary = next.email ? "EMAIL" : next.chat ? "CHAT" : "IN_APP";
-    void alerts.updatePolicyRule(policy.id, {
-      channel: primary,
-      recipients: packRecipientsWithChannels(next),
-    });
+    void alerts
+      .updatePolicyRule(policy.id, {
+        channel: primary,
+        recipients: packRecipientsWithChannels(next),
+      })
+      .catch((cause: unknown) => toast.error(cause instanceof Error ? cause.message : "Failed to save delivery rule."));
   }
 
   const unreadCount = payload?.counts.unread ?? 0;
@@ -218,7 +220,7 @@ export function AlertsModule() {
     <div className="space-y-4">
       <BoardHeader
         title="Alerts & Policy"
-        subtitle="Triage exception, escalation, and feed alerts in your inbox, or configure variance confirmation thresholds and 3-channel delivery rules."
+        subtitle="Triage active alerts and manage confirmation and delivery rules."
         meta={
           highOpen > 0 ? (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-destructive/30 bg-destructive/10 px-2.5 py-1 text-[11px] font-semibold text-destructive">
@@ -257,11 +259,11 @@ export function AlertsModule() {
                   .then((result) => {
                     toast.success(
                       result.created === 0
-                        ? `Nothing new. ${result.skipped} already on the board.`
+                        ? `No new alerts. ${result.skipped} already recorded.`
                         : `${result.created} new ${result.created === 1 ? "alert" : "alerts"} generated.`,
                     );
                   })
-                  .catch((cause: unknown) => toast.error(cause instanceof Error ? cause.message : "The sweep did not run."))
+                  .catch((cause: unknown) => toast.error(cause instanceof Error ? cause.message : "Alert sweep failed."))
               }
             >
               <BellRing className="h-4 w-4" /> Run sweep
@@ -271,7 +273,7 @@ export function AlertsModule() {
       />
 
       {alerts.error ? (
-        <Notice tone="danger" title="The alerts could not be read">
+        <Notice tone="danger" title="Failed to load alerts">
           {alerts.error}
         </Notice>
       ) : null}
@@ -284,30 +286,14 @@ export function AlertsModule() {
 
         {/* Tab 1: Alert Inbox */}
         <TabsContent value="inbox" className="space-y-4">
-          <Panel className="space-y-4 p-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="grid flex-1 grid-cols-3 gap-4">
-                <Stat label="Unread" value={payload?.counts.unread ?? 0} note="Waiting review" />
-                <Stat label="Read" value={payload?.counts.read ?? 0} note="Seen, not owned" />
-                <Stat label="Acknowledged" value={payload?.counts.acked ?? 0} note="Owned &amp; active" />
-              </div>
-              <div
-                className={
-                  highOpen > 0
-                    ? "rounded-lg border border-destructive/30 bg-destructive/10 px-3.5 py-2 text-right"
-                    : "rounded-lg border border-border/60 bg-muted/20 px-3.5 py-2 text-right"
-                }
-              >
-                <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">High &amp; open pill</p>
-                <p className={highOpen > 0 ? "font-mono text-xl font-semibold text-destructive" : "font-mono text-xl font-semibold"}>
-                  {highOpen}
-                </p>
-              </div>
+          <Panel className="space-y-3 p-4">
+            <div className="grid grid-cols-3 gap-4">
+              <Stat label="Unread" value={payload?.counts.unread ?? 0} />
+              <Stat label="Read" value={payload?.counts.read ?? 0} />
+              <Stat label="Acknowledged" value={payload?.counts.acked ?? 0} />
             </div>
-            {/* Mutually exclusive 3-segment breakdown */}
             <StackBar
-              height={10}
-              legend
+              height={8}
               segments={[
                 { label: "Unread", value: payload?.counts.unread ?? 0, tone: "warning" },
                 { label: "Read", value: payload?.counts.read ?? 0, tone: "info" },
@@ -319,13 +305,12 @@ export function AlertsModule() {
           <Panel>
             <PanelHead
               title="Inbox"
-              description="Exception, forecast, freshness, and governance sign-off notifications, newest first."
               count={`${payload?.total ?? 0} ${(payload?.total ?? 0) === 1 ? "alert" : "alerts"}`}
             />
             <div className="flex flex-wrap items-center gap-2 border-y border-border/60 px-4 py-2.5">
               <Select value={alerts.state} onValueChange={alerts.setState}>
                 <SelectTrigger className="h-9 w-[180px]"><SelectValue /></SelectTrigger>
-                <SelectContent>
+                <SelectContent position="popper" sideOffset={4} className="max-h-60 [&_[data-slot=select-item]]:whitespace-nowrap">
                   {STATE_OPTIONS.map((option) => (
                     <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
                   ))}
@@ -333,7 +318,7 @@ export function AlertsModule() {
               </Select>
               <Select value={alerts.type} onValueChange={alerts.setType}>
                 <SelectTrigger className="h-9 w-[200px]"><SelectValue /></SelectTrigger>
-                <SelectContent>
+                <SelectContent position="popper" sideOffset={4} className="max-h-60 [&_[data-slot=select-item]]:whitespace-nowrap">
                   <SelectItem value="ALL">Every type</SelectItem>
                   {(payload?.types ?? []).map((type) => (
                     <SelectItem key={type} value={type}>{TYPE_LABEL[type] ?? type}</SelectItem>
@@ -367,12 +352,32 @@ export function AlertsModule() {
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       {row.state === "UNREAD" ? (
-                        <Button variant="outline" size="sm" className="h-8" disabled={alerts.isBusy} onClick={() => alerts.mark(row.id, "READ")}>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-8"
+                          disabled={alerts.isBusy}
+                          onClick={() =>
+                            void alerts
+                              .mark(row.id, "READ")
+                              .catch((cause: unknown) => toast.error(cause instanceof Error ? cause.message : "Failed to update alert."))
+                          }
+                        >
                           Mark read
                         </Button>
                       ) : null}
                       {row.state !== "ACKED" ? (
-                        <Button variant="outline" size="sm" className="h-8" disabled={alerts.isBusy} onClick={() => alerts.mark(row.id, "ACKED")}>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-8"
+                          disabled={alerts.isBusy}
+                          onClick={() =>
+                            void alerts
+                              .mark(row.id, "ACKED")
+                              .catch((cause: unknown) => toast.error(cause instanceof Error ? cause.message : "Failed to update alert."))
+                          }
+                        >
                           Acknowledge
                         </Button>
                       ) : null}
@@ -382,7 +387,7 @@ export function AlertsModule() {
               })}
               {!alerts.isLoading && rows.length === 0 ? (
                 <p className="px-4 py-6 text-center text-sm text-muted-foreground">
-                  No alerts match this filter. Run the sweep above to evaluate the current month.
+                  No matching alerts. Run sweep to check current month.
                 </p>
               ) : null}
             </div>
@@ -402,17 +407,15 @@ export function AlertsModule() {
 
         {/* Tab 2: Policy & Delivery */}
         <TabsContent value="policy" className="space-y-4">
-          <Callout tone="warning" title="Provisional policy notice">
-            While <strong className="font-medium">Sustained rule</strong> is active, month-1 over-limit readings generate{" "}
-            <strong className="font-medium">Provisional</strong> notices rather than confirmed breaches (unless above the{" "}
-            {shownPolicy?.spikeMultiple ?? 2}× spike override). Every policy edit writes an entry to the Governance Change log.
+          <Callout tone="warning" title="Sustained breach rule">
+            Month-1 breaches stay provisional unless above the {shownPolicy?.spikeMultiple ?? 2}× spike override. Edits log to Governance.
           </Callout>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <Panel>
               <PanelHead
                 title="Variance confirmation rules"
-                description="Six rules read by variance scans and alert sweeps."
+                description="Used by variance scans and alert sweeps."
               />
               <div className="divide-y divide-border/50 px-4">
                 {POLICY_FIELDS.map((field) => (
@@ -460,10 +463,10 @@ export function AlertsModule() {
                 </Button>
                 <p className="text-xs text-muted-foreground">
                   {policyProblems.length > 0
-                    ? `${policyProblems[0]} Nothing is saved until all values validate.`
+                    ? policyProblems[0]
                     : policyDirty
-                      ? "Unsaved draft. Applying updates settings and logs on the change board."
-                      : "All rules shown are currently active."}
+                      ? "Unsaved changes — logs to Governance on apply."
+                      : "Active rules."}
                 </p>
               </div>
             </Panel>
@@ -471,8 +474,8 @@ export function AlertsModule() {
             {/* 3-channel Delivery Matrix */}
             <Panel>
               <PanelHead
-                title="3-Channel Delivery Matrix"
-                description="Toggle In-app, Email, and Chat per alert rule. Breaches and escalations require In-app."
+                title="Delivery Matrix"
+                description="In-app is required for breaches and escalations."
                 count={`${payload?.policies.length ?? 0} rules`}
               />
               <div className="overflow-x-auto border-t border-border/60">
@@ -504,7 +507,11 @@ export function AlertsModule() {
                                 checked={policy.is_enabled}
                                 disabled={alerts.isBusy}
                                 aria-label={`Enable ${TYPE_LABEL[policy.type] ?? policy.type}`}
-                                onCheckedChange={(next) => void alerts.updatePolicyRule(policy.id, { isEnabled: next })}
+                                onCheckedChange={(next) =>
+                                  void alerts
+                                    .updatePolicyRule(policy.id, { isEnabled: next })
+                                    .catch((cause: unknown) => toast.error(cause instanceof Error ? cause.message : "Failed to save delivery rule."))
+                                }
                               />
                             </td>
                             <td className="px-2 py-2.5 text-center">
@@ -554,14 +561,14 @@ export function AlertsModule() {
           <Panel>
             <PanelHead
               title="Message Preview"
-              description="Email copy and webhook JSON payload constructed from a live alert record."
+              description="Sample email and chat webhook payload."
               right={
                 rows.length > 0 ? (
                   <Select value={String(previewRow?.id ?? "")} onValueChange={(next) => setPreviewId(Number(next))}>
                     <SelectTrigger className="h-9 w-[240px]">
                       <SelectValue placeholder="Pick an alert" />
                     </SelectTrigger>
-                    <SelectContent className="max-h-60 min-w-[240px]">
+                    <SelectContent position="popper" sideOffset={4} className="max-h-60 min-w-[240px] [&_[data-slot=select-item]]:whitespace-nowrap">
                       {rows.map((row) => (
                         <SelectItem key={row.id} value={String(row.id)}>
                           {subject(row)}
@@ -599,7 +606,7 @@ export function AlertsModule() {
               </div>
             ) : (
               <p className="border-t border-border/60 px-4 py-6 text-sm text-muted-foreground">
-                No alerts available to preview yet.
+                No alerts to preview.
               </p>
             )}
           </Panel>

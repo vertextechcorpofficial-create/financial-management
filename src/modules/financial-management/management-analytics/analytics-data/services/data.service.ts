@@ -7,6 +7,16 @@ import type { CoverageRow, DataPayload, GateResult, ReadingBody, RunRow, SourceR
 type Json = Record<string, unknown>;
 
 const ERP_LIVE_KEYS = new Set([
+  "men2.opex",
+  "men2.ncr",
+  "men2.capa",
+  "men2.abs",
+  "men2.tardy",
+  "men2.ot",
+  "men2.fill",
+  "men2.otif",
+  "men2.pick",
+  "men2.freight",
   "dist.opex",
   "dist.ncr",
   "dist.capa",
@@ -186,15 +196,14 @@ function computeGates(coverage: CoverageRow): GateResult[] {
       status: "NOT_RUN",
       rowsOk: 0,
       rowsFailed: 0,
-      detail:
-        "Needs the ERP source mapped to measures. Until then a reading cannot be tied back to a ledger figure, so nothing is claimed about it.",
+      detail: "Pending ERP ledger mapping for this KPI.",
     },
     {
       gate: "INTERCOMPANY",
       status: "NOT_RUN",
       rowsOk: 0,
       rowsFailed: 0,
-      detail: "Intercompany matching needs the counterparty columns mapped on both sides of the pair.",
+      detail: "Pending counterparty column mapping.",
     },
   ];
 }
@@ -211,7 +220,7 @@ export async function loadData(requested?: string): Promise<DataPayload> {
   ]);
 
   const filteredCompanies = companyRows.rows
-    .filter((row) => asString(row.code) === "dist")
+    .filter((row) => asString(row.code) === "men2" || asString(row.code) === "dist")
     .map((row) => ({ id: asNumber(row.id), code: asString(row.code), name: men2Name }));
   const companies = new Map(filteredCompanies.map((row) => [row.id, { code: row.code, name: row.name }]));
 
@@ -229,7 +238,7 @@ export async function loadData(requested?: string): Promise<DataPayload> {
   coverage.missingKpis = coverage.missingKpis.map((row) => {
     const kpi = Array.from(byId.values()).find((item) => asString(item.kpi_key) === row.kpi_key);
     const company = kpi ? companies.get(asNumber(kpi.company_id)) : undefined;
-    return { ...row, companyCode: company?.code ?? "dist" };
+    return { ...row, companyCode: company?.code ?? "men2" };
   });
 
   const feeds = new Map<string, { kpis: Set<number>; companies: Set<number> }>();
@@ -370,18 +379,11 @@ interface ErpReadingItem {
 }
 
 async function resolveErpBaseUrl(): Promise<string> {
-  try {
-    const { rows } = await listItems<Json>("company_list", {
-      fields: ["company_code", "springboot"],
-      filter: { _and: [{ company_code: { _eq: "MEN2" } }, { status: { _eq: "ACTIVE" } }] },
-      limit: 1,
-    });
-    const springboot = asString(rows[0]?.springboot).replace(/\/+$/, "");
-    if (springboot) return springboot;
-  } catch {
-    // Fall back to env/dummy host when company_list is not directly exposed.
+  const configured = (process.env.SPRING_API_BASE_URL || "").trim().replace(/\/+$/, "");
+  if (!configured) {
+    throw Object.assign(new Error("SPRING_API_BASE_URL is not configured."), { name: "ConflictError" });
   }
-  return (process.env.SPRING_API_BASE_URL || "http://goatedcodoer:8076").trim().replace(/\/+$/, "");
+  return configured;
 }
 
 async function pullFromErp(
@@ -390,12 +392,13 @@ async function pullFromErp(
   sla: number,
   previousLastSync: string | null,
   period: string,
+  companyCode: string,
   bearerToken: string,
   actorId: number | null,
 ): Promise<SourceRefresh> {
   const baseUrl = await resolveErpBaseUrl();
   const upstream = await fetch(
-    `${baseUrl}/api/management-analytics/kpi-readings?period=${encodeURIComponent(period)}`,
+    `${baseUrl}/api/management-analytics/kpi-readings?period=${encodeURIComponent(period)}&companyCode=${encodeURIComponent(companyCode)}`,
     {
       method: "GET",
       headers: { Accept: "application/json", Authorization: `Bearer ${bearerToken}` },
@@ -427,7 +430,8 @@ async function pullFromErp(
   let skipped = 0;
   for (const reading of payload.data.readings ?? []) {
     const key = asString(reading.kpiKey);
-    const kpiId = idByKey.get(key);
+    const kpiId =
+      idByKey.get(key) ?? (key.startsWith("dist.") ? idByKey.get(`men2.${key.slice(5)}`) : undefined);
     if (!kpiId || reading.value === null || typeof reading.value !== "number" || !Number.isFinite(reading.value)) {
       skipped += 1;
       continue;
@@ -487,7 +491,7 @@ async function pullFromErp(
 export async function refreshSource(
   code: string,
   actorId: number | null,
-  options: { period?: string; bearerToken?: string | null } = {},
+  options: { period?: string; companyCode?: string; bearerToken?: string | null } = {},
 ): Promise<SourceRefresh> {
   const wanted = code.trim().toUpperCase();
   const found = await listItems<Json>("ma_source", {
@@ -497,7 +501,7 @@ export async function refreshSource(
   });
   const source = found.rows[0];
   if (!source) {
-    throw Object.assign(new Error(`No source is registered as ${wanted}.`), { name: "NotFoundError" });
+    throw Object.assign(new Error(`Source "${wanted}" is not registered.`), { name: "NotFoundError" });
   }
 
   const name = asString(source.name);
@@ -510,13 +514,14 @@ export async function refreshSource(
       options.period && /^\d{4}-(0[1-9]|1[0-2])$/.test(options.period)
         ? options.period
         : phtStamp().slice(0, 7);
+    const companyCode = options.companyCode?.trim() || "ALL";
     if (!options.bearerToken) {
       throw Object.assign(
-        new Error("Sign in to pull live ERP KPI readings (X-Service-Token is not accepted)."),
+        new Error("Sign in to pull live ERP KPI readings."),
         { name: "ConflictError" },
       );
     }
-    return pullFromErp(sourceId, name, sla, previousLastSync, period, options.bearerToken, actorId);
+    return pullFromErp(sourceId, name, sla, previousLastSync, period, companyCode, options.bearerToken, actorId);
   }
 
   const readings = await listItems<Json>("ma_kpi_actual", {
@@ -527,7 +532,7 @@ export async function refreshSource(
   });
   if (readings.rows.length === 0) {
     throw Object.assign(
-      new Error(`No reading carries the ${wanted} source code, so ${name} has no reader in this build and nothing can be re-pulled.`),
+      new Error(`No stored readings found for source ${wanted} (${name}).`),
       { name: "ConflictError" },
     );
   }

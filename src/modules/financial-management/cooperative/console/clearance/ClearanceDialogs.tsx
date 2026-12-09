@@ -14,20 +14,20 @@ import { LoanMemberSelect } from "../../loans/LoanMemberSelect";
 import { CooperativeDocuments } from "../../members/MemberDocuments";
 import { MetricCard, PersonAvatar, SectionHeading } from "../../members/components";
 import { dateTime, peso } from "../../members/format";
-import type { MemberDocument } from "../../members/types";
+import type { MemberDocument, MemberDocumentList } from "../../members/types";
 import type { ClearanceActionResult } from "../../server/clearance-commands";
 import type { ClearanceDetail, ClearanceMemberChoices } from "../../server/clearance-store";
 import { caseStatusChip, ConsoleDialog, Kv, Panel, StatusChip } from "../components/ui";
-import { formatDate } from "../format";
+import { amountPayload, cleanAmount, formatAmountInput, formatDate } from "../format";
 import { CLEARANCE_REASONS } from "../types";
 import { ClearanceSettlementPreview, PostedClearance } from "./ClearanceSettlementPreview";
 import { ClearanceDetailSkeleton, HistoryTimeline } from "./components";
 import { clearanceEndpoint, useClearanceData, useClearanceMutation } from "./useClearanceData";
 
-type Draft = Pick<ClearanceDetail, "reason" | "separationDate" | "notes">;
+type Draft = Pick<ClearanceDetail, "reason" | "separationDate" | "notes"> & { finalPay: string };
 type Saved = (result: ClearanceActionResult) => void;
 type Changes = ReturnType<typeof useClearanceMutation>;
-const emptyDraft: Draft = { reason: "RESIGNATION", separationDate: "", notes: "" };
+const emptyDraft: Draft = { reason: "RESIGNATION", separationDate: "", notes: "", finalPay: "" };
 const tabTriggerClass = "shrink-0 gap-1.5 whitespace-nowrap data-[state=active]:bg-background";
 
 function DraftFields({ draft, setDraft, disabled, errors = {} }: {
@@ -48,6 +48,14 @@ function DraftFields({ draft, setDraft, disabled, errors = {} }: {
       <Input type="date" required value={draft.separationDate} disabled={disabled} aria-invalid={Boolean(errors.separationDate)}
         onChange={event => setDraft({ ...draft, separationDate: event.target.value })} />
       {errors.separationDate && <span className="block text-xs text-destructive">{errors.separationDate}</span>}
+    </label>
+    <label className="block space-y-1.5 text-sm sm:col-span-2">Final pay for withholding (₱)
+      <Input value={draft.finalPay} inputMode="decimal" maxLength={17} placeholder="0.00" disabled={disabled}
+        aria-invalid={Boolean(errors.finalPay)}
+        onChange={event => setDraft({ ...draft, finalPay: cleanAmount(event.target.value) })}
+        onBlur={() => setDraft({ ...draft, finalPay: formatAmountInput(draft.finalPay) })} />
+      <span className="block text-xs text-muted-foreground">Enter 0.00 if no amount is available. Pending until verified against an HR or payroll document.</span>
+      {errors.finalPay && <span className="block text-xs text-destructive">{errors.finalPay}</span>}
     </label>
     <label className="block space-y-1.5 text-sm sm:col-span-2">Notes (optional)
       <Textarea value={draft.notes} maxLength={300} disabled={disabled} aria-invalid={Boolean(errors.notes)}
@@ -77,7 +85,9 @@ export function StartClearanceDialog({ onClose, onSaved }: { onClose: () => void
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!member) return;
-    const result = await mutation.save(clearanceEndpoint, "POST", { memberId: member.id, ...draft });
+    const result = await mutation.save(clearanceEndpoint, "POST", {
+      memberId: member.id, ...draft, finalPay: amountPayload(draft.finalPay),
+    });
     if (result) onSaved(result);
     else choices.reload();
   }
@@ -136,7 +146,7 @@ export function ClearanceDetailDialog({ id, onClose, onChanged }: {
   const detail = resource.data;
   const [editing, setEditing] = useState<Draft & { revision: number }>();
   const [cancelling, setCancelling] = useState(false);
-  const [evidenceFile, setEvidenceFile] = useState<MemberDocument>();
+  const [verifyFile, setVerifyFile] = useState<MemberDocument | "select" | null>(null);
   const [tab, setTab] = useState("overview");
   const [flash, setFlash] = useState("");
   const mutation = useClearanceMutation();
@@ -151,7 +161,7 @@ export function ClearanceDetailDialog({ id, onClose, onChanged }: {
   async function saveDraft(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!editing || !canEdit) return;
-    const result = await mutation.save(path, "PATCH", editing);
+    const result = await mutation.save(path, "PATCH", { ...editing, finalPay: amountPayload(editing.finalPay) });
     if (result) {
       setEditing(undefined);
       refresh(`${result.reference} updated.`);
@@ -192,7 +202,7 @@ export function ClearanceDetailDialog({ id, onClose, onChanged }: {
   return <>
     <ConsoleDialog open wide title={title}
       description={detail ? `Exit clearance · Filed ${formatDate(detail.createdAt)}` : "Review the case, documents, and settlement."}
-      onOpenChange={open => { if (!open && !mutation.busy && !cancelling && !evidenceFile) onClose(); }}
+      onOpenChange={open => { if (!open && !mutation.busy && !cancelling && verifyFile === null) onClose(); }}
       footerClassName="backdrop-blur"
       footer={<>
         <Button variant="outline" disabled={mutation.busy} onClick={onClose}>Close</Button>
@@ -201,11 +211,15 @@ export function ClearanceDetailDialog({ id, onClose, onChanged }: {
           <Button onClick={() => {
             mutation.clearError();
             setFlash("");
-            setEditing({ reason: detail.reason, separationDate: detail.separationDate, notes: detail.notes, revision: detail.revision });
+            setTab("overview");
+            setEditing({
+              reason: detail.reason, separationDate: detail.separationDate, notes: detail.notes,
+              finalPay: formatAmountInput(detail.finalPay ?? ""), revision: detail.revision,
+            });
           }}>Edit draft</Button>
         </>}
         {editing && <>
-          <Button variant="outline" disabled={mutation.busy} onClick={() => { setEditing(undefined); mutation.clearError(); }}>Discard edits</Button>
+          <Button variant="outline" disabled={mutation.busy} onClick={() => { setEditing(undefined); mutation.clearError(); }}>Cancel edit</Button>
           <Button type="submit" form="edit-clearance"
             disabled={mutation.busy || mutation.reloadRequired || !canEdit || editing.revision !== detail.revision}>
             {mutation.busy ? "Saving…" : "Save changes"}
@@ -249,9 +263,10 @@ export function ClearanceDetailDialog({ id, onClose, onChanged }: {
           <TabsContent value="overview" className="mt-4 space-y-4">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <MetricCard icon={Wallet} label="Posted savings" value={peso(detail.savings)} detail="Before settlement" tone="emerald" />
-              <MetricCard icon={HandCoins} label="Final pay" value={detail.finalPay === null ? "Pending" : peso(detail.finalPay)}
-                detail={detail.evidence ? `${detail.evidence.source === "HR" ? "HR" : "Payroll"} · ${formatDate(detail.evidence.verifiedAt)}` : "Not verified"}
-                tone={detail.finalPay === null ? "amber" : "sky"} alert={detail.finalPay === null && detail.status === "DRAFT"} />
+              <MetricCard icon={HandCoins} label="Final pay" value={detail.finalPay === null ? "Not entered" : peso(detail.finalPay)}
+                detail={detail.evidence ? `${detail.evidence.source === "HR" ? "HR" : "Payroll"} · Verified ${formatDate(detail.evidence.verifiedAt)}`
+                  : detail.finalPay === null ? "Pending entry" : "Entered · Not verified"}
+                tone={detail.evidence ? "sky" : "amber"} alert={detail.status === "DRAFT" && !detail.evidence} />
               <MetricCard icon={FolderClosed} label="Documents"
                 value={detail.documents.required === 0 ? "None" : `${detail.documents.onFile}/${detail.documents.required}`}
                 detail={documentDetail}
@@ -268,6 +283,8 @@ export function ClearanceDetailDialog({ id, onClose, onChanged }: {
                 ["Department", detail.member.department ?? "—"],
                 ["Reason", CLEARANCE_REASONS[detail.reason]],
                 ["Separation date", formatDate(detail.separationDate)],
+                ["Final pay for withholding", detail.finalPay === null ? "Not entered"
+                  : `${peso(detail.finalPay)}${detail.evidence ? " · Verified" : " · Pending verification"}`],
                 ["Filed", formatDate(detail.createdAt)],
                 ["Updated", formatDate(detail.updatedAt)],
                 ["Notes", <span className="whitespace-pre-wrap break-words" key="notes">{detail.notes || "—"}</span>],
@@ -275,12 +292,11 @@ export function ClearanceDetailDialog({ id, onClose, onChanged }: {
               ]} />
             </Panel>
 
-            {detail.status === "DRAFT" && <Panel title="Settlement readiness" description="Posting checks are recalculated when the settlement is confirmed."
-              actions={<Button type="button" size="sm" variant="outline" onClick={() => setTab("settlement")}>Review settlement</Button>}>
+            {detail.status === "DRAFT" && <Panel title="Settlement readiness" description="Posting checks are recalculated when the settlement is confirmed.">
               <Kv rows={[
                 ["Documents on file", `${detail.documents.onFile} of ${detail.documents.required} required`],
-                ["Document requirement", detail.documents.blocks.length ? "Settlement blocked by missing documents"
-                  : detail.documents.warnings.length ? "Missing documents are warnings" : "Document requirements met"],
+                ["Document requirement", detail.documents.blocks.length || detail.documents.warnings.length
+                  ? "Settlement blocked by missing documents" : "Document requirements met"],
               ]} />
               <DocumentAlerts detail={detail} />
             </Panel>}
@@ -293,12 +309,12 @@ export function ClearanceDetailDialog({ id, onClose, onChanged }: {
                 {detail.cancellationReason && <p className="mt-2 rounded-lg bg-muted/40 px-3 py-2 text-sm">{detail.cancellationReason}</p>}
               </Panel>
             ) : <>
-              <FinalPayPanel detail={detail} path={path} onOpenDocuments={() => setTab("documents")} />
+              <FinalPayPanel detail={detail} path={path} canEdit={Boolean(canEdit && !editing)} onVerify={() => setVerifyFile("select")} />
               {detail.settlement
                 ? <PostedClearance settlement={detail.settlement} reversal={detail.reversal} />
                 : detail.status === "DRAFT"
                   ? <ClearanceSettlementPreview key={detail.revision} path={path} revision={detail.revision}
-                    canConfirm={!editing} onRefresh={refresh} onOpenDocuments={() => setTab("documents")} />
+                    canConfirm={!editing} onRefresh={refresh} />
                   : <Panel title="Settlement"><p className="text-sm text-muted-foreground">No settlement record is available for this case.</p></Panel>}
             </>}
           </TabsContent>
@@ -309,18 +325,23 @@ export function ClearanceDetailDialog({ id, onClose, onChanged }: {
                 <MetricCard icon={FolderClosed} label="On file" value={`${detail.documents.onFile}/${detail.documents.required}`}
                   detail="Required documents" tone="sky" />
                 <MetricCard icon={FileWarning} label="Warnings" value={detail.documents.warnings.length}
-                  detail="Missing but not blocking" tone={detail.documents.warnings.length ? "amber" : "slate"} />
+                  detail="Blocks settlement until attached" tone={detail.documents.warnings.length ? "amber" : "slate"} />
                 <MetricCard icon={FileText} label="Blocking" value={detail.documents.blocks.length}
                   detail="Required for settlement" tone={detail.documents.blocks.length ? "rose" : "slate"}
                   alert={detail.documents.blocks.length > 0} />
               </div>
               <DocumentAlerts detail={detail} />
             </Panel>
+            {canEdit && !editing && (
+              <p className="rounded-xl border bg-muted/20 p-3 text-sm text-muted-foreground">
+                Documents are locked in view mode. Choose Edit draft to attach or remove files.
+              </p>
+            )}
             <CooperativeDocuments endpoint={path + "/documents"} required={detail.rules} uploadTypes={detail.uploadTypes}
-              storageReady={detail.storageReady} canEdit={Boolean(canEdit && !editing)}
+              storageReady={detail.storageReady} canEdit={Boolean(canEdit && editing)} canAct={Boolean(canEdit)}
               onChanged={() => refresh()}
               renderFileAction={file => <Button type="button" variant="ghost" size="sm"
-                onClick={() => setEvidenceFile(file)} aria-label={`Use ${file.filename} as final-pay evidence`}>
+                onClick={() => setVerifyFile(file)} aria-label={`Use ${file.filename} as final-pay evidence`}>
                 Verify final pay
               </Button>} />
           </TabsContent>
@@ -338,40 +359,49 @@ export function ClearanceDetailDialog({ id, onClose, onChanged }: {
         setCancelling(false);
         refresh(`${result.reference} cancelled.`);
       }} onReload={resource.reload} />}
-    {detail && evidenceFile && <FinalPayDialog detail={detail} path={path} file={evidenceFile} onClose={() => setEvidenceFile(undefined)}
+    {detail && verifyFile !== null && <FinalPayDialog detail={detail} path={path}
+      file={verifyFile === "select" ? undefined : verifyFile} onClose={() => setVerifyFile(null)}
       onSaved={result => {
-        setEvidenceFile(undefined);
+        setVerifyFile(null);
         setTab("settlement");
         refresh(`Final pay verified for ${result.reference}.`);
       }} onReload={resource.reload} />}
   </>;
 }
 
-function FinalPayPanel({ detail, path, onOpenDocuments }: { detail: ClearanceDetail; path: string; onOpenDocuments: () => void }) {
-  return <Panel title="Final pay" description="The approved amount available for withholding at separation.">
-    {detail.evidence && detail.finalPay !== null ? (
+function FinalPayPanel({ detail, path, canEdit, onVerify }: {
+  detail: ClearanceDetail;
+  path: string;
+  canEdit: boolean;
+  onVerify: () => void;
+}) {
+  const verified = detail.evidence !== null && detail.finalPay !== null;
+  return <Panel title="Final pay for withholding" description="The amount available for withholding at separation. Settlement uses it only after verification.">
+    {verified ? (
       <div className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-3">
-          <MetricCard icon={HandCoins} label="Verified amount" value={peso(detail.finalPay)}
-            detail={detail.evidence.source === "HR" ? "HR confirmation" : "Payroll confirmation"} tone="emerald" />
-          <MetricCard icon={FileText} label="Reference" value={detail.evidence.reference}
-            detail={detail.evidence.filename} tone="slate" />
-          <MetricCard icon={ShieldCheck} label="Verified by" value={detail.evidence.verifier}
-            detail={dateTime(detail.evidence.verifiedAt)} tone="sky" />
+          <MetricCard icon={HandCoins} label="Verified amount" value={peso(detail.finalPay!)}
+            detail={detail.evidence!.source === "HR" ? "HR confirmation" : "Payroll confirmation"} tone="emerald" />
+          <MetricCard icon={FileText} label="Reference" value={detail.evidence!.reference}
+            detail={detail.evidence!.filename} tone="slate" />
+          <MetricCard icon={ShieldCheck} label="Verified by" value={detail.evidence!.verifier}
+            detail={dateTime(detail.evidence!.verifiedAt)} tone="sky" />
         </div>
         <p className="text-xs text-muted-foreground">Evidence · <a className="break-all underline underline-offset-2"
-          href={`${path}/documents/${detail.evidence.documentId}`} target="_blank" rel="noreferrer">{detail.evidence.filename}</a></p>
+          href={`${path}/documents/${detail.evidence!.documentId}`} target="_blank" rel="noreferrer">{detail.evidence!.filename}</a></p>
       </div>
     ) : (
       <div className="flex flex-col items-start gap-3 rounded-xl border border-amber-300 bg-amber-50/70 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
         <div className="flex items-start gap-2">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
           <div>
-            <p className="font-medium">Final pay is not verified</p>
-            <p className="mt-0.5 text-xs">Attach the approved HR or payroll confirmation in Documents, then use it as final-pay evidence.</p>
+            <p className="font-medium">{detail.finalPay === null ? "Final pay is not entered" : `${peso(detail.finalPay)} entered · pending verification`}</p>
+            <p className="mt-0.5 text-xs">{detail.finalPay === null
+              ? "Enter the final pay for withholding in Edit draft, then verify it against an active HR or payroll document. Enter 0.00 if no amount is available."
+              : "The settlement preview uses this amount provisionally. Posting remains blocked until an active HR or payroll document verifies it."}</p>
           </div>
         </div>
-        {detail.status === "DRAFT" && <Button size="sm" variant="outline" onClick={onOpenDocuments}>Open documents</Button>}
+        {canEdit && <Button type="button" variant="outline" size="sm" onClick={onVerify}>Verify final pay</Button>}
       </div>
     )}
   </Panel>;
@@ -383,8 +413,8 @@ function DocumentAlerts({ detail }: { detail: ClearanceDetail }) {
     {!!blocks.length && <p role="alert" className="mt-2 rounded-lg border border-destructive/40 bg-destructive/5 p-2.5 text-sm text-destructive">
       Required for settlement · {blocks.join(", ")}
     </p>}
-    {!!warnings.length && <p className="mt-2 rounded-lg border border-amber-300 bg-amber-50/70 p-2.5 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-      Missing documents · {warnings.join(", ")}
+    {!!warnings.length && <p role="alert" className="mt-2 rounded-lg border border-amber-300 bg-amber-50/70 p-2.5 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+      Missing documents · {warnings.join(", ")} · required for settlement
     </p>}
   </>;
 }
@@ -416,7 +446,11 @@ function CancelDraftDialog({ detail, path, onClose, onSaved, onReload }: Decisio
           {detail.reference} · {CLEARANCE_REASONS[detail.reason]} · {formatDate(detail.separationDate)}
         </p>
       </div>
-      <label className="block space-y-1.5 text-sm">Cancellation reason
+      <label className="block space-y-1.5 text-sm">
+        <span>
+          Cancellation reason
+          <span className="ml-0.5 text-destructive" aria-hidden="true">*</span>
+        </span>
         <Textarea value={reason} maxLength={500} required disabled={mutation.busy} onChange={event => setReason(event.target.value)} />
       </label>
       {mutation.reloadRequired && <Button type="button" variant="outline" onClick={() => { onClose(); onReload(); }}>Reload case</Button>}
@@ -424,16 +458,25 @@ function CancelDraftDialog({ detail, path, onClose, onSaved, onReload }: Decisio
   </ConsoleDialog>;
 }
 
-function FinalPayDialog({ detail, path, file, onClose, onSaved, onReload }: DecisionProps & { file: MemberDocument }) {
+function FinalPayDialog({ detail, path, file, onClose, onSaved, onReload }: DecisionProps & { file?: MemberDocument }) {
+  const documents = useClearanceData<MemberDocumentList>(`${path}/documents?page=1`);
+  const [documentId, setDocumentId] = useState(file?.id ?? "");
   const [source, setSource] = useState<"HR" | "PAYROLL">("HR");
-  const [amount, setAmount] = useState("");
+  const [amount, setAmount] = useState(() => formatAmountInput(detail.finalPay ?? ""));
   const [reference, setReference] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [revision] = useState(detail.revision);
   const mutation = useClearanceMutation();
+  const files = (() => {
+    const listed = documents.data?.items ?? [];
+    return file && !listed.some(item => item.id === file.id) ? [file, ...listed] : listed;
+  })();
+  const selected = files.find(item => item.id === documentId);
   async function verify(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const result = await mutation.save(path, "POST", { action: "verify-final-pay", revision, source, amount, reference, documentId: file.id, confirmed });
+    const result = await mutation.save(path, "POST", {
+      action: "verify-final-pay", revision, source, amount: amountPayload(amount), reference, documentId, confirmed,
+    });
     if (result) onSaved(result);
   }
   return <ConsoleDialog open title="Verify final pay" description={`${detail.reference} · ${detail.member.name}`}
@@ -441,17 +484,27 @@ function FinalPayDialog({ detail, path, file, onClose, onSaved, onReload }: Deci
     footer={<>
       <Button variant="outline" disabled={mutation.busy} onClick={onClose}>Close</Button>
       <Button type="submit" form="verify-final-pay"
-        disabled={mutation.busy || mutation.reloadRequired || !confirmed || !reference.trim() || !amount.trim()}>
+        disabled={mutation.busy || mutation.reloadRequired || !confirmed || !documentId || !reference.trim() || !amountPayload(amount)}>
         {mutation.busy ? "Saving…" : "Save verification"}
       </Button>
     </>}>
     <form className="space-y-3" id="verify-final-pay" onSubmit={verify}>
       <SaveError error={mutation.error} />
-      <div className="rounded-xl border bg-muted/20 p-3 text-sm">
-        <p className="text-[11px] font-medium text-muted-foreground">Evidence</p>
-        <a href={`${path}/documents/${file.id}`} target="_blank" rel="noreferrer"
-          className="mt-1 block break-all underline underline-offset-2">{file.filename}</a>
-      </div>
+      <label className="block space-y-1.5 text-sm">Evidence document
+        <NativeSelect value={documentId} required disabled={mutation.busy || documents.loading}
+          onChange={event => { setDocumentId(event.target.value); setConfirmed(false); }}>
+          <option value="" disabled>Choose an active document</option>
+          {files.map(item => <option key={item.id} value={item.id}>{item.filename} · {item.documentTypeName}</option>)}
+        </NativeSelect>
+        {documents.error && <span className="block text-xs text-destructive">{documents.error}</span>}
+        {!documents.loading && !documents.error && files.length === 0 &&
+          <span className="block text-xs text-muted-foreground">Attach the approved HR or payroll confirmation in Documents first.</span>}
+      </label>
+      {selected && <div className="rounded-xl border bg-muted/20 p-3 text-sm">
+        <p className="text-[11px] font-medium text-muted-foreground">Selected evidence</p>
+        <a href={`${path}/documents/${selected.id}`} target="_blank" rel="noreferrer"
+          className="mt-1 block break-all underline underline-offset-2">{selected.filename}</a>
+      </div>}
       <label className="block space-y-1.5 text-sm">Approved by
         <NativeSelect value={source} onChange={event => { setSource(event.target.value as "HR" | "PAYROLL"); setConfirmed(false); }}
           disabled={mutation.busy}><option value="HR">HR</option><option value="PAYROLL">Payroll</option></NativeSelect>
@@ -460,9 +513,11 @@ function FinalPayDialog({ detail, path, file, onClose, onSaved, onReload }: Deci
         <Input value={reference} maxLength={120} required disabled={mutation.busy}
           onChange={event => { setReference(event.target.value); setConfirmed(false); }} />
       </label>
-      <label className="block space-y-1.5 text-sm">Verified amount available (PHP)
-        <Input value={amount} inputMode="decimal" maxLength={13} required disabled={mutation.busy}
-          aria-invalid={Boolean(mutation.error?.fields.amount)} onChange={event => { setAmount(event.target.value); setConfirmed(false); }} />
+      <label className="block space-y-1.5 text-sm">Final pay for withholding (₱)
+        <Input value={amount} inputMode="decimal" maxLength={17} placeholder="0.00" required disabled={mutation.busy}
+          aria-invalid={Boolean(mutation.error?.fields.amount)}
+          onChange={event => { setAmount(cleanAmount(event.target.value)); setConfirmed(false); }}
+          onBlur={() => setAmount(formatAmountInput(amount))} />
         <span className="block text-xs text-muted-foreground">Enter 0.00 if no amount is available.</span>
         {mutation.error?.fields.amount && <span className="block text-xs text-destructive">{mutation.error.fields.amount}</span>}
       </label>

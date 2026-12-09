@@ -18,6 +18,7 @@ import { dateOnly } from "../utils/dateTime";
 const money = (value: number | null) => value == null ? "Not set" : new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" }).format(value);
 const choice = (value: FundReference | null): Choice | null => value ? { ...value, status: "REGISTERED", classification: "", eligible: true, reason: null, details: {} } : null;
 const fundFieldIds: Record<string, string> = {
+  companyId: "fund-company",
     name: "fund-name",
     departmentId: "fund-department",
     custodianId: "fund-custodian",
@@ -72,6 +73,10 @@ export function OnboardingFunds({ canSubmit, canEdit, canDelete }: { canSubmit: 
 function FundRequestDialog({ initial, onClose, onSaved }: { initial: Fund | null; onClose: () => void; onSaved: (fund: Fund) => void }) {
   const [name, setName] = useState(initial?.name || ""), [department, setDepartment] = useState<Choice | null>(choice(initial?.department || null)), [custodian, setCustodian] = useState<Choice | null>(choice(initial?.custodian || null));
   const [imprest, setImprest] = useState(String(initial?.imprestAmount ?? "")), [limit, setLimit] = useState(String(initial?.perVoucherLimit ?? "")), [threshold, setThreshold] = useState(String(initial?.approvalThreshold ?? ""));
+  const [companyId, setCompanyId] = useState(initial?.company?.id ?? null);
+  const companies = useOnboardingRead<Choice[]>("companies");
+  const selectedCompany = companies.data?.find(company => company.id === companyId)
+    ?? (companyId === initial?.company?.id ? choice(initial.company) : null);
   const [validation, setValidation] = useState<Record<string, string>>({});
   const policy = useOnboardingRead<Settings>("settings"), command = useOnboardingCommand();
   const [selectedAccount, setSelectedAccount] = useState<Choice | null | undefined>(() => initial ? choice(initial.fundAccount) : undefined);
@@ -88,6 +93,7 @@ function FundRequestDialog({ initial, onClose, onSaved }: { initial: Fund | null
   async function submit(event: FormEvent) {
     event.preventDefault(); const errors: Record<string, string> = {};
     if (!name.trim()) errors.name = "Enter a fund name.";
+    if (companyId === null || !companies.data?.some(company => company.id === companyId)) errors.companyId = "Select an active company.";
     if (!department) errors.departmentId = "Select a department.";
     if (!custodian) errors.custodianId = "Select a custodian.";
     if (!(Number(imprest) > 0)) errors.imprestAmount = "Enter an imprest amount above zero.";
@@ -100,7 +106,7 @@ function FundRequestDialog({ initial, onClose, onSaved }: { initial: Fund | null
     const first = Object.keys(errors)[0];
     if (first) { requestAnimationFrame(() => document.getElementById(fundFieldIds[first] || "fund-error-summary")?.focus()); return; }
     if (!policy.data) return;
-    const result = await command.run<Fund>(initial ? `funds/${initial.id}` : "funds/submit", initial ? "PUT" : "POST", { version: initial?.version || 0, name, departmentId: department?.id ?? null, custodianId: custodian?.id ?? null, fundAccountId: account?.id ?? null, imprestAmount: imprest.trim() || null, perVoucherLimit: limit.trim() || null, approvalThreshold: threshold.trim() || null });
+    const result = await command.run<Fund>(initial ? `funds/${initial.id}` : "funds/submit", initial ? "PUT" : "POST", { version: initial?.version || 0, name, companyId, departmentId: department?.id ?? null, custodianId: custodian?.id ?? null, fundAccountId: account?.id ?? null, imprestAmount: imprest.trim() || null, perVoucherLimit: limit.trim() || null, approvalThreshold: threshold.trim() || null });
     if (result) onSaved(result);
   }
   return <Dialog open onOpenChange={open => { if (!open && !command.busy) onClose(); }}><DialogContent showCloseButton={false} className="max-h-[90dvh] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-2xl" onEscapeKeyDown={event => { if (command.busy) event.preventDefault(); }} onInteractOutside={event => { if (command.busy) event.preventDefault(); }}>
@@ -112,6 +118,9 @@ function FundRequestDialog({ initial, onClose, onSaved }: { initial: Fund | null
       </div>
       <div className="space-y-3">
         <Field label="Fund name" id="fund-name" value={name} onChange={setName} required maxLength={60} placeholder="e.g. Finance Office Fund" error={fieldError("name")} />
+        <OnboardingChoice label="Company" id="fund-company" resource="companies" options={companies.data || []} selected={selectedCompany} onSelect={value => { setCompanyId(value?.id ?? null); clearFeedback(); }} disabled={!companies.data?.length || command.busy} error={fieldError("companyId")} required wrap />
+        <ErrorBox error={companies.error} retry={companies.refresh} title="Could not load companies" />
+        {companies.data?.length === 0 && <p className="text-sm text-muted-foreground">No active companies are available.</p>}
         <OnboardingChoice label="Department" id="fund-department" resource="departments" selected={department} onSelect={value => { setDepartment(value); clearFeedback(); }} disabled={command.busy} error={fieldError("departmentId")} fundRequest excludeFundId={initial?.id} required wrap />
         <OnboardingChoice label="Custodian" id="fund-custodian" resource="personnel" selected={custodian} onSelect={value => { setCustodian(value); clearFeedback(); }} disabled={command.busy} error={fieldError("custodianId")} required wrap />
         <Field label="Imprest amount (₱)" id="fund-imprest" value={imprest} onChange={setImprest} required error={fieldError("imprestAmount")} inputMode="decimal" autoComplete="off" />
@@ -122,7 +131,7 @@ function FundRequestDialog({ initial, onClose, onSaved }: { initial: Fund | null
       <p className="rounded-lg bg-muted/60 p-3 text-sm">Size the fund to cover about 2 to 4 weeks of small expenses. The approval threshold must not exceed the per-voucher limit.</p>
       {!policy.loading && !policy.error && setupError && <OnboardingFeedback tone="warning" title="Fund account setup is incomplete"><p>{setupError} Review the fund account below or update the policy mapping.</p></OnboardingFeedback>}
       <ErrorBox error={policy.error} retry={policy.refresh} title="Could not load policy settings" />
-      <div className="flex gap-2"><Button type="submit" disabled={command.busy || policy.loading || Boolean(setupError)}>{command.busy ? "Saving..." : initial ? "Save changes" : "Submit for approval"}</Button><Button type="button" variant="outline" disabled={command.busy} onClick={onClose}>Cancel</Button></div>
+      <div className="flex gap-2"><Button type="submit" disabled={command.busy || policy.loading || companies.loading || !companies.data?.length || Boolean(setupError)}>{command.busy ? "Saving..." : initial ? "Save changes" : "Submit for approval"}</Button><Button type="button" variant="outline" disabled={command.busy} onClick={onClose}>Cancel</Button></div>
     </fieldset></form></DialogContent></Dialog>;
 }
 

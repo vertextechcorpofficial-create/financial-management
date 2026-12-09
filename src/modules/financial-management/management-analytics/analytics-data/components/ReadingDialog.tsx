@@ -34,7 +34,7 @@ export function ReadingDialog({
   defaultPeriod: string;
   onSaved: () => void;
 }) {
-  const [companyCode, setCompanyCode] = useState(defaultCompanyCode ?? "dist");
+  const [companyCode, setCompanyCode] = useState(defaultCompanyCode ?? "men2");
   const [kpiId, setKpiId] = useState<number | null>(null);
   const [period, setPeriod] = useState(defaultPeriod);
   const [value, setValue] = useState("");
@@ -71,13 +71,14 @@ export function ReadingDialog({
 
   const sources = data?.sources.map((source) => source.code) ?? ["MANUAL"];
 
+  const parsedPreview = Number(value.replace(/,/g, ""));
   const blocker =
     kpiId === null
-      ? "Choose the measure this reading belongs to."
-      : value.trim() === "" || !Number.isFinite(Number(value))
-        ? "Enter the reading as a number."
+      ? "Select a KPI."
+      : value.trim() === "" || !Number.isFinite(parsedPreview)
+        ? "Enter a numeric value."
         : !/^\d{4}-\d{2}$/.test(period)
-          ? "Month must look like 2026-11."
+          ? "Use YYYY-MM format (e.g. 2026-11)."
           : null;
 
   const submit = async () => {
@@ -119,9 +120,9 @@ export function ReadingDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent showCloseButton={false} className="flex max-h-[85vh] w-[95vw] flex-col overflow-hidden rounded-2xl p-0 sm:max-w-[560px]">
         <DialogHeader className="space-y-1 border-b px-6 py-4">
-          <DialogTitle className="text-base">Record a reading</DialogTitle>
+          <DialogTitle className="text-base">Record reading</DialogTitle>
           <DialogDescription className="text-xs">
-            One reading per measure and month. Recording the same month again corrects it instead of adding a second row.
+            One reading per KPI and month. Saving an existing month updates the current value.
           </DialogDescription>
         </DialogHeader>
 
@@ -180,7 +181,7 @@ export function ReadingDialog({
                 <SelectTrigger className="h-9 w-full">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent className="min-w-[200px] [&_[data-slot=select-item]]:whitespace-nowrap">
+                <SelectContent position="popper" sideOffset={4} className="max-h-60 min-w-[200px] [&_[data-slot=select-item]]:whitespace-nowrap">
                   <SelectItem value="ACTUAL">Actual</SelectItem>
                   <SelectItem value="PROVISIONAL">Provisional</SelectItem>
                 </SelectContent>
@@ -192,7 +193,7 @@ export function ReadingDialog({
                 <SelectTrigger className="h-9 w-full">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent className="max-h-60 min-w-[200px] [&_[data-slot=select-item]]:whitespace-nowrap">
+                <SelectContent position="popper" sideOffset={4} className="max-h-60 min-w-[200px] [&_[data-slot=select-item]]:whitespace-nowrap">
                   <SelectItem value="MANUAL">Typed in</SelectItem>
                   {sources
                     .filter((code) => code !== "MANUAL")
@@ -208,7 +209,7 @@ export function ReadingDialog({
 
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-muted-foreground">Note</label>
-            <Textarea value={note} onChange={(event) => setNote(event.target.value)} rows={2} placeholder="Why this figure, in one line." />
+            <Textarea value={note} onChange={(event) => setNote(event.target.value)} rows={2} placeholder="Optional note" />
           </div>
         </div>
 

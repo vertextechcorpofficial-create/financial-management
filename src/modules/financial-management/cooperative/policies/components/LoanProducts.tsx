@@ -1,14 +1,19 @@
 "use client";
 
 import { useState } from "react";
-import { Badge } from "@/components/ui/badge";
+import { Search, SearchX } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { CooperativeFilterBar, CooperativeFilterField, CooperativeFilterSummary } from "../../components/CooperativeFilterBar";
+import { CooperativePager } from "../../components/CooperativePager";
+import { Panel, StatusChip } from "../../console/components/ui";
 import { calculateLoanExample } from "../loan-terms";
 import { money, productSchema, repaymentFrequencies, repaymentModes, type Product, type ProductDraft } from "../policy-types";
 import { policyValue } from "../policy-labels";
 import { type PolicyContext, usePolicyEditor } from "../policy-client";
-import { PolicyDialog, PolicyInput, PolicyPager, PolicySelect } from "./PolicyForm";
+import { PolicyDialog, PolicyInput, PolicySelect } from "./PolicyForm";
 
 type DocumentRules = ProductDraft["documentRules"];
 type GoodsItem = Extract<ProductDraft, { kind: "GOODS" }>["items"][number];
@@ -176,17 +181,15 @@ function ProductEditor({ context, product, close }: { context: PolicyContext; pr
       <h3 className="text-sm font-semibold">Required documents</h3>
       {draft.documentRules.map(rule => {
         const label = context.state.documentTypes.find(type => type.id === rule.documentTypeId)?.name ?? "Document type";
-        return <div key={rule.documentTypeId} className="flex flex-wrap items-end justify-between gap-2 rounded-md border p-2">
-          <span className="self-center text-sm font-medium">{label}</span>
-          <div className="flex flex-wrap items-end gap-2">
-            <PolicySelect label={`Enforcement for ${label}`} value={rule.enforcement} onChange={e =>
-              update("documentRules", draft.documentRules.map(row => row.documentTypeId === rule.documentTypeId
-                ? { ...row, enforcement: e.target.value as "WARN" | "BLOCK" } : row))}>
-              <option value="WARN">Warn</option><option value="BLOCK">Block</option>
-            </PolicySelect>
-            <Button type="button" size="sm" variant="outline" onClick={() =>
-              update("documentRules", draft.documentRules.filter(row => row.documentTypeId !== rule.documentTypeId))}>Remove</Button>
-          </div>
+        return <div key={rule.documentTypeId} className="grid grid-cols-[minmax(0,1fr)_8rem_auto] items-end gap-2 rounded-md border p-2">
+          <span className="min-w-0 self-center break-words text-sm font-medium">{label}</span>
+          <PolicySelect label="Enforcement" aria-label={`Enforcement for ${label}`} value={rule.enforcement} onChange={e =>
+            update("documentRules", draft.documentRules.map(row => row.documentTypeId === rule.documentTypeId
+              ? { ...row, enforcement: e.target.value as "WARN" | "BLOCK" } : row))}>
+            <option value="WARN">Warn</option><option value="BLOCK">Block</option>
+          </PolicySelect>
+          <Button type="button" size="sm" variant="outline" onClick={() =>
+            update("documentRules", draft.documentRules.filter(row => row.documentTypeId !== rule.documentTypeId))}>Remove</Button>
         </div>;
       })}
       <div className="flex flex-wrap items-end gap-2">
@@ -238,27 +241,53 @@ export function LoanProducts({ context }: { context: PolicyContext }) {
       `${product.name} ${product.shortName} ${product.prefix}`.toLowerCase().includes(query);
   });
   const currentPage = Math.min(page, Math.max(1, Math.ceil(matches.length / 50)));
-  return <section className="space-y-3">
-    <div className="flex flex-wrap items-end justify-between gap-3">
-      <div className="flex flex-wrap items-end gap-2">
-        <PolicyInput label="Search products" placeholder="Name or prefix" value={search}
-          onChange={e => { setSearch(e.target.value); setPage(1); }} />
-        <PolicySelect label="Status" value={status} onChange={e => { setStatus(e.target.value); setPage(1); }}>
-          <option value="all">All statuses</option><option value="open">Open</option><option value="closed">Closed</option>
-        </PolicySelect>
+  const hasFilters = Boolean(search.trim() || status !== "all");
+  const clearFilters = () => {
+    setSearch("");
+    setStatus("all");
+    setPage(1);
+  };
+  return <Panel
+    title="Loan products"
+    description="Set the terms offered to members for new loans."
+    actions={<Button onClick={() => setEditing(null)}>New loan product</Button>}
+  >
+    <CooperativeFilterBar>
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <CooperativeFilterField label="Search products">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={search}
+              onChange={e => { setSearch(e.target.value); setPage(1); }}
+              placeholder="Name or prefix"
+              className="h-9 pl-8"
+            />
+          </div>
+        </CooperativeFilterField>
+        <CooperativeFilterField label="Status">
+          <NativeSelect value={status} onChange={e => { setStatus(e.target.value); setPage(1); }} className="h-9 w-full">
+            <option value="all">All statuses</option><option value="open">Open</option><option value="closed">Closed</option>
+          </NativeSelect>
+        </CooperativeFilterField>
       </div>
-      <Button onClick={() => setEditing(null)}>New loan product</Button>
-    </div>
-    <div className="overflow-hidden rounded-lg border">
-      <Table>
-        <TableHeader className="bg-muted/60"><TableRow>
+      <CooperativeFilterSummary count={matches.length} noun="products" hasFilters={hasFilters} onClear={clearFilters} />
+    </CooperativeFilterBar>
+    <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+      <Table className="min-w-[900px]">
+        <TableHeader><TableRow className="bg-muted/40 hover:bg-muted/40">
           <TableHead>Product</TableHead><TableHead>Type</TableHead><TableHead>Rate</TableHead>
           <TableHead>Terms</TableHead><TableHead>Limit</TableHead><TableHead>Documents</TableHead>
           <TableHead>Status</TableHead><TableHead className="text-right">Actions</TableHead>
         </TableRow></TableHeader>
         <TableBody>
-          {!matches.length && <TableRow><TableCell colSpan={8} className="py-8 text-center text-muted-foreground">
-            {context.state.products.length ? "No products match your filters." : "Add a loan product to begin."}
+          {!matches.length && <TableRow className="hover:bg-transparent"><TableCell colSpan={8}>
+            <div className="flex flex-col items-center gap-2 py-10 text-center">
+              <span className="grid size-11 place-items-center rounded-full bg-muted text-muted-foreground"><SearchX className="size-5" /></span>
+              <p className="text-sm font-medium">{context.state.products.length ? "No products match these filters" : "No loan products yet"}</p>
+              <p className="max-w-sm text-xs text-muted-foreground">{context.state.products.length ? "Try a different name or status." : "Add a loan product to begin."}</p>
+              {hasFilters && <Button type="button" variant="outline" size="sm" className="mt-1" onClick={clearFilters}>Clear filters</Button>}
+            </div>
           </TableCell></TableRow>}
           {matches.slice((currentPage - 1) * 50, currentPage * 50).map(product => <TableRow key={product.id}>
             <TableCell><span className="font-medium">{product.name}</span><div className="font-mono text-xs text-muted-foreground">{product.prefix}-YYYY-NNNN</div></TableCell>
@@ -269,13 +298,19 @@ export function LoanProducts({ context }: { context: PolicyContext }) {
             <TableCell>{product.limitType === "SAVINGS_MULTIPLE" ? `${Number(product.savingsMultiple)}× savings`
               : product.limitType === "FIXED" ? policyValue("fixedCeiling", product.fixedCeiling) : "No limit"}</TableCell>
             <TableCell>{product.documentRules.length}</TableCell>
-            <TableCell><Badge variant={product.isOpen ? "secondary" : "outline"}>{product.isOpen ? "Open" : "Closed"}</Badge></TableCell>
+            <TableCell><StatusChip status={product.isOpen ? "ACTIVE" : "INACTIVE"} label={product.isOpen ? "Open" : "Closed"} /></TableCell>
             <TableCell className="text-right"><Button size="sm" variant="outline" aria-label={`Edit ${product.name}`} onClick={() => setEditing(product)}>Edit</Button></TableCell>
           </TableRow>)}
         </TableBody>
       </Table>
     </div>
-    <PolicyPager page={currentPage} more={matches.length > currentPage * 50} onPage={setPage} />
+    <CooperativePager
+      page={currentPage}
+      pageSize={50}
+      total={matches.length}
+      hasMore={matches.length > currentPage * 50}
+      onPage={setPage}
+    />
     {editing !== undefined && <ProductEditor context={context} product={editing} close={() => setEditing(undefined)} />}
-  </section>;
+  </Panel>;
 }

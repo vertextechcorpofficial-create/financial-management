@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ChevronDown, ChevronRight, Download, Loader2, Plus, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
@@ -21,9 +21,9 @@ import {
   PanelHead,
   Stat,
 } from "./BoardKit";
-import { BarList, Meter, StackBar } from "./Charts";
+import { BarList, StackBar } from "./Charts";
 import { StatusBadge } from "./StatusBadge";
-import { ERP_INPUT_LABELS, isPeriod, PERIOD_PARAM } from "./analytics-screens";
+import { COMPANY_PARAM, ERP_INPUT_LABELS, isPeriod, PERIOD_PARAM } from "./analytics-screens";
 import { exportUrl } from "../providers/dataApi";
 import type { SourceRow } from "../types";
 import { phtDisplayStamp, phtToday } from "../pht";
@@ -82,11 +82,6 @@ const PESO_INPUT_KEYS = new Set([
   "tripCost",
 ]);
 
-function slaLabel(minutes: number): string {
-  if (!Number.isFinite(minutes) || minutes <= 0) return "—";
-  return minutes >= 60 ? `${Math.round(minutes / 60)} h` : `${Math.round(minutes)} min`;
-}
-
 function count(n: number, one: string, many = `${one}s`): string {
   return `${formatNumber(n, 0)} ${n === 1 ? one : many}`;
 }
@@ -107,6 +102,7 @@ function formatInputVal(key: string, val: unknown): string {
 
 export function DataModule() {
   const searchParams = useSearchParams();
+  const companyCode = searchParams.get(COMPANY_PARAM)?.trim() || "ALL";
   const requestedPeriod = searchParams.get(PERIOD_PARAM);
   const period = isPeriod(requestedPeriod) ? requestedPeriod : phtToday().slice(0, 7);
 
@@ -116,7 +112,6 @@ export function DataModule() {
   const [phase, setPhase] = useState(0);
   const [diagTab, setDiagTab] = useState<DiagTab>("coverage");
   const [pulling, setPulling] = useState<string | null>(null);
-  const [pullErrors, setPullErrors] = useState<Record<string, string>>({});
 
   const [erpLoading, setErpLoading] = useState(false);
   const [erpError, setErpError] = useState<string | null>(null);
@@ -126,13 +121,14 @@ export function DataModule() {
   const payload = data.data;
   const coverage = payload?.coverage;
 
-  const loadErpPreview = useCallback(async (targetPeriod: string) => {
+  const loadErpPreview = useCallback(async (targetPeriod: string, targetCompany: string) => {
     setErpLoading(true);
     setErpError(null);
     try {
-      const response = await fetch(`/api/fm/management-analytics/erp-readings?period=${encodeURIComponent(targetPeriod)}`, {
-        cache: "no-store",
-      });
+      const response = await fetch(
+        `/api/fm/management-analytics/erp-readings?period=${encodeURIComponent(targetPeriod)}&companyCode=${encodeURIComponent(targetCompany)}`,
+        { cache: "no-store" },
+      );
       const json = (await response.json().catch(() => ({}))) as {
         success?: boolean;
         data?: { readings?: ErpPreviewReading[] };
@@ -151,16 +147,11 @@ export function DataModule() {
   }, []);
 
   useEffect(() => {
-    void loadErpPreview(period);
-  }, [period, loadErpPreview]);
+    void loadErpPreview(period, companyCode);
+  }, [period, companyCode, loadErpPreview]);
 
   async function pullSource(code: string, name: string) {
     setPulling(code);
-    setPullErrors((current) => {
-      const next = { ...current };
-      delete next[code];
-      return next;
-    });
     try {
       const result = await data.pullSource(code);
       if (result.saved !== undefined) {
@@ -172,10 +163,9 @@ export function DataModule() {
       } else {
         toast.success(`${name} re-read: ${count(result.readings, "reading")}.`);
       }
-      if (code.toUpperCase() === "ERP") void loadErpPreview(period);
+      if (code.toUpperCase() === "ERP") void loadErpPreview(period, companyCode);
     } catch (cause) {
-      const message = cause instanceof Error ? cause.message : "The source could not be re-read.";
-      setPullErrors((current) => ({ ...current, [code]: message }));
+      const message = cause instanceof Error ? cause.message : "Failed to refresh source.";
       toast.error(message);
     } finally {
       setPulling(null);
@@ -218,37 +208,6 @@ export function DataModule() {
   const failedGates = payload?.gates.filter((gate) => gate.status !== "PASS") ?? [];
   const showOrphanGuidance = failedGates.length > 0 || (coverage?.missing ?? 0) > 0;
 
-  function pullAction(source: SourceRow) {
-    const error = pullErrors[source.code];
-    const busy = pulling === source.code;
-    const isErp = source.code.toUpperCase() === "ERP";
-    const disabled = (!isErp && source.readings === 0) || pulling !== null;
-    const title = isErp
-      ? `Pull live ERP readings for ${period} into Directus.`
-      : source.readings === 0
-        ? `${source.name} has no stored readings yet.`
-        : pulling !== null && !busy
-          ? "Another feed is still running."
-          : `Re-read ${source.name} and log the sync.`;
-
-    return (
-      <div className="inline-flex flex-col items-end gap-1">
-        <Button
-          size="sm"
-          variant={isErp ? "default" : "outline"}
-          className="h-8 gap-1.5"
-          disabled={disabled}
-          title={title}
-          onClick={() => void pullSource(source.code, source.name)}
-        >
-          <RefreshCw className={cn("h-3.5 w-3.5", busy && "animate-spin")} />
-          {busy ? "Pulling" : "Re-pull"}
-        </Button>
-        {error ? <p className="max-w-[220px] text-right text-[11px] text-destructive">{error}</p> : null}
-      </div>
-    );
-  }
-
   const phaseItems = useMemo(() => {
     if (!payload || !coverage) return [];
     if (phase === 0) {
@@ -288,9 +247,8 @@ export function DataModule() {
   return (
     <div className="space-y-4">
       <BoardHeader
-        eyebrow="Management Analytics · Data Pipeline"
         title="Data Life Cycle & Feeds"
-        subtitle="Pipeline from ERP and operating source systems to curated readings. Validation results and source freshness follow every downstream figure."
+        subtitle="Source feeds, QA gates, and monthly reading coverage."
         meta={
           <span className="rounded-full bg-muted px-2.5 py-1 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
             {period}
@@ -327,12 +285,12 @@ export function DataModule() {
       />
 
       {data.error ? (
-        <Notice tone="danger" title="The data desk could not be read">
+        <Notice tone="danger" title="Failed to load data pipeline">
           {data.error}
         </Notice>
       ) : null}
 
-      <ErpDataHealthPanel period={period} />
+      <ErpDataHealthPanel period={period} companyCode={companyCode} />
 
       {/* Band 1: 4-phase Pipeline Strip */}
       <div className="grid grid-cols-1 overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm sm:grid-cols-2 xl:grid-cols-4 xl:divide-x xl:divide-border/60">
@@ -404,11 +362,10 @@ export function DataModule() {
           {phaseItems.length === 0 ? <p className="text-xs text-muted-foreground">—</p> : null}
 
           {showOrphanGuidance ? (
-            <Callout tone="warning" title="Map unlinked codes & close missing measures">
-              If an ERP or subsystem feed fails Referential Integrity or leaves expected KPIs blank, verify the
-              measure’s <code className="font-mono text-[11px]">kpi_key</code> and source mapping in{" "}
-              <strong className="font-medium">Governance → KPI Catalog &amp; Rules</strong>, or log a curated manual
-              reading via <strong className="font-medium">Record reading</strong>.
+            <Callout tone="warning" title="Unlinked codes or missing measures">
+              Verify <code className="font-mono text-[11px]">kpi_key</code> mapping in{" "}
+              <strong className="font-medium">Governance → KPI Catalog</strong>, or log via{" "}
+              <strong className="font-medium">Record reading</strong>.
             </Callout>
           ) : null}
         </Panel>
@@ -467,22 +424,6 @@ export function DataModule() {
               </li>
             ))}
           </ul>
-          <div className="px-4 py-3">
-            {payload ? (
-              failedGates.length === 0 ? (
-                <Callout tone="success" title="All validation gates passed">
-                  Stored readings reconcile cleanly for {payload.period}.
-                </Callout>
-              ) : (
-                <Callout
-                  tone="warning"
-                  title={`${count(failedGates.length, "gate")} open: ${failedGates.map((gate) => GATE_LABEL[gate.gate] ?? gate.gate).join(", ")}.`}
-                >
-                  Downstream figures carry provisional flags until resolved.
-                </Callout>
-              )
-            ) : null}
-          </div>
         </Panel>
       </div>
 
@@ -490,7 +431,6 @@ export function DataModule() {
       <Panel>
         <PanelHead
           title="Live ERP Readings Preview"
-          description={`Direct preview from ERP Server (/api/management-analytics/kpi-readings) for ${period}.`}
           count={`${erpReadings.length} metrics`}
           right={
             <div className="flex items-center gap-2">
@@ -500,7 +440,7 @@ export function DataModule() {
                 variant="outline"
                 className="h-8 gap-1.5"
                 disabled={erpLoading}
-                onClick={() => void loadErpPreview(period)}
+                onClick={() => void loadErpPreview(period, companyCode)}
               >
                 <RefreshCw className={cn("h-3.5 w-3.5", erpLoading && "animate-spin")} />
                 Refresh preview
@@ -554,9 +494,8 @@ export function DataModule() {
                     ? Object.entries(inputs).filter(([k]) => k !== "formula")
                     : [];
                   return (
-                    <>
+                    <Fragment key={reading.kpiKey}>
                       <tr
-                        key={reading.kpiKey}
                         className="cursor-pointer hover:bg-muted/35"
                         onClick={() => setExpandedErpKey(isOpen ? null : reading.kpiKey)}
                       >
@@ -576,7 +515,7 @@ export function DataModule() {
                         <td className="px-3 py-2.5 font-mono text-xs text-muted-foreground">{reading.period}</td>
                       </tr>
                       {isOpen && (formula || detailPairs.length > 0) ? (
-                        <tr key={`${reading.kpiKey}-inputs`} className="bg-muted/20">
+                        <tr className="bg-muted/20">
                           <td colSpan={6} className="px-6 py-3">
                             {formula ? (
                               <p className="mb-2 text-xs text-muted-foreground">
@@ -596,7 +535,7 @@ export function DataModule() {
                           </td>
                         </tr>
                       ) : null}
-                    </>
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -605,85 +544,12 @@ export function DataModule() {
         )}
       </Panel>
 
-      {/* Band 3: Source Freshness */}
-      <Panel>
-        <PanelHead
-          title="Source Freshness"
-          description="Registered source adapters, promised SLA windows, and last successful sync."
-          count={`${payload?.sources.length ?? 0} sources`}
-        />
-        <div className="hidden overflow-x-auto border-t border-border/60 md:block">
-          <table className="w-full min-w-[780px] text-sm">
-            <thead className="bg-muted/40 text-xs text-muted-foreground">
-              <tr>
-                <th className="px-4 py-2.5 text-left font-medium">Source</th>
-                <th className="px-4 py-2.5 text-left font-medium">Cadence</th>
-                <th className="px-4 py-2.5 text-left font-medium">Last refresh</th>
-                <th className="px-4 py-2.5 text-right font-medium">SLA</th>
-                <th className="px-4 py-2.5 text-left font-medium">Status</th>
-                <th className="px-4 py-2.5 text-left font-medium">Coverage</th>
-                <th className="px-4 py-2.5 text-left font-medium">Steward</th>
-                <th className="px-4 py-2.5 text-right font-medium">Sync</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/50">
-              {(payload?.sources ?? []).map((source) => (
-                <tr key={source.code}>
-                  <td className="px-4 py-2.5">
-                    <span className="font-medium">{source.name}</span>
-                    {source.name.toUpperCase() === source.code ? null : (
-                      <span className="ml-2 font-mono text-xs text-muted-foreground">{source.code}</span>
-                    )}
-                  </td>
-                  <td className="px-4 py-2.5 text-xs text-muted-foreground">{CADENCE_LABEL[source.cadence] ?? source.cadence}</td>
-                  <td className="px-4 py-2.5 font-mono text-xs tabular-nums text-muted-foreground">
-                    {source.last_sync_at ? phtDisplayStamp(source.last_sync_at) : "—"}
-                  </td>
-                  <td className="px-4 py-2.5 text-right font-mono text-xs tabular-nums text-muted-foreground">{slaLabel(source.sla_minutes)}</td>
-                  <td className="px-4 py-2.5">
-                    <StatusBadge tone={source.fresh ? "success" : "warning"}>{source.fresh ? "Fresh" : "Stale"}</StatusBadge>
-                  </td>
-                  <td className="px-4 py-2.5 text-xs text-muted-foreground">
-                    {source.feeds.kpis === 0
-                      ? "—"
-                      : `${formatNumber(source.feeds.kpis, 0)} KPI${source.feeds.kpis === 1 ? "" : "s"} · ${formatNumber(source.feeds.companies, 0)} co.`}
-                  </td>
-                  <td className="max-w-[180px] truncate px-4 py-2.5 text-xs text-muted-foreground" title={source.steward ?? undefined}>
-                    {source.steward ?? "—"}
-                  </td>
-                  <td className="px-4 py-2.5 text-right">{pullAction(source)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <ul className="divide-y divide-border border-t border-border/60 md:hidden">
-          {(payload?.sources ?? []).map((source) => (
-            <li key={source.code} className="space-y-1.5 px-4 py-3">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">{source.name}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {source.code} · {CADENCE_LABEL[source.cadence] ?? source.cadence} · SLA {slaLabel(source.sla_minutes)}
-                  </p>
-                </div>
-                <StatusBadge tone={source.fresh ? "success" : "warning"}>{source.fresh ? "Fresh" : "Stale"}</StatusBadge>
-              </div>
-              <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                <span>{source.last_sync_at ? phtDisplayStamp(source.last_sync_at) : "—"}</span>
-                {pullAction(source)}
-              </div>
-            </li>
-          ))}
-        </ul>
-      </Panel>
-
       {/* Compact Tabbed Diagnostics Panel */}
       <Panel>
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
           <div>
             <p className="text-sm font-semibold">Diagnostics &amp; Audit History</p>
-            <p className="text-xs text-muted-foreground">Coverage gaps, feed latency, and validation run log for {period}.</p>
+            <p className="text-xs text-muted-foreground">Coverage, latency, and validation runs.</p>
           </div>
           <div className="flex flex-wrap gap-1 rounded-lg bg-muted/60 p-1">
             {(
@@ -717,12 +583,7 @@ export function DataModule() {
                 ))}
               </div>
               {coverage ? (
-                <div className="space-y-2 border-t border-border/60 pt-3">
-                  <Meter
-                    value={coverage.expected > 0 ? (coverage.readings / coverage.expected) * 100 : 0}
-                    tone={coverage.missing > 0 ? "warning" : "success"}
-                    height={8}
-                  />
+                <div className="border-t border-border/60 pt-3">
                   <StackBar
                     height={8}
                     legend

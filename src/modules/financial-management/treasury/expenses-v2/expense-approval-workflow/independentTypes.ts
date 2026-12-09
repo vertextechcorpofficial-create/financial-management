@@ -7,6 +7,20 @@ export interface IndependentExpenseForm {
   specialDetails?: Record<string, string>;
   executionMode?: "DUMMY";
 }
+export type DummyApprovalStage = "AUTHORITY" | "FINANCE_DISBURSEMENT";
+export type DummyApprovalLevelStatus = "PENDING" | "APPROVED" | "RETURNED" | "REJECTED";
+export interface DummyApprovalLevel {
+  stage: DummyApprovalStage;
+  label: string;
+  approverId: number;
+  enteredAt: string;
+  completedAt: string | null;
+  status: DummyApprovalLevelStatus;
+}
+export interface DummyApprovalSummary extends DummyApprovalLevel {
+  approverName: string;
+  daysPending: number;
+}
 export interface IndependentExpenseSnapshot extends IndependentExpenseForm {
   kind: "INDEPENDENT_EXPENSE";
   reference: string;
@@ -16,6 +30,8 @@ export interface IndependentExpenseSnapshot extends IndependentExpenseForm {
   dummyReview?: DummyReview;
   dummyLastOfficerId?: number;
   dummyHandoff?: { id: string; state: "RECORDED_NOT_DISBURSED"; amount: string };
+  dummyApprovalHistory?: DummyApprovalLevel[];
+  dummyApproval?: DummyApprovalSummary;
   requesterName?: string;
 }
 export interface IndependentExpenseEvent {

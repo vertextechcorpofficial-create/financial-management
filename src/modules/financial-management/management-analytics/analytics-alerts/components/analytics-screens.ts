@@ -74,6 +74,16 @@ export const TV_ROUTES: Array<{ path: string; label: string }> = [
 ];
 
 export const ERP_LIVE_KEYS = new Set([
+  "men2.opex",
+  "men2.ncr",
+  "men2.capa",
+  "men2.abs",
+  "men2.tardy",
+  "men2.ot",
+  "men2.fill",
+  "men2.otif",
+  "men2.pick",
+  "men2.freight",
   "dist.opex",
   "dist.ncr",
   "dist.capa",
@@ -87,6 +97,8 @@ export const ERP_LIVE_KEYS = new Set([
 ]);
 
 export const ERP_KPI_QUALIFIERS: Record<string, "STAND_IN" | "PARTIAL"> = {
+  "men2.pick": "STAND_IN",
+  "men2.freight": "PARTIAL",
   "dist.pick": "STAND_IN",
   "dist.freight": "PARTIAL",
 };
