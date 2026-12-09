@@ -1,14 +1,10 @@
 import type { EnrollmentEvidenceKind } from "../requests/types";
 import type { EnrollmentSnapshot } from "./types";
 
-export function needsImportTransferChoice(enrollment: Pick<EnrollmentSnapshot, "origin" | "installmentsPaid" | "importTransfer">) {
-  return enrollment.origin === "IMPORT" && enrollment.installmentsPaid === 0 && enrollment.importTransfer === undefined;
-}
-
-export function requiredEnrollmentEvidence(enrollment: Pick<EnrollmentSnapshot, "origin" | "installmentsPaid" | "priorLoanId" | "importTransfer">,
+export function requiredEnrollmentEvidence(enrollment: Pick<EnrollmentSnapshot, "origin" | "installmentsPaid" | "priorLoanId">,
   renewal: boolean): EnrollmentEvidenceKind[] {
   const kinds: EnrollmentEvidenceKind[] = ["AUTHORITY", "AGENCY_APPROVAL"];
-  if (renewal || enrollment.priorLoanId || enrollment.origin === "TRANSFER" || enrollment.importTransfer || enrollment.installmentsPaid > 0) {
+  if (renewal || enrollment.priorLoanId || enrollment.origin === "TRANSFER" || enrollment.installmentsPaid > 0) {
     kinds.push("STATEMENT_OF_ACCOUNT");
   }
   return kinds;

@@ -4,9 +4,9 @@ import { z } from "zod";
 import type { AgencyChoice } from "../requests/types";
 import { normalizedReference } from "../enrollment/rules";
 import { payrollBenefitCodes } from "./agencies";
-import { GOVERNMENT_LOAN_AGENCIES, GOVERNMENT_LOAN_REQUESTS, readGovernmentLoansItems, type GovernmentLoansCollection } from "./directus";
+import { GOVERNMENT_LOAN_REQUESTS, readGovernmentLoansItems, type GovernmentLoansCollection } from "./directus";
 import { mapLimit } from "./concurrency";
-import { flag, LoanRequestError, positiveId } from "./request-input";
+import { LoanRequestError, positiveId } from "./request-input";
 
 export async function readEnrollmentRows<T>(collection: GovernmentLoansCollection, schema: z.ZodType<T>, fields: string, filter: object,
   limit: number, sort?: string, offset?: number) {
@@ -109,25 +109,4 @@ export function readReservedReferences(references: string[]) {
 export function readLinkedPayrollLoans(ids: number[]) {
   return readGroups<ReservedReference, number>(GOVERNMENT_LOAN_REQUESTS, referenceRow, ids,
     group => ({ payroll_loan_id: { _in: group } }), "id");
-}
-
-const employeeRow = z.object({
-  user_id: positiveId, user_fname: z.string().nullable(), user_mname: z.string().nullable(), user_lname: z.string().nullable(),
-  is_employee: flag, is_deleted: flag, is_blocked: flag, separation_date: z.iso.date().nullable(),
-});
-export type ImportEmployee = z.output<typeof employeeRow>;
-export const readImportEmployees = (ids: number[]) => readGroups<ImportEmployee, number>("user", employeeRow, ids,
-  group => ({ user_id: { _in: group } }), "user_id");
-
-const agencyRow = z.object({
-  id: positiveId, short_code: z.string(), full_name: z.string(), agency_type: z.enum(["GOVERNMENT", "BANK", "OTHER"]),
-  is_active: flag, programs: z.string(),
-});
-export async function readImportAgencies(codes: string[]) {
-  const rows = await readGroups<z.output<typeof agencyRow>, string>(GOVERNMENT_LOAN_AGENCIES, agencyRow, codes,
-    group => ({ short_code: { _in: group } }), "id");
-  return rows.map(row => ({
-    id: row.id, shortCode: row.short_code, name: row.full_name, agencyType: row.agency_type, active: row.is_active,
-    programs: row.programs.split(",").map(value => value.trim()).filter(Boolean),
-  }));
 }

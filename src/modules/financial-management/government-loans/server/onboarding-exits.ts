@@ -10,7 +10,7 @@ import { pendingRefundLoanIds, readOpenLoanMonth } from "./loan-changes";
 import { readMonthlyLoanSchedules } from "./loan-register";
 import { loanCommand, loanCommandPartKey } from "./loan-requests";
 import { nextPeriodCommand } from "./period-commands";
-import { employeeName } from "./request-assessment";
+import { activeEmployee, employeeName, isPayrollEligibleEmployee } from "./request-assessment";
 import { LoanRequestError, pageNumber, parseInput, positiveId } from "./request-input";
 import { employeeFilter, personFields, staffEmployee, readStaffEvents, saveStaffEvent, staffEventReplay } from "./staff-events";
 
@@ -31,6 +31,10 @@ async function readPerson(id: number) {
 export async function readDeclaredTransferEmployee(id: number) {
   const person = await readPerson(id);
   if (!person.hiredOn) return undefined;
+  // A prefilled employee must clear the same bar as the dropdown: still active, and
+  // carrying a payroll rate. Otherwise leave the picker empty so a valid person is chosen.
+  const [active, payable] = await Promise.all([activeEmployee(id, todayManila()), isPayrollEligibleEmployee(id)]);
+  if (!active || !payable) return undefined;
   const [declaration] = await readStaffEvents({ event_key: { _eq: "declaration:" + id + ":" + person.hiredOn } }, 1);
   return declaration?.detail.hasLoans === true ? { id: person.id, name: person.name, department: null } : undefined;
 }

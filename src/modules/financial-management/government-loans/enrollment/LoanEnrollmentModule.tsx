@@ -4,7 +4,7 @@ import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useEffect, useState, type ComponentType } from "react";
-import { BadgeCheck, CheckCircle2, Plus, RotateCcw, Search, SearchX, ShieldCheck, X } from "lucide-react";
+import { BadgeCheck, CheckCircle2, Plus, RotateCcw, Search, SearchX, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,15 +12,13 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
-import { dateTime, peso } from "@/modules/financial-management/cooperative/members/format";
+import { peso } from "@/modules/financial-management/cooperative/members/format";
 import { EmptyState, MetricButton, MetricCard, MetricCardsSkeleton, DetailSkeleton, PersonAvatar, StatusChip, TableRowsSkeleton } from "../components/ui";
 import { agencyOptions, requestDocumentUrl } from "../requests/request-api";
 import { applicationPageSizes, requestStatusLabels, type AgencyChoice, type EmployeeChoice } from "../requests/types";
-import { getEnrollment, importBatches, listEnrollments } from "./api";
+import { getEnrollment, listEnrollments } from "./api";
 import { EnrollmentDetails } from "./EnrollmentDetails";
 import { EnrollmentEvidenceEditor } from "./EnrollmentEvidenceEditor";
-import { LoanImportDialog, LoanImportHistoryDialog } from "./LoanImportsDialog";
-import type { EnrollmentImportBatch } from "./import-types";
 import { deductionMonthLabel } from "./rules";
 import { enrollmentSorts, type EnrollmentDetail, type EnrollmentListItem, type EnrollmentPage, type EnrollmentSort } from "./types";
 
@@ -30,7 +28,6 @@ const EnrollmentEditor = dynamic(() => import("./EnrollmentEditor").then(module 
 
 type Filters = { q: string; agency: string; status: string };
 type Direction = "asc" | "desc";
-type SavedView = { name: string; filters: Filters; sort: EnrollmentSort; direction: Direction; size: number };
 type Loaded = { key: string; data?: EnrollmentPage; error?: string };
 
 const initialFilters: Filters = { q: "", agency: "", status: "" };
@@ -39,53 +36,6 @@ const enrollmentStatusOptions = [
   ["VERIFIED", "Verified · awaiting activation"], ["ACTIVATING", "Activation pending"], ["ACTIVE", "Active"],
   ["AGENCY_DECLINED", "Not approved by agency"],
 ] as const;
-const viewStorage = "government-loans:application-enrollment-views:v1";
-
-function signature(value: Pick<SavedView, "filters" | "sort" | "direction" | "size">) {
-  return JSON.stringify([Object.entries(value.filters).filter(([, entry]) => entry), value.sort, value.direction, value.size]);
-}
-
-function defaultViews(): SavedView[] {
-  const base: Omit<SavedView, "name"> = { filters: initialFilters, sort: "updated", direction: "desc", size: 25 };
-  return [
-    { ...base, name: "Awaiting agency", filters: { ...initialFilters, status: "APPROVED" } },
-    { ...base, name: "For verification", filters: { ...initialFilters, status: "ENROLLED" } },
-    { ...base, name: "Returned", filters: { ...initialFilters, status: "RETURNED" } },
-    { ...base, name: "Verified", filters: { ...initialFilters, status: "VERIFIED" } },
-    { ...base, name: "Active", filters: { ...initialFilters, status: "ACTIVE" } },
-  ];
-}
-
-function readViews(): SavedView[] {
-  try {
-    const raw = localStorage.getItem(viewStorage);
-    if (!raw) return defaultViews();
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return defaultViews();
-    const views = parsed.flatMap(item => {
-      if (!item || typeof item !== "object") return [];
-      const view = item as SavedView;
-      if (typeof view.name !== "string") return [];
-      return [{
-        ...view, filters: { ...initialFilters, ...view.filters },
-        sort: (view.sort in enrollmentSorts ? view.sort : "updated") as EnrollmentSort,
-        direction: (view.direction === "asc" ? "asc" : "desc") as Direction,
-        size: (applicationPageSizes as readonly number[]).includes(Number(view.size)) ? Number(view.size) : 25,
-      }];
-    });
-    return views.length ? views : defaultViews();
-  } catch {
-    return defaultViews();
-  }
-}
-
-function writeViews(views: SavedView[]) {
-  try { localStorage.setItem(viewStorage, JSON.stringify(views)); } catch { /* Keep in memory. */ }
-}
-
-function statusLabel(value: string) {
-  return enrollmentStatusOptions.find(([status]) => status === value)?.[1] ?? requestStatusLabels[value as keyof typeof requestStatusLabels] ?? value;
-}
 
 function seedFrom(params: { get(name: string): string | null } | null) {
   const text = (name: string, max = 120) => (params?.get(name) ?? "").trim().slice(0, max);
@@ -162,10 +112,6 @@ function EvidenceCell({ item }: { item: EnrollmentListItem }) {
 export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { transferEmployee?: EmployeeChoice; canOpenSetup?: boolean } = {}) {
   const searchParams = useSearchParams();
   const [seed] = useState(() => seedFrom(searchParams));
-  const [importView, setImportView] = useState<"upload" | "history" | null>(null);
-  const [importedBatch, setImportedBatch] = useState<number | null>(null);
-  const [latestImport, setLatestImport] = useState<EnrollmentImportBatch>();
-  const [importAttempt, reloadImport] = useState(0);
   const [selected, setSelected] = useState<number | "new" | null>(transferEmployee ? "new" : null);
   const [initialTransfer, setInitialTransfer] = useState(transferEmployee);
   const [correcting, setCorrecting] = useState(false);
@@ -182,8 +128,6 @@ export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { trans
   const [data, setData] = useState<EnrollmentPage>();
   const [detail, setDetail] = useState<{ key: string; data?: EnrollmentDetail; error?: string }>();
   const [agencies, setAgencies] = useState<{ items: AgencyChoice[]; error?: string }>({ items: [] });
-  const [saved, setSaved] = useState<SavedView[]>([]);
-  const [saving, setSaving] = useState(false);
   const detailKey = selected + ":" + detailAttempt;
   const record = detail?.key === detailKey ? detail : undefined;
   const query = new URLSearchParams({
@@ -200,10 +144,6 @@ export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { trans
   const end = Math.min(page * size, total);
   const filterCount = [filters.agency, filters.status].filter(Boolean).length;
   const hasFilters = filterCount > 0 || !!filters.q;
-  const currentSignature = signature({ filters, sort, direction, size });
-  const matchingSaved = saved.some(item => signature(item) === currentSignature);
-
-  useEffect(() => { setSaved(readViews()); }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -221,14 +161,6 @@ export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { trans
     });
     return () => controller.abort();
   }, [agencyAttempt]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    importBatches(1, controller.signal).then(page => {
-      if (!controller.signal.aborted) setLatestImport(page.items[0]);
-    }).catch(() => { /* The callout is optional. */ });
-    return () => controller.abort();
-  }, [importAttempt]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -275,7 +207,7 @@ export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { trans
   }, [data, page, pages]);
 
   const back = () => { setSelected(null); setCorrecting(false); setInitialTransfer(undefined); };
-  const refreshMonth = () => { reloadList(value => value + 1); reloadImport(value => value + 1); };
+  const refreshMonth = () => reloadList(value => value + 1);
   const agencyError = agencies.error && <LoadError message={agencies.error} retry={() => reloadAgencies(value => value + 1)} />;
 
   function update(name: keyof Filters, value: string) {
@@ -286,23 +218,6 @@ export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { trans
   function applyStatus(status: string) {
     setFilters(previous => ({ ...previous, status: previous.status === status ? "" : status }));
     setPage(1);
-  }
-
-  function applyView(item: SavedView) {
-    setFilters({ ...initialFilters, ...item.filters });
-    setSort(item.sort); setDirection(item.direction); setSize(item.size); setPage(1);
-  }
-
-  function saveView() {
-    const name = filters.status ? statusLabel(filters.status) : "All enrollments";
-    const item: SavedView = { name: name.slice(0, 40), filters: { ...filters }, sort, direction, size };
-    const next = [...saved.filter(existing => existing.name !== item.name), item];
-    setSaved(next); writeViews(next); setSaving(false);
-  }
-
-  function removeView(name: string) {
-    const next = saved.filter(item => item.name !== name);
-    setSaved(next); writeViews(next);
   }
 
   function toggleSort(next: EnrollmentSort) {
@@ -344,13 +259,6 @@ export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { trans
   const summary = data?.summary;
 
   return <div className="space-y-4">
-    {importView === "upload" && <LoanImportDialog close={() => setImportView(null)} onSaved={id => {
-      setImportedBatch(id); setImportView("history"); refreshMonth();
-    }} />}
-    {importView === "history" && <LoanImportHistoryDialog initialBatch={importedBatch} close={() => setImportView(null)} onSelect={id => {
-      setImportView(null); setSelected(id);
-    }} />}
-
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h2 className="text-lg font-semibold">Loan Enrollment</h2>
@@ -359,29 +267,10 @@ export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { trans
         </p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" onClick={() => { setImportedBatch(null); setImportView("history"); }}>Import history</Button>
-        <Button type="button" variant="outline" onClick={() => setImportView("upload")}>Import existing loans</Button>
         <Button type="button" onClick={() => setSelected("new")}><Plus /> Enroll existing loan</Button>
       </div>
     </header>
     {agencyError}
-
-    {latestImport && <div className={cn("flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-sm",
-      latestImport.totals.ready ? "border-emerald-300 bg-emerald-50/70 dark:border-emerald-900 dark:bg-emerald-950/30"
-        : "border-amber-300 bg-amber-50/70 dark:border-amber-900 dark:bg-amber-950/30")}>
-      <div>
-        <p className={cn("font-medium", latestImport.totals.ready ? "text-emerald-900 dark:text-emerald-200" : "text-amber-900 dark:text-amber-200")}>
-          Last import: BT-{String(latestImport.id).padStart(4, "0")} — {latestImport.totals.ready
-            ? `${latestImport.totals.ready} loan${latestImport.totals.ready === 1 ? "" : "s"} from ${latestImport.filename}, waiting for verification`
-            : `no valid loans in ${latestImport.filename}`}
-        </p>
-        <p className={cn("text-xs", latestImport.totals.ready ? "text-emerald-800/80 dark:text-emerald-300/80" : "text-amber-800/80 dark:text-amber-300/80")}>
-          Imported by {latestImport.actorName} · {dateTime(latestImport.createdAt)} PHT · Open month {deductionMonthLabel(latestImport.openMonth)}
-          {latestImport.totals.skipped ? ` · ${latestImport.totals.skipped} row(s) skipped` : ""}
-        </p>
-      </div>
-      <Button type="button" size="sm" variant="outline" onClick={() => { setImportedBatch(latestImport.id); setImportView("history"); }}>Review import</Button>
-    </div>}
 
     {summary ? <section aria-label="Enrollment queue summary" className="space-y-2">
       <p className="text-xs font-medium text-muted-foreground">Queue overview</p>
@@ -420,24 +309,6 @@ export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { trans
       {showFilters && <div className="flex flex-wrap items-center gap-2 md:hidden">{filterControls()}</div>}
       {pending && <div className="h-0.5 overflow-hidden rounded-full bg-muted" aria-hidden="true"><div className="h-full w-1/3 animate-pulse rounded-full bg-primary" /></div>}
     </div>
-
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span className="text-xs font-medium text-muted-foreground">Views</span>
-      {saved.map(item => {
-        const active = signature(item) === currentSignature;
-        return <span key={item.name} className={cn("inline-flex items-center rounded-full border bg-muted/40 pl-2.5 text-xs",
-          active && "border-primary/40 bg-primary/10 text-primary")}>
-          <button type="button" className="py-1" onClick={() => applyView(item)}>{item.name}</button>
-          <button type="button" className="px-1.5 py-1 text-muted-foreground hover:text-foreground" aria-label={`Remove saved view ${item.name}`}
-            onClick={() => removeView(item.name)}><X className="size-3" /></button>
-        </span>;
-      })}
-      {!saving && !matchingSaved && <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setSaving(true)}>Save view</Button>}
-    </div>
-    {saving && <form className="flex flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); saveView(); }}>
-      <span className="text-sm text-muted-foreground">Save “{filters.status ? statusLabel(filters.status) : "All enrollments"}”</span>
-      <Button type="submit" size="sm">Save</Button><Button type="button" size="sm" variant="ghost" onClick={() => setSaving(false)}>Cancel</Button>
-    </form>}
 
     {current?.error && <LoadError message={current.error} retry={() => reloadList(value => value + 1)} />}
     {data?.openMonth && <p className="text-sm text-muted-foreground">Open month {deductionMonthLabel(data.openMonth)}</p>}

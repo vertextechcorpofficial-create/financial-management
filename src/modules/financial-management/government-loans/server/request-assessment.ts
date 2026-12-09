@@ -49,15 +49,41 @@ const employeeChoice = (row: z.infer<typeof employeeChoiceRow>, names: Map<numbe
   department: row.user_department === null ? null : names.get(row.user_department) ?? null,
 });
 
+const wageUser = z.object({ user_id: positiveId, id: positiveId });
+
+/**
+ * Payroll is the source of truth for who may be filed against. Directus has no
+ * relation from user to user_wage_management, so the ids are read first and then
+ * applied as an `_in` filter on user.
+ */
+async function readPayrollEligibleUserIds(): Promise<number[]> {
+  const ids: number[] = [];
+  const size = 200;
+  for (let offset = 0; ; offset += size) {
+    const page = await rows("user_wage_management", wageUser, "id,user_id", {}, { limit: size, offset, sort: "id" });
+    ids.push(...page.map(row => row.user_id));
+    if (page.length < size) return ids;
+  }
+}
+
+/** The dropdown and any server-side prefill must agree on who may be enrolled. */
+export async function isPayrollEligibleEmployee(id: number) {
+  return (await readPayrollEligibleUserIds()).includes(id);
+}
+
 const lookupInput = z.object({ q: z.string().trim().max(120).default(""), page: pageNumber, exclude: positiveId.optional() });
 export async function listRequestEmployees(params: URLSearchParams) {
   const input = lookupInput.safeParse(Object.fromEntries(params));
   if (!input.success) throw new LoanRequestError(422, "Choose a valid employee search.");
   const { q, page, exclude } = input.data;
   const limit = 12;
+  const payrollIds = await readPayrollEligibleUserIds();
+  // No configured rate anywhere means no eligible employee. Answering directly keeps
+  // "nothing matches" distinct from a service failure.
+  if (!payrollIds.length) return { items: [], hasMore: false };
   const filter = {
     is_employee: { _eq: true },
-    ...(exclude ? { user_id: { _neq: exclude } } : {}),
+    user_id: { _in: payrollIds, ...(exclude ? { _neq: exclude } : {}) },
     _and: [
       { _or: [{ is_deleted: { _null: true } }, { is_deleted: { _eq: false } }] },
       { _or: [{ is_blocked: { _null: true } }, { is_blocked: { _eq: false } }] },
