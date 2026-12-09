@@ -365,8 +365,8 @@ export function useSettlement(pouchId: string | number, activeInvoiceId: number 
 
             const safeDocNo = encodeURIComponent(documentNo.trim());
             const endpoint = type === "MEMO"
-                ? `/api/fm/treasury/memos/search?documentNo=${safeDocNo}`
-                : `/api/fm/treasury/returns/search?documentNo=${safeDocNo}&currentPouchId=${encodeURIComponent(String(pouchId))}`;
+                ? `/api/fm/treasury/collection-posting/settlement/memos/search?documentNo=${safeDocNo}`
+                : `/api/fm/treasury/collection-posting/settlement/returns/search?documentNo=${safeDocNo}&currentPouchId=${encodeURIComponent(String(pouchId))}`;
 
             const data = await fetchProvider.get<RawMemoOrReturn>(endpoint);
             if (!data) return false;
@@ -852,15 +852,15 @@ export function useSettlement(pouchId: string | number, activeInvoiceId: number 
         try {
             for (const [, editInfo] of Object.entries(pendingEdits)) {
                 const endpoint = editInfo.type === "EWT"
-                    ? `/api/fm/treasury/ewts/${editInfo.dbId}`
-                    : `/api/fm/treasury/adjustments/${editInfo.dbId}`;
+                    ? `/api/fm/treasury/collection-posting/settlement/ewts/${editInfo.dbId}`
+                    : `/api/fm/treasury/collection-posting/settlement/adjustments/${editInfo.dbId}`;
                 await fetchProvider.put(endpoint, editInfo.payload);
             }
 
             for (const delInfo of pendingDeletions) {
                 const endpoint = delInfo.type === "EWT"
-                    ? `/api/fm/treasury/ewts/${delInfo.dbId}`
-                    : `/api/fm/treasury/adjustments/${delInfo.dbId}`;
+                    ? `/api/fm/treasury/collection-posting/settlement/ewts/${delInfo.dbId}`
+                    : `/api/fm/treasury/collection-posting/settlement/adjustments/${delInfo.dbId}`;
                 await fetchProvider.delete(endpoint);
             }
 
@@ -946,16 +946,16 @@ export function useSettlement(pouchId: string | number, activeInvoiceId: number 
             // 1. Process all pending edits in database
             for (const [, editInfo] of Object.entries(pendingEdits)) {
                 const endpoint = editInfo.type === "EWT"
-                    ? `/api/fm/treasury/ewts/${editInfo.dbId}`
-                    : `/api/fm/treasury/adjustments/${editInfo.dbId}`;
+                    ? `/api/fm/treasury/collection-posting/settlement/ewts/${editInfo.dbId}`
+                    : `/api/fm/treasury/collection-posting/settlement/adjustments/${editInfo.dbId}`;
                 await fetchProvider.put(endpoint, editInfo.payload);
             }
 
             // 2. Process all pending deletions in database
             for (const delInfo of pendingDeletions) {
                 const endpoint = delInfo.type === "EWT"
-                    ? `/api/fm/treasury/ewts/${delInfo.dbId}`
-                    : `/api/fm/treasury/adjustments/${delInfo.dbId}`;
+                    ? `/api/fm/treasury/collection-posting/settlement/ewts/${delInfo.dbId}`
+                    : `/api/fm/treasury/collection-posting/settlement/adjustments/${delInfo.dbId}`;
                 await fetchProvider.delete(endpoint);
             }
 
