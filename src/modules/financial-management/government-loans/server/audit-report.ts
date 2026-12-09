@@ -4,7 +4,7 @@ import { z } from "zod";
 import { AGENCY_HISTORY_FIELDS } from "../remittances/agencies/types";
 import {
   GOVERNMENT_LOAN_AGENCIES, GOVERNMENT_LOAN_AGENCY_HISTORY, GOVERNMENT_LOAN_BILLING_REVISIONS, GOVERNMENT_LOAN_CLOSES,
-  GOVERNMENT_LOAN_IMPORT_BATCHES, GOVERNMENT_LOAN_PAYROLL_RECEIPTS, GOVERNMENT_LOAN_REMITTANCE_BATCHES,
+  GOVERNMENT_LOAN_PAYROLL_RECEIPTS, GOVERNMENT_LOAN_REMITTANCE_BATCHES,
   GOVERNMENT_LOAN_REMITTANCE_DECISIONS, GOVERNMENT_LOAN_REMITTANCES, GOVERNMENT_LOAN_REQUEST_HISTORY,
   GOVERNMENT_LOAN_SETUP_EVENTS, GOVERNMENT_LOAN_STAFF_EVENTS, type GovernmentLoansCollection,
 } from "./directus";
@@ -146,10 +146,6 @@ const sources: Source[] = [
     normalize: row => ({ action: "STAFF_" + scalar(row.kind) + "_" + scalar(row.status),
       references: textList(scalar(row.reference), ...loanRefs(row.loan_id), field("Employee", row.employee_id)),
       details: textList(revision(row), title(scalar(row.status)), note(values(row.detail)), field("Effective date", values(row.detail).effectiveDate)) }) },
-  { collection: GOVERNMENT_LOAN_IMPORT_BATCHES, time: "created_at", actor: "actor_name", actorId: "actor_user_id", role: "actor_role",
-    fields: ["filename", "open_month", "ready_count", "skipped_count", "warning_count"],
-    normalize: row => ({ action: "ENROLLMENT_IMPORTED", references: textList(scalar(row.filename), scalar(row.open_month)),
-      details: textList(field("Imported", row.ready_count), field("Skipped", row.skipped_count), field("Warnings", row.warning_count)) }) },
 ];
 
 const cursorInput = z.object({ at: z.iso.datetime(), source: z.string(), id: z.union([z.number().int().positive(), z.string().min(1).max(64)]) });
@@ -168,7 +164,6 @@ const sourceActions: Partial<Record<GovernmentLoansCollection, string[]>> = {
   [GOVERNMENT_LOAN_SETUP_EVENTS]: ["PERIOD_INITIALIZED", "PERIOD_CHANGED", "PAYROLL_COVERAGE_SAVED", "PAYROLL_COVERAGE_CLEARED"],
   [GOVERNMENT_LOAN_STAFF_EVENTS]: ["STAFF_DECLARATION_DECLARED", "STAFF_CLEARANCE_ISSUED",
     "STAFF_DISPUTE_OPEN", "STAFF_DISPUTE_IN_PROGRESS", "STAFF_DISPUTE_RESOLVED"],
-  [GOVERNMENT_LOAN_IMPORT_BATCHES]: ["ENROLLMENT_IMPORTED"],
 };
 const matchesAction = (action: string, filter: string) =>
   [action.toLowerCase(), title(action).toLowerCase()].some(value => value.includes(filter.toLowerCase()));

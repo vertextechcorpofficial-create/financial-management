@@ -4,7 +4,7 @@ import { dateTime, peso } from "@/modules/financial-management/cooperative/membe
 import { PayrollInstructionDetails } from "../payroll-handoff/PayrollInstructionDetails";
 import { RequestDecisionHistory, RequestDetails, RequestSection, RequestStatusSummary } from "../requests/RequestReview";
 import { enrollmentEvidenceKinds, requestStatusLabels, type DocumentKind, type EnrollmentEvidenceKind } from "../requests/types";
-import { enrollmentBatchReference } from "./import-csv";
+import { EvidencePreview } from "./EvidencePreviewDialog";
 import { deductionMonthLabel } from "./rules";
 import type { EnrollmentDetail } from "./types";
 import { requiredEnrollmentEvidence } from "./verification-rules";
@@ -30,7 +30,6 @@ export function EnrollmentDetails({ record, documentHref, payrollEvidenceHref, c
     ...(enrollment.verifiedBy && enrollment.verifiedAt ? [
       ["Verified by", enrollment.verifiedBy.name], ["Verified at", dateTime(enrollment.verifiedAt) + " PHT"],
     ] : []),
-    ...(record.importBatchId ? [["Import batch", enrollmentBatchReference(record.importBatchId) + " · Row " + enrollment.sourceRow]] : []),
   ] : [];
 
   return <>
@@ -80,8 +79,9 @@ export function EnrollmentEvidenceList({ record, href, controls, transferControl
         if (!document && !required.includes(kind) && !controls) return null;
         return <li key={kind} className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
           <div className="min-w-0 space-y-1">
-            <p className="font-medium">{enrollmentEvidenceKinds[kind]}</p>
-            {document ? <a className="break-words text-primary underline" href={href(kind)}>{document.name}</a> :
+            <p className="font-medium">{enrollmentEvidenceKinds[kind]}
+              {required.includes(kind) && <span aria-hidden="true" className="text-destructive"> *</span>}</p>
+            {document ? <EvidencePreview name={document.name} url={href(kind)} kindLabel={enrollmentEvidenceKinds[kind]} /> :
               <p className="text-muted-foreground">{required.includes(kind) ? "Required for verification" : "Optional"}</p>}
           </div>
           {controls?.(kind)}

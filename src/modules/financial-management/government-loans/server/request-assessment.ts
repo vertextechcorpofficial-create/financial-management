@@ -66,6 +66,11 @@ async function readPayrollEligibleUserIds(): Promise<number[]> {
   }
 }
 
+/** The dropdown and any server-side prefill must agree on who may be enrolled. */
+export async function isPayrollEligibleEmployee(id: number) {
+  return (await readPayrollEligibleUserIds()).includes(id);
+}
+
 const lookupInput = z.object({ q: z.string().trim().max(120).default(""), page: pageNumber, exclude: positiveId.optional() });
 export async function listRequestEmployees(params: URLSearchParams) {
   const input = lookupInput.safeParse(Object.fromEntries(params));

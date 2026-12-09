@@ -25,11 +25,9 @@ import { RequestSection } from "../requests/RequestReview";
 import { applicationPageSizes, requestStatusLabels } from "../requests/types";
 import { EnrollmentActivationPanel } from "./EnrollmentActivationPanel";
 import { EnrollmentDetails, EnrollmentEvidenceList } from "./EnrollmentDetails";
-import { enrollmentBatchReference } from "./import-csv";
 import { deductionMonthLabel } from "./rules";
 import { enrollmentSorts, type EnrollmentSort } from "./types";
 import { bulkVerify, decideVerification, getVerification, listVerification, payrollEvidenceUrl, verificationEvidenceUrl } from "./verification-api";
-import { needsImportTransferChoice } from "./verification-rules";
 import {
   verificationStatuses, type BulkVerificationResult, type EnrollmentDecision, type VerificationReview, type VerificationStatus,
 } from "./verification-types";
@@ -125,8 +123,7 @@ function WaitingBadge({ days }: { days: number }) {
 function VerificationReviewPanel({ review, back, reload, saved }: {
   review: VerificationReview; back: () => void; reload: () => void; saved: (notice: string) => void;
 }) {
-  const { record, canDecide, checks, payrollWarnings } = review;
-  const [reason, setReason] = useState("");
+  const { record, canDecide, checks, payrollWarnings } = review;  const [reason, setReason] = useState("");
   const [pending, setPending] = useState<EnrollmentDecision | null>(null);
   const [confirmDecision, setConfirmDecision] = useState<EnrollmentDecision | null>(null);
   const attempt = useRef<{ payload: string; key: string } | null>(null);
@@ -155,14 +152,12 @@ function VerificationReviewPanel({ review, back, reload, saved }: {
     }
   }
 
-  const { importTransfer } = record.enrollment;
   return <div className="space-y-4">
     <Button type="button" variant="ghost" disabled={Boolean(pending)} onClick={back}>Back to verification queue</Button>
     <EnrollmentDetails record={record} documentHref={kind => approvalDocumentUrl(record.id, kind)}
       payrollEvidenceHref={revision => payrollEvidenceUrl(record.id, revision)}>
       <EnrollmentActivationPanel review={review} onSaved={saved} reload={reload} />
-      <EnrollmentEvidenceList record={record} href={kind => verificationEvidenceUrl(record.id, kind)}
-        transferControl={importTransfer !== undefined && <p className="text-sm">Transferred from a previous employer · {importTransfer ? "Yes" : "No"}</p>} />
+      <EnrollmentEvidenceList record={record} href={kind => verificationEvidenceUrl(record.id, kind)} />
       {checks.length > 0 && <RequestSection title="Current verification checks">
         <ul className="divide-y text-sm">
           {checks.map(check => <li key={check.label} className="flex flex-wrap items-start gap-x-3 gap-y-1 py-2 first:pt-0 last:pb-0">
@@ -219,7 +214,6 @@ export function LoanVerificationModule() {
   const [search, setSearch] = useState("");
   const [agency, setAgency] = useState("");
   const [status, setStatus] = useState<VerificationStatus>("ENROLLED");
-  const [batch, setBatch] = useState("");
   const [overdue, setOverdue] = useState(false);
   const [sort, setSort] = useState<EnrollmentSort>("updated");
   const [direction, setDirection] = useState<"asc" | "desc">("asc");
@@ -234,16 +228,13 @@ export function LoanVerificationModule() {
   const [results, setResults] = useState<BulkVerificationResult | null>(null);
   const skipUrlWrite = useRef(true);
   const attempt = useRef<{ payload: string; key: string } | null>(null);
-  const batchId = /^(?:BT-)?0*([1-9]\d{0,9})$/i.exec(batch.trim())?.[1];
-  const invalidBatch = Boolean(batch.trim() && !batchId);
   const query = new URLSearchParams({ q: search.trim(), page: String(page), status, sort, direction, size: String(size) });
   if (agency) query.set("agency", agency);
-  if (batchId) query.set("batch", batchId);
   if (overdue) query.set("overdue", "1");
   const queryString = query.toString();
   const loadQueue = useCallback((signal: AbortSignal) => listVerification(queryString, signal), [queryString]);
   const loadReview = useCallback((signal: AbortSignal) => getVerification(openRecord!, signal), [openRecord]);
-  const queue = useRead(openRecord === null && !invalidBatch ? loadQueue : null, revision, 180);
+  const queue = useRead(openRecord === null ? loadQueue : null, revision, 180);
   const review = useRead(openRecord === null ? null : loadReview, revision, 0, false);
   const agencies = useRead(approvalAgencies, agencyRevision);
   const reload = () => refresh(value => value + 1);
@@ -251,7 +242,7 @@ export function LoanVerificationModule() {
   const selectable = items.filter(item => item.canDecide);
   const selections = selectable.filter(item => selected.includes(item.id)).map(item => ({ id: item.id, expectedRevision: item.revision }));
   const allSelected = selectable.length > 0 && selectable.every(item => selected.includes(item.id));
-  const hasFilters = Boolean(search.trim() || agency || batch.trim() || overdue);
+  const hasFilters = Boolean(search.trim() || agency || overdue);
 
   useEffect(() => {
     const syncFromLocation = () => {
@@ -262,7 +253,6 @@ export function LoanVerificationModule() {
       const readSize = Number(params.get("ver_size"));
       setSearch(params.get("ver_q") ?? "");
       setAgency(params.get("ver_agency") ?? "");
-      setBatch(params.get("ver_batch") ?? "");
       setOverdue(params.get("ver_overdue") === "1");
       setStatus(verificationStatuses.includes(readStatus as VerificationStatus) ? readStatus as VerificationStatus : "ENROLLED");
       setSort(readSort && readSort in enrollmentSorts ? readSort as EnrollmentSort : "updated");
@@ -283,7 +273,6 @@ export function LoanVerificationModule() {
     setOrDelete("ver_q", search.trim());
     setOrDelete("ver_status", status !== "ENROLLED" ? status : "");
     setOrDelete("ver_agency", agency);
-    setOrDelete("ver_batch", batch.trim());
     setOrDelete("ver_overdue", overdue ? "1" : "");
     setOrDelete("ver_sort", sort !== "updated" ? sort : "");
     setOrDelete("ver_direction", direction !== "asc" ? direction : "");
@@ -293,7 +282,7 @@ export function LoanVerificationModule() {
     const target = window.location.pathname + (next ? "?" + next : "") + window.location.hash;
     const current = window.location.pathname + window.location.search + window.location.hash;
     if (target !== current) window.history.replaceState(window.history.state, "", target);
-  }, [agency, batch, direction, overdue, page, search, size, sort, status]);
+  }, [agency, direction, overdue, page, search, size, sort, status]);
 
   const filterChanged = () => { setPage(1); setSelected([]); setResults(null); };
 
@@ -328,7 +317,6 @@ export function LoanVerificationModule() {
   function clearFilters() {
     setSearch("");
     setAgency("");
-    setBatch("");
     setOverdue(false);
     filterChanged();
   }
@@ -390,8 +378,6 @@ export function LoanVerificationModule() {
         <option value="">All agencies</option>
         {agencies?.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </NativeSelect>
-      <Input className="max-w-48" aria-label="Filter verification by import batch" placeholder="Import batch reference" maxLength={22}
-        aria-invalid={invalidBatch} value={batch} onChange={event => changeFilter(() => setBatch(event.target.value))} />
       <label className="flex items-center gap-2 self-center text-sm">
         <Checkbox checked={overdue} onCheckedChange={value => changeFilter(() => setOverdue(value === true))} /> Overdue only
       </label>
@@ -404,9 +390,8 @@ export function LoanVerificationModule() {
       <Button type="button" size="sm" onClick={() => setConfirming(true)}>Verify selected</Button>
     </div>}
     {agencies?.error && <LoadError message={agencies.error} retry={() => refreshAgencies(value => value + 1)} />}
-    {invalidBatch && <p role="status" className="text-sm text-muted-foreground">Enter a batch number or its reference, such as BT-0001.</p>}
     {queue?.error && <LoadError message={queue.error} retry={reload} />}
-    {!queue?.data && !queue?.error && !invalidBatch && <div className="space-y-2 rounded-lg border p-3"><Skeleton className="h-9 w-full" />{[0, 1, 2, 3, 4].map(value => <Skeleton key={value} className="h-12 w-full" />)}</div>}
+    {!queue?.data && !queue?.error && <div className="space-y-2 rounded-lg border p-3"><Skeleton className="h-9 w-full" />{[0, 1, 2, 3, 4].map(value => <Skeleton key={value} className="h-12 w-full" />)}</div>}
     {results && <RequestSection title="Bulk verification results">
       <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
         <span>{results.verified} verified · {results.skipped} skipped</span>
@@ -451,7 +436,6 @@ export function LoanVerificationModule() {
               <TableCell>
                 <Button type="button" variant="link" size="sm" className="px-0" onClick={event => { event.stopPropagation(); selectRecord(item.id); }}>{item.reference}</Button>
                 <span className="block max-w-56 truncate text-xs text-muted-foreground" title={item.enrollment.agencyReference}>{item.enrollment.agencyReference}</span>
-                {item.importBatchId && <span className="block text-xs text-muted-foreground">{enrollmentBatchReference(item.importBatchId)}</span>}
               </TableCell>
               <TableCell>
                 <div className="flex min-w-0 items-center gap-2.5">
@@ -469,7 +453,6 @@ export function LoanVerificationModule() {
               </TableCell>
               <TableCell>
                 <Badge variant="outline">{item.documentsPresent} / {item.documentsRequired} documents</Badge>
-                {needsImportTransferChoice(item.enrollment) && <span className="block text-xs text-muted-foreground">Transfer status required</span>}
                 {item.enrollment.externalReferenceCheck === "NEEDS_SOURCE" && <span className="block text-xs text-muted-foreground">Payroll mapping pending</span>}
                 {Boolean(item.enrollment.payrollWarnings?.length) && <span className="block text-xs text-muted-foreground">Payroll warnings</span>}
               </TableCell>

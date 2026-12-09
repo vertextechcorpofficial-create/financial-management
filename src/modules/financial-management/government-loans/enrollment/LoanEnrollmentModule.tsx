@@ -12,15 +12,13 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
-import { dateTime, peso } from "@/modules/financial-management/cooperative/members/format";
+import { peso } from "@/modules/financial-management/cooperative/members/format";
 import { EmptyState, MetricButton, MetricCard, MetricCardsSkeleton, DetailSkeleton, PersonAvatar, StatusChip, TableRowsSkeleton } from "../components/ui";
 import { agencyOptions, requestDocumentUrl } from "../requests/request-api";
 import { applicationPageSizes, requestStatusLabels, type AgencyChoice, type EmployeeChoice } from "../requests/types";
-import { getEnrollment, importBatches, listEnrollments } from "./api";
+import { getEnrollment, listEnrollments } from "./api";
 import { EnrollmentDetails } from "./EnrollmentDetails";
 import { EnrollmentEvidenceEditor } from "./EnrollmentEvidenceEditor";
-import { LoanImportDialog, LoanImportHistoryDialog } from "./LoanImportsDialog";
-import type { EnrollmentImportBatch } from "./import-types";
 import { deductionMonthLabel } from "./rules";
 import { enrollmentSorts, type EnrollmentDetail, type EnrollmentListItem, type EnrollmentPage, type EnrollmentSort } from "./types";
 
@@ -114,10 +112,6 @@ function EvidenceCell({ item }: { item: EnrollmentListItem }) {
 export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { transferEmployee?: EmployeeChoice; canOpenSetup?: boolean } = {}) {
   const searchParams = useSearchParams();
   const [seed] = useState(() => seedFrom(searchParams));
-  const [importView, setImportView] = useState<"upload" | "history" | null>(null);
-  const [importedBatch, setImportedBatch] = useState<number | null>(null);
-  const [latestImport, setLatestImport] = useState<EnrollmentImportBatch>();
-  const [importAttempt, reloadImport] = useState(0);
   const [selected, setSelected] = useState<number | "new" | null>(transferEmployee ? "new" : null);
   const [initialTransfer, setInitialTransfer] = useState(transferEmployee);
   const [correcting, setCorrecting] = useState(false);
@@ -170,14 +164,6 @@ export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { trans
 
   useEffect(() => {
     const controller = new AbortController();
-    importBatches(1, controller.signal).then(page => {
-      if (!controller.signal.aborted) setLatestImport(page.items[0]);
-    }).catch(() => { /* The callout is optional. */ });
-    return () => controller.abort();
-  }, [importAttempt]);
-
-  useEffect(() => {
-    const controller = new AbortController();
     const timer = setTimeout(() => {
       listEnrollments(query, controller.signal).then(result => {
         if (controller.signal.aborted) return;
@@ -221,7 +207,7 @@ export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { trans
   }, [data, page, pages]);
 
   const back = () => { setSelected(null); setCorrecting(false); setInitialTransfer(undefined); };
-  const refreshMonth = () => { reloadList(value => value + 1); reloadImport(value => value + 1); };
+  const refreshMonth = () => reloadList(value => value + 1);
   const agencyError = agencies.error && <LoadError message={agencies.error} retry={() => reloadAgencies(value => value + 1)} />;
 
   function update(name: keyof Filters, value: string) {
@@ -273,13 +259,6 @@ export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { trans
   const summary = data?.summary;
 
   return <div className="space-y-4">
-    {importView === "upload" && <LoanImportDialog close={() => setImportView(null)} onSaved={id => {
-      setImportedBatch(id); setImportView("history"); refreshMonth();
-    }} />}
-    {importView === "history" && <LoanImportHistoryDialog initialBatch={importedBatch} close={() => setImportView(null)} onSelect={id => {
-      setImportView(null); setSelected(id);
-    }} />}
-
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h2 className="text-lg font-semibold">Loan Enrollment</h2>
@@ -288,29 +267,10 @@ export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { trans
         </p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" onClick={() => { setImportedBatch(null); setImportView("history"); }}>Import history</Button>
-        <Button type="button" variant="outline" onClick={() => setImportView("upload")}>Import existing loans</Button>
         <Button type="button" onClick={() => setSelected("new")}><Plus /> Enroll existing loan</Button>
       </div>
     </header>
     {agencyError}
-
-    {latestImport && <div className={cn("flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-sm",
-      latestImport.totals.ready ? "border-emerald-300 bg-emerald-50/70 dark:border-emerald-900 dark:bg-emerald-950/30"
-        : "border-amber-300 bg-amber-50/70 dark:border-amber-900 dark:bg-amber-950/30")}>
-      <div>
-        <p className={cn("font-medium", latestImport.totals.ready ? "text-emerald-900 dark:text-emerald-200" : "text-amber-900 dark:text-amber-200")}>
-          Last import: BT-{String(latestImport.id).padStart(4, "0")} — {latestImport.totals.ready
-            ? `${latestImport.totals.ready} loan${latestImport.totals.ready === 1 ? "" : "s"} from ${latestImport.filename}, waiting for verification`
-            : `no valid loans in ${latestImport.filename}`}
-        </p>
-        <p className={cn("text-xs", latestImport.totals.ready ? "text-emerald-800/80 dark:text-emerald-300/80" : "text-amber-800/80 dark:text-amber-300/80")}>
-          Imported by {latestImport.actorName} · {dateTime(latestImport.createdAt)} PHT · Open month {deductionMonthLabel(latestImport.openMonth)}
-          {latestImport.totals.skipped ? ` · ${latestImport.totals.skipped} row(s) skipped` : ""}
-        </p>
-      </div>
-      <Button type="button" size="sm" variant="outline" onClick={() => { setImportedBatch(latestImport.id); setImportView("history"); }}>Review import</Button>
-    </div>}
 
     {summary ? <section aria-label="Enrollment queue summary" className="space-y-2">
       <p className="text-xs font-medium text-muted-foreground">Queue overview</p>
