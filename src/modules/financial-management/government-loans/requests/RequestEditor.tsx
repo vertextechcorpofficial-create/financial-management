@@ -116,6 +116,7 @@ export function RequestEditor({ initial, agencies, applicant, onBack, onReload }
   const data = currentPreview?.data;
   const employeeDetails = (data ?? preview?.data)?.employee;
   const agency = data?.agency ?? agencies.find(item => item.id === form.agencyId) ?? null;
+  const programPolicy = agency?.programPolicies.find(row => row.program === form.program);
   const bank = agency?.agencyType === "BANK";
   const employee = data?.employee ?? (selectedEmployee?.id === form.employeeId ? selectedEmployee : null) ??
     (record?.form.employeeId === form.employeeId && record.employeeName && form.employeeId
@@ -263,7 +264,7 @@ export function RequestEditor({ initial, agencies, applicant, onBack, onReload }
           {textField("agencyFiledOn", "Date filed with the agency", { type: "date" })}
           <SelectField label="Purpose" value={form.purpose} onChange={value => change("purpose", value)} options={options(purposes)} field="purpose" />
           <SelectField label="Payout method" value={form.payout} onChange={value => change("payout", value)} disabled={!agency}
-            options={options(agency?.payoutOptions ?? [])} error={shownErrors.payout} field="payout" />
+            options={options(programPolicy?.payoutOptions ?? agency?.payoutOptions ?? [])} error={shownErrors.payout} field="payout" />
         </div>
         <label className="block space-y-1.5 text-sm">
           <span className="block font-medium">Remarks</span>

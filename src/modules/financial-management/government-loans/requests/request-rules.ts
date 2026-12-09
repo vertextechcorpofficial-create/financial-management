@@ -37,7 +37,10 @@ export function requiredFields(form: RequestForm, context: {
   if (!positiveMoney(form.amount)) errors.amount = "Enter a positive amount with up to two decimal places.";
   if (!positiveTerm(form.term)) errors.term = "Enter a positive term in whole months.";
   if (form.agencyAmortization && !positiveMoney(form.agencyAmortization)) errors.agencyAmortization = "Enter a positive amortization with up to two decimal places.";
-  if (form.payout && agency && !agency.payoutOptions.includes(form.payout)) errors.payout = "Choose a payout option for the selected agency.";
+  if (form.payout && agency) {
+    const policy = agency.programPolicies.find(row => row.program === form.program);
+    if (!(policy?.payoutOptions ?? agency.payoutOptions).includes(form.payout)) errors.payout = "Choose a payout option for the selected program.";
+  }
   if (form.applicationType === "RENEWAL" && !renewalValid) errors.renewalLoanId = "Choose an active loan for this employee and agency.";
   if (agency?.agencyType === "BANK" && (!coMakerActive || form.coMakerId === form.employeeId)) errors.coMakerId = "Choose another active employee as co-maker.";
   if (!form.deductionConsent) errors.deductionConsent = "Confirm the authority to deduct.";

@@ -211,14 +211,19 @@ async function currentReview(source: Awaited<ReturnType<typeof savedSource>>, op
       status: { _in: ["D", "P", "X"] } }, "id") : [];
   const confirmedWithheld = billing ? billing.totals.deduction :
     receipt ? amountFromCentavos(amounts.reduce((total, row) => total + centavos(row.amount), 0n)) : null;
-  const expectedPenalty = remittancePenalty(payment.withheld, payment.payment_date, payment.due_date, payment.policy_snapshot).computedPenalty;
+  const expectedPenalty = payment.source_snapshot.programs?.length
+    ? amountFromCentavos(payment.source_snapshot.programs.reduce((total, row) =>
+      total + centavos(remittancePenalty(row.withheld, payment.payment_date, row.due, row).computedPenalty), 0n))
+    : remittancePenalty(payment.withheld, payment.payment_date, payment.due_date, payment.policy_snapshot).computedPenalty;
+  const referenceLabels = new Set(agency.programPolicies.map(row => row.paymentReferenceLabel));
+  const referenceLabel = referenceLabels.size === 1 ? [...referenceLabels][0] : "Payment reference";
   const billingDifferences = billing?.totals.discrepancies ?? 0;
   const inPeriod = openMonth !== null && payment.payment_date.slice(0, 7) >= openMonth;
   const checks: Check[] = [
     { label: "Payment equals confirmed withholding", status: confirmedWithheld === payment.withheld ? "pass" : "warning",
       detail: confirmedWithheld === null ? "Confirmed Payroll receipt unavailable" : "Paid " + payment.withheld + " · Withheld " + confirmedWithheld },
     { label: "Payment proof", status: proof ? "pass" : "warning", detail: proof ? batch.proof_name : "Proof unavailable" },
-    { label: agency.paymentReferenceLabel, status: payment.payment_reference.trim() ? "pass" : "warning",
+    { label: referenceLabel, status: payment.payment_reference.trim() ? "pass" : "warning",
       detail: payment.payment_reference || "Missing reference" },
     { label: "Penalty matches agency rule", status: expectedPenalty === payment.entered_penalty ? "pass" : "warning",
       detail: "Entered " + payment.entered_penalty + " · Calculated " + expectedPenalty },
@@ -234,7 +239,7 @@ async function currentReview(source: Awaited<ReturnType<typeof savedSource>>, op
     billingDifferences, billingAmounts: billing ? { billed: billing.totals.billed, deduction: billing.totals.deduction,
       difference: billing.totals.difference } : null,
     observedOpenMonth: openMonth, agencyName: agency.fullName, employerNumber: agency.employerNumber,
-    referenceLabel: agency.paymentReferenceLabel };
+    referenceLabel };
 }
 
 export async function reviewRemittanceApproval(id: string) {

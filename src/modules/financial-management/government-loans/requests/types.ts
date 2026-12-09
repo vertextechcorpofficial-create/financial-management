@@ -139,6 +139,9 @@ export type AgencyChoice = {
   name: string;
   agencyType: "GOVERNMENT" | "BANK" | "OTHER";
   programs: string[];
+  programPolicies: Array<{
+    program: string; referenceExample: string | null; paymentReferenceLabel: string; payoutOptions: string[];
+  }>;
   payoutOptions: string[];
   referenceExample?: string | null;
 };
