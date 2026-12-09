@@ -8,4 +8,9 @@ export const reportSorts = {
   audit: { at: "Timestamp", actor: "User", label: "Action", reference: "Reference", detail: "Detail" },
 } as const;
 
+export const yearEndAgencySorts = {
+  agency: "Agency", withheld: "Withheld", remitted: "Remitted",
+  outstanding: "Outstanding", late: "Late remittances", penalties: "Penalties",
+} as const;
+
 export type ReportKey = keyof typeof reportSorts;

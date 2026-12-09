@@ -203,13 +203,19 @@ export async function readOwnLoan(id: number, owner: number) {
 
 export async function reportEmployeeLedger(params: URLSearchParams, full = false) {
   const filters = parseInput(z.object({ employeeId: positiveId, agency: positiveId.optional(),
-    status: z.enum(["active", "closed"]).optional(), ...reportQuery("ledger", "reference") }), Object.fromEntries(params));
+    status: z.enum(["active", "closed"]).optional(), q: z.string().trim().max(120).optional(),
+    ...reportQuery("ledger", "reference") }), Object.fromEntries(params));
   const month = await readOpenLoanMonth();
   const entries = (await readMonthlyLoanSchedules(month, filters.employeeId)).map(row => ({ row, loan: ledgerLoan(row, month) }));
   const agencies = [...new Map(entries.map(({ loan }) => [loan.agencyId, { id: loan.agencyId, name: loan.agency }])).values()]
     .sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
-  const matches = entries.filter(({ loan }) => (!filters.agency || filters.agency === loan.agencyId) &&
-    (!filters.status || loan.active === (filters.status === "active")));
+  // The register lists one row per loan, so the search matches the loan reference, the reference the
+  // agency knows it by, or the employee by name or ID, not the deduction and remittance references below.
+  const term = filters.q?.toLowerCase() ?? "";
+  const matches = entries.filter(({ row, loan }) => (!filters.agency || filters.agency === loan.agencyId) &&
+    (!filters.status || loan.active === (filters.status === "active")) &&
+    (!term || loan.reference.toLowerCase().includes(term) || loan.agencyReference.toLowerCase().includes(term) ||
+      loan.employee.toLowerCase().includes(term) || String(row.row.employee_user_id).includes(term)));
   sortReport(matches, ({ loan }) => {
     if (filters.sort === "estimate") return loan.estimate === null ? null : moneyCents(loan.estimate);
     return filters.sort === "agency" ? loan.agency : filters.sort === "status" ? loan.status : loan.reference;
@@ -275,6 +281,7 @@ const withholding = z.object({ agency_id: positiveId, receipt_id: z.uuid(), amou
 export async function reportAgencyRemittances(params: URLSearchParams, full = false) {
   const filters = parseInput(z.object({ month: payrollMonth.optional(), year: z.string().regex(/^[1-9]\d{3}$/).optional(),
     agency: positiveId.optional(), status: z.enum(["awaiting_payroll", "nothing", "open", "pending", "returned", "on_time", "late"]).optional(),
+    q: z.string().trim().max(120).optional(),
     ...reportQuery("remittances", "month", "desc") }), Object.fromEntries(params));
   const { month, year, page } = filters;
   const openMonth = await readOpenLoanMonth();
@@ -299,6 +306,9 @@ export async function reportAgencyRemittances(params: URLSearchParams, full = fa
   }
   const byAgencyMonth = latestRemittances(payments);
   const today = todayManila();
+  // Each row is one agency-month record, so the search matches the agency it belongs to and the
+  // payment reference the agency knows it by, plus the payroll month itself.
+  const term = filters.q?.toLowerCase() ?? "";
   const items = months.flatMap(month => agencies.filter(agency => !filters.agency || filters.agency === agency.id).flatMap(agency => {
     const receipt = receipts.get(month);
     const payment = byAgencyMonth.get(remitKey(agency.id, month));
@@ -309,6 +319,8 @@ export async function reportAgencyRemittances(params: URLSearchParams, full = fa
     const reportStatus = status === "approved" ? (payment!.days_late > 0 ? "late" : "on_time") :
       status === "due" || status === "overdue" ? "open" : status;
     if (filters.status && reportStatus !== filters.status) return [];
+    if (term && ![payment?.agency_name ?? agency.display_name, payment?.agency_code ?? agency.short_code,
+      payment?.payment_reference ?? "", month].some(value => value.toLowerCase().includes(term))) return [];
     const remitted = payment?.state === "APPROVED" ? payment.withheld : "0.00";
     return [{ key: remitKey(agency.id, month), agency: payment?.agency_name ?? agency.display_name, code: payment?.agency_code ?? agency.short_code,
       month, withheld, remitted, outstanding: withheld === null ? null : amountFromCentavos(centavos(withheld) - centavos(remitted)),
