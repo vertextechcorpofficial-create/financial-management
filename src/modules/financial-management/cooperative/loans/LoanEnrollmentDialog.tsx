@@ -286,7 +286,7 @@ export function LoanEnrollmentDialog({ onClose, onSaved, revisionId }: {
           <div className="flex flex-wrap items-center justify-end gap-2">
             <p className="mr-auto hidden max-w-xs text-left text-[11px] leading-4 text-muted-foreground sm:block">
               {revising ? "Resubmitting returns the same loan to Approvals for review."
-                : preview?.snapshot.documents.some(rule => rule.enforcement === "BLOCK")
+                : (preview?.snapshot.documents.length ?? 0) > 0
                   ? "Enrolling saves this loan as a draft until its required documents are uploaded."
                   : "Enrolling files the signed agreement and sends the loan to Approvals."}
             </p>
