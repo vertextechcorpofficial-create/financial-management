@@ -1,46 +1,42 @@
 import "server-only";
 
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { cookies } from "next/headers";
 import { z } from "zod";
+import { COOKIE_NAME, REFRESH_COOKIE_NAME, decodeJwtPayload } from "@/lib/auth-utils";
+import { proxySpring, refreshedAccessToken } from "@/app/api/fm/financial-statements/adjusting-journal-entries/_spring";
 
-const JwtHeader = z.object({ alg: z.string() });
-const JwtClaims = z.object({
-  sub: z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(z.number().int().max(Number.MAX_SAFE_INTEGER)),
-  iat: z.number().int(),
-  exp: z.number().int(),
-  nbf: z.number().int().optional(),
-  iss: z.string().optional(),
-});
-const jwtPart = /^[A-Za-z0-9_-]+$/;
+const Actor = z.object({ id: z.number().int().positive() });
 
-export function verifyPettyCashSession(token: string | undefined, now = Math.floor(Date.now() / 1000)): number | null {
-  if (!token || token.length > 8192) return null;
-  const secret = process.env.PETTY_CASH_VOS_JWT_SECRET;
-  const durations = process.env.PETTY_CASH_VOS_ACCESS_TOKEN_LIFETIMES?.split(",").map(value => Number(value.trim()));
-  const keyLength = Buffer.byteLength(secret ?? "");
-  if (!secret || keyLength < 32 || !durations?.length
-    || !durations.every(value => Number.isSafeInteger(value) && value > 0)) {
-    throw new Error("Petty Cash session verification is not configured.");
-  }
-  const parts = token.split(".");
-  if (parts.length !== 3 || !parts.every(part => jwtPart.test(part))) return null;
-  const [encodedHeader, encodedClaims, encodedSignature] = parts;
-  // Match the HMAC algorithm selected by JJWT for the configured UTF-8 key.
-  const bits = keyLength >= 64 ? 512 : keyLength >= 48 ? 384 : 256;
-  try {
-    const header = JwtHeader.parse(JSON.parse(Buffer.from(encodedHeader, "base64url").toString("utf8")));
-    if (header.alg !== `HS${bits}`) return null;
-    const signature = Buffer.from(encodedSignature, "base64url");
-    const expected = createHmac(`sha${bits}`, secret).update(`${encodedHeader}.${encodedClaims}`).digest();
-    if (signature.length !== expected.length || !timingSafeEqual(signature, expected)) return null;
-    const claims = JwtClaims.parse(JSON.parse(Buffer.from(encodedClaims, "base64url").toString("utf8")));
-    const issuer = process.env.PETTY_CASH_VOS_JWT_ISSUER?.trim() || undefined;
-    if (claims.iss !== issuer || claims.exp <= now || claims.iat > now || (claims.nbf ?? 0) > now) return null;
-    // The existing issuer does not carry a token-use claim. Require the deployed access
-    // lifetimes, which must be different from the refresh-token lifetime.
-    const lifetime = claims.exp - claims.iat;
-    return durations.some(seconds => lifetime === seconds || lifetime === seconds + 1) ? claims.sub : null;
-  } catch {
-    return null;
-  }
+function readVosAccessClaims(token: string) {
+  if (token.length > 8192 || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) return null;
+  const claims = decodeJwtPayload(token);
+  if (!claims || typeof claims.iat !== "number" || typeof claims.exp !== "number"
+    || !Number.isSafeInteger(claims.iat) || !Number.isSafeInteger(claims.exp)) return null;
+  // VOS issues standard and Remember Me access tokens without a token-use claim.
+  // Classify the token here and leave signature and expiration verification to VOS.
+  const lifetime = claims.exp - claims.iat;
+  return [86400, 2592000].some(seconds => lifetime === seconds || lifetime === seconds + 1)
+    ? { iat: claims.iat, exp: claims.exp }
+    : null;
+}
+
+export async function readPettyCashSession(signal: AbortSignal, tokenOverride?: string) {
+  const cookieStore = await cookies();
+  const token = tokenOverride ?? cookieStore.get(COOKIE_NAME)?.value;
+  const setCookies: string[] = [];
+  if (token ? !readVosAccessClaims(token) : !cookieStore.get(REFRESH_COOKIE_NAME)?.value)
+    return { status: 401, setCookies } as const;
+
+  const session = await proxySpring("/auth/me", { signal }, token, 10_000);
+  setCookies.push(...session.headers.getSetCookie());
+  if ([401, 403, 404].includes(session.status)) return { status: 401, setCookies } as const;
+  if (!session.ok) return { status: 503, setCookies } as const;
+
+  const verifiedToken = refreshedAccessToken(session) ?? token;
+  const claims = verifiedToken ? readVosAccessClaims(verifiedToken) : null;
+  const now = Math.floor(Date.now() / 1000);
+  if (!claims || claims.iat > now || claims.exp <= now) return { status: 401, setCookies: [] } as const;
+  const actor = Actor.safeParse(await session.json().catch(() => null));
+  if (!actor.success) return { status: 503, setCookies } as const;
+  return { status: 200, actorId: actor.data.id, setCookies } as const;
 }
