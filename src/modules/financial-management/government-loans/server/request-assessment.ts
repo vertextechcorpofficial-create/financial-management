@@ -105,7 +105,12 @@ export async function listRequestEmployees(params: URLSearchParams) {
 function agencyChoice(record: Agency): AgencyChoice {
   return {
     id: record.id, shortCode: record.shortCode, name: record.fullName, agencyType: record.agencyType,
-    programs: record.programs, payoutOptions: record.payoutOptions, referenceExample: record.referenceExample,
+    programs: record.programs,
+    programPolicies: record.programPolicies.map(row => ({
+      program: row.program, referenceExample: row.referenceExample,
+      paymentReferenceLabel: row.paymentReferenceLabel, payoutOptions: row.payoutOptions,
+    })),
+    payoutOptions: record.payoutOptions, referenceExample: record.referenceExample,
   };
 }
 

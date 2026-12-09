@@ -9,14 +9,14 @@ import { monthAfter, summarizeWithholding } from "../loans/monthly-payroll";
 import { amountFromCentavos } from "../loans/position";
 import { centavos } from "../payroll-handoff/contract";
 import { maxRemittanceProofBytes, maxRemittanceSelection, remitKey, remittanceDeadline, remittancePenalty, remittanceStatus,
-  remittanceStatuses, remittanceTotals } from "../remittances/preparation/rules";
+  remittanceStatuses, remittanceTotals, dayDifference } from "../remittances/preparation/rules";
 import { listAgencies, readAgency, type AgencyActor } from "./agencies";
 import { getAgencyBillingSummary } from "./agency-billing";
 import { GOVERNMENT_LOAN_REMITTANCE_BATCHES, GOVERNMENT_LOAN_REQUESTS,
   GovernmentLoansDirectusError, governmentLoansDirectus, writeGovernmentLoansItem } from "./directus";
 import { readGroups } from "./enrollment-sources";
 import { readOpenMonth } from "./loan-enrollment";
-import { readCurrentPayrollReceipt, readLatestReceipts, readPayrollResultPage, readPayrollResults,
+import { readCurrentPayrollReceipt, readLatestReceipts, readPayrollResults,
   payrollMoney, payrollMonth, sumPayrollByAgency } from "./payroll-month-store";
 import { nextPeriodCommand } from "./period-commands";
 import { channelInput, latestRemittances, paymentDate, readRemittanceOverview, readSavedBatch, readSavedRemittance,
@@ -28,7 +28,7 @@ const pageSize = 25;
 const monthQuery = z.object({
   month: payrollMonth.optional(), agencyId: positiveId.optional(), page: pageNumber,
   status: z.enum(Object.keys(remittanceStatuses) as [keyof typeof remittanceStatuses, ...(keyof typeof remittanceStatuses)[]]).optional(),
-  action: z.literal("1").optional(), grouped: z.literal("1").optional(),
+  action: z.literal("1").optional(),
 });
 const rowRequest = z.object({ agencyId: positiveId, month: payrollMonth, reference: z.string().trim().max(200).default(""),
   penaltyOverride: payrollMoney.nullable().default(null) });
@@ -59,6 +59,57 @@ async function readAgencies() {
   }
 }
 
+/** Group the month's payroll withholding by agency and loan program for the list policy. */
+async function readProgramTotals(receipts: Map<string, { id: string }>) {
+  const receiptIds = [...receipts.values()].map(receipt => receipt.id);
+  if (!receiptIds.length) return new Map<string, Map<number, Map<string, bigint>>>();
+  const results = await readPayrollResults({ receipt_id: { _in: receiptIds }, status: { _in: ["D", "P", "X"] }, amount: { _gt: 0 } });
+  const loanShape = z.object({ id: positiveId, form: z.object({ program: z.string() }) });
+  const loans = await readGroups<z.output<typeof loanShape>, number>(GOVERNMENT_LOAN_REQUESTS, loanShape, [...new Set(results.map(row => row.loanId))],
+    ids => ({ id: { _in: ids } }), "id");
+  const programByLoan = new Map(loans.map(loan => [loan.id, loan.form.program]));
+  const totals = new Map<string, Map<number, Map<string, bigint>>>();
+  for (const row of results) {
+    const byAgency = totals.get(row.receiptId) ?? new Map<number, Map<string, bigint>>();
+    const byProgram = byAgency.get(row.agencyId) ?? new Map<string, bigint>();
+    const program = programByLoan.get(row.loanId) ?? "Unspecified";
+    byProgram.set(program, (byProgram.get(program) ?? 0n) + centavos(row.amount));
+    byAgency.set(row.agencyId, byProgram);
+    totals.set(row.receiptId, byAgency);
+  }
+  return totals;
+}
+
+function programPolicies(agency: Awaited<ReturnType<typeof readAgency>>, programs: string[]) {
+  return programs.flatMap(program => {
+    const policy = agency.programPolicies.find(row => row.program === program);
+    return policy ? [policy] : [];
+  });
+}
+
+function earliestPolicy(month: string, policies: Awaited<ReturnType<typeof readAgency>>["programPolicies"]) {
+  return [...policies].sort((left, right) => remittanceDeadline(month, left).localeCompare(remittanceDeadline(month, right)))[0];
+}
+
+function paymentLabel(policies: Array<{ paymentReferenceLabel: string }>, fallback: string) {
+  const labels = new Set(policies.map(row => row.paymentReferenceLabel));
+  return labels.size === 1 ? [...labels][0] : policies.length ? "Payment reference" : fallback;
+}
+
+async function deductionPrograms(deductions: Awaited<ReturnType<typeof readPayrollResults>>, agencyId: number) {
+  const loanShape = z.object({ id: positiveId, form: z.object({ program: z.string() }) });
+  const loans = await readGroups<z.output<typeof loanShape>, number>(GOVERNMENT_LOAN_REQUESTS, loanShape,
+    [...new Set(deductions.map(row => row.loanId))],
+    ids => ({ id: { _in: ids }, agency_id: { _eq: agencyId } }), "id");
+  const programByLoan = new Map(loans.map(loan => [loan.id, loan.form.program]));
+  const groups = new Map<string, bigint>();
+  for (const row of deductions) {
+    const program = programByLoan.get(row.loanId) ?? "Unspecified";
+    groups.set(program, (groups.get(program) ?? 0n) + centavos(row.amount));
+  }
+  return [...groups].filter(([, amount]) => amount > 0n).map(([program, amount]) => ({ program, withheld: amountFromCentavos(amount) }));
+}
+
 export async function listRemittancePreparation(params: URLSearchParams) {
   const filters = parseInput(monthQuery, Object.fromEntries(params));
   const open = await openMonth();
@@ -71,6 +122,7 @@ export async function listRemittancePreparation(params: URLSearchParams) {
   ]);
   const byAgencyMonth = latestRemittances(saved);
   const totalsByReceipt = await sumPayrollByAgency([...receipts.values()].map(receipt => receipt.id));
+  const programTotals = await readProgramTotals(receipts);
   const byMonth = new Map<string, Map<number, bigint>>();
   for (const [month, receipt] of receipts) byMonth.set(month, totalsByReceipt.get(receipt.id) ?? new Map());
   const items = agencies.filter(agency => !filters.agencyId || agency.id === filters.agencyId).flatMap(agency => months.flatMap(month => {
@@ -80,12 +132,20 @@ export async function listRemittancePreparation(params: URLSearchParams) {
     const record = byAgencyMonth.get(key);
     if (!agency.isActive && !record && (withheld === null || withheld === "0.00")) return [];
     const live = record && record.state !== "RETURNED";
-    const due = live ? record.due_date : remittanceDeadline(month, agency);
-    const status = remittanceStatus(withheld, record?.state ?? null, today, due, agency.reminderDays, record?.payment_date);
-    return [{ key, agencyId: agency.id, agency: agency.displayName, agencyCode: agency.shortCode, month, due, withheld,
-      referenceLabel: agency.paymentReferenceLabel,
-      policy: { deadlineRule: agency.deadlineRule, deadlineDay: agency.deadlineDay, penaltyBasis: agency.penaltyBasis,
-        penaltyRatePercent: agency.penaltyRatePercent, reminderDays: agency.reminderDays },
+    const receipt = receipts.get(month);
+    const programMap = receipt ? programTotals.get(receipt.id)?.get(agency.id) : undefined;
+    const programs = [...(programMap ?? new Map<string, bigint>()).entries()].filter(([, amount]) => amount > 0n).map(([program]) => program);
+    const policies = programPolicies(agency, programs);
+    const due = live ? record.due_date : policies.length ? remittanceDeadline(month, earliestPolicy(month, policies)!) : remittanceDeadline(month, agency);
+    const reminderDays = policies.length ? Math.min(...policies.map(row => row.reminderDays)) : agency.reminderDays;
+    const referenceLabel = paymentLabel(policies, agency.paymentReferenceLabel);
+    const policy = earliestPolicy(month, policies) ?? agency;
+    const status = remittanceStatus(withheld, record?.state ?? null, today, due, reminderDays, record?.payment_date);
+    return [{ key, agencyId: agency.id, agency: agency.displayName, agencyCode: agency.shortCode,
+      agencyType: agency.agencyType, month, due, withheld,
+      referenceLabel,
+      policy: { deadlineRule: policy.deadlineRule, deadlineDay: policy.deadlineDay, penaltyBasis: policy.penaltyBasis,
+        penaltyRatePercent: policy.penaltyRatePercent, reminderDays: policy.reminderDays },
       payment: record ? { id: record.id, paymentDate: record.payment_date, reference: record.payment_reference,
         penalty: record.entered_penalty, returnReason: record.return_reason } : null, ...status }];
   }));
@@ -98,11 +158,11 @@ export async function listRemittancePreparation(params: URLSearchParams) {
   };
   const filtered = items.filter(row => (!filters.action || row.status === "due" || row.status === "overdue" || row.status === "returned") &&
     (!filters.status || row.status === filters.status));
-  const paged = filters.grouped ? filtered : filtered.slice((filters.page - 1) * pageSize, filters.page * pageSize);
+  const paged = filtered.slice((filters.page - 1) * pageSize, filters.page * pageSize);
   const usableAgencies = agencies.filter(agency => agency.isActive ||
     saved.some(row => row.agency_id === agency.id) || [...byMonth.values()].some(totals => (totals.get(agency.id) ?? 0n) > 0n));
   return { openMonth: open, businessDate: today, agencies: usableAgencies.map(agency => ({ id: agency.id, name: agency.displayName })),
-    counts, actionable, items: paged, total: filtered.length, hasMore: !filters.grouped && filtered.length > filters.page * pageSize };
+    counts, actionable, items: paged, total: filtered.length, hasMore: filtered.length > filters.page * pageSize };
 }
 
 type BatchInput = z.output<typeof batchRequest>;
@@ -138,28 +198,43 @@ async function prepareRemittances(input: BatchInput) {
     if (billing && billing.payrollReceipt?.id !== receipt.id) throw notReady();
     const withheld = summarizeWithholding(deductions)[0]?.amount ?? "0.00";
     if (withheld === "0.00") throw notReady();
-    const due = remittanceDeadline(selected.month, agency);
-    const calculated = input.paymentDate ? remittancePenalty(withheld, input.paymentDate, due, agency) : null;
-    if (agency.penaltyBasis === "NONE" && selected.penaltyOverride !== null && selected.penaltyOverride !== "0.00") {
+    const groups = await deductionPrograms(deductions, agency.id);
+    const programRows = groups.map(group => {
+      const policy = agency.programPolicies.find(row => row.program === group.program) ?? agency;
+      const due = remittanceDeadline(selected.month, policy);
+      const computedPenalty = input.paymentDate ? remittancePenalty(group.withheld, input.paymentDate, due, policy).computedPenalty : null;
+      return { program: group.program, withheld: group.withheld, due, penalty: computedPenalty, policy };
+    });
+    const policies = programRows.map(row => row.policy);
+    const earliest = [...programRows].sort((left, right) => left.due.localeCompare(right.due))[0];
+    const due = earliest?.due ?? remittanceDeadline(selected.month, agency);
+    const computedPenalty = input.paymentDate
+      ? amountFromCentavos(programRows.reduce((sum, row) => sum + centavos(row.penalty ?? "0.00"), 0n)) : null;
+    const calculated = input.paymentDate ? { daysLate: Math.max(0, dayDifference(due, input.paymentDate)), computedPenalty } : null;
+    if (programRows.every(row => row.policy.penaltyBasis === "NONE") && selected.penaltyOverride !== null && selected.penaltyOverride !== "0.00") {
       throw new LoanRequestError(422, "This agency's rule does not allow a penalty.");
     }
     const penalty = calculated ? selected.penaltyOverride ?? calculated.computedPenalty : null;
     if (!payrollMoney.safeParse(withheld).success || (penalty !== null && !payrollMoney.safeParse(penalty).success) ||
-        (calculated && !payrollMoney.safeParse(calculated.computedPenalty).success)) {
+        (computedPenalty !== null && !payrollMoney.safeParse(computedPenalty).success)) {
       throw new LoanRequestError(422, "The withholding or penalty exceeds the supported amount.");
     }
+    const basePolicy = earliest?.policy ?? agency;
     rows.push({
       key, agencyId: agency.id, agency: agency.displayName, agencyCode: agency.shortCode, month: selected.month,
-      withheld, due, daysLate: calculated?.daysLate ?? null, computedPenalty: calculated?.computedPenalty ?? null, penalty,
+      withheld, due, daysLate: calculated?.daysLate ?? null, computedPenalty, penalty,
       penaltyOverridden: calculated !== null && selected.penaltyOverride !== null && selected.penaltyOverride !== calculated.computedPenalty,
-      reference: selected.reference, referenceLabel: agency.paymentReferenceLabel, priorId: record?.id ?? null,
-      policy: { deadlineRule: agency.deadlineRule, deadlineDay: agency.deadlineDay, penaltyBasis: agency.penaltyBasis,
-        penaltyRatePercent: agency.penaltyRatePercent, reminderDays: agency.reminderDays, revision: agency.revision },
+      reference: selected.reference, referenceLabel: paymentLabel(policies, agency.paymentReferenceLabel), priorId: record?.id ?? null,
+      policy: { deadlineRule: basePolicy.deadlineRule, deadlineDay: basePolicy.deadlineDay, penaltyBasis: basePolicy.penaltyBasis,
+        penaltyRatePercent: basePolicy.penaltyRatePercent, reminderDays: basePolicy.reminderDays, revision: agency.revision },
       source: { receiptId: receipt.id, receiptRevision: receipt.revision,
         billingRevisionId: billing?.billingRevision?.id ?? null, billingRevision: billing?.billingRevision?.number ?? null,
         discrepancies: billing?.totals.discrepancies ?? 0, missingBilling: !!billing && !billing.billingRevision,
         deductionCount: deductions.filter(row => centavos(row.amount) > 0n).length,
-        partialCount: deductions.filter(row => row.status === "P").length },
+        partialCount: deductions.filter(row => row.status === "P").length,
+        programs: programRows.map(row => ({ program: row.program, withheld: row.withheld, due: row.due, penalty: row.penalty,
+          deadlineRule: row.policy.deadlineRule, deadlineDay: row.policy.deadlineDay, penaltyBasis: row.policy.penaltyBasis,
+          penaltyRatePercent: row.policy.penaltyRatePercent, reminderDays: row.policy.reminderDays })) },
     });
   }
   return { month, periodCommand, rows, totals: remittanceTotals(rows),
@@ -280,26 +355,52 @@ export async function submitRemittancePreparation(request: Request, actor: Agenc
 }
 
 const deductionQuery = z.object({ agencyId: positiveId, month: payrollMonth, page: pageNumber });
+const emptySummary = { employees: 0, regular: 0, partial: 0, final: 0, total: "0.00" };
 export async function listRemittanceDeductions(params: URLSearchParams, id?: string) {
   const requested = id ? null : parseInput(deductionQuery, Object.fromEntries(params));
   const saved = id ? await readSavedRemittance(id) : null;
   const agencyId = saved?.agency_id ?? requested!.agencyId;
-  const receiptId = saved?.source_snapshot.receiptId ?? (await readCurrentPayrollReceipt(requested!.month))?.id;
+  const month = saved?.payroll_month ?? requested!.month;
+  const receiptId = saved?.source_snapshot.receiptId ?? (await readCurrentPayrollReceipt(month))?.id;
   const page = requested?.page ?? parseInput(pageNumber, params.get("page") ?? undefined);
-  if (!receiptId) return { items: [], hasMore: false };
+  const [agency, billing] = await Promise.all([
+    readAgency(agencyId),
+    getAgencyBillingSummary(agencyId, month).catch(() => null),
+  ]);
+  const agencyMeta = {
+    fullName: agency.fullName, displayName: agency.displayName, shortCode: agency.shortCode,
+    employerNumber: agency.employerNumber, paymentReferenceLabel: agency.paymentReferenceLabel,
+    penaltyBasis: agency.penaltyBasis, penaltyRatePercent: agency.penaltyRatePercent,
+  };
+  const billingMeta = agency.sendsBilling && billing ? {
+    billed: billing.totals.billed, difference: billing.totals.difference,
+    discrepancies: billing.totals.discrepancies, revision: billing.billingRevision?.number ?? null,
+  } : null;
+  if (!receiptId) return { items: [], summary: emptySummary, agency: agencyMeta, billing: billingMeta, hasMore: false };
 
-  const rows = await readPayrollResultPage({ ...deductionFilter(receiptId, agencyId), amount: { _gt: 0 } }, pageSize + 1, (page - 1) * pageSize);
-  const included = rows.slice(0, pageSize);
-  const loanShape = z.object({ id: positiveId, employee_name: z.string().nullable(), enrollment: z.object({ agencyReference: z.string() }).nullable() });
+  // Summaries need every line for the agency-month, while the table remains paginated.
+  const rows = await readPayrollResults({ ...deductionFilter(receiptId, agencyId), amount: { _gt: 0 } });
+  const included = rows.slice((page - 1) * pageSize, page * pageSize);
+  const loanShape = z.object({ id: positiveId, employee_name: z.string().nullable(), form: z.object({ program: z.string() }),
+    enrollment: z.object({ agencyReference: z.string() }).nullable() });
   const loans = await readGroups<z.output<typeof loanShape>, number>(GOVERNMENT_LOAN_REQUESTS, loanShape, included.map(row => row.loanId),
     ids => ({ id: { _in: ids }, agency_id: { _eq: agencyId } }), "id");
   const byId = new Map(loans.map(loan => [loan.id, loan]));
-  return { items: included.map(result => {
-    const loan = byId.get(result.loanId);
-    return { employeeId: result.employeeId, employee: loan?.employee_name ?? "Employee #" + result.employeeId,
-      loanReference: loan?.enrollment?.agencyReference ?? "Loan #" + result.loanId, loanId: result.loanId, status: result.status,
-      amount: result.amount, expected: result.expected, evidence: result.evidence };
-  }), hasMore: rows.length > pageSize };
+  const employees = new Set(rows.map(row => row.employeeId));
+  const byStatus = { D: new Set<number>(), P: new Set<number>(), X: new Set<number>() };
+  for (const row of rows) if (row.status !== "F") byStatus[row.status].add(row.employeeId);
+  const total = amountFromCentavos(rows.reduce((sum, row) => sum + centavos(row.amount), 0n));
+  return {
+    items: included.map(result => {
+      const loan = byId.get(result.loanId);
+      return { employeeId: result.employeeId, employee: loan?.employee_name ?? "Employee #" + result.employeeId,
+        program: loan?.form.program ?? "—", loanReference: loan?.enrollment?.agencyReference ?? "Loan #" + result.loanId,
+        loanId: result.loanId, status: result.status, amount: result.amount, expected: result.expected, evidence: result.evidence };
+    }),
+    summary: { employees: employees.size, regular: byStatus.D.size, partial: byStatus.P.size, final: byStatus.X.size, total },
+    agency: agencyMeta, billing: billingMeta,
+    hasMore: rows.length > page * pageSize,
+  };
 }
 
 export async function readPreparedRemittance(id: string, proof: boolean) {

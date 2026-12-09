@@ -43,7 +43,7 @@ export function EnrollmentEditor({ record, agencies, openMonth, canOpenSetup, on
   const correcting = record?.status === "RETURNED";
   const [employee, setEmployee] = useState<EmployeeChoice | null>(transferEmployee ?? null);
   const [selectedAgency, setSelectedAgency] = useState("");
-  const [program, setProgram] = useState("");
+  const [program, setProgram] = useState(record?.program ?? "");
   const [transfer, setTransfer] = useState(!!transferEmployee);
   const [fields, setFields] = useState({
     agencyReference: saved?.agencyReference ?? filed?.agencyReference ?? "",
@@ -63,6 +63,7 @@ export function EnrollmentEditor({ record, agencies, openMonth, canOpenSetup, on
   const agencyId = filed?.agencyId ?? Number(selectedAgency);
   const employeeId = filed?.employeeId ?? employee?.id;
   const agency = agencies.find(item => item.id === agencyId);
+  const programPolicy = agency?.programPolicies.find(row => row.program === program);
   const lookupKey = employeeId + ":" + agencyId + ":" + priorAttempt;
   const choices = prior?.key === lookupKey ? prior : undefined;
   const months = deductionMonths(openMonth);
@@ -236,7 +237,7 @@ export function EnrollmentEditor({ record, agencies, openMonth, canOpenSetup, on
       </div>}
       <fieldset disabled={Boolean(pending)} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <div className="space-y-2">
-          <Field label="Agency reference" required hint={agency?.referenceExample ? "Example " + agency.referenceExample : "Enter the reference as printed on the agency notice."}
+          <Field label="Agency reference" required hint={programPolicy?.referenceExample ? "Example " + programPolicy.referenceExample : agency?.referenceExample ? "Example " + agency.referenceExample : "Enter the reference as printed on the agency notice."}
             error={errors?.agencyReference ?? errors?.referenceConfirmed}>
             <Input required value={fields.agencyReference} maxLength={120} aria-invalid={Boolean(errors?.agencyReference)}
               onChange={event => change("agencyReference", event.target.value)} />
