@@ -1,11 +1,10 @@
-import type { EnrollmentEvidenceKind, Page } from "../requests/types";
-import type { EnrollmentImportBatch, EnrollmentImportHistory, EnrollmentImportPreview } from "./import-types";
+import type { EnrollmentEvidenceKind } from "../requests/types";
 import type { EnrollmentDetail, EnrollmentOutcome, EnrollmentPage, EnrollmentTerms, ExistingLoanForm, ExistingLoanReview, PriorLoan } from "./types";
 
 const endpoint = "/api/fm/government-loans/loan-applications/enrollment";
 
 export class EnrollmentApiError extends Error {
-  constructor(message: string, readonly status: number, readonly fieldErrors?: Record<string, string>, readonly preview?: EnrollmentImportPreview) {
+  constructor(message: string, readonly status: number, readonly fieldErrors?: Record<string, string>) {
     super(message);
   }
 }
@@ -14,7 +13,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(endpoint + path, { ...init, cache: "no-store" });
   const data = await response.json().catch(() => null);
   if (!response.ok || data === null) {
-    throw new EnrollmentApiError(data?.message ?? "The enrollment service could not complete the request.", response.status, data?.fieldErrors, data?.preview);
+    throw new EnrollmentApiError(data?.message ?? "The enrollment service could not complete the request.", response.status, data?.fieldErrors);
   }
   return data;
 }
@@ -52,25 +51,3 @@ export function uploadEnrollmentEvidence(record: EnrollmentDetail, kind: Enrollm
     method: "POST", body, headers: { "If-Match": String(record.request.revision) },
   });
 }
-
-export const setEnrollmentTransfer = (record: EnrollmentDetail, transfer: boolean, key: string) =>
-  request<{ id: number; revision: number }>(`/${record.id}/transfer`, {
-    method: "POST", body: JSON.stringify({ transfer, expectedRevision: record.request.revision }),
-    headers: { "Content-Type": "application/json", "Idempotency-Key": key },
-  });
-
-function importUpload(file: File, columns?: number[], token?: string) {
-  const data = new FormData();
-  data.set("file", file);
-  if (columns) data.set("columns", JSON.stringify(columns));
-  if (token) data.set("previewToken", token);
-  return data;
-}
-
-export const previewImport = (file: File, columns?: number[]) =>
-  request<EnrollmentImportPreview>("/imports/preview", { method: "POST", body: importUpload(file, columns) });
-export const saveImport = (file: File, columns: number[], previewToken: string, key: string) =>
-  request<{ id: number }>("/imports", { method: "POST", body: importUpload(file, columns, previewToken), headers: { "Idempotency-Key": key } });
-export const importBatches = (page: number, signal: AbortSignal) =>
-  request<Page<EnrollmentImportBatch>>("/imports?page=" + page, { signal });
-export const importBatch = (id: number, signal: AbortSignal) => request<EnrollmentImportHistory>("/imports/" + id, { signal });
