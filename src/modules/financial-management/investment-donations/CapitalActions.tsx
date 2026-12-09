@@ -84,7 +84,8 @@ export function CapitalActions({ registers, defaultDate, entries, revision = 0, 
         result = await submitLedger("cash", { type, date, account: text("account"), target,
           amount: text("amount") ? number("amount") : entries && target ? balance(entries, "3020", target, date) : 0,
           memo: text("memo"), source, secCriteriaMet: form.has("secCriteriaMet"),
-          secApplicationRef: text("secApplicationRef"), requestedShares: number("requestedShares") });
+          secApplicationRef: source === "deposit" ? text("secApplicationRef") : undefined,
+          requestedShares: source === "deposit" ? number("requestedShares") : undefined });
       } else {
         const input = type === "shareTransfer" ? {
           targets: form.getAll("targets"), toId: text("toId"), shares: number("shares"), price: text("price") ? number("price") : undefined,
@@ -117,7 +118,8 @@ export function CapitalActions({ registers, defaultDate, entries, revision = 0, 
           </select></label>
           <label>Amount<Input name="amount" type="number" min="0.01" step="0.01" required /></label>
           <label className="grid gap-1">Deposit to<select name="account" className={selectClass}>{cashOptions}</select></label>
-          <label className="sm:col-span-2">Stockholder and reference<Input name="memo" required maxLength={250} /></label>
+           <label className="sm:col-span-2">{source === "opening" ? "Opening balance source / reference" : source === "advance" ? "Stockholder name / advance reference" : "Stockholder name / SEC deposit reference"}<Input name="memo" required maxLength={250}
+             placeholder={source === "opening" ? "e.g. Opening trial balance FY2026" : source === "advance" ? "e.g. Juan Dela Cruz — agreement 2026-001" : "e.g. Juan Dela Cruz — SEC application DEMO-001"} /></label>
           {source === "deposit" && <fieldset className="grid gap-3 sm:col-span-2 sm:grid-cols-2"><legend>SEC equity classification criteria</legend>
             <label>Shares requested<Input name="requestedShares" type="number" min="1" step="1" required /></label>
             <label>Filed / approved SEC increase application reference<Input name="secApplicationRef" required maxLength={200} /></label>
