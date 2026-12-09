@@ -7,10 +7,10 @@ import { amountFromCentavos, projectLoanPosition } from "../loans/position";
 import { centavos } from "../payroll-handoff/contract";
 import { remitKey, remittanceDeadline, remittanceStatus } from "../remittances/preparation/rules";
 import { GOVERNMENT_LOAN_AGENCIES, GOVERNMENT_LOAN_PAYROLL_RESULTS, GOVERNMENT_LOAN_REQUESTS, readGovernmentLoansItems } from "./directus";
-import { readGroups } from "./enrollment-sources";
+import { readEnrollmentRows, readGroups } from "./enrollment-sources";
 import { readChangeInstructions, readLoanChangeHistory, readOpenLoanMonth, type ChangeInstruction } from "./loan-changes";
 import { agencyStatement, readLoanSchedule, readMonthlyLoanSchedules } from "./loan-register";
-import { isoDateTime } from "./loan-requests";
+import { isoDateTime, referenceFor } from "./loan-requests";
 import { payrollMonth, payrollMoney, readLatestReceipts, readPayrollPages, readPayrollResults } from "./payroll-month-store";
 import { payrollMonthFilter } from "./payroll-month-filter";
 import { latestRemittances, readRemittanceApprovalIds, readReportRemittances } from "./remittance-records";
@@ -76,6 +76,77 @@ function ownLoanSummary(selected: Loan, open: string) {
   const { id, reference, program, agency, agencyId, status, active, amortization, counted, term, estimate } = ledgerLoan(selected, open);
   return { id, reference, program, agency, agencyId, status, active, amortization, counted, term, estimate,
     next: expectedDeduction(selected.schedule, selected.history, open) };
+}
+
+const ownRequestRow = z.object({
+  id: positiveId, status: z.string(), agency_name: z.string().nullable(),
+  requested_at: z.string().nullable(),
+  form: z.object({ program: z.string().nullish(), amount: z.string().nullish() }).loose().nullish(),
+  enrollment: z.unknown().nullable(),
+});
+
+async function readOwnRequestRows(owner: number) {
+  const fields = "id,status,agency_name,requested_at,form,enrollment";
+  const rows: z.output<typeof ownRequestRow>[] = [];
+  for (let offset = 0; ; offset += 100) {
+    const page = await readEnrollmentRows(GOVERNMENT_LOAN_REQUESTS, ownRequestRow, fields, {
+      employee_user_id: { _eq: owner },
+      _or: [{ requested_at: { _nnull: true } }, { status: { _eq: "DRAFT" } }],
+    }, 100, "-id", offset);
+    rows.push(...page);
+    if (page.length < 100) return rows;
+  }
+}
+
+type LedgerLifecycle = "draft" | "in-progress" | "active" | "closed";
+
+/**
+ * A loan and its application are the same row in government_loan_requests, so My Loans reads
+ * one list and classifies each entry by lifecycle instead of stacking two views of the same data.
+ * A row only counts as active while its position says so; completed or stopped loans are closed.
+ */
+function lifecycleOf(status: string, active: boolean | null): LedgerLifecycle {
+  if (status === "DRAFT") return "draft";
+  if (status === "REQUESTED" || status === "APPROVED" || status === "RETURNED") return "in-progress";
+  if (status === "ENROLLED" || status === "VERIFIED" || status === "ACTIVATING") return "active";
+  if (status === "ACTIVE") return active === true ? "active" : "closed";
+  return "closed";
+}
+
+export async function listOwnLoanLedger(owner: number) {
+  const [owned, requests] = await Promise.all([listOwnLoans(owner), readOwnRequestRows(owner)]);
+  const byId = new Map(owned.loans.map(loan => [loan.id, loan]));
+  const rows = requests.map(request => {
+    const loan = byId.get(request.id);
+    const lifecycle = lifecycleOf(request.status, loan ? loan.active : null);
+    return {
+      id: request.id,
+      reference: loan?.reference ?? referenceFor(request.id),
+      agency: loan?.agency ?? request.agency_name ?? "Agency",
+      program: loan?.program ?? request.form?.program ?? "Loan application",
+      amount: loan ? null : request.form?.amount || null,
+      lifecycle,
+      status: request.status,
+      loanStatus: loan?.status ?? null,
+      amortization: loan?.amortization ?? null,
+      counted: loan?.counted ?? null,
+      term: loan?.term ?? null,
+      estimate: loan?.estimate ?? null,
+      next: loan?.next ?? null,
+      notice: loan?.notice ?? null,
+      refunds: loan?.refunds ?? [],
+      latestDeduction: loan?.latestDeduction ?? null,
+      appliedOn: request.requested_at ? isoDateTime(request.requested_at) : null,
+    };
+  });
+  const counts = {
+    draft: rows.filter(row => row.lifecycle === "draft").length,
+    "in-progress": rows.filter(row => row.lifecycle === "in-progress").length,
+    active: rows.filter(row => row.lifecycle === "active").length,
+    closed: rows.filter(row => row.lifecycle === "closed").length,
+    all: rows.length,
+  };
+  return { rows, counts };
 }
 
 export async function listOwnLoans(owner: number) {

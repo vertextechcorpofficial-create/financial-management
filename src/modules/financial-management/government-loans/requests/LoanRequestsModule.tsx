@@ -7,6 +7,7 @@ import { CheckCircle2, Clock3, FileText, Plus, RotateCcw, Search, SearchX } from
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -115,6 +116,7 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
   const [loaded, setLoaded] = useState<Loaded>();
   const [detail, setDetail] = useState<{ id: number; attempt: number; record?: LoanRequest; error?: string }>();
   const [showFilters, setShowFilters] = useState(false);
+  const [editorDirty, setEditorDirty] = useState(false);
   const isDrafts = view === "drafts";
 
   const query = new URLSearchParams({
@@ -235,8 +237,9 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
 
   const record = detail?.id === selected && detail?.attempt === attempt ? detail : undefined;
   const agencyError = agencies.error && <LoadError message={agencies.error} retry={() => setAgencyAttempt(value => value + 1)} />;
+  const applyInDialog = Boolean(applicant) && selected === "new";
 
-  if (selected !== null) return <div className="space-y-3">
+  if (selected !== null && !applyInDialog) return <div className="space-y-3">
     {agencyError}
     {selected === "new" || record?.record ? <RequestEditor key={selected + ":" + attempt} initial={record?.record ?? null}
       agencies={agencies.items} applicant={applicant} onBack={showList} onReload={id => { setSelected(id); setAttempt(value => value + 1); }} /> :
@@ -365,6 +368,22 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
         </div>
       </nav>}
     </div>
+    {applyInDialog && <Dialog open onOpenChange={open => {
+      if (open) return;
+      if (!editorDirty || window.confirm("Discard unsaved changes?")) showList();
+    }}>
+      <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl" showCloseButton={false}>
+        <DialogHeader className="shrink-0 border-b p-4">
+          <DialogTitle>Apply for a loan</DialogTitle>
+          <DialogDescription>{applicant?.name} · Loan application</DialogDescription>
+        </DialogHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+          <RequestEditor key={`apply-${attempt}`} initial={null} agencies={agencies.items} applicant={applicant}
+            embedded onDirtyChange={setEditorDirty}
+            onBack={showList} onReload={id => { setSelected(id); setAttempt(value => value + 1); }} />
+        </div>
+      </DialogContent>
+    </Dialog>}
   </div>;
 
   function filterControls() {
