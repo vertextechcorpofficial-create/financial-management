@@ -30,7 +30,6 @@ export function EnrollmentDetails({ record, documentHref, payrollEvidenceHref, c
     ...(enrollment.verifiedBy && enrollment.verifiedAt ? [
       ["Verified by", enrollment.verifiedBy.name], ["Verified at", dateTime(enrollment.verifiedAt) + " PHT"],
     ] : []),
-    ...(enrollment.payrollLoanId ? [["Linked Payroll loan", enrollment.payrollLoanId]] : []),
     ...(record.importBatchId ? [["Import batch", enrollmentBatchReference(record.importBatchId) + " · Row " + enrollment.sourceRow]] : []),
   ] : [];
 

@@ -20,13 +20,14 @@ test("filing every BLOCK document clears the gap", () => {
   assert.equal(hasBlockingDocumentGap(terms, [file(3), file(4)]), false);
 });
 
-test("WARN documents stay advisory and never hold a loan in draft", () => {
+test("legacy WARN rules are treated as mandatory after the gate change", () => {
   const terms = snapshot(
     { documentTypeId: 3, name: "Signed agreement", enforcement: "WARN" },
     { documentTypeId: 4, name: "Proof of purchase", enforcement: "WARN" },
   );
-  assert.equal(hasBlockingDocumentGap(terms), false);
-  assert.equal(hasBlockingDocumentGap(terms, []), false);
+  assert.equal(hasBlockingDocumentGap(terms), true);
+  assert.equal(hasBlockingDocumentGap(terms, [file(3)]), true);
+  assert.equal(hasBlockingDocumentGap(terms, [file(3), file(4)]), false);
 });
 
 test("a removed document is treated as missing again", () => {
