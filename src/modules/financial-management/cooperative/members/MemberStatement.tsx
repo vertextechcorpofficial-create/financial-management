@@ -130,8 +130,7 @@ function StatementBody({ statement, onRetry }: { statement: Statement; onRetry: 
         <span className="text-sm text-muted-foreground">{date(statement.from)} – {date(statement.to)}</span>
       </div>
       <Kv rows={[
-        ["Member", member.name + " · " + member.employeeNumber],
-        ["Department", member.department ?? "No department"],
+        ["Member", member.name],
         ["Membership agreement", member.agreementNo ?? "—"],
         ["Status", statusText(member.status)],
       ]} />
