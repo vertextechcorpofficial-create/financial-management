@@ -1,10 +1,8 @@
 import "server-only";
 
-import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
-import { COOKIE_NAME } from "@/lib/auth-utils";
 import { pettyCashAccess } from "@/modules/financial-management/petty-cash/server/access";
-import { verifyPettyCashSession } from "@/modules/financial-management/petty-cash/server/session";
+import { readPettyCashSession } from "@/modules/financial-management/petty-cash/server/session";
 import type { PettyCashWorkspaceKey } from "@/modules/financial-management/petty-cash/types";
 
 const errors = {
@@ -19,19 +17,26 @@ export async function withDirectusPettyCashAccess(
   read: (access: Extract<Awaited<ReturnType<typeof pettyCashAccess>>, { status: 200 }>) => unknown | Promise<unknown>,
 ) {
   const requestId = crypto.randomUUID();
+  let setCookies: readonly string[] = [];
+  function withSessionCookies(response: Response) {
+    if (!setCookies.length) return response;
+    const headers = new Headers(response.headers);
+    for (const cookie of setCookies) headers.append("Set-Cookie", cookie);
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  }
   function error(status: keyof typeof errors) {
     const [code, message] = errors[status];
-    return NextResponse.json({ code, message, requestId }, { status, headers: { "Cache-Control": "no-store", "X-Request-Id": requestId } });
+    return withSessionCookies(NextResponse.json({ code, message, requestId }, { status, headers: { "Cache-Control": "no-store", "X-Request-Id": requestId } }));
   }
   try {
-    const token = (await cookies()).get(COOKIE_NAME)?.value;
-    const actorId = verifyPettyCashSession(token);
-    if (!actorId) return error(401);
-    const access = await pettyCashAccess(actorId, request.signal);
+    const session = await readPettyCashSession(request.signal);
+    setCookies = session.setCookies;
+    if (session.status !== 200) return error(session.status);
+    const access = await pettyCashAccess(session.actorId, request.signal);
     if (access.status !== 200) return error(access.status);
     if (workspace && !access.context.workspaces.some(item => item.key === workspace)) return error(403);
     const data = await read(access);
-    return data instanceof Response ? data : NextResponse.json(data, { headers: { "Cache-Control": "no-store", "X-Request-Id": requestId } });
+    return withSessionCookies(data instanceof Response ? data : NextResponse.json(data, { headers: { "Cache-Control": "no-store", "X-Request-Id": requestId } }));
   } catch {
     return error(503);
   }
