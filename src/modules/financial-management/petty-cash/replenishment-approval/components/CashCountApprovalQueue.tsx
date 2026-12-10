@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,6 +22,14 @@ import type { Page } from "../onboarding-types";
 export function CashCountApprovalQueue() {
   const [queue, setQueue] = useState("pending"), [search, setSearch] = useState(""), [page, setPage] = useState(1), [selected, setSelected] = useState<number | null>(null);
   const read = useFundRead<Page<CashCount>>(`replenishment-approval/counts?${new URLSearchParams({ queue, search, page: String(page), pageSize: "25" })}`, 250);
+  const refresh = read.refresh;
+  useEffect(() => {
+    if (queue !== "pending") return;
+    const refreshOnFocus = () => { if (document.visibilityState === "visible") refresh(); };
+    window.addEventListener("focus", refreshOnFocus);
+    document.addEventListener("visibilitychange", refreshOnFocus);
+    return () => { window.removeEventListener("focus", refreshOnFocus); document.removeEventListener("visibilitychange", refreshOnFocus); };
+  }, [queue, refresh]);
   const last = read.data ? Math.max(1, Math.ceil(read.data.total / 25)) : page;
   if (page > last) setPage(last);
   return <section aria-label="Cash Count approvals" className="space-y-4 rounded-xl border bg-card p-4 md:p-5"><div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-lg font-semibold">Cash Counts</h2><p className="mt-1 text-sm text-muted-foreground">Any user with Replenishment Approval access can verify the physical count and classification. Approval updates available cash; the variance reaches the GL at replenishment or closure.</p></div>{queue === "pending" && <UpdatedAgo at={read.updatedAt} />}</div>

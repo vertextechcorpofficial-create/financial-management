@@ -50,15 +50,17 @@ function CountHistory({ funds, refreshToken = 0 }: { funds?: FundInfo[]; refresh
 export default function PettyCashCashCountModule({ actorName }: { actorId: number; actorName: string }) {
   const funds = useFundRead<FundInfo[]>("cash-count/funds"), denominations = useFundRead<Denomination[]>("cash-count/denominations");
   const [selected, setSelected] = useState<number | null>(null), [revision, setRevision] = useState(0), [historyRevision, setHistoryRevision] = useState(0);
+  const [justSaved, setJustSaved] = useState<{ view: PendingCashCountView; updatedAt: number | null } | null>(null);
   const fund = funds.data?.find(item => item.id === selected) ?? funds.data?.[0];
   const pendingRead = useFundRead<PendingCashCountView>(fund ? `cash-count/pending?fundId=${fund.id}` : null);
   const pendingCurrent = pendingRead.data != null && pendingRead.data.fundId === fund?.id;
-  const pending = pendingCurrent ? pendingRead.data?.pending ?? null : null;
+  const pendingFresh = pendingCurrent && !pendingRead.refreshing;
+  const pending = pendingFresh ? pendingRead.data?.pending ?? null : justSaved && justSaved.updatedAt === pendingRead.updatedAt && justSaved.view.fundId === fund?.id ? justSaved.view.pending : pendingCurrent ? pendingRead.data?.pending ?? null : null;
   const pendingLoading = Boolean(fund) && !pendingCurrent && !pendingRead.error;
   function saved(count: CashCount) {
     const variance = voucherCents(count.snapshot.variance);
     toast.success(`${count.docNo} submitted for approval. ${variance === 0n ? "The count is balanced." : `Variance ${money(count.snapshot.variance)} recorded.`}`);
-    funds.refresh(); pendingRead.refresh(); setRevision(value => value + 1); setHistoryRevision(value => value + 1);
+    setJustSaved({ view: { fundId: count.fundId, pending: { id: count.id, docNo: count.docNo, recordedAt: count.recordedAt } }, updatedAt: pendingRead.updatedAt }); funds.refresh(); pendingRead.refresh(); setRevision(value => value + 1); setHistoryRevision(value => value + 1);
   }
   return <section className="space-y-5"><PettyCashPageHeader title="Cash Count" description="Count physical cash by denomination, with a witness and the custodian present. Compare physical cash with current operational cash. Approved variances remain separately tracked until they post at replenishment or closure." />
     <MasterError error={funds.error || denominations.error} retry={() => { funds.refresh(); denominations.refresh(); }} title="Unable to load cash count setup" />

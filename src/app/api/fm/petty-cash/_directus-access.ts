@@ -40,10 +40,11 @@ export async function withDirectusPettyCashAccess(
   } catch (cause) {
     // Domain errors carry {status, message, code}; preserve client errors instead of
     // collapsing every handler throw into a generic 503.
-    const shaped = cause as { status?: unknown; message?: unknown; code?: unknown };
+    const shaped = cause as { status?: unknown; message?: unknown; code?: unknown; fieldErrors?: unknown };
     if (typeof shaped?.status === "number" && shaped.status >= 400 && shaped.status < 500 && typeof shaped.message === "string") {
       return withSessionCookies(NextResponse.json(
-        { code: typeof shaped.code === "string" ? shaped.code : "REQUEST_FAILED", message: shaped.message, requestId },
+        { code: typeof shaped.code === "string" ? shaped.code : "REQUEST_FAILED", message: shaped.message, requestId,
+          ...(shaped.fieldErrors && typeof shaped.fieldErrors === "object" ? { fieldErrors: shaped.fieldErrors } : {}) },
         { status: shaped.status, headers: { "Cache-Control": "no-store", "X-Request-Id": requestId } },
       ));
     }

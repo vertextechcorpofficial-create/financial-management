@@ -63,8 +63,7 @@ async function forward(request: NextRequest, { params }: Context) {
       if (!document.snapshot) return fileError("The submitted request snapshot is unavailable.", 409);
       const company = await readPrintCompany({ fundId: document.fundId });
       if (company instanceof Response) return company;
-      const bytes = replenishmentPdf({ ...document.snapshot, company }, document,
-        { original: data.row.journal?.number, variance: data.row.varianceJournal?.number, correction: data.row.correctionJournal?.number });
+      const bytes = replenishmentPdf({ ...document.snapshot, company }, document);
       return new Response(Buffer.from(bytes), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${document.docNo}-replenishment.pdf"`, "Cache-Control": "no-store" } });
     });
   }
