@@ -1,8 +1,6 @@
-import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
-import { COOKIE_NAME } from "@/lib/auth-utils";
 import { pettyCashJournalSource } from "@/modules/financial-management/petty-cash/server/journal-source";
-import { verifyPettyCashSession } from "@/modules/financial-management/petty-cash/server/session";
+import { readPettyCashSession } from "@/modules/financial-management/petty-cash/server/session";
 import { proxySpring, refreshedAccessToken } from "../../adjusting-journal-entries/_spring";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,11 +14,15 @@ export async function GET(request: NextRequest) {
   const headers = new Headers(upstream.headers);
   headers.delete("Content-Length");
   try {
-    const token = refreshedAccessToken(upstream) ?? (await cookies()).get(COOKIE_NAME)?.value;
-    const actor = verifyPettyCashSession(token);
-    if (!actor) return NextResponse.json({ message: "Your session expired. Please sign in again." }, { status: 401, headers });
+    const session = await readPettyCashSession(request.signal, refreshedAccessToken(upstream));
+    if (session.setCookies.length) {
+      headers.delete("Set-Cookie");
+      for (const cookie of session.setCookies) headers.append("Set-Cookie", cookie);
+    }
+    if (session.status === 401) return NextResponse.json({ message: "Your session expired. Please sign in again." }, { status: 401, headers });
+    if (session.status === 503) throw new Error("Petty Cash session verification is unavailable.");
     const reference = detail.sourceDocument.reference ?? null;
-    const source = await pettyCashJournalSource(jeNo, actor, reference, request.signal)
+    const source = await pettyCashJournalSource(jeNo, session.actorId, reference, request.signal)
       ?? { type: "Petty Cash", id: null, reference, pettyCashFundId: null, state: "MISSING", message: "The linked Petty Cash fund could not be found." };
     return NextResponse.json({ ...detail, sourceDocument: source, referenceLink: `Petty Cash Fund: ${source.reference}` }, { headers });
   } catch {

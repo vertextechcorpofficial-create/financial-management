@@ -2,7 +2,7 @@
 
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { date } from "@/modules/financial-management/cooperative/members/format";
-import type { Rollforward } from "../server/month-end-rollforward";
+import type { Rollforward } from "./server/month-end-rollforward";
 
 const columns = [
   ["opening", "Opening"], ["withheld", "Withheld"], ["remitted", "Remitted principal"], ["closing", "Closing"],

@@ -31,18 +31,22 @@ export default function GeneralSettingsCard({
   hasClosedPeriod,
   onUpdateField,
 }: GeneralSettingsCardProps) {
-  const conventionOptions = conventions.map((c) => ({
-    value: String(c.id),
-    label:
-      c.code === "MID"
-        ? "Mid-month (≤15th → that month)"
-        : c.code === "NEXT"
-        ? "Next month (always following month)"
-        : c.code === "FULL"
-        ? "Full month (available-for-use month)"
-        : c.name,
-    subLabel: c.description || undefined,
-  }));
+  const conventionOptions = React.useMemo(
+    () =>
+      conventions.map((c) => ({
+        value: String(c.id),
+        label:
+          c.code === "MID"
+            ? "Mid-month (≤15th → that month)"
+            : c.code === "NEXT"
+            ? "Next month (always following month)"
+            : c.code === "FULL"
+            ? "Full month (available-for-use month)"
+            : c.name,
+        subLabel: c.description || undefined,
+      })),
+    [conventions]
+  );
 
   return (
     <div className="bg-card border rounded-xl p-5 shadow-2xs space-y-4">

@@ -1,6 +1,6 @@
-import { getDividendDraft, parseDividendYear, saveDividendDraft } from "@/modules/financial-management/cooperative/server/dividend-drafts";
-import { getDividendWorkflow } from "@/modules/financial-management/cooperative/server/dividend-approvals";
-import { getDividendRun } from "@/modules/financial-management/cooperative/server/dividend-runs";
+import { getDividendDraft, parseDividendYear, saveDividendDraft } from "@/modules/financial-management/cooperative/year-end-dividends/server/dividend-drafts";
+import { getDividendWorkflow } from "@/modules/financial-management/cooperative/year-end-dividends/server/dividend-approvals";
+import { getDividendRun } from "@/modules/financial-management/cooperative/year-end-dividends/server/dividend-runs";
 import { usesCooperativeQaDatabase } from "@/modules/financial-management/cooperative/server/directus";
 import { withDividends } from "../_response";
 

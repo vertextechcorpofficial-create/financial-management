@@ -23,7 +23,7 @@ export function usePhysicalCount() {
       const msg =
         err instanceof Error
           ? err.message
-          : "Failed to load physical count overview.";
+          : "Failed to load asset count overview.";
       setError(msg);
       toast.error(msg);
     } finally {

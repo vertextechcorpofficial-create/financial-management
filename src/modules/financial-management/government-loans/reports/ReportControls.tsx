@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import { TableHead } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { reportPageSizes, reportSorts, type ReportKey } from "./report-options";
 
@@ -18,7 +19,7 @@ const subscribe = (listener: () => void) => {
   return () => { window.removeEventListener(eventName, listener); window.removeEventListener("storage", listener); };
 };
 
-export function useReportView(report: ReportKey, actorId?: number) {
+export function useReportView(report: ReportKey, actorId?: number, options: { savedViews?: boolean } = {}) {
   const defaultSort = { ledger: "reference", remittances: "month", year: "name", audit: "at" }[report];
   const defaultDirection = report === "audit" || report === "remittances" ? "desc" : "asc";
   const defaults: View = { filters: {}, sort: defaultSort, direction: defaultDirection, size: "25" };
@@ -38,7 +39,7 @@ export function useReportView(report: ReportKey, actorId?: number) {
       Object.hasOwn(reportSorts[report], entry.view.sort) && ["asc", "desc"].includes(entry.view.direction) &&
       reportPageSizes.map(String).includes(entry.view.size) && Object.values(entry.view.filters).every(value => typeof value === "string"));
   } catch { /* Unreadable preferences have the same effect as an empty list. */ }
-  const apply = (value: View) => { setView(value); setPage(1); setFormRevision(previous => previous + 1); };
+  const apply = useCallback((value: View) => { setView(value); setPage(1); setFormRevision(previous => previous + 1); }, []);
   const store = (next: Saved[]) => {
     if (!key) return false;
     try {
@@ -93,12 +94,33 @@ export function useReportView(report: ReportKey, actorId?: number) {
     if (target !== current) window.history.replaceState(window.history.state, "", target);
   }, [defaultDirection, defaultSort, page, prefix, view]);
 
-  return { report, view, defaults, apply, page, setPage, saved, store, params, formRevision, canSave: !!key };
+  return { report, view, defaults, apply, page, setPage, saved, store, params, formRevision,
+    canSave: options.savedViews !== false && !!key };
 }
 
 export type ReportView = ReturnType<typeof useReportView>;
 
-export function ReportControls({ state, children }: { state: ReportView; children?: ReactNode }) {
+/** Sorting lives in the headers so the filter bar holds only filters. */
+export function SortHeader<K extends string>({ label, sortKey, sort, direction, align, onSort }: {
+  label: string; sortKey: K; sort: string; direction: string; align?: "right";
+  onSort: (key: K) => void;
+}) {
+  const active = sortKey === sort;
+  return <TableHead className={cn(align === "right" && "text-right")}
+    aria-sort={active ? (direction === "asc" ? "ascending" : "descending") : undefined}>
+    <button type="button" onClick={() => onSort(sortKey)}
+      className={cn("inline-flex w-full items-center gap-1 whitespace-nowrap hover:text-foreground",
+        align === "right" && "justify-end", active ? "text-foreground" : "text-muted-foreground")}>
+      {label}<span className="text-[10px]">{active ? (direction === "asc" ? "▲" : "▼") : "↕"}</span>
+    </button>
+  </TableHead>;
+}
+
+export function ReportControls({ state, children, showSort = true, showDirection = true, showSize = true, instant = false, onReset }: {
+  state: ReportView; children?: ReactNode; showSort?: boolean; showDirection?: boolean; showSize?: boolean; instant?: boolean;
+  /** Instant mode only: clear any local control state alongside the view. */
+  onReset?: () => void;
+}) {
   const [name, setName] = useState("");
   const { report, view, apply, saved, store, canSave } = state;
   function save() {
@@ -112,24 +134,33 @@ export function ReportControls({ state, children }: { state: ReportView; childre
     setName("");
   }
 
+  // Instant reports drive every control from state and own sorting in their table headers, so
+  // there is no form to submit and no Sort by, Direction, size or saved-view row to render.
+  if (instant) return <div className="flex flex-wrap items-end gap-2">
+    {children}
+    <Button variant="ghost" type="button" onClick={() => { apply(state.defaults); onReset?.(); }}>Reset filters</Button>
+  </div>;
+
   return <div className="space-y-2">
     <form key={state.formRevision} className="flex flex-wrap items-end gap-2" onSubmit={event => {
       event.preventDefault();
       const inputs = new FormData(event.currentTarget);
       const filters = Object.fromEntries([...inputs].filter(([key, value]) =>
         !["sort", "direction", "size"].includes(key) && typeof value === "string" && value.trim()).map(([key, value]) => [key, String(value).trim()]));
-      apply({ filters, sort: String(inputs.get("sort")), direction: String(inputs.get("direction")), size: String(inputs.get("size")) });
+      apply({ filters, sort: showSort ? String(inputs.get("sort")) : state.view.sort,
+        direction: showDirection ? String(inputs.get("direction")) : state.view.direction,
+        size: showSize ? String(inputs.get("size")) : state.view.size });
     }}>
       {children}
-      <label className="grid gap-1 text-sm">Sort by<NativeSelect aria-label="Sort by" name="sort" defaultValue={view.sort}>
+      {showSort && <label className="grid gap-1 text-sm">Sort by<NativeSelect aria-label="Sort by" name="sort" defaultValue={view.sort}>
         {Object.entries(reportSorts[report]).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-      </NativeSelect></label>
-      <label className="grid gap-1 text-sm">Direction<NativeSelect aria-label="Direction" name="direction" defaultValue={view.direction}>
+      </NativeSelect></label>}
+      {showDirection && <label className="grid gap-1 text-sm">Direction<NativeSelect aria-label="Direction" name="direction" defaultValue={view.direction}>
         <option value="asc">Ascending</option><option value="desc">Descending</option>
-      </NativeSelect></label>
-      <label className="grid gap-1 text-sm">Rows per page<NativeSelect aria-label="Rows per page" name="size" defaultValue={view.size}>
+      </NativeSelect></label>}
+      {showSize && <label className="grid gap-1 text-sm">Rows per page<NativeSelect aria-label="Rows per page" name="size" defaultValue={view.size}>
         {reportPageSizes.map(size => <option key={size}>{size}</option>)}
-      </NativeSelect></label>
+      </NativeSelect></label>}
       <Button variant="outline" type="submit">Apply filters</Button>
       <Button variant="ghost" type="button" onClick={() => apply(state.defaults)}>Reset filters</Button>
     </form>

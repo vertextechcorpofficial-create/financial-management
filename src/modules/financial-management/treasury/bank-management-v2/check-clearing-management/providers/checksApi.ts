@@ -81,7 +81,20 @@ export type IssueCheckPayload = {
   remarks: string | null;
   /** P44: AP-CTL or NTP-CTL. */
   controlKey: "AP_CONTROL" | "NTP_CONTROL";
+  /** Prefilled from the series and editable; absent lets the server allocate. */
+  checkNo?: string | null;
 };
+
+export type NextCheckNo = { checkNo: string; series: string | null };
+
+/** The leaf the issue form should show, read without consuming it. Null when no series has a free number. */
+export async function fetchNextCheckNo(accountId: number): Promise<NextCheckNo | null> {
+  const response = await fetch(
+    `/api/fm/treasury/bank-management-v2/check-clearing-management/next-check-no?bankAccountId=${accountId}`,
+    { cache: "no-store" },
+  );
+  return unwrap<NextCheckNo | null>(response);
+}
 
 export type ReceiveCheckPayload = {
   bankAccountId: number;

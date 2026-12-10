@@ -1,5 +1,5 @@
-import { listLoanRegister } from "@/modules/financial-management/government-loans/server/loan-register";
-import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/server/request-response";
+import { listLoanRegister } from "@/modules/financial-management/government-loans/loans/server/loan-register";
+import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/loans/server/request-response";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

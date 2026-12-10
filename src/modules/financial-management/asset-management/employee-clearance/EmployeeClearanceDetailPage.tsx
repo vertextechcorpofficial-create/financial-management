@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import Link from "next/link";
+import { format } from "date-fns";
 import {
   ArrowLeft,
   Package,
@@ -10,9 +11,11 @@ import {
   Download,
   UserCheck,
   PlayCircle,
+  Lock,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Dialog,
   DialogContent,
@@ -37,6 +40,7 @@ import {
   startClearance,
 } from "./providers/fetchProvider";
 import { SearchableSelect, type SearchableSelectOption } from "./components/SearchableSelect";
+import { DualDateInput } from "../registration/components/DualDateInput";
 
 const formatCurrency = (val?: number | null) => {
   if (val === null || val === undefined) return "—";
@@ -55,7 +59,7 @@ const ACTION_OPTIONS: SearchableSelectOption[] = [
 interface ItemActionState {
   conditionId: string;
   conditionName: string;
-  action: ClearanceActionCode;
+  action: ClearanceActionCode | "";
   holdDepartmentId: string;
   storageLocation: string;
   reassignedToUserId: string;
@@ -70,15 +74,14 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [issuing, setIssuing] = useState(false);
-  const [globalHoldDeptId, setGlobalHoldDeptId] = useState("");
 
-  // Start clearance modal state
+  // Start clearance modal state (Clearance Date initialized blank for deliberate entry)
   const [startModalOpen, setStartModalOpen] = useState(false);
-  const [startLastDay, setStartLastDay] = useState(new Date().toISOString().split("T")[0]);
+  const [startClearanceDate, setStartClearanceDate] = useState<Date | null>(null);
   const [startReason, setStartReason] = useState("");
   const [startingClearance, setStartingClearance] = useState(false);
 
-  // State per asset item
+  // State per asset item (action & holding dept initialized blank)
   const [itemStates, setItemStates] = useState<Record<number, ItemActionState>>({});
 
   const load = useCallback(async () => {
@@ -93,11 +96,6 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
       setConditions(condList);
       setActiveUsers(userList);
 
-      // Default bulk holding department: Admin (per PDF §16) or first department
-      const adminDept = deptList.find((d) => d.department_name.toLowerCase().includes("admin"));
-      const defaultHoldId = String(adminDept?.department_id ?? deptList[0]?.department_id ?? "");
-      setGlobalHoldDeptId(defaultHoldId);
-
       const found = res.employees.find(
         (e: EmployeeClearanceRecord) => String(e.employee_id) === String(employeeId)
       );
@@ -107,14 +105,13 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
         found.assets.forEach((a: ClearanceAssetItem) => {
           const matchedCond =
             condList.find((c) => c.id === a.condition_id) ||
-            condList.find((c) => c.condition_name.toLowerCase() === (a.condition || "Good").toLowerCase()) ||
-            condList[0];
+            condList.find((c) => c.condition_name.toLowerCase() === (a.condition || "").toLowerCase());
 
           initialStates[a.id] = {
             conditionId: matchedCond ? String(matchedCond.id) : "",
-            conditionName: matchedCond?.condition_name || a.condition || "Good",
-            action: "RETURNED_TO_STOCK",
-            holdDepartmentId: defaultHoldId,
+            conditionName: matchedCond?.condition_name || a.condition || "",
+            action: "",
+            holdDepartmentId: "",
             storageLocation: "",
             reassignedToUserId: "",
             amountCharged: "",
@@ -134,15 +131,6 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
   useEffect(() => {
     load();
   }, [load]);
-
-  const departmentOptions: SearchableSelectOption[] = useMemo(
-    () =>
-      departments.map((d) => ({
-        label: d.department_name,
-        value: String(d.department_id),
-      })),
-    [departments]
-  );
 
   const holdDepartmentOptions: SearchableSelectOption[] = useMemo(
     () =>
@@ -185,25 +173,19 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
     }));
   };
 
-  const handleGlobalHoldChange = (deptId: string) => {
-    setGlobalHoldDeptId(deptId);
-    setItemStates((prev) => {
-      const updated = { ...prev };
-      Object.keys(updated).forEach((idStr) => {
-        const id = Number(idStr);
-        if (updated[id]?.action === "RETURNED_TO_STOCK") {
-          updated[id] = { ...updated[id], holdDepartmentId: deptId };
-        }
-      });
-      return updated;
-    });
+  const handleStartModalOpenChange = (nextOpen: boolean) => {
+    setStartModalOpen(nextOpen);
+    if (!nextOpen) {
+      setStartClearanceDate(null);
+      setStartReason("");
+    }
   };
 
   const handleStartClearance = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!record) return;
-    if (!startLastDay) {
-      toast.error("Please select the employee's last working day.");
+    if (!startClearanceDate) {
+      toast.error("Please enter or select the Clearance Date.");
       return;
     }
     if (!startReason.trim()) {
@@ -214,12 +196,11 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
     try {
       await startClearance({
         employeeId: record.employee_id,
-        lastDay: startLastDay,
+        lastDay: format(startClearanceDate, "yyyy-MM-dd"),
         reason: startReason.trim(),
       });
       toast.success(`Clearance started for ${record.employee_name}.`);
-      setStartModalOpen(false);
-      setStartReason("");
+      handleStartModalOpenChange(false);
       await load();
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to start clearance.");
@@ -228,23 +209,34 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
     }
   };
 
+  const isClearanceInitiated = Boolean(
+    record && record.status === "In clearance" && record.clearance_request_id
+  );
+
   const handleProcessAll = async () => {
     if (!record || record.assets.length === 0) return;
+    if (!isClearanceInitiated) {
+      toast.error("Please click 'Start clearance' and record the Clearance Date first.");
+      return;
+    }
 
     // Validate all rows before sending to DB
     for (const asset of record.assets) {
       const state = itemStates[asset.id];
-      if (!state) continue;
+      if (!state || !state.action) {
+        toast.error(`Please select a clearance action for ${asset.item_name || asset.asset_tag}.`);
+        return;
+      }
       if (state.action === "RETURNED_TO_STOCK" && !state.holdDepartmentId) {
-        toast.error(`Please select a holding department for ${asset.asset_tag}.`);
+        toast.error(`Please select a holding department for ${asset.item_name || asset.asset_tag}.`);
         return;
       }
       if (state.action === "REASSIGNED" && !state.reassignedToUserId) {
-        toast.error(`Please select an active employee to reassign ${asset.asset_tag}.`);
+        toast.error(`Please select an active employee to reassign ${asset.item_name || asset.asset_tag}.`);
         return;
       }
       if (state.action === "LOST" && state.amountCharged && Number(state.amountCharged) < 0) {
-        toast.error(`Amount charged for ${asset.asset_tag} cannot be negative.`);
+        toast.error(`Amount charged for ${asset.item_name || asset.asset_tag} cannot be negative.`);
         return;
       }
     }
@@ -254,7 +246,7 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
       let processedCount = 0;
       for (const asset of record.assets) {
         const state = itemStates[asset.id];
-        if (!state) continue;
+        if (!state || !state.action) continue;
 
         let toDepartmentId: number | null = null;
         let toUserId: number | null = null;
@@ -266,7 +258,7 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
           const targetUser = activeUsers.find((u) => u.user_id === toUserId);
           toDepartmentId = targetUser?.department_id ?? asset.department_id ?? null;
         } else if (state.action === "LOST") {
-          toDepartmentId = asset.department_id ?? Number(globalHoldDeptId || 1);
+          toDepartmentId = asset.department_id ?? departments[0]?.department_id ?? 1;
         }
 
         await processClearanceAction({
@@ -275,7 +267,7 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
           assetId: asset.id,
           action: state.action,
           conditionId: state.conditionId ? Number(state.conditionId) : null,
-          conditionName: state.conditionName,
+          conditionName: state.conditionName || asset.condition || "Good",
           toDepartmentId,
           toUserId,
           toLocation: state.storageLocation.trim() || undefined,
@@ -321,7 +313,11 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
     const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const rows: string[] = [
       esc(`Employee Clearance Record — ${record.employee_name}`),
-      esc(`Department: ${record.department_name} | Status: ${record.status} | Last Working Day: ${record.last_day || "—"}`),
+      esc(
+        `Department: ${record.department_name} | Status: ${record.status} | Clearance Date: ${
+          record.last_day || "—"
+        }`
+      ),
       esc("Asset Management System"),
       "",
       [
@@ -370,9 +366,20 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
 
   if (loading) {
     return (
-      <div className="flex flex-col items-center justify-center p-20 space-y-3">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-        <p className="text-xs text-muted-foreground">Loading employee clearance records...</p>
+      <div className="p-6 md:p-8 space-y-6 max-w-[1200px] mx-auto min-h-screen">
+        <Skeleton className="h-4 w-44" />
+        <div className="flex items-start justify-between gap-4">
+          <div className="space-y-2">
+            <Skeleton className="h-8 w-56" />
+            <Skeleton className="h-3.5 w-40" />
+          </div>
+          <Skeleton className="h-9 w-36 rounded-md" />
+        </div>
+        <div className="bg-card border rounded-xl p-5 space-y-3 shadow-2xs">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-14 w-full rounded-md" />
+          ))}
+        </div>
       </div>
     );
   }
@@ -380,7 +387,9 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
   if (!record) {
     return (
       <div className="p-8 text-center space-y-4">
-        <p className="text-sm font-semibold text-destructive">Employee clearance record not found.</p>
+        <p className="text-sm font-semibold text-destructive">
+          Employee clearance record not found.
+        </p>
         <Link href="/fm/asset-management/employee-clearance">
           <Button variant="outline" size="sm">
             <ArrowLeft className="mr-2 h-4 w-4" /> Back to Employee clearance
@@ -429,7 +438,7 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
           </div>
           <p className="text-xs text-muted-foreground">
             {record.department_name}
-            {record.last_day ? ` • last working day ${record.last_day}` : ""}
+            {record.last_day ? ` • Clearance Date: ${record.last_day}` : ""}
             {record.clearance_reason ? ` • ${record.clearance_reason}` : ""}
           </p>
         </div>
@@ -438,7 +447,7 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
           {record.status === "Active" && (
             <Button
               size="sm"
-              onClick={() => setStartModalOpen(true)}
+              onClick={() => handleStartModalOpenChange(true)}
               className="bg-amber-600 hover:bg-amber-700 text-white text-xs h-9"
             >
               <PlayCircle className="h-4 w-4 mr-1.5" />
@@ -471,25 +480,17 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
         </div>
       </div>
 
-      {/* Returned items are held by control (shown when employee holds active assets) */}
-      {record.assets.length > 0 && (
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2 text-xs">
-          <span className="text-muted-foreground font-medium shrink-0">
-            Returned items are held by
-          </span>
-          <div className="w-48">
-            <SearchableSelect
-              options={departmentOptions}
-              value={globalHoldDeptId}
-              onChange={handleGlobalHoldChange}
-              placeholder="Select department..."
-              searchPlaceholder="Search dept..."
-              className="h-8"
-            />
-          </div>
-          <span className="text-muted-foreground">
-            until they are reassigned &mdash; depreciation for those months is charged to this
-            department.
+      {/* Lock Notice when Clearance has not been initiated yet */}
+      {!isClearanceInitiated && record.assets.length > 0 && record.status === "Active" && (
+        <div
+          role="status"
+          className="flex items-center gap-2.5 px-4 py-3 rounded-lg border border-amber-200 bg-amber-50 text-amber-900 text-xs"
+        >
+          <Lock className="h-4 w-4 shrink-0 text-amber-700" />
+          <span>
+            Asset clearance actions are locked while this employee is <strong>Active</strong>. Click{" "}
+            <strong>Start clearance</strong> and record the required <strong>Clearance Date</strong>{" "}
+            before processing items.
           </span>
         </div>
       )}
@@ -511,9 +512,9 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
                 record.assets.map((asset: ClearanceAssetItem) => {
                   const state = itemStates[asset.id] || {
                     conditionId: "",
-                    conditionName: asset.condition || "Good",
-                    action: "RETURNED_TO_STOCK" as ClearanceActionCode,
-                    holdDepartmentId: globalHoldDeptId,
+                    conditionName: asset.condition || "",
+                    action: "" as ClearanceActionCode | "",
+                    holdDepartmentId: "",
                     storageLocation: "",
                     reassignedToUserId: "",
                     amountCharged: "",
@@ -521,25 +522,25 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
 
                   return (
                     <tr key={asset.id} className="hover:bg-muted/15 transition-colors align-top">
-                      {/* Col 1: Asset Info */}
+                      {/* Col 1: Static Full Asset Name + Asset Tag (no cross-module link) */}
                       <td className="py-3.5 px-4">
                         <div className="flex items-start gap-2.5">
                           <div className="h-7 w-7 rounded-md bg-muted/70 flex items-center justify-center shrink-0 mt-0.5">
                             <Package className="h-4 w-4 text-muted-foreground" />
                           </div>
                           <div>
-                            <div className="flex items-center gap-1.5">
-                              <Link
-                                href={`/fm/asset-management/registration/${asset.id}`}
-                                className="font-mono font-bold text-primary hover:underline"
-                              >
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-semibold text-foreground">
+                                {asset.item_name || "Unnamed Asset"}
+                              </span>
+                              <span className="text-muted-foreground">&mdash;</span>
+                              <span className="font-mono font-semibold text-muted-foreground">
                                 {asset.asset_tag}
-                              </Link>
-                              <span className="text-muted-foreground">&bull;</span>
-                              <span className="font-semibold text-foreground">{asset.item_name}</span>
+                              </span>
                             </div>
                             <div className="text-[11px] font-mono text-muted-foreground mt-0.5">
-                              RFID {asset.rfid_code} {asset.serial ? `· S/N ${asset.serial}` : ""}
+                              RFID {asset.rfid_code || "—"}
+                              {asset.serial ? ` · S/N ${asset.serial}` : ""}
                             </div>
                           </div>
                         </div>
@@ -564,6 +565,7 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
                           }}
                           placeholder="Select condition..."
                           searchPlaceholder="Search condition..."
+                          disabled={!isClearanceInitiated}
                           className="w-36 h-8"
                         />
                       </td>
@@ -580,6 +582,7 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
                           }
                           placeholder="Select action..."
                           searchPlaceholder="Search action..."
+                          disabled={!isClearanceInitiated}
                           className="w-full h-8 border-primary/40 focus:ring-primary"
                         />
 
@@ -592,8 +595,9 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
                               onChange={(val) =>
                                 updateItemState(asset.id, { holdDepartmentId: val })
                               }
-                              placeholder="Hold in department..."
+                              placeholder="Select holding department..."
                               searchPlaceholder="Search hold department..."
+                              disabled={!isClearanceInitiated}
                               className="w-full h-8"
                             />
 
@@ -603,6 +607,7 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
                               onChange={(e) =>
                                 updateItemState(asset.id, { storageLocation: e.target.value })
                               }
+                              disabled={!isClearanceInitiated}
                               className="h-8 text-xs bg-background"
                             />
                           </div>
@@ -619,6 +624,7 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
                               }
                               placeholder="Select active employee..."
                               searchPlaceholder="Search by name or department..."
+                              disabled={!isClearanceInitiated}
                               className="w-full h-8"
                             />
                           </div>
@@ -636,6 +642,7 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
                               onChange={(e) =>
                                 updateItemState(asset.id, { amountCharged: e.target.value })
                               }
+                              disabled={!isClearanceInitiated}
                               className="h-8 text-xs font-mono bg-background"
                             />
                             <p className="text-[11px] text-destructive italic">
@@ -673,7 +680,7 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
 
           <Button
             onClick={handleProcessAll}
-            disabled={submitting || record.assets.length === 0}
+            disabled={!isClearanceInitiated || submitting || record.assets.length === 0}
             className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium px-5 h-9 text-xs"
           >
             {submitting ? (
@@ -709,14 +716,13 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
                   {record.processed_lines.map((line) => (
                     <tr key={line.id} className="hover:bg-muted/15">
                       <td className="py-2.5 px-4">
-                        <Link
-                          href={`/fm/asset-management/registration/${line.asset_id}`}
-                          className="font-mono font-bold text-primary hover:underline"
-                        >
+                        <span className="font-semibold text-foreground">
+                          {line.item_name || "Unnamed Asset"}
+                        </span>
+                        <span className="text-muted-foreground"> &mdash; </span>
+                        <span className="font-mono font-semibold text-muted-foreground">
                           {line.asset_tag}
-                        </Link>
-                        <span className="text-muted-foreground"> &bull; </span>
-                        <span className="font-medium text-foreground">{line.item_name}</span>
+                        </span>
                       </td>
                       <td className="py-2.5 px-4">{line.condition_name}</td>
                       <td className="py-2.5 px-4 font-medium">{line.action_label}</td>
@@ -741,29 +747,28 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
       )}
 
       {/* Start Clearance Dialog */}
-      <Dialog open={startModalOpen} onOpenChange={setStartModalOpen}>
+      <Dialog open={startModalOpen} onOpenChange={handleStartModalOpenChange}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="text-base font-bold">
               Start clearance — {record.employee_name}
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Once in clearance, this employee can no longer be assigned new assets anywhere in the
-              system.
+              Record the Clearance Date and reason. Once in clearance, this employee can no longer
+              be assigned new assets and item clearance actions will be unlocked.
             </DialogDescription>
           </DialogHeader>
 
           <form onSubmit={handleStartClearance} className="space-y-4 pt-2">
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-foreground">
-                Last working day <span className="text-destructive">*</span>
+                Clearance Date (Last working day) <span className="text-destructive">*</span>
               </label>
-              <Input
-                type="date"
-                value={startLastDay}
-                onChange={(e) => setStartLastDay(e.target.value)}
-                required
-                className="h-9 text-xs"
+              <DualDateInput
+                value={startClearanceDate}
+                onChange={(d) => setStartClearanceDate(d ?? null)}
+                placeholder="mm/dd/yyyy"
+                nullable
               />
             </div>
 
@@ -785,7 +790,7 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setStartModalOpen(false)}
+                onClick={() => handleStartModalOpenChange(false)}
                 disabled={startingClearance}
                 className="text-xs"
               >
@@ -798,7 +803,7 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
                 className="bg-amber-600 hover:bg-amber-700 text-white text-xs"
               >
                 {startingClearance && <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />}
-                Confirm start clearance
+                Start clearance
               </Button>
             </DialogFooter>
           </form>

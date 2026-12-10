@@ -1,21 +1,23 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { SearchX } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
-import { date, dateTime, peso } from "@/modules/financial-management/cooperative/members/format";
-import { EmptyState } from "../components/ui";
-import { changeLabels } from "../loans/lifecycle";
-import { useRetainedLifecycleRead } from "../loans/lifecycle-client";
-import { registerStatusLabels } from "../loans/types";
-import type { reportAgencyRemittances, reportEmployeeLedger, reportEmployees, reportLedgerLoan } from "../server/loan-reports";
-import { CopyReport, ReportControls, ReportHeader, ReportMetric, useReportView, type ReportView } from "./ReportControls";
+import { date, peso } from "@/modules/financial-management/cooperative/members/format";
+import { EmptyState } from "./components/ui";
+import { useRetainedLifecycleRead } from "./components/lifecycle-client";
+import { registerStatusLabels } from "./components/types";
+import type { reportAgencyRemittances, reportEmployeeLedger, reportEmployees, reportLedgerLoan } from "./server/loan-reports";
+import { CopyReport, ReportControls, ReportHeader, ReportMetric, SortHeader, useReportView, type ReportView } from "./ReportControls";
+import { reportPageSizes, reportSorts } from "./report-options";
+import { EmployeeLedgerPicker } from "./EmployeeLedgerPicker";
 
 const base = "/api/fm/government-loans/reports";
 const labels = { D: "Deducted", P: "Partial", F: "Failed", X: "Final pay", AWAITING: "Awaiting Payroll", NO_RESULT: "No loan result" };
@@ -68,14 +70,26 @@ export function ReadFeedback({ error, retry, message }: { error?: string; retry:
   </div>;
 }
 
-export function ReportPages({ page, more, change, label }: { page: number; more: boolean; change: (page: number) => void; label: string }) {
-  if (page === 1 && !more) return null;
-  return <nav aria-label={label} className="flex items-center gap-2 text-sm">
-    <Button size="sm" variant="outline" disabled={page === 1} onClick={() => change(page - 1)}>Previous</Button>
-    <span>Page {page}</span>
-    <Button size="sm" variant="outline" disabled={!more} onClick={() => change(page + 1)}>Next</Button>
-  </nav>;
+export function ReportPages({ page, more, change, label, size, onSize }: {
+  page: number; more: boolean; change: (page: number) => void; label: string;
+  size?: string; onSize?: (size: string) => void;
+}) {
+  if (page === 1 && !more && !onSize) return null;
+  return <div className="flex flex-wrap items-center justify-between gap-2">
+    <nav aria-label={label} className="flex items-center gap-2 text-sm">
+      <Button size="sm" variant="outline" disabled={page === 1} onClick={() => change(page - 1)}>Previous</Button>
+      <span>Page {page}</span>
+      <Button size="sm" variant="outline" disabled={!more} onClick={() => change(page + 1)}>Next</Button>
+    </nav>
+    {onSize && <label className="flex items-center gap-2 text-sm text-muted-foreground">Rows per page
+      <NativeSelect aria-label="Rows per page" className="h-8 w-20" value={size} onChange={event => onSize(event.target.value)}>
+        {reportPageSizes.map(value => <option key={value} value={value}>{value}</option>)}
+      </NativeSelect>
+    </label>}
+  </div>;
 }
+
+type RemittanceSort = keyof typeof reportSorts.remittances;
 
 function PayrollRows({ employeeId, loanId }: { employeeId: number; loanId: number }) {
   const [refresh, retry] = useState(0);
@@ -120,24 +134,6 @@ function PayrollRows({ employeeId, loanId }: { employeeId: number; loanId: numbe
     </article>)}
       {!data.deductions.length && <p className="rounded-lg border p-4 text-sm text-muted-foreground">No deduction history.</p>}
     </div>
-    <h4 className="text-sm font-semibold">Loan events</h4>
-    {!data.events.length && !data.loan.renewal && <p className="text-sm text-muted-foreground">No loan events.</p>}
-    <ul className="divide-y text-sm">
-      {data.loan.renewal && <li className="py-2">Renewed in {monthLabel(data.loan.renewal.month)} · Replacement loan #{data.loan.renewal.replacementId}</li>}
-      {data.events.map(event => <li className="break-words py-2" key={event.revision}>
-        <div className="font-medium">{event.loanChange ? changeLabels[event.loanChange.kind] :
-          event.action === "LOAN_TERMS_CHANGE_REVERSED" ? "Reversal" : "Loan change"} · Revision {event.revision}
-          {event.reversed && <span className="ml-2 text-muted-foreground">Reversed</span>}</div>
-        <div>{dateTime(event.at)} PHT · {event.actor} · {event.remarks}</div>
-        {event.reversedRevision && <div>Reverses revision {event.reversedRevision}</div>}
-        {event.loanChange && <div>Effective {monthLabel(event.loanChange.month)}{event.loanChange.throughMonth && " through " + monthLabel(event.loanChange.throughMonth)}
-          {event.loanChange.previousAmount && " · " + money(event.loanChange.previousAmount) + " →"}
-          {event.loanChange.amount && " " + money(event.loanChange.amount)}
-          {event.loanChange.separationDate && " · Separated " + date(event.loanChange.separationDate)}
-          {event.loanChange.balance && " · Agency balance " + money(event.loanChange.balance)}
-          {event.loanChange.reference && " · " + event.loanChange.reference}</div>}
-      </li>)}
-    </ul>
     <h4 className="text-sm font-semibold">Agency refunds</h4>
     {!data.refunds.length && <p className="text-sm text-muted-foreground">No agency refunds.</p>}
     <ul className="divide-y text-sm">{data.refunds.map(refund => <li className="break-words py-2" key={refund.id}>
@@ -148,52 +144,74 @@ function PayrollRows({ employeeId, loanId }: { employeeId: number; loanId: numbe
 }
 
 export function EmployeeLedgerReport({ actorId }: { actorId?: number }) {
-  const state = useReportView("ledger", actorId);
+  const state = useReportView("ledger", actorId, { savedViews: false });
   const [q, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [refresh, retry] = useState(0);
   const employeeId = state.view.filters.employeeId;
+  const [selected, setSelected] = useState<{ id: string; name: string }>();
   const options = useRetainedLifecycleRead<Awaited<ReturnType<typeof reportEmployees>>>(base + "/employees?" +
     new URLSearchParams({ q, page: String(page) }), refresh);
+  const selectedOption = options.data?.items.find(item => String(item.id) === employeeId);
+  const selectedName = selectedOption?.name ?? (selected && selected.id === employeeId ? selected.name : undefined);
+  const onEmployeeName = useCallback((name: string) => {
+    if (employeeId) setSelected({ id: employeeId, name });
+  }, [employeeId]);
   const copyUrl = employeeId ? base + "/employee-ledger?" + state.params : null;
   return <section className="space-y-4">
     <ReportHeader title="Employee Loan Ledger" subtitle="Each amortization deducted from the employee's pay and when it was remitted to the agency. Employees can use the remittance references if a payment does not appear in the agency's records.">
       {copyUrl && <CopyReport key={copyUrl} url={copyUrl + "&format=csv"} filename="government-loans-employee-ledger.csv" countLabel="loans" />}
     </ReportHeader>
-    <div className="space-y-2 rounded-lg border p-3">
-      <label className="grid max-w-sm gap-1 text-sm">Search employees with verified loans
-        <Input value={q} maxLength={120} placeholder="Name or employee ID" onChange={event => { setSearch(event.target.value); setPage(1); }} />
-      </label>
-      {!options.data && !options.error && <div className="flex flex-wrap gap-2" aria-busy="true" aria-label="Loading employees">
-        <Skeleton className="h-9 w-40 rounded-md" />
-        <Skeleton className="h-9 w-36 rounded-md" />
-        <Skeleton className="h-9 w-44 rounded-md" />
-      </div>}
-      {options.error && <ReadFeedback error={options.error} retry={() => retry(value => value + 1)} message="Loading employees…" />}
-      {options.data && <>
-        <div className={cn("flex flex-wrap gap-2", options.pending && "opacity-60")}>{options.data.items.map(option => <Button type="button" size="sm" variant="outline"
-          aria-pressed={employeeId === String(option.id)} key={option.id} onClick={() => {
+    <div className="rounded-lg border p-3">
+      <div className="grid max-w-sm gap-1.5">
+        <Label htmlFor="employee-ledger-picker">Search employees with verified loans</Label>
+        <EmployeeLedgerPicker
+          id="employee-ledger-picker"
+          selectedId={employeeId}
+          selectedName={selectedName}
+          options={options.data}
+          loading={!options.data && !options.error}
+          pending={options.pending}
+          error={options.error}
+          query={q}
+          page={page}
+          onQueryChange={value => { setSearch(value); setPage(1); }}
+          onPageChange={setPage}
+          onSelect={option => {
+            setSelected({ id: String(option.id), name: option.name });
             state.apply({ ...state.view, filters: { ...state.view.filters, employeeId: String(option.id), agency: "" } });
-          }}>
-          {option.name} · {option.id}</Button>)}</div>
-        {!options.data.items.length && <p className="text-sm text-muted-foreground">No employees with verified loans match.</p>}
-        <ReportPages page={page} more={options.data.hasMore} change={setPage} label="Employee pages" />
-      </>}
+          }}
+          onClear={() => {
+            setSelected(undefined);
+            state.apply({ ...state.view, filters: { ...state.view.filters, employeeId: "", agency: "" } });
+          }}
+          onRetry={() => retry(value => value + 1)}
+        />
+      </div>
     </div>
-    <EmployeeLoans key={employeeId ?? "unselected"} employeeId={employeeId} state={state} />
+    <EmployeeLoans key={employeeId ?? "unselected"} employeeId={employeeId} state={state} onEmployeeName={onEmployeeName} />
   </section>;
 }
 
-function EmployeeLoans({ employeeId, state }: { employeeId: string | undefined; state: ReportView }) {
+function EmployeeLoans({ employeeId, state, onEmployeeName }: {
+  employeeId: string | undefined; state: ReportView; onEmployeeName?: (name: string) => void;
+}) {
   const [refresh, retry] = useState(0);
   const [loan, setLoan] = useState<number>();
   const url = base + "/employee-ledger?" + state.params;
   const ledger = useRetainedLifecycleRead<Awaited<ReturnType<typeof reportEmployeeLedger>>>(employeeId ? url : null, refresh);
   const data = ledger.data;
+  useEffect(() => {
+    if (data?.employee) onEmployeeName?.(data.employee);
+  }, [data?.employee, onEmployeeName]);
   return <div className="space-y-3">
     {employeeId && <h3 className="font-semibold">{data?.employee ?? "Employee " + employeeId} · Loan ledger</h3>}
-    <ReportControls state={state}>
+    <ReportControls state={state} showDirection={false} showSize={false}>
       {employeeId && <input type="hidden" name="employeeId" value={employeeId} />}
+      <label className="grid min-w-0 gap-1 text-sm">Transaction search
+        <Input name="q" defaultValue={state.view.filters.q ?? ""} maxLength={120}
+          aria-label="Transaction search" placeholder="Loan ref, agency ref, or employee" className="w-full sm:w-56" />
+      </label>
       <label className="grid gap-1 text-sm">Agency<NativeSelect aria-label="Agency" name="agency"
         defaultValue={state.view.filters.agency ?? ""}>
         <option value="">All agencies</option>
@@ -238,39 +256,94 @@ function EmployeeLoans({ employeeId, state }: { employeeId: string | undefined; 
         {loan === item.id ? "Hide" : "View"} history for {item.reference}</Button>
       {loan === item.id && employeeId && <PayrollRows employeeId={Number(employeeId)} loanId={item.id} />}
     </article>)}
-    {data && <ReportPages page={state.page} more={data.hasMore} change={state.setPage} label="Ledger pages" />}
+    {data && <ReportPages page={state.page} more={data.hasMore} change={state.setPage} label="Ledger pages"
+      size={state.view.size} onSize={value => state.apply({ ...state.view, size: value })} />}
   </div>;
 }
 
 const remittanceFilters = { awaiting_payroll: "Awaiting Payroll", nothing: "Nothing to remit", open: "Not yet remitted",
   pending: "Awaiting approval", returned: "Returned", on_time: "Remitted on time", late: "Remitted late" };
+const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+// Money and dates read better newest-first; text reads better A to Z.
+const descendingByDefault: RemittanceSort[] = ["month", "withheld", "remitted", "outstanding", "due", "paidOn", "daysLate", "penalty"];
 
 export function RemittanceReport({ actorId }: { actorId?: number }) {
-  const state = useReportView("remittances", actorId);
+  const state = useReportView("remittances", actorId, { savedViews: false });
   const [refresh, retry] = useState(0);
+  // `draft` holds what the user is typing; undefined means "show whatever the view says".
+  const [draft, setDraft] = useState<string>();
   const url = base + "/remittances?" + state.params;
   const report = useRetainedLifecycleRead<Awaited<ReturnType<typeof reportAgencyRemittances>>>(url, refresh);
   const data = report.data;
+  const filters = state.view.filters;
+  const committed = filters.q ?? "";
+  const search = draft ?? committed;
+  const year = filters.year ?? "";
+  const month = filters.month ?? "";
+  const openMonth = data?.openMonth;
+  const years = openMonth ? Array.from({ length: 6 }, (_, offset) => String(Number(openMonth.slice(0, 4)) - offset)) : [];
+
+  // Every control writes straight to the view, carrying the current sort forward so a filter
+  // change never resets how the table is ordered.
+  const setFilters = (next: Record<string, string>) =>
+    state.apply({ ...state.view, filters: next });
+
+  const { apply } = state;
+
+  // Typing debounces so the report is not refetched, and the URL not rewritten, on every keystroke.
+  useEffect(() => {
+    if (draft === undefined || draft === committed) return;
+    const timer = setTimeout(() => apply({ ...state.view, filters: { ...state.view.filters, q: draft } }), 250);
+    return () => clearTimeout(timer);
+  }, [draft, committed, apply, state.view]);  function changeYear(value: string) {
+    // A month only makes sense inside a year the server accepts with it.
+    const nextMonth = month && value && month.slice(0, 4) === value ? month : "";
+    setFilters({ ...filters, year: value, month: nextMonth });
+  }
+
+  function changeMonth(value: string) {
+    setFilters({ ...filters, year: value ? value.slice(0, 4) : year, month: value });
+  }
+
+  function toggleSort(key: RemittanceSort) {
+    if (key === state.view.sort) {
+      state.apply({ ...state.view, direction: state.view.direction === "asc" ? "desc" : "asc" });
+      return;
+    }
+    state.apply({ ...state.view, sort: key, direction: descendingByDefault.includes(key) ? "desc" : "asc" });
+  }
+
   return <section className="space-y-3">
     <ReportHeader title="Remittance Report" subtitle="Deductions and remittances by agency and month, with payment references, days late and penalties.">
       {data && <CopyReport key={url} url={url + "&format=csv"} filename="government-loans-remittances.csv" countLabel="records" />}
     </ReportHeader>
-    <ReportControls state={state}>
-      <label className="grid gap-1 text-sm">Payroll month
-        <Input type="month" name="month" defaultValue={state.view.filters.month ?? ""} max={data?.openMonth} />
+    <ReportControls state={state} instant onReset={() => setDraft(undefined)}>
+      <label className="grid gap-1 text-sm">Transaction search
+        <Input className="w-full sm:w-56" maxLength={120} aria-label="Transaction search"
+          placeholder="Agency, reference, or month" value={search} onChange={event => setDraft(event.target.value)} />
       </label>
-      <label className="grid gap-1 text-sm">Payroll year
-        <Input type="number" name="year" min={1000} max={data?.openMonth.slice(0, 4) ?? 9999}
-          defaultValue={state.view.filters.year ?? ""} />
-      </label>
-      <label className="grid gap-1 text-sm">Agency<NativeSelect aria-label="Agency" name="agency"
-        defaultValue={state.view.filters.agency ?? ""}>
+      <label className="grid gap-1 text-sm">Payroll year<NativeSelect aria-label="Payroll year" value={year}
+        onChange={event => changeYear(event.target.value)}>
+        <option value="">All years</option>
+        {year && !years.includes(year) && <option value={year}>{year}</option>}
+        {years.map(value => <option key={value} value={value}>{value}</option>)}
+      </NativeSelect></label>
+      <label className="grid gap-1 text-sm">Payroll month<NativeSelect aria-label="Payroll month" value={month}
+        disabled={!year} onChange={event => changeMonth(event.target.value)}>
+        <option value="">All months</option>
+        {monthNames.map((name, index) => {
+          const value = year + "-" + String(index + 1).padStart(2, "0");
+          return <option key={value} value={value} disabled={Boolean(openMonth && value > openMonth)}>{name}</option>;
+        })}
+      </NativeSelect></label>
+      <label className="grid gap-1 text-sm">Agency<NativeSelect aria-label="Agency" value={filters.agency ?? ""}
+        onChange={event => setFilters({ ...filters, agency: event.target.value })}>
         <option value="">All agencies</option>
-        {!data && state.view.filters.agency && <option value={state.view.filters.agency}>{state.view.filters.agency}</option>}
+        {!data && filters.agency && <option value={filters.agency}>{filters.agency}</option>}
         {data?.agencies.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
       </NativeSelect></label>
-      <label className="grid gap-1 text-sm">Remittance status<NativeSelect aria-label="Remittance status" name="status"
-        defaultValue={state.view.filters.status ?? ""}>
+      <label className="grid gap-1 text-sm">Remittance status<NativeSelect aria-label="Remittance status" value={filters.status ?? ""}
+        onChange={event => setFilters({ ...filters, status: event.target.value })}>
         <option value="">All statuses</option>
         {Object.entries(remittanceFilters).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </NativeSelect></label>
@@ -291,8 +364,17 @@ export function RemittanceReport({ actorId }: { actorId?: number }) {
       <div className={cn("hidden overflow-x-auto rounded-lg border md:block", report.pending && "opacity-60")}>
         <Table>
           <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-card"><TableRow>
-            {["Agency", "Payroll month", "Withheld", "Remitted principal", "Outstanding", "Due date", "Payment date", "Days late", "Penalty", "Reference", "Status"]
-              .map(label => <TableHead key={label} className={["Withheld", "Remitted principal", "Outstanding", "Days late", "Penalty"].includes(label) ? "text-right" : undefined}>{label}</TableHead>)}
+            <SortHeader label="Agency" sortKey="agency" sort={state.view.sort} direction={state.view.direction} onSort={toggleSort} />
+            <SortHeader label="Payroll month" sortKey="month" sort={state.view.sort} direction={state.view.direction} onSort={toggleSort} />
+            <SortHeader label="Withheld" sortKey="withheld" sort={state.view.sort} direction={state.view.direction} align="right" onSort={toggleSort} />
+            <SortHeader label="Remitted principal" sortKey="remitted" sort={state.view.sort} direction={state.view.direction} align="right" onSort={toggleSort} />
+            <SortHeader label="Outstanding" sortKey="outstanding" sort={state.view.sort} direction={state.view.direction} align="right" onSort={toggleSort} />
+            <SortHeader label="Due date" sortKey="due" sort={state.view.sort} direction={state.view.direction} onSort={toggleSort} />
+            <SortHeader label="Payment date" sortKey="paidOn" sort={state.view.sort} direction={state.view.direction} onSort={toggleSort} />
+            <SortHeader label="Days late" sortKey="daysLate" sort={state.view.sort} direction={state.view.direction} align="right" onSort={toggleSort} />
+            <SortHeader label="Penalty" sortKey="penalty" sort={state.view.sort} direction={state.view.direction} align="right" onSort={toggleSort} />
+            <SortHeader label="Reference" sortKey="reference" sort={state.view.sort} direction={state.view.direction} onSort={toggleSort} />
+            <TableHead>Status</TableHead>
           </TableRow></TableHeader>
           <TableBody>
             {data.items.map(row => <TableRow key={row.key}>
@@ -339,7 +421,8 @@ export function RemittanceReport({ actorId }: { actorId?: number }) {
       </article>)}
         {!data.items.length && <p className="rounded-lg border p-4 text-sm text-muted-foreground">No remittance records for this period.</p>}
       </div>
-      <ReportPages page={state.page} more={data.hasMore} change={state.setPage} label="Remittance report pages" />
+      <ReportPages page={state.page} more={data.hasMore} change={state.setPage} label="Remittance report pages"
+        size={state.view.size} onSize={value => state.apply({ ...state.view, size: value })} />
     </>}
   </section>;
 }

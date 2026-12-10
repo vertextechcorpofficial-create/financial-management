@@ -1,4 +1,4 @@
-import { decideLoan, getLoanDecision } from "@/modules/financial-management/cooperative/server/loan-decisions";
+import { decideLoan, getLoanDecision } from "@/modules/financial-management/cooperative/loans/server/loan-decisions";
 import { withLoans } from "../../_response";
 
 export const runtime = "nodejs";

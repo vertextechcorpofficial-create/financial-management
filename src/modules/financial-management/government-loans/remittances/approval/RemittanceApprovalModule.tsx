@@ -13,12 +13,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { date, dateTime, peso } from "@/modules/financial-management/cooperative/members/format";
-import { EmptyState, MetricButton, MetricCard, MetricCardsSkeleton, StatusChip } from "../../components/ui";
-import { useLifecycleCommand, useLifecycleRead, useRetainedLifecycleRead } from "../../loans/lifecycle-client";
-import type { bulkApproveRemittances, listApprovalAgencies, listRemittanceApproval, reviewRemittanceApproval } from "../../server/remittance-approval";
-import { REQUEST_SLA_DAYS } from "../../approval/rules";
-import { IncludedDeductions } from "../preparation/RemittancePreparationModule";
-import { dayDifference, remittanceChannels, remittanceTotals } from "../preparation/rules";
+import { EmptyState, MetricButton, MetricCard, MetricCardsSkeleton, StatusChip } from "../components/ui";
+import { useLifecycleCommand, useLifecycleRead, useRetainedLifecycleRead } from "../components/lifecycle-client";
+import type { bulkApproveRemittances, listApprovalAgencies, listRemittanceApproval, reviewRemittanceApproval } from "../server/remittance-approval";
+import { REQUEST_SLA_DAYS } from "../components/rules-sla";
+import { IncludedDeductions } from "./components/RemittancePreparationModule";
+import { dayDifference, remittanceChannels, remittanceTotals } from "../components/rules-preparation";
 import { remittanceApprovalPageSizes, remittanceApprovalSorts, type RemittanceApprovalSort } from "./types";
 
 const api = "/api/fm/government-loans/remittance-approval";

@@ -1,6 +1,6 @@
-import { getRegisterLoan } from "@/modules/financial-management/government-loans/server/loan-register";
-import { requestId } from "@/modules/financial-management/government-loans/server/loan-requests";
-import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/server/request-response";
+import { getRegisterLoan } from "@/modules/financial-management/government-loans/loans/server/loan-register";
+import { requestId } from "@/modules/financial-management/government-loans/loans/server/loan-requests";
+import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/loans/server/request-response";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

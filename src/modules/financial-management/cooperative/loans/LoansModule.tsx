@@ -14,16 +14,16 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import {
   ConsoleDialog, EmptyState, Kv, Panel, Progress, StatusChip,
-} from "../console/components/ui";
-import { MetricCard, PersonAvatar } from "../members/components";
-import { peso } from "../members/format";
-import { CooperativeDocuments } from "../members/MemberDocuments";
-import type { LoanEnrollmentResult } from "../server/loan-enrollment-save";
+} from "./components/ui";
+import { MetricCard, PersonAvatar } from "./components/index";
+import { peso } from "../shared/format";
+import { CooperativeDocuments } from "./members/MemberDocuments";
+import type { LoanEnrollmentResult } from "./server/loan-enrollment-save";
 import { LoanEnrollmentDialog } from "./LoanEnrollmentDialog";
 import { LoanPaymentDialog } from "./LoanPaymentDialog";
 import { LoanReleaseDetails } from "./LoanDecisionPanel";
 import { loanStatusLabel } from "./loan-status";
-import type { LoanDecisionResult } from "../server/loan-decisions";
+import type { LoanDecisionResult } from "./server/loan-decisions";
 import { amountToCents, installmentStatus } from "./loan-schedule";
 import { DetailSkeleton, RegisterSkeleton } from "./components";
 

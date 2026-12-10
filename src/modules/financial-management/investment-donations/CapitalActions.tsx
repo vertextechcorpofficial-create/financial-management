@@ -119,10 +119,10 @@ export function CapitalActions({ registers, defaultDate, entries, revision = 0, 
             <option value="deposit">Deposit for future stock subscription</option><option value="advance">Advance from stockholder</option><option value="opening">Opening balance</option>
           </select></label>
           <label>Amount<Input name="amount" type="number" min="0.01" step="0.01" required /></label>
-          <label className="grid gap-1">Deposit to<select name="account" required className={selectClass}>{cashOptions}</select></label>
+           <label className="grid gap-1">Deposit to<select name="account" required className={selectClass}>{cashOptions}</select></label>
            <label className="sm:col-span-2">{source === "opening" ? "Opening balance source / reference" : source === "advance" ? "Stockholder name / advance reference" : "Stockholder name / SEC deposit reference"}<Input name="memo" required maxLength={250}
              placeholder={source === "opening" ? "e.g. Opening trial balance FY2026" : source === "advance" ? "e.g. Juan Dela Cruz — agreement 2026-001" : "e.g. Juan Dela Cruz — SEC application DEMO-001"} /></label>
-          {source === "deposit" && <fieldset className="grid items-end gap-3 sm:col-span-2 sm:grid-cols-2"><legend>SEC equity classification criteria</legend>
+           {source === "deposit" && <fieldset className="grid items-end gap-3 sm:col-span-2 sm:grid-cols-2"><legend>SEC equity classification criteria</legend>
             <label>Shares requested<Input name="requestedShares" type="number" min="1" step="1" required /></label>
             <label>Filed / approved SEC increase application reference<Input name="secApplicationRef" required maxLength={200} /></label>
             <label className="flex items-center gap-2 sm:col-span-2"><input name="secCriteriaMet" type="checkbox" required />Unissued authorized shares are insufficient and an application for increase is filed or approved.</label>

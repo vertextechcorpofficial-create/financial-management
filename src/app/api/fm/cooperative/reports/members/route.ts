@@ -1,4 +1,4 @@
-import { getReportMemberChoices } from "@/modules/financial-management/cooperative/server/member-reports";
+import { getReportMemberChoices } from "../../../../../../modules/financial-management/cooperative/reports/members/server/member-reports";
 import { withMembers } from "../../members/_response";
 
 export const runtime = "nodejs";

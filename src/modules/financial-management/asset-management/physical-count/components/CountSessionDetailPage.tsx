@@ -22,7 +22,12 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SearchableSelect } from "./SearchableSelect";
-import AssetPdfPreviewModal, { type AssetPdfSpec } from "./PdfPreviewModal";
+import dynamic from "next/dynamic";
+import type { AssetPdfSpec } from "./PdfPreviewModal";
+
+const AssetPdfPreviewModal = dynamic(() => import("./PdfPreviewModal"), {
+  ssr: false,
+});
 import {
   fetchCountSessionDetail,
   completeCountApi,
@@ -83,9 +88,9 @@ export default function CountSessionDetailPage({
     if (!session) return null;
     const totalCarrying = items.reduce((s, i) => s + Number(i.carrying_amount || 0), 0);
     return {
-      title: `Physical Count — ${session.name}`,
+      title: `Asset Count — ${session.transaction_no} (${session.name})`,
       subtitle: `${session.count_date || ""} · ${session.departments.join(", ") || "All Departments"} · Status: ${session.status}`,
-      fileName: `Physical_Count_${session.id}_${session.count_date || new Date().toISOString().split("T")[0]}`,
+      fileName: `Asset_Count_${session.transaction_no || session.id}_${session.count_date || new Date().toISOString().split("T")[0]}`,
       landscape: true,
       columns: [
         { header: "Asset Tag" },
@@ -423,15 +428,23 @@ export default function CountSessionDetailPage({
               href="/fm/asset-management/physical-count"
               className="hover:underline flex items-center gap-1"
             >
-              <ArrowLeft className="h-3.5 w-3.5" /> Physical count
+              <ArrowLeft className="h-3.5 w-3.5" /> Asset count
             </Link>
             <span>/</span>
-            <span>{session?.name}</span>
+            <span className="font-mono">{session?.transaction_no || session?.name}</span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-2xl font-black font-serif tracking-tight text-foreground">
               {session?.name}
             </h1>
+            {session?.transaction_no && (
+              <Badge
+                variant="secondary"
+                className="font-mono text-[11px] font-semibold"
+              >
+                {session.transaction_no}
+              </Badge>
+            )}
             <Badge
               variant="outline"
               className="bg-primary/10 text-primary border-primary/20 text-[11px] font-semibold"
@@ -1165,11 +1178,13 @@ export default function CountSessionDetailPage({
         </div>
       </div>
 
-      <AssetPdfPreviewModal
-        open={pdfPreviewOpen}
-        onOpenChange={setPdfPreviewOpen}
-        spec={pdfSpec}
-      />
+      {pdfPreviewOpen && (
+        <AssetPdfPreviewModal
+          open={pdfPreviewOpen}
+          onOpenChange={setPdfPreviewOpen}
+          spec={pdfSpec}
+        />
+      )}
     </div>
   );
 }
