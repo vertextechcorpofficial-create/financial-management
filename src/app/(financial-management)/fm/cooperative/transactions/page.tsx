@@ -1,4 +1,4 @@
-import TransactionsModule from "@/modules/financial-management/cooperative/console/transactions/TransactionsModule";
+import TransactionsModule from "@/modules/financial-management/cooperative/transactions/TransactionsModule";
 import { CooperativePageHeader } from "@/modules/financial-management/cooperative/components/CooperativePageHeader";
 import { usesCooperativeQaDatabase } from "@/modules/financial-management/cooperative/server/directus";
 import { requireCooperativePage } from "@/modules/financial-management/cooperative/server/page-access";

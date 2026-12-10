@@ -1,6 +1,6 @@
-import type { LoanSource, LoanStatementActivity, LoanStatementTotals } from "../loans/loan-activity";
-import type { SalaryLoanRoom } from "../loans/loan-assessment";
-import type { WithdrawalBalance, WithdrawalSource } from "../server/withdrawal-balances";
+import type { LoanSource, LoanStatementActivity, LoanStatementTotals } from "./loans/loan-activity";
+import type { SalaryLoanRoom } from "./loans/loan-assessment";
+import type { WithdrawalBalance, WithdrawalSource } from "./transactions/withdrawals/server/withdrawal-balances";
 
 export type MemberRegisterStatus = "MEMBER" | "NON_MEMBER" | "SEPARATED";
 export type FeeChannel = "COUNTER" | "PAYROLL";

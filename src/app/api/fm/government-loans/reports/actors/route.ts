@@ -1,5 +1,5 @@
-import { reportAuditActors } from "@/modules/financial-management/government-loans/server/audit-report";
-import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/server/request-response";
+import { reportAuditActors } from "@/modules/financial-management/government-loans/reports/server/audit-report";
+import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/reports/server/request-response";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

@@ -11,12 +11,12 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { date, dateTime, isCalendarDate, peso } from "@/modules/financial-management/cooperative/members/format";
 import { copyText } from "@/modules/financial-management/property-ledger/utils/clipboard";
-import { DetailSkeleton, EmptyState, MetricCard, MetricCardsSkeleton, StatusChip, TableRowsSkeleton } from "../../components/ui";
-import { useLifecycleCommand, useLifecycleRead } from "../../loans/lifecycle-client";
-import type { listRemittanceDeductions, listRemittancePreparation, previewRemittancePreparation, readPreparedRemittance } from "../../server/remittance-preparation";
+import { DetailSkeleton, EmptyState, MetricCard, MetricCardsSkeleton, StatusChip, TableRowsSkeleton } from "../components/ui";
+import { useLifecycleCommand, useLifecycleRead } from "../components/lifecycle-client";
+import type { listRemittanceDeductions, listRemittancePreparation, previewRemittancePreparation, readPreparedRemittance } from "../server/remittance-preparation";
 import { dayDifference, maxRemittanceProofBytes, maxRemittanceSelection, remittanceChannels, remittancePenalty, remittanceStatuses, remittanceTotals,
   type RemittanceChannel } from "./rules";
-import { AGENCY_TYPES } from "../agencies/types";
+import { AGENCY_TYPES } from "../components/types-agencies";
 
 const endpoint = "/api/fm/government-loans/remittances/preparation";
 type View = Awaited<ReturnType<typeof listRemittancePreparation>>;

@@ -1,5 +1,5 @@
 import { requireCooperativeWorkspace } from "@/modules/financial-management/cooperative/server/access";
-import { MemberError } from "@/modules/financial-management/cooperative/server/member-errors";
+import { MemberError } from "@/modules/financial-management/cooperative/members/server/member-errors";
 
 type Access = Extract<Awaited<ReturnType<typeof requireCooperativeWorkspace>>, { ok: true }>;
 
@@ -23,8 +23,13 @@ export async function withMembers(run: (actor: Access) => Promise<Response>, wor
     try {
       response = await run(access);
     } catch (error) {
-      response = error instanceof MemberError
-        ? Response.json(memberErrorBody(error), { status: error.status })
+      // Reports handlers throw MemberError copies from their own feature tree;
+      // fall back to the shared {status,message} shape when instanceof misses.
+      const shaped = error as MemberError;
+      const clientError = error instanceof MemberError
+        || (typeof shaped?.status === "number" && shaped.status >= 400 && shaped.status < 500 && typeof shaped.message === "string");
+      response = clientError
+        ? Response.json(memberErrorBody(shaped), { status: shaped.status })
         : Response.json({ message: (workspace === "reports" ? "Reports" : "Members") + " are temporarily unavailable. Please try again." }, { status: 503 });
     }
   }

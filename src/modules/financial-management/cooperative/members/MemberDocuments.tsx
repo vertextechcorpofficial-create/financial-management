@@ -7,10 +7,10 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
-import { maxFiles, maxFileSize } from "../document-limits";
-import { EmptyState, Panel, StatusChip } from "../console/components/ui";
-import { memberFetch, newRequestKey, uploadMemberDocuments } from "./client";
-import { dateTime, fileSize } from "./format";
+import { maxFiles, maxFileSize } from "../shared/document-limits";
+import { EmptyState, Panel, StatusChip } from "./components/ui";
+import { memberFetch, newRequestKey, uploadMemberDocuments } from "../shared/client";
+import { dateTime, fileSize } from "../shared/format";
 import type { DocumentRequirement, MemberDocument, MemberDocumentList } from "./types";
 
 type DocumentType = MemberDocumentList["documentTypes"][number];

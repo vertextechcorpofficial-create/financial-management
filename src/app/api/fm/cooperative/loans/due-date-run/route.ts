@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { cooperativeDirectus } from "@/modules/financial-management/cooperative/server/directus";
-import { runLoanDueDates } from "@/modules/financial-management/cooperative/server/loan-due-dates";
-import { LoanError } from "@/modules/financial-management/cooperative/server/loans";
+import { runLoanDueDates } from "@/modules/financial-management/cooperative/loans/server/loan-due-dates";
+import { LoanError } from "@/modules/financial-management/cooperative/loans/server/loans";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

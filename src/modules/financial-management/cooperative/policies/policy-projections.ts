@@ -1,4 +1,4 @@
-import type { DocumentRequirement, MemberPolicy } from "../members/types";
+import type { DocumentRequirement, MemberPolicy } from "./members/types";
 import type { PolicyState } from "./policy-types";
 
 /**

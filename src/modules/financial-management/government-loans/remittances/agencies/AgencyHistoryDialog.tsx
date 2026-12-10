@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ListRowsSkeleton } from "../../components/ui";
+import { ListRowsSkeleton } from "../components/ui";
 import { fetchAgencyHistory } from "./agencies-api";
 import {
   AGENCY_HISTORY_ACTIONS, AGENCY_HISTORY_FIELDS, AGENCY_TYPES, DEADLINE_RULES, PENALTY_BASES,

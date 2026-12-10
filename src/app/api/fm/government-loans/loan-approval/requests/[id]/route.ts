@@ -1,6 +1,6 @@
-import { getApprovalReview } from "@/modules/financial-management/government-loans/server/loan-approvals";
-import { requestId } from "@/modules/financial-management/government-loans/server/loan-requests";
-import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/server/request-response";
+import { getApprovalReview } from "@/modules/financial-management/government-loans/loan-approval/server/loan-approvals";
+import { requestId } from "@/modules/financial-management/government-loans/loan-approval/server/loan-requests";
+import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/loan-approval/server/request-response";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

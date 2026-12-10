@@ -1,7 +1,7 @@
-import { decideLoan, getLoanDecision } from "@/modules/financial-management/cooperative/server/loan-decisions";
-import { decideDividend } from "@/modules/financial-management/cooperative/server/dividend-approvals";
-import { LoanError } from "@/modules/financial-management/cooperative/server/loans";
-import { decideWithdrawal } from "@/modules/financial-management/cooperative/server/withdrawals";
+import { decideLoan, getLoanDecision } from "../../../../../../../../modules/financial-management/cooperative/approvals/loans/server/loan-decisions";
+import { decideDividend } from "../../../../../../../../modules/financial-management/cooperative/approvals/year-end-dividends/server/dividend-approvals";
+import { LoanError } from "../../../../../../../../modules/financial-management/cooperative/approvals/loans/server/loans";
+import { decideWithdrawal } from "../../../../../../../../modules/financial-management/cooperative/approvals/transactions/withdrawals/server/withdrawals";
 import { withApprovals } from "../../../_response";
 
 export const runtime = "nodejs";

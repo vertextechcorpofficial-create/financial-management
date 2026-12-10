@@ -5,7 +5,7 @@ import {
   passesLoanChecks, payrollHeadroom, payrollOverlap, payrollTermCommitment, salaryLoanRoom,
   type LoanAssessmentCheck, type PayrollCommitment,
 } from "./loan-assessment";
-import type { Product } from "../policies/policy-types";
+import type { Product } from "./policies/policy-types";
 
 const installment = {
   id: 5, no: 1, dueDate: "2026-10-31", principal: "100.00", interest: "10.00", total: "110.00",
