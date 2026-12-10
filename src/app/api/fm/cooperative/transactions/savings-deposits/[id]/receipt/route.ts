@@ -1,4 +1,4 @@
-import { getSavingsDepositReceipt } from "@/modules/financial-management/cooperative/server/savings-deposits";
+import { getSavingsDepositReceipt } from "../../../../../../../../modules/financial-management/cooperative/transactions/members/server/savings-deposits";
 import { cooperativeReceiptPdf } from "../../../../_receipt-pdf";
 import { withLoans } from "../../../../loans/_response";
 

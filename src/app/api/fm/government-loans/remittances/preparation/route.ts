@@ -1,5 +1,5 @@
-import { listRemittanceDeductions, listRemittancePreparation, previewRemittancePreparation, submitRemittancePreparation } from "@/modules/financial-management/government-loans/server/remittance-preparation";
-import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/server/request-response";
+import { listRemittanceDeductions, listRemittancePreparation, previewRemittancePreparation, submitRemittancePreparation } from "@/modules/financial-management/government-loans/remittances/server/remittance-preparation";
+import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/remittances/server/request-response";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

@@ -13,8 +13,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { date, dateTime, peso } from "@/modules/financial-management/cooperative/members/format";
-import { EmptyState, DetailSkeleton, PersonAvatar, StatusChip, TableRowsSkeleton } from "../components/ui";
-import type { getLoanChanges } from "../server/loan-changes";
+import { EmptyState, DetailSkeleton, PersonAvatar, StatusChip, TableRowsSkeleton } from "./components/ui";
+import type { getLoanChanges } from "./server/loan-changes";
 import { changeLabels, type ChangeKind } from "./lifecycle";
 import { loansApi, useLifecycleCommand, useLifecycleRead } from "./lifecycle-client";
 import { monthAfter } from "./monthly-payroll";

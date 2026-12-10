@@ -1,5 +1,5 @@
-import { viewAgencyBilling } from "@/modules/financial-management/government-loans/server/agency-billing";
-import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/server/request-response";
+import { viewAgencyBilling } from "@/modules/financial-management/government-loans/remittances/server/agency-billing";
+import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/remittances/server/request-response";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

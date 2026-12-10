@@ -1,5 +1,5 @@
 import { policySaveSchema } from "@/modules/financial-management/cooperative/policies/policy-types";
-import { getPolicies, PolicyError, savePolicies } from "@/modules/financial-management/cooperative/server/policies";
+import { getPolicies, PolicyError, savePolicies } from "@/modules/financial-management/cooperative/policies/server/policies";
 import { withPolicies } from "./_response";
 
 export const runtime = "nodejs";

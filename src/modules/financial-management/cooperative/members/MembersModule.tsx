@@ -10,14 +10,14 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
-import { Panel, StatusChip } from "../console/components/ui";
+import { Panel, StatusChip } from "./components/ui";
 import { AddMemberDialog } from "./AddMemberDialog";
 import { DepartmentFilterSelect } from "./DepartmentFilterSelect";
 import { MemberDetailDialog } from "./MemberDetailDialog";
 import { MemberPolicyDialog } from "./MemberPolicyDialog";
 import { MetricCard, PersonAvatar } from "./components";
-import { memberFetch } from "./client";
-import { date, MEMBER_STATUS_CHIP, MEMBER_STATUS_LABEL, peso } from "./format";
+import { memberFetch } from "../shared/client";
+import { date, MEMBER_STATUS_CHIP, MEMBER_STATUS_LABEL, peso } from "../shared/format";
 import { memberLoanAccountFilters, memberWithdrawalAccountFilter } from "./types";
 import type { EnrollmentResult, RegisterItem, RegisterResponse } from "./types";
 

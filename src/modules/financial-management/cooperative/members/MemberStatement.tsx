@@ -6,10 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Kv, Panel } from "../console/components/ui";
-import { memberFetch } from "./client";
+import { Kv, Panel } from "./components/ui";
+import { memberFetch } from "../shared/client";
 import { copyCooperativeText } from "./copyText";
-import { date, isCalendarDate, peso, savingsKindLabel, statusText, todayManila } from "./format";
+import { date, isCalendarDate, peso, savingsKindLabel, statusText, todayManila } from "../shared/format";
 import { loanActivityChannels, loanStatementColumns, statementPeriods, statementText } from "./statement";
 import type { MemberStatement as Statement, StatementPeriod } from "./types";
 

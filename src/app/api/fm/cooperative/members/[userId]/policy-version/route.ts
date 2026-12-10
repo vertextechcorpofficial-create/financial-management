@@ -1,4 +1,4 @@
-import { assignMemberPolicyVersion } from "@/modules/financial-management/cooperative/server/member-policy";
+import { assignMemberPolicyVersion } from "@/modules/financial-management/cooperative/members/server/member-policy";
 import { memberRouteId, missingMemberId, withMembers } from "../../_response";
 
 export const runtime = "nodejs";

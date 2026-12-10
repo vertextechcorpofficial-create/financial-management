@@ -1,6 +1,6 @@
-import { serializeMemberReport } from "@/modules/financial-management/cooperative/console/reports/report-export";
-import { MemberError } from "@/modules/financial-management/cooperative/server/member-errors";
-import { getMemberReport, reportFilename, reportPage } from "@/modules/financial-management/cooperative/server/member-reports";
+import { serializeMemberReport } from "@/modules/financial-management/cooperative/reports/report-export";
+import { MemberError } from "../../../../../modules/financial-management/cooperative/reports/members/server/member-errors";
+import { getMemberReport, reportFilename, reportPage } from "../../../../../modules/financial-management/cooperative/reports/members/server/member-reports";
 import { withMembers } from "../members/_response";
 
 export const runtime = "nodejs";

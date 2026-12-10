@@ -5,7 +5,7 @@ import { Check, ChevronsUpDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Command, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { ListRowsSkeleton } from "../components/ui";
+import { ListRowsSkeleton } from "./components/ui";
 
 export type EmployeeOption = { id: number; name: string };
 export type EmployeeOptions = { items: EmployeeOption[]; page: number; hasMore: boolean };

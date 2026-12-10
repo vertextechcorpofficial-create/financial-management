@@ -1,5 +1,5 @@
-import { getSettlementReversalPreview, reverseClearanceSettlement } from "@/modules/financial-management/cooperative/server/clearance-reversal";
-import { ClearanceError } from "@/modules/financial-management/cooperative/server/clearance-store";
+import { getSettlementReversalPreview, reverseClearanceSettlement } from "../../../../../../../../modules/financial-management/cooperative/transactions/exit-clearance/server/clearance-reversal";
+import { ClearanceError } from "../../../../../../../../modules/financial-management/cooperative/transactions/exit-clearance/server/clearance-store";
 import { withClearance } from "../../../../exit-clearance/_response";
 
 export const runtime = "nodejs";
