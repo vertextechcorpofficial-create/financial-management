@@ -15,8 +15,8 @@ async function request(path, method = "GET", body) {
 }
 const rows = (collection, filter) => request(`items/${collection}?${new URLSearchParams({ filter: JSON.stringify(filter), limit: "-1" })}`);
 const oldSlug = "investment-donations-annual-review";
-const modules = await rows("modules", { slug: { _in: [oldSlug, `${oldSlug}-preparer`, `${oldSlug}-approver`, "capital-giving-ledger"] } });
-const parent = modules.find(row => row.slug === "capital-giving-ledger");
+const modules = await rows("modules", { slug: { _in: [oldSlug, `${oldSlug}-preparer`, `${oldSlug}-approver`, "investment-donations", "capital-giving-ledger"] } });
+const parent = modules.find(row => row.slug === "investment-donations") ?? modules.find(row => row.slug === "capital-giving-ledger");
 assert.equal(parent?.id, 2603);
 const preparers = modules.filter(row => [oldSlug, `${oldSlug}-preparer`].includes(row.slug));
 assert.equal(preparers.length, 1, "Expected one shipped preparation registration.");

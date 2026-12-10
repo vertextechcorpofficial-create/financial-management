@@ -54,7 +54,7 @@ export function TaxFilingForm({ entry, defaultDate, existing, onFeedback, onSave
       <option value="reference-only">Reference only</option><option value="filed-manually">Filed manually</option>
     </select></label>
     {manual && <>
-      <label>External filing date<Input name="filedOn" type="date" min={entry.date} defaultValue={existing?.filedOn ?? defaultDate} required disabled={saving} /></label>
+       <label>External filing date<Input name="filedOn" type="date" min={entry.date} max={defaultDate} defaultValue={existing?.filedOn ?? defaultDate} required disabled={saving} /></label>
       <label>Receipt reference<Input name="receiptReference" defaultValue={existing?.receiptReference ?? ""} maxLength={200} required disabled={saving} /></label>
       <label>Supporting file (required; PDF, JPEG or PNG, maximum 1 MB)<Input name="file" type="file" accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png" required={!proof} disabled={saving} onChange={() => setProof(null)} /></label>
       {proof && <p className="text-sm">Uploaded: {proof.filename}. Retained for retry if saving fails.</p>}

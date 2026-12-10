@@ -1,5 +1,6 @@
 import { balance, centavos, validateLines } from "./ledger.js";
 import { assertFutureBalances } from "./financial-engine.mjs";
+import { rateEffectiveOn } from "./rates.js";
 const cash = ["1000", "1010", "1020"];
 export function buildCashEntry(entries, closed, command, id, interestRate, dividendRate = 0) {
     const { account, target, type, date, memo } = command;
@@ -23,6 +24,10 @@ export function buildCashEntry(entries, closed, command, id, interestRate, divid
             lines.push({ acct, dr, cr, tag });
     };
     const data = { cashCommand: type };
+    const policy = typeof interestRate === "object" ? interestRate : undefined;
+    const defaultInterestRate = typeof interestRate === "number" ? interestRate : 20;
+    const effectiveInterestRate = () => policy ? rateEffectiveOn(policy, "intFwt", date) : defaultInterestRate;
+    const effectiveDividendRate = () => policy ? rateEffectiveOn(policy, "divFwt", date) : dividendRate;
     switch (type) {
         case "contribution": {
             const source = ({ deposit: "Deposit for future stock subscription", advance: "Advance from stockholder", opening: "Opening balance" })[command.source ?? ""] ?? command.source;
@@ -54,12 +59,12 @@ export function buildCashEntry(entries, closed, command, id, interestRate, divid
             break;
         case "dividend":
         case "interest": {
-            const rate = command.fwtRate ?? (type === "interest" ? interestRate : dividendRate);
+            const rate = command.fwtRate ?? (type === "interest" ? effectiveInterestRate() : effectiveDividendRate());
             if (!Number.isFinite(rate) || rate < 0 || rate > 100)
                 throw new Error("Enter a withholding rate between zero and 100.");
             const tax = centavos(amount * rate / 100);
             Object.assign(data, { kind: type === "interest" ? "Interest" : "Dividend", gross: amount, fwt: tax / 100,
-                net: (centavos(amount) - tax) / 100, rate, sym: command.sym ?? "", recId: "" });
+                net: (centavos(amount) - tax) / 100, rate, rateEffectiveDate: date, sym: command.sym ?? "", recId: "" });
             add(account, (centavos(amount) - tax) / 100, 0);
             add("5300", tax / 100, 0, command.sym ?? "");
             add(type === "interest" ? "4010" : "4000", 0, amount, command.sym ?? "");
@@ -89,23 +94,26 @@ export function buildCashEntry(entries, closed, command, id, interestRate, divid
             if (!line || !target || amount > balance(entries, line.acct, target, date)) {
                 throw new Error("Payment exceeds the outstanding income receivable.");
             }
-            const rate = command.fwtRate ?? (line.acct === "1210" ? interestRate : dividendRate);
+            const rate = command.fwtRate ?? (line.acct === "1210" ? effectiveInterestRate() : effectiveDividendRate());
             if (!Number.isFinite(rate) || rate < 0 || rate > 100)
                 throw new Error("Invalid withholding policy.");
             const withheld = centavos(amount * rate / 100);
             const sym = typeof receivable?.data.sym === "string" ? receivable.data.sym : "";
             Object.assign(data, { recId: target, kind: line.acct === "1210" ? "Interest" : "Dividend", gross: amount, fwt: withheld / 100,
-                net: (centavos(amount) - withheld) / 100, rate, sym });
+                net: (centavos(amount) - withheld) / 100, rate, rateEffectiveDate: date, sym });
             add(account, (centavos(amount) - withheld) / 100, 0);
             add("5300", withheld / 100, 0, sym);
             add(line.acct, 0, amount, target);
             break;
         }
         case "taxpay":
+            if (!command.paymentChannel?.trim() || !command.transactionReference?.trim() || !command.paymentEvidence?.id || command.paymentEvidence.id !== command.evidenceFileId)
+                throw new Error("Record BIR Tax Payment requires a channel, reference and server-verified payment evidence.");
             if (!target || amount > -balance(entries, "2200", target, date))
                 throw new Error("Payment exceeds the outstanding BIR item.");
             add("2200", amount, 0, target);
             data.taxId = target;
+            Object.assign(data, { paymentChannel: command.paymentChannel, transactionReference: command.transactionReference, paymentEvidence: structuredClone(command.paymentEvidence) });
             break;
         case "subcollect":
             if (!target || amount > balance(entries, "3020", target, date))
@@ -128,7 +136,7 @@ export function buildCashEntry(entries, closed, command, id, interestRate, divid
         type: type === "interest" || type === "dividend" || type === "collectIncome" ? "receive" :
             type === "accrueDividend" || type === "accrueInterest" ? "accrue" : type,
         memo: memo.trim() || ({ interest: "Bank interest received", fee: "Investment fee paid", transfer: "Cash transfer",
-            taxpay: "Tax payment", expaccrue: "Investment fee accrued", exppay: "Accrued investment fee paid",
+            taxpay: "Record BIR Tax Payment", expaccrue: "Investment fee accrued", exppay: "Accrued investment fee paid",
             accrueDividend: "Investment dividend accrued", accrueInterest: "Investment interest accrued",
             collectIncome: "Accrued investment income collected", subcollect: "Subscription installment received",
             dividend: "Investment dividend received", contribution: "Capital deposit or advance" })[type],

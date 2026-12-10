@@ -6,17 +6,22 @@ type Snapshot = {
   units: Record<string, number | string | null>;
   snap: Record<string, number>;
   notes?: Record<string, string>;
+  adjustments?: Record<string, string>;
 };
+
+export const RECONCILIATION_CASH_MATERIALITY = 0.01;
+export const RECONCILIATION_UNITS_MATERIALITY = 0.000001;
 
 export function reconciliationApprovalError(month: string, entries: readonly Entry[], lots: readonly Lot[], snapshot?: Snapshot) {
   if (!snapshot?.snap) return "Save a fresh draft before signing.";
   const lines = reconciliationLines(month, entries, lots, snapshot);
   if (lines.some(line => line.changed)) return "Ledger figures changed. Save a fresh draft before signing.";
-  if (lines.some(line => line.statement === null || Math.abs(line.statement) > 1e12 ||
-    Number(line.statement.toFixed(line.isCash ? 2 : 6)) !== line.statement ||
-    (line.difference !== 0 && !line.note?.trim()))) {
-    return "Complete all statement figures and explain every difference before signing.";
-  }
+   if (lines.some(line => line.statement === null || Math.abs(line.statement) > 1e12 ||
+     Number(line.statement.toFixed(line.isCash ? 2 : 6)) !== line.statement ||
+     (line.difference !== 0 && !line.note?.trim()))) {
+     return "Complete all statement figures and explain every difference before signing.";
+   }
+   if (lines.some(line => line.material && !line.adjustment?.trim())) return "Material differences require an adjustment reference before signing.";
   return null;
 }
 
@@ -58,8 +63,10 @@ export function reconciliationLines(month: string, entries: readonly Entry[], lo
     const raw = (isCash ? snapshot?.cash : snapshot?.units)?.[key];
     const statement = raw == null || String(raw).trim() === "" || !Number.isFinite(Number(raw)) ? null : Number(raw);
     const precision = isCash ? 2 : 6;
-    return { key, isCash, current, signed, statement, note: snapshot?.notes?.[key],
-      difference: statement == null ? null : Number((statement - current).toFixed(precision)),
+     const difference = statement == null ? null : Number((statement - current).toFixed(precision));
+     const materiality = isCash ? RECONCILIATION_CASH_MATERIALITY : RECONCILIATION_UNITS_MATERIALITY;
+     return { key, isCash, current, signed, statement, note: snapshot?.notes?.[key], adjustment: snapshot?.adjustments?.[key], material: difference != null && Math.abs(difference) >= materiality,
+       difference,
       changed: Boolean(snapshot && (signed == null || Number((current - signed).toFixed(precision)) !== 0)) };
   });
 }

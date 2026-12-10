@@ -1,6 +1,7 @@
 import { balance, centavos } from "../ledger.js";
 import { certificateActiveAt, certificateHistory } from "../certificates.js";
 import { assertFutureBalances, dividendDeadline } from "../financial-engine.mjs";
+import { rateEffectiveOn } from "../rates.js";
 const certNumber = value => typeof value === "string" && /^[A-Za-z0-9-]{1,40}$/.test(value);
 const validDate = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
     Number.isFinite(+new Date(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
@@ -79,13 +80,13 @@ export function transferShares({ certs, transfers, dividends, holders, corp, pol
         new Set(newCerts.map(no => no.toUpperCase())).size !== newCerts.length) {
         throw new Error("Enter unique certificate numbers for the buyer and any remaining shares.");
     }
-    if (!Number.isFinite(corp.par) || corp.par <= 0 || !Number.isFinite(policy.dstTransfer) ||
-        policy.dstTransfer < 0 || policy.dstTransfer > 100)
+    const dstRate = rateEffectiveOn(policy, "dstTransfer", date);
+    if (!Number.isFinite(corp.par) || corp.par <= 0 || dstRate < 0 || dstRate > 100)
         throw new Error("Invalid transfer tax settings.");
     const after = { id, date, fromId: owner, toId: input.toId, shares: input.shares, price: input.price ?? null,
         carRef: input.carRef.trim(), deedRef: input.deedRef?.trim() ?? "", sourceCertId: sources[0].id,
         sourceCertIds: ids, surrendered: sources.map(cert => cert.no), newCerts,
-        dstSeller: centavos(input.shares * corp.par * policy.dstTransfer / 100) / 100, recordedAt: new Date().toISOString() };
+        dstSeller: centavos(input.shares * corp.par * dstRate / 100) / 100, dstRate, rateEffectiveDate: date, recordedAt: new Date().toISOString() };
     const created = [{ id, no: input.buyerNo, holderId: input.toId, shares: input.shares, date, source: "transfer", transferId: id }];
     if (remaining)
         created.push({ id: `${id}-balance`, no: input.balanceNo, holderId: owner,
@@ -153,8 +154,8 @@ export function postDividend({ entries, holders, subs, certs, dividends, policy,
             const holder = holders.find(row => row.id === allocation.holderId);
             if (!holder)
                 throw new Error("A stockholder is missing from the register.");
-            const rate = holder.type === "domestic" ? 0 : holder.type === "individual" ? policy.divWhtInd :
-                ["nonresident", "nrfc", "nra"].includes(holder.type) ? policy.divWhtNr : NaN;
+            const rate = holder.type === "domestic" ? 0 : holder.type === "individual" ? rateEffectiveOn(policy, "divWhtInd", date) :
+                ["nonresident", "nrfc", "nra"].includes(holder.type) ? rateEffectiveOn(policy, "divWhtNr", date) : NaN;
             if (!Number.isFinite(rate) || rate < 0 || rate > 100)
                 throw new Error("A stockholder has no supported withholding classification.");
             const gross = centavos(allocation.gross);
@@ -174,7 +175,7 @@ export function postDividend({ entries, holders, subs, certs, dividends, policy,
                     remainder -= amount;
                 }
             }
-            payments.push({ ...allocation, type: holder.type, name: holder.name, tin: holder.tin ?? "", rate, withheld: withheld / 100, cash: remainder / 100, offsets });
+            payments.push({ ...allocation, type: holder.type, name: holder.name, tin: holder.tin ?? "", rate, rateEffectiveDate: date, withheld: withheld / 100, cash: remainder / 100, offsets });
             tax += withheld;
             cash += remainder;
         }
