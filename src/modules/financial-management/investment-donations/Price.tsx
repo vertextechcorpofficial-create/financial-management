@@ -90,7 +90,7 @@ export function Price({ registers, defaultDate, revision = 0, hideLauncher = fal
           {securities.map(row => <option key={row.sym}>{row.sym}</option>)}</select></label>
         <div className="max-h-80 overflow-auto"><table className="mt-3 w-full text-sm"><thead><tr className="border-b text-left"><th className="p-2">Date</th><th className="p-2">Price</th><th className="p-2">Source</th></tr></thead>
           <tbody>{[...(registers.priceHist[history as keyof typeof registers.priceHist] ?? [])].sort((a, b) => b.date.localeCompare(a.date)).map((row, index) =>
-            <tr key={`${row.date}:${index}`} className="border-b"><td className="p-2">{row.date}</td><td className="p-2">{peso(row.price)}</td><td className="p-2">{row.src}</td></tr>)}</tbody></table>
+             <tr key={`${row.date}:${index}`} className="border-b"><td className="p-2">{row.date}</td><td className="p-2">{peso(row.price)}</td><td className="p-2">{row.source ?? row.src ?? "—"}</td></tr>)}</tbody></table>
           {!(registers.priceHist[history as keyof typeof registers.priceHist] ?? []).length && <p className="py-3 text-sm text-muted-foreground">No prices recorded.</p>}
         </div>
       </details>}

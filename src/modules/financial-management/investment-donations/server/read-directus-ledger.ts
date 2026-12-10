@@ -11,6 +11,12 @@ const historyRows = <T extends Record<string, unknown>>(rows: T[]) => rows.map(r
   before_state: row.before_state == null ? row.before_state : json(row.before_state),
   after_state: row.after_state == null ? row.after_state : json(row.after_state),
 }));
+const withMappingHealth = (registers: LedgerRegisters, journal: readonly Entry[]) => {
+  const mappings = registers.accountMappings ?? [];
+  const mapped = new Set(mappings.filter(row => row.coaCode).map(row => row.account));
+  const activeAccounts = new Set(journal.flatMap(entry => entry.lines.filter(line => line.dr || line.cr).map(line => line.acct)));
+  return { ...registers, unmappedAccounts: [...activeAccounts].filter(account => !mapped.has(account)).length };
+};
 
 export async function readDirectusLedger() {
   if (process.env.CGL_MYSQL_URL) {
@@ -23,7 +29,7 @@ export async function readDirectusLedger() {
         trx("cgl_master_events").select("*"), trx("cgl_audit_events").select("*"),
       ]);
       for (const entry of journal) validateLines(entry.lines);
-      return { journal: journal as Entry[], registers: withPeriodEvents(registers, periods, events) as LedgerRegisters,
+      return { journal: journal as Entry[], registers: withMappingHealth(withPeriodEvents(registers, periods, events) as LedgerRegisters, journal as Entry[]),
         masterEvents: historyRows(masterEvents as Record<string, unknown>[]) as MasterEvent[], auditEvents: historyRows(auditEvents as Record<string, unknown>[]) as AuditEvent[] };
     }, { isolationLevel: "repeatable read", readOnly: true });
   }
@@ -43,7 +49,7 @@ export async function readDirectusLedger() {
     // Do not carry a prior legal entity's immutable snapshot into the current
     // source when the snapshot already exists. CGL is an independent source;
     // its corporation identity is not compared to FM's company directory.
-    return { ...authoritative, masterEvents: authoritative.masterEvents ?? [], auditEvents: authoritative.auditEvents ?? [] };
+     return { ...authoritative, registers: withMappingHealth(authoritative.registers, authoritative.journal), masterEvents: authoritative.masterEvents ?? [], auditEvents: authoritative.auditEvents ?? [] };
   }
   const version = await ledgerRows(request, "cgl_storage_state", "id");
   if (Number(version[0]?.schema_version) !== 1) throw new Error("Normalized ledger migration is required.");
@@ -76,7 +82,7 @@ export async function readDirectusLedger() {
       reversedBy: reversals.get(row.id),
     };
   });
-  return { journal, registers, masterEvents: historyRows(masterEvents as Record<string, unknown>[]) as MasterEvent[],
+   return { journal, registers: withMappingHealth(registers, journal), masterEvents: historyRows(masterEvents as Record<string, unknown>[]) as MasterEvent[],
     auditEvents: historyRows(auditEvents as Record<string, unknown>[]) as AuditEvent[] };
 }
 // Source-sync marker: keep the Directus ledger reader in promotion deltas.

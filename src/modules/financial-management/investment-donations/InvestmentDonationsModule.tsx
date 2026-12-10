@@ -624,10 +624,10 @@ export default function InvestmentDonationsModule({ workspace, canPost, canRever
          {entrySelection?.startsWith("trade:") || entrySelection?.startsWith("capital:") ? <LedgerDialog open onOpenChange={open => { if (!open) closeEntry(); }}
            title={entrySelection === "prices" ? "Update security prices" : entrySelection?.startsWith("master:") ? `Add ${entrySelection.slice(7) === "holder" ? "stockholder" : entrySelection.slice(7)}` : ({ "capital:shareTransfer": "Record transfer of shares", "capital:subcollect": "Subscription payment", "capital:issueCertificate": "Issue stock certificate", "trade:buy": "Record purchase", "trade:sell": "Record sale", "trade:gift": "Securities gifts" } as Record<string, string>)[entrySelection ?? ""] ?? entryOptions.find(row => row.id === entrySelection)?.label ?? "New entry"} wide>
          {canPost && entrySelection?.startsWith("trade:") && <TradeForm key={`${entrySelection}:${giftLot ?? ""}`}
-             securities={registers.securities} lots={registers.lots} defaultDate={asOf} charities={registers.charities}
-            policy={policy} registers={approved ? registers : undefined} entries={entries} hideLauncher initialType={entrySelection.slice(6) as "buy" | "sell" | "gift"} initialLotId={giftLot} onClose={closeEntry} />}
+              securities={asOfRegisters.securities} lots={asOfRegisters.lots} defaultDate={asOf} charities={asOfRegisters.charities}
+             policy={policy} registers={approved ? asOfRegisters : undefined} entries={entries} hideLauncher initialType={entrySelection.slice(6) as "buy" | "sell" | "gift"} initialLotId={giftLot} onClose={closeEntry} />}
           {entrySelection === "trade:gift" && !canPost && <Card><CardContent className="pt-6"><p className="text-sm text-muted-foreground">Gift shares is ready to open, but posting is locked until the transactional posting service is available and you have prepare permission.</p></CardContent></Card>}
-         {canPost && entrySelection?.startsWith("capital:") && <CapitalActions key={`${entrySelection}:${rowTarget ?? ""}`} registers={registers} defaultDate={asOf}
+          {canPost && entrySelection?.startsWith("capital:") && <CapitalActions key={`${entrySelection}:${rowTarget ?? ""}`} registers={asOfRegisters} defaultDate={asOf}
            entries={entries} hideLauncher initialType={entrySelection.slice(8) as CapitalOperation} initialTarget={rowTarget} onClose={closeEntry} />}
          </LedgerDialog> : null}
           {filingEntry && <LedgerDialog open onOpenChange={open => { if (!open) setFilingEntry(null); }} title={`Record filing for JE-${filingEntry.no}`}><TaxFilingForm entry={filingEntry} defaultDate={fallbackAsOf} existing={asOfDocuments?.[filingEntry.id] ?? asOfDocuments?.[`journal:${filingEntry.no}`]} onSaved={() => setFilingEntry(null)} /></LedgerDialog>}
@@ -821,7 +821,7 @@ export default function InvestmentDonationsModule({ workspace, canPost, canRever
                <p className="text-sm text-muted-foreground">Sec. 34(H): property deductions use acquisition cost, not market value. Figures exclude broker costs and are estimates for review.</p>
               <Grid headers={["Lot", "Acquired", "Units", "Market value", "Gain", "Tax if sold", "Deduction if gifted", "Deduction if sold & cash given", "Action"]}
                  rows={[...candidates].sort((a, b) => { const overweight = (id: string) => allocation.some(group => group.id === id && group.actual > group.target + group.band); return Number(overweight(b.security.cls)) - Number(overweight(a.security.cls)) || a.lot.date.localeCompare(b.lot.date); }).map(row => [<div key={row.lot.id}>{row.lot.sym}<p className="text-xs text-muted-foreground">{friendlyTaxClass(row.security.taxClass)}</p>{allocation.some(group => group.id === row.security.cls && group.actual > group.target + group.band) && <StatusBadge status="Overweight" tone="warning" />}</div>, row.lot.date, row.lot.openQty.toLocaleString(), peso(row.fairValue), <div key="gain">{peso(row.gain)}<p className="text-xs">{(row.cost ? row.gain / row.cost * 100 : 0).toFixed(1)}%</p></div>, peso(row.tax), peso(row.cost), peso(row.cashDeduction),
-                   <Button key={row.lot.id} size="sm" variant="outline" disabled={!canPost || !eligibleOrganizations.length} onClick={() => { chooseEntry("trade:gift"); setGiftLot(row.lot.id); }}>Gift shares</Button>])} />
+                    <div key={row.lot.id} className="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={!canPost} onClick={() => { chooseEntry("trade:sell"); setGiftLot(row.lot.id); }}>Sell</Button><Button size="sm" variant="outline" disabled={!canPost || !eligibleOrganizations.length} onClick={() => { chooseEntry("trade:gift"); setGiftLot(row.lot.id); }}>Gift shares</Button></div>])} />
              </CardContent></Card>
            </Panel><Panel active={activeTab === 3}>
              <Card><CardHeader><CardTitle>Securities and price history</CardTitle></CardHeader><CardContent>
@@ -1210,7 +1210,7 @@ export default function InvestmentDonationsModule({ workspace, canPost, canRever
                  history={annualHistory?.filter(row => row.fiscal_start === reviewStart)} />
         </CardContent></Card>}
          {section === "Policy & targets" && <Policy registers={registers} entries={entries} canEdit={canPost && approved}
-           dataTools={<DataTools maintenanceEnabled={registers.dataToolsEnabled} canExport={registers.canExportFullLedger} unmappedAccounts={[...new Set(entries.flatMap(entry => entry.lines.filter(line => line.dr || line.cr).map(line => line.acct)))].filter(code => !(registers.accountMappings as { account: string; coaCode?: string }[] | undefined)?.some(mapping => mapping.account === code && mapping.coaCode)).length} />} />}
+           dataTools={<DataTools maintenanceEnabled={registers.dataToolsEnabled} canExport={registers.canExportFullLedger} unmappedAccounts={registers.unmappedAccounts ?? [...new Set(entries.flatMap(entry => entry.lines.filter(line => line.dr || line.cr).map(line => line.acct)))].filter(code => !(registers.accountMappings as { account: string; coaCode?: string }[] | undefined)?.some(mapping => mapping.account === code && mapping.coaCode)).length} />} />}
       </section>
   </main>;
 }

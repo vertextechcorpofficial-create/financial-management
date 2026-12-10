@@ -36,8 +36,8 @@ export function CapitalActions({ registers, defaultDate, entries, revision = 0, 
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string }>();
   const active = registers.certs.filter(row => certificateActiveAt(row, date));
   const sellers = registers.holders.filter(row => row.active !== false && !row.inactive && active.some(cert => cert.holderId === row.id));
-  const reversible = registers.transfers.filter(row => !row.voidedAt);
-  const payable = registers.dividends.filter(row => !row.paidAt && !row.cancelled);
+  const reversible = registers.transfers.filter(row => row.date <= date && !row.voidedAt);
+  const payable = registers.dividends.filter(row => row.date <= date && !row.paidAt && !row.cancelled);
   const subscriptions = registers.subs.filter(row => !("cancelled" in row && row.cancelled) && row.date <= date);
   const outstanding = subscriptions.filter(row => !entries || balance(entries, "3020", row.id, date) > 0.004);
   const ready = subscriptions.filter(row => !row.issuedAt && (!entries || balance(entries, "3020", row.id, date) <= 0.004));

@@ -152,8 +152,13 @@ export function Policy({ registers, revision = 0, entries = [], canEdit = true, 
               {field.key === "fyStart" && fiscalLocked && <span className="text-sm text-muted-foreground">Locked after a year-end close; a change of accounting period requires BIR approval.</span>}
             </label>)}
             {tab === "Corporation" && <><label>Reporting currency<Input disabled value="PHP - Philippine peso" /></label><label>Accounting basis<Input disabled value="Accrual" /></label></>}
-          </fieldset>
-           <Button type="submit" disabled={saving || !canEdit} title={!canEdit ? "Approval permission or the posting source is unavailable." : undefined}><Save className="h-4 w-4" aria-hidden="true" />Save {tab === "Corporation" ? "document control" : tab.toLowerCase()} policy</Button>
+           </fieldset>
+           {tab === "Tax" && <section className="grid gap-3 border-t pt-4 sm:grid-cols-3">
+             <label>Rate-change effective date<Input name="rateEffectiveDate" type="date" /></label>
+             <label>Supporting law / BIR issuance reference<Input name="rateReference" maxLength={200} placeholder="RMC, RR, law or board file" /></label>
+             <label>Approval reference<Input name="rateApprovalReference" maxLength={200} placeholder="Approval or minutes reference" /></label>
+           </section>}
+            <Button type="submit" disabled={saving || !canEdit} title={!canEdit ? "Approval permission or the posting source is unavailable." : undefined}><Save className="h-4 w-4" aria-hidden="true" />Save {tab === "Corporation" ? "document control" : tab.toLowerCase()} policy</Button>
         </form>}
         {tab === "Corporation" && <form key={`corp:${revisions?.corp ?? revision}`} onSubmit={event => save(event, "corp")} className="space-y-3 border-t pt-4">
           <fieldset disabled={!canEdit || saving} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"><legend className="mb-3 font-medium">Articles of incorporation</legend>
@@ -181,11 +186,6 @@ export function Policy({ registers, revision = 0, entries = [], canEdit = true, 
         </form>}
          {tab === "Tax" && <>
            <p className="text-sm text-muted-foreground">Defaults reflect a domestic corporation. Change statutory rates only for a verified law or BIR issuance. Each changed rate requires an effective date, supporting issuance reference, and approval reference; postings resolve the rate by transaction date.</p>
-           <section className="grid gap-3 border-t pt-4 sm:grid-cols-3">
-             <label>Rate-change effective date<Input name="rateEffectiveDate" type="date" /></label>
-             <label>Supporting law / BIR issuance reference<Input name="rateReference" maxLength={200} placeholder="RMC, RR, law or board file" /></label>
-             <label>Approval reference<Input name="rateApprovalReference" maxLength={200} placeholder="Approval or minutes reference" /></label>
-           </section>
            {statutoryRateKeys.some(key => rateHistoryFor(registers.policy, key).length) && <section className="overflow-x-auto border-t pt-4">
              <h3 className="mb-2 font-medium">Recorded statutory-rate history</h3>
              <table className="w-full text-sm"><thead><tr className="border-b text-left"><th className="p-2">Rate</th><th className="p-2">Effective</th><th className="p-2">Value</th><th className="p-2">Supporting reference</th><th className="p-2">Approval reference</th></tr></thead>

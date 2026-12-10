@@ -26,6 +26,7 @@ export type LedgerRegisters = Omit<Pick<typeof sample, typeof registerKeys[numbe
   calls?: { id: string; subId: string; date: string; dueDate: string; boardRef: string }[];
   capitalIncreases?: CapitalIncrease[];
   accountMappings?: { id: string; account: string; coaCode?: string; description?: string }[];
+  unmappedAccounts?: number;
   masterRevisions?: Record<string, number>;
   settingsLocks?: { fyStart: boolean; par: boolean };
   dataToolsEnabled?: boolean;
