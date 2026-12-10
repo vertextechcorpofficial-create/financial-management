@@ -22,7 +22,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatCurrency, formatNumber } from "@/lib/utils";
 
 import { phtDisplayDate, phtDisplayDateStamp, toPhtDateString } from "../pht";
-import { toneClass } from "../constants";
+import { statusLabel, toneClass } from "../constants";
 import { fetchDepositSlip } from "../providers/depositApi";
 import { DateField } from "./DateField";
 import { StatusBadge } from "./StatusBadge";
@@ -280,16 +280,24 @@ export function SlipDetailDialog({ slip, open, isSaving, onOpenChange, onCancel,
                               <p className="mt-0.5 text-[11px] text-muted-foreground">
                                 {item.checkStatus === "RETURNED" ? "Bounced" : item.checkStatus.replace(/_/g, " ").toLowerCase()}
                               </p>
+                            ) : item.assetType === "CHECK" ? (
+                              <p className="mt-0.5 text-[11px] text-muted-foreground">{statusLabel(item.lineStatus)}</p>
                             ) : null}
                           </TableCell>
                           <TableCell className="text-sm">
                             <p className="truncate font-mono" title={item.documentNumber}>
                               {item.documentNumber}
                             </p>
-                            {item.checkNo ? (
+                            {item.assetType === "CHECK" && item.checkNo && item.checkNo !== item.documentNumber ? (
                               <p className="truncate text-[11px] text-muted-foreground" title={item.checkNo}>
                                 Check {item.checkNo}
                               </p>
+                            ) : null}
+                            {item.assetType === "CHECK" && !item.checkNo ? (
+                              <p className="text-[11px] text-muted-foreground">Check number not on the slip line</p>
+                            ) : null}
+                            {item.legacy ? (
+                              <p className="text-[11px] text-muted-foreground">Legacy line - prepared before receipt links</p>
                             ) : null}
                           </TableCell>
                           <TableCell className="text-sm">

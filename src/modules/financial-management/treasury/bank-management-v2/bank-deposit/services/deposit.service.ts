@@ -741,7 +741,9 @@ async function loadSlipItems(slipIds: number[]): Promise<Map<number, DepositSlip
       assetType: isCheck ? "CHECK" : "CASH",
       methodLabel: resolvedLabel,
       documentNumber: legacy
-        ? matchedCheck?.check_no || depositNo || "Legacy line — prepared before receipt links"
+        ? isCheck
+          ? matchedCheck?.check_no || link.check_no || "No check number recorded"
+          : "No receipt recorded"
         : parent?.collection_receipt_no || parent?.docNo || "No receipt recorded",
       checkNo: link.check_no ?? matchedCheck?.check_no ?? null,
       customer: resolvedCustomer,
