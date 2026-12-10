@@ -109,7 +109,10 @@ export default function SettlementCommandCenter({ id, onClose, onChanged, autoAd
 
     const [adjOpen, setAdjOpen] = useState(false);
     const [choosingOverage, setChoosingOverage] = useState(false);
-    const [pendingOverage, setPendingOverage] = useState<{ invoiceId: number; sourceId: string; gross: number } | null>(null);
+    const [pendingOverage, setPendingOverage] = useState<{
+        invoiceId: number; sourceId: string; gross: number;
+        reallocation?: { additional: number; appliedAfter: number };
+    } | null>(null);
     const [adjCoaId, setAdjCoaId] = useState<number | "">("");
     const [adjCoaOpen, setAdjCoaOpen] = useState(false);
     const [adjFindingId, setAdjFindingId] = useState<number | "">("");
@@ -397,16 +400,22 @@ export default function SettlementCommandCenter({ id, onClose, onChanged, autoAd
     const isPouchBalanced = Math.abs(remainingToAllocate) <= 0;
     const isCommitReady = isPouchBalanced && isCartBalanced;
     const canRecordOverage = cartInvoices.length > 0 && isCartBalanced && remainingToAllocate > 0;
-    const overageChoices = canRecordOverage ? cartInvoices.flatMap(invoice => wallet.flatMap(source => {
+    const overageChoices = canRecordOverage || overAllocatedInvoice ? cartInvoices.flatMap(invoice => wallet.flatMap(source => {
         if (source.type !== "CASH" && source.type !== "CHECK") return [];
         const applied = allocations.find(item => item.invoiceId === invoice.id && item.sourceTempId === source.id)?.amountApplied ?? 0;
         if (applied <= 0) return [];
-        const additional = Math.min(remainingToAllocate, getSourceAllocationCapacity(source.originalAmount, getUsedAmount(source.id)));
-        if (additional <= 0) return [];
+        const appliedAfter = getInvoiceRequiredBalance(invoice);
+        const invoiceExcess = roundCurrency(getInvoiceApplied(invoice.id) - appliedAfter);
+        const used = getUsedAmount(source.id);
+        const additional = overAllocatedInvoice
+            ? invoiceExcess
+            : Math.min(remainingToAllocate, getSourceAllocationCapacity(source.originalAmount, used));
+        if (additional <= 0 || (overAllocatedInvoice && (additional > applied || used > roundCurrency(source.originalAmount)))) return [];
         const existing = wallet.find(item => item.invoiceId === invoice.id && item.overageSourceId === source.id)?.originalAmount ?? 0;
         const excess = roundCurrency(existing + additional);
         return [{ invoiceId: invoice.id, invoiceNo: invoice.invoiceNo, sourceId: source.id, sourceLabel: source.label,
-            gross: roundCurrency(applied + excess), excess, additional }];
+            gross: roundCurrency(applied + (overAllocatedInvoice ? existing : excess)), excess, additional,
+            reallocation: overAllocatedInvoice ? { additional, appliedAfter } : undefined }];
     })) : [];
     const cartBalanceMessage = underAllocatedInvoice
         ? `Invoice ${underAllocatedInvoice.invoiceNo} still has ₱${(
@@ -459,7 +468,17 @@ export default function SettlementCommandCenter({ id, onClose, onChanged, autoAd
         if (adjBalanceType === 1 && !pendingOverage) return toast.error("Use the invoice’s cash or check line to record an overage.");
         setIsCreatingAdj(true);
         if (pendingOverage) {
-            const { invoiceId, sourceId, gross } = pendingOverage;
+            const { invoiceId, sourceId, gross, reallocation } = pendingOverage;
+            if (reallocation && !overageChoices.some(choice => choice.invoiceId === invoiceId && choice.sourceId === sourceId
+                && choice.gross === gross && choice.excess === parsedAmount
+                && choice.reallocation?.additional === reallocation.additional
+                && choice.reallocation.appliedAfter === reallocation.appliedAfter)) {
+                toast.error("The invoice or funding source changed. Reopen Record Overage to review the current amounts.");
+                setPendingOverage(null);
+                setAdjOpen(false);
+                setIsCreatingAdj(false);
+                return;
+            }
             if (!handleAllocate(invoiceId, sourceId, gross, { findingId: validFindingId, expectedExcess: parsedAmount })) {
                 setIsCreatingAdj(false);
                 return;
@@ -480,19 +499,30 @@ export default function SettlementCommandCenter({ id, onClose, onChanged, autoAd
         setEwtOpen(false); setGlobalEwtAmount(""); setGlobalEwtRef("");
     };
 
-    const openOverage = (invoiceId: number, sourceId: string, gross: number, excess: number) => {
+    const openOverage = (invoiceId: number, sourceId: string, gross: number, excess: number,
+        reallocation?: { additional: number; appliedAfter: number }) => {
         setChoosingOverage(false);
-        setPendingOverage({ invoiceId, sourceId, gross });
+        setPendingOverage({ invoiceId, sourceId, gross, reallocation });
         setAdjInvoiceId(invoiceId); setAdjBalanceType(1); setAdjAmount(excess.toFixed(3));
         setAdjCoaId(""); setAdjFindingId(""); setAdjRemarks("Overage"); setAdjOpen(true);
     };
 
     const handleAutoBalance = () => {
         setPendingOverage(null);
-        if (remainingToAllocate > 0) {
+        if (overAllocatedInvoice || remainingToAllocate > 0) {
+            if (overAllocatedInvoice) {
+                const activeChoices = overageChoices.filter(choice => choice.invoiceId === activeInvoiceId);
+                const choices = activeChoices.length > 0 ? activeChoices : overageChoices;
+                if (choices.length === 1) {
+                    const { invoiceId, sourceId, gross, excess, reallocation } = choices[0];
+                    setActiveInvoiceId(invoiceId);
+                    openOverage(invoiceId, sourceId, gross, excess, reallocation);
+                    return;
+                }
+            }
             const invoiceId = activeInvoiceId ?? (cartInvoices.length === 1 ? cartInvoices[0].id : null);
             const selected = overageChoices.filter(choice => choice.invoiceId === invoiceId);
-            if (selected.length === 1 && selected[0].additional === remainingToAllocate) {
+            if (!overAllocatedInvoice && selected.length === 1 && selected[0].additional === remainingToAllocate) {
                 const { invoiceId, sourceId, gross, excess } = selected[0];
                 setActiveInvoiceId(invoiceId);
                 openOverage(invoiceId, sourceId, gross, excess);
@@ -614,9 +644,9 @@ export default function SettlementCommandCenter({ id, onClose, onChanged, autoAd
                 </div>
 
                 <div className="flex items-center gap-2 w-full lg:w-auto shrink-0">
-                    {!isPosted && Math.abs(remainingToAllocate) > 0 && (
-                        <Button onClick={handleAutoBalance} disabled={isSubmitting || isSuccess || (remainingToAllocate > 0 && !canRecordOverage)} variant="outline" size="sm" className="flex-1 lg:flex-none font-black text-[10px] uppercase tracking-widest shadow-sm border-orange-500 text-orange-600 hover:bg-orange-50 h-8">
-                            <Wand2 size={12} className="mr-1.5"/> {canRecordOverage ? "Record Overage" : "Auto-Balance"}
+                    {!isPosted && (overAllocatedInvoice || Math.abs(remainingToAllocate) > 0) && (
+                        <Button onClick={handleAutoBalance} disabled={isSubmitting || isSuccess || (!overAllocatedInvoice && remainingToAllocate > 0 && !canRecordOverage)} variant="outline" size="sm" className="flex-1 lg:flex-none font-black text-[10px] uppercase tracking-widest shadow-sm border-orange-500 text-orange-600 hover:bg-orange-50 h-8">
+                            <Wand2 size={12} className="mr-1.5"/> {overAllocatedInvoice || canRecordOverage ? "Record Overage" : "Auto-Balance"}
                         </Button>
                     )}
 
@@ -704,12 +734,12 @@ export default function SettlementCommandCenter({ id, onClose, onChanged, autoAd
                                                 {choosingOverage ? <div className="space-y-2">
                                                     <h4 className="font-semibold">Choose an invoice and funding source</h4>
                                                     {overageChoices.length === 0 ? <p className="text-xs text-muted-foreground">
-                                                        No allocated cash or check line has funds left. Use the invoice&apos;s cash or check input to review the excess for the correct source.
+                                                        {overAllocatedInvoice ? "No cash or check allocation can cover the full excess. Correct the invoice allocations before recording an overage." : "No allocated cash or check line has funds left. Use the invoice's cash or check input to review the excess for the correct source."}
                                                     </p> : <ul className="max-h-56 space-y-1 overflow-y-auto">
                                                         {overageChoices.map(choice => <li key={choice.invoiceId + ":" + choice.sourceId}>
                                                             <Button type="button" variant="outline" className="h-auto w-full justify-start whitespace-normal text-left" onClick={() => {
                                                                 setActiveInvoiceId(choice.invoiceId);
-                                                                openOverage(choice.invoiceId, choice.sourceId, choice.gross, choice.excess);
+                                                                openOverage(choice.invoiceId, choice.sourceId, choice.gross, choice.excess, choice.reallocation);
                                                             }}>
                                                                 {choice.invoiceNo} &middot; {choice.sourceLabel} &middot; &#8369;{formatSettlementAmount(choice.additional)}
                                                             </Button>
@@ -731,6 +761,10 @@ export default function SettlementCommandCenter({ id, onClose, onChanged, autoAd
                                                     <div className="flex flex-col gap-1"><label className="text-[9px] font-black text-muted-foreground uppercase tracking-widest">Amount (₱)</label><Input type="number" step={SETTLEMENT_STEP} placeholder="0.000" readOnly={Boolean(pendingOverage)} value={adjAmount} onChange={(e) => setAdjAmount(e.target.value)} className="h-7 text-xs"/></div>
                                                     {pendingOverage ? <p className="text-xs">Invoice {cartInvoices.find(invoice => invoice.id === pendingOverage.invoiceId)?.invoiceNo} &middot; {wallet.find(source => source.id === pendingOverage.sourceId)?.label}</p> :
                                                         <div className="flex flex-col gap-1"><label className="text-[9px] font-black text-muted-foreground uppercase tracking-widest">Remarks</label><Input placeholder="Reason for variance" value={adjRemarks} onChange={(e) => setAdjRemarks(e.target.value)} className="h-7 text-xs"/></div>}
+                                                    {pendingOverage?.reallocation && <p className="text-xs">
+                                                        Move ₱{formatSettlementAmount(pendingOverage.reallocation.additional)} to overage.
+                                                        {" "}Applying now will be ₱{formatSettlementAmount(pendingOverage.reallocation.appliedAfter)}.
+                                                    </p>}
                                                     <Button className="w-full mt-1 h-7 text-[9px] font-black uppercase tracking-widest bg-purple-600 hover:bg-purple-700 text-white" disabled={!adjFindingId || (parseSettlementAmount(adjAmount) ?? 0) <= 0 || isCreatingAdj} onClick={handleCreateAdjustment}>{isCreatingAdj ? <Loader2 size={12} className="animate-spin"/> : pendingOverage ? "Confirm overage" : "Inject into Pouch"}</Button>
                                                     {pendingOverage && <Button type="button" variant="ghost" size="sm" onClick={() => { setPendingOverage(null); setAdjOpen(false); }}>Cancel</Button>}
                                                 </div>
