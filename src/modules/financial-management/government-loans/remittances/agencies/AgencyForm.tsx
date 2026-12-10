@@ -200,57 +200,61 @@ export function AgencyForm({ agency, onCancel, onSaved, onReload }: {
               <Button type="button" variant="outline" size="sm" onClick={addRow}>+ Add Line Item</Button>
             </div>
             {fieldError("programPolicies") && <p role="alert" className="text-xs text-destructive">{fieldError("programPolicies")}</p>}
-            <div className="overflow-x-auto rounded-lg border">
-              <Table className="min-w-[1180px]">
-                <TableHeader><TableRow>{[
-                  "Loan Type / Program", "Reference Example", "Payment Reference Label", "Payout Options",
-                  "Remittance Deadline", "Deadline Day", "Late-Payment Penalty", "Penalty Rate (%)", "Reminder Days", "",
-                ].map(label => <TableHead key={label || "actions"}>{label}</TableHead>)}</TableRow></TableHeader>
-                <TableBody>{rows.map((row, index) => <TableRow key={index}>
+            <div className="rounded-lg border">
+              <Table className="table-fixed">
+                <TableHeader><TableRow>
+                  <TableHead className="w-[22%]">Program &amp; payout</TableHead>
+                  <TableHead className="w-[22%]">References</TableHead>
+                  <TableHead className="w-[20%]">Remittance deadline</TableHead>
+                  <TableHead className="w-[20%]">Late-payment penalty</TableHead>
+                  <TableHead className="w-[9%]">Reminder</TableHead>
+                  <TableHead className="w-[7%] text-right">Actions</TableHead>
+                </TableRow></TableHeader>
+                <TableBody>{rows.map((row, index) => <TableRow key={index} className="align-top">
                   <TableCell>
-                    <Input aria-label={`Loan program ${index + 1}`} value={row.program} maxLength={160} required
-                      onChange={event => update(index, { program: event.target.value })} />
+                    <div className="flex flex-col gap-1.5">
+                      <Input className="h-8 w-full text-xs" aria-label={`Loan program ${index + 1}`} value={row.program} maxLength={160} required
+                        placeholder="Loan type / program" onChange={event => update(index, { program: event.target.value })} />
+                      <Input className="h-8 w-full text-xs" aria-label={`Payout options ${index + 1}`} value={row.payoutOptions} maxLength={500}
+                        placeholder="Payout options (comma-separated)" onChange={event => update(index, { payoutOptions: event.target.value })} />
+                    </div>
                   </TableCell>
                   <TableCell>
-                    <Input aria-label={`Reference example ${index + 1}`} value={row.referenceExample} maxLength={160}
-                      placeholder="As printed on the notice" onChange={event => update(index, { referenceExample: event.target.value })} />
+                    <div className="flex flex-col gap-1.5">
+                      <Input className="h-8 w-full text-xs" aria-label={`Reference example ${index + 1}`} value={row.referenceExample} maxLength={160}
+                        placeholder="Reference example" onChange={event => update(index, { referenceExample: event.target.value })} />
+                      <Input className="h-8 w-full text-xs" aria-label={`Payment reference label ${index + 1}`} value={row.paymentReferenceLabel} maxLength={80}
+                        placeholder="Payment reference label" onChange={event => update(index, { paymentReferenceLabel: event.target.value })} />
+                    </div>
                   </TableCell>
                   <TableCell>
-                    <Input aria-label={`Payment reference label ${index + 1}`} value={row.paymentReferenceLabel} maxLength={80}
-                      onChange={event => update(index, { paymentReferenceLabel: event.target.value })} />
+                    <div className="flex gap-1">
+                      <NativeSelect className="h-8 min-w-0 flex-1 text-xs" aria-label={`Remittance deadline ${index + 1}`} value={row.deadlineRule}
+                        onChange={event => update(index, { deadlineRule: event.target.value })}>
+                        <option value="">Choose deadline</option>{choices(DEADLINE_RULES)}
+                      </NativeSelect>
+                      <Input className="h-8 w-14 shrink-0 text-xs" aria-label={`Deadline day ${index + 1}`} type="number" min={1} max={28} step={1}
+                        value={row.deadlineDay} disabled={row.deadlineRule !== "FIXED_DAY"} placeholder="Day"
+                        onChange={event => update(index, { deadlineDay: event.target.value })} />
+                    </div>
                   </TableCell>
                   <TableCell>
-                    <Input aria-label={`Payout options ${index + 1}`} value={row.payoutOptions} maxLength={500}
-                      placeholder="Comma-separated" onChange={event => update(index, { payoutOptions: event.target.value })} />
+                    <div className="flex gap-1">
+                      <NativeSelect className="h-8 min-w-0 flex-1 text-xs" aria-label={`Late-payment penalty ${index + 1}`} value={row.penaltyBasis}
+                        onChange={event => update(index, { penaltyBasis: event.target.value })}>
+                        <option value="">Choose penalty</option>{choices(PENALTY_BASES)}
+                      </NativeSelect>
+                      <Input className="h-8 w-16 shrink-0 text-xs" aria-label={`Penalty rate ${index + 1}`} type="number" min={0.01} step={0.01}
+                        value={row.penaltyRatePercent} disabled={row.penaltyBasis === "NONE" || row.penaltyBasis === ""} placeholder="Rate"
+                        onChange={event => update(index, { penaltyRatePercent: event.target.value })} />
+                    </div>
                   </TableCell>
                   <TableCell>
-                    <NativeSelect aria-label={`Remittance deadline ${index + 1}`} value={row.deadlineRule}
-                      onChange={event => update(index, { deadlineRule: event.target.value })}>
-                      <option value="">Choose deadline</option>{choices(DEADLINE_RULES)}
-                    </NativeSelect>
+                    <Input className="h-8 text-xs" aria-label={`Reminder days ${index + 1}`} type="number" min={0} max={30} step={1}
+                      value={row.reminderDays} placeholder="Days" onChange={event => update(index, { reminderDays: event.target.value })} />
                   </TableCell>
-                  <TableCell>
-                    <Input aria-label={`Deadline day ${index + 1}`} type="number" min={1} max={28} step={1}
-                      value={row.deadlineDay} disabled={row.deadlineRule !== "FIXED_DAY"}
-                      onChange={event => update(index, { deadlineDay: event.target.value })} />
-                  </TableCell>
-                  <TableCell>
-                    <NativeSelect aria-label={`Late-payment penalty ${index + 1}`} value={row.penaltyBasis}
-                      onChange={event => update(index, { penaltyBasis: event.target.value })}>
-                      <option value="">Choose penalty</option>{choices(PENALTY_BASES)}
-                    </NativeSelect>
-                  </TableCell>
-                  <TableCell>
-                    <Input aria-label={`Penalty rate ${index + 1}`} type="number" min={0.01} step={0.01}
-                      value={row.penaltyRatePercent} disabled={row.penaltyBasis === "NONE" || row.penaltyBasis === ""}
-                      onChange={event => update(index, { penaltyRatePercent: event.target.value })} />
-                  </TableCell>
-                  <TableCell>
-                    <Input aria-label={`Reminder days ${index + 1}`} type="number" min={0} max={30} step={1}
-                      value={row.reminderDays} onChange={event => update(index, { reminderDays: event.target.value })} />
-                  </TableCell>
-                  <TableCell>
-                    <Button type="button" variant="ghost" size="sm" disabled={rows.length === 1}
+                  <TableCell className="text-right">
+                    <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs" disabled={rows.length === 1}
                       onClick={() => removeRow(index)}>Remove</Button>
                   </TableCell>
                 </TableRow>)}</TableBody>

@@ -60,6 +60,8 @@ function ReplenishmentEditor({ fund, initial, changed, reload }: { fund: Repleni
   const [draft, setDraft] = useState(initial.record), [confirming, setConfirming] = useState(false);
   const [fileBusy, setFileBusy] = useState(false), [fileError, setFileError] = useState<Error | null>(null);
   const failedUpload = useRef<{ file: File; requestId: string; version: number; id: number } | null>(null), fileInput = useRef<HTMLInputElement>(null);
+  const [failedUploadJob, setFailedUploadJob] = useState<{ file: File; requestId: string; version: number; id: number } | null>(null);
+  const syncFailedUpload = (job: { file: File; requestId: string; version: number; id: number } | null) => { failedUpload.current = job; setFailedUploadJob(job); };
   const command = useReplenishmentCommand(), preview = useReplenishmentRead<ReplenishmentPreview>(`funds/${fund.id}/preview`, 300);
   const refreshPreview = preview.refresh;
   useEffect(() => { refreshPreview(); }, [fund.version, refreshPreview]);
@@ -80,9 +82,9 @@ function ReplenishmentEditor({ fund, initial, changed, reload }: { fund: Repleni
     let current = retry ? draft : persisted || await save(); if (!current) return;
     setFileBusy(true); setFileError(null);
     if (!retry) try { current = await replenishmentApi<ReplenishmentRequest>(`requests/${current.id}`); } catch (cause) { setFileError(cause instanceof Error ? cause : new Error("Unable to reload document status.")); setFileBusy(false); return; }
-    const job = retry || { requestId: onboardingRequestId(), version: current.version, id: current.id }; failedUpload.current = { ...job, file };
+    const job = retry || { requestId: onboardingRequestId(), version: current.version, id: current.id }; syncFailedUpload({ ...job, file });
     const form = new FormData(); form.set("file", file); form.set("requestId", job.requestId); form.set("version", String(job.version));
-    try { await replenishmentApi(`requests/${job.id}/attachments`, { method: "POST", body: form }); failedUpload.current = null; }
+    try { await replenishmentApi(`requests/${job.id}/attachments`, { method: "POST", body: form }); syncFailedUpload(null); }
     catch (cause) { setFileError(cause instanceof Error ? cause : new Error("File upload failed. Retry or remove the pending upload.")); }
     finally { try { setDraft(await replenishmentApi<ReplenishmentRequest>(`requests/${job.id}`)); } catch { setFileError(new Error("Unable to reload document status. Refresh before continuing.")); } setFileBusy(false); }
   }
@@ -94,7 +96,7 @@ function ReplenishmentEditor({ fund, initial, changed, reload }: { fund: Repleni
   async function remove(file: number) {
     if (!draft) return;
     const result = await command.run(`requests/${draft.id}/attachments/${file}/remove`, "POST", { version: draft.version });
-    if (result) { try { setDraft(await replenishmentApi<ReplenishmentRequest>(`requests/${draft.id}`)); if (failedUpload.current) failedUpload.current = null; } catch (cause) { setFileError(cause instanceof Error ? cause : new Error("Refresh the document status.")); } }
+    if (result) { try { setDraft(await replenishmentApi<ReplenishmentRequest>(`requests/${draft.id}`)); if (failedUpload.current) syncFailedUpload(null); } catch (cause) { setFileError(cause instanceof Error ? cause : new Error("Refresh the document status.")); } }
   }
   const p = preview.data, reconciliation = p?.reconciliation ?? null, count = p && reconciliation?.countId && reconciliation.current ? p.countedCash : "";
   const excluded = excludedAdjustments(reconciliation), excludedLabel = excluded.length ? exclusionLabel(excluded) : "", includedTotal = varianceTotal(includedAdjustments(reconciliation));
@@ -108,7 +110,7 @@ function ReplenishmentEditor({ fund, initial, changed, reload }: { fund: Repleni
     {!initial.pending && initial.last?.state === "REJECTED" && <OnboardingFeedback tone="warning" title={`${initial.last.docNo} was rejected`}>{initial.last.decisionReason}. Correct the vouchers in Disbursement or attach the requested documents, then submit again.</OnboardingFeedback>}
     <div className="space-y-2"><p className="text-sm font-medium">Supporting documents</p><p className="text-xs text-muted-foreground">JPG, PNG, or PDF. Maximum 5 MB per file. Documents are optional.</p><input ref={fileInput} hidden type="file" multiple accept="image/jpeg,image/png,application/pdf" disabled={busy || Boolean(initial.pending)} onChange={event => { const files = Array.from(event.target.files || []); event.target.value = ""; void uploadFiles(files); }} /><Button variant="outline" size="sm" disabled={busy || Boolean(initial.pending)} onClick={() => fileInput.current?.click()}>Attach documents</Button>
       {!draft?.attachments.length && <p className="text-sm text-muted-foreground">No documents attached.</p>}{draft?.attachments.map(file => <div key={file.id} className="flex flex-wrap items-center gap-2 rounded-md border p-2 text-sm"><span className="min-w-0 flex-1 break-words">{file.filename} - {(file.fileSize / 1024).toFixed(0)} KB{file.state !== "READY" ? " - Upload incomplete" : ""}</span>{file.state === "READY" && <><a className="underline" target="_blank" rel="noreferrer" href={`${REPLENISHMENT_API}/requests/${draft.id}/attachments/${file.id}?view=preview`}>View</a><a className="underline" href={`${REPLENISHMENT_API}/requests/${draft.id}/attachments/${file.id}`}>Download</a></>}<Button variant="ghost" size="sm" disabled={busy} onClick={() => void remove(file.id)}>Remove</Button></div>)}</div>
-    <ErrorBox error={fileError} retry={failedUpload.current ? () => { const job = failedUpload.current; if (job) void upload(job.file, job); } : undefined} title="Document action failed" />
+    <ErrorBox error={fileError} retry={failedUploadJob ? () => void upload(failedUploadJob.file, failedUploadJob) : undefined} title="Document action failed" />
     <ErrorBox error={command.error} retry={command.error instanceof OnboardingError && command.error.status < 500 ? undefined : () => { void command.retry().then(result => { if (result) reload(); }); }} />
     <ErrorBox error={preview.error} retry={preview.refresh} title="Unable to update the replenishment preview" />
     {preview.refreshing && <p role="status" className="text-xs text-muted-foreground">Updating preview...</p>}

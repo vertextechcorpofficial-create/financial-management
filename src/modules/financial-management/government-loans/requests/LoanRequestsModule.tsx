@@ -2,17 +2,18 @@
 
 import { useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
-import { useEffect, useState, type ComponentType } from "react";
-import { CheckCircle2, Clock3, FileText, Plus, RotateCcw, Search, SearchX } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Plus, Search, SearchX } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { dateTime, peso } from "@/modules/financial-management/cooperative/members/format";
-import { EmptyState, MetricButton, MetricCard, MetricCardsSkeleton, DetailSkeleton, PersonAvatar, StatusChip, TableRowsSkeleton } from "../components/ui";
+import { EmptyState, DetailSkeleton, PersonAvatar, StatusChip, TableRowsSkeleton } from "../components/ui";
 import { employeeRequestApi, staffRequestApi } from "./request-api";
 import {
   applicationPageSizes, requestSorts, requestStatusLabels, requestViews,
@@ -71,16 +72,6 @@ function LoadError({ message, retry }: { message: string; retry: () => void }) {
   </div>;
 }
 
-function SummaryCard({ label, value, active, onClick, icon, tone, ringClass, detail }: {
-  label: string; value: number; active: boolean; onClick: () => void;
-  icon: ComponentType<{ className?: string }>; tone: "emerald" | "sky" | "amber" | "rose" | "slate";
-  ringClass: string; detail: string;
-}) {
-  return <MetricButton active={active} onClick={onClick} label={label} ringClass={ringClass}>
-    <MetricCard icon={icon} label={label} value={value} detail={detail} tone={tone} />
-  </MetricButton>;
-}
-
 function SortHeader({ label, sortKey, sort, direction, align, onSort }: {
   label: string; sortKey: RequestSort; sort: RequestSort; direction: Direction; align?: "right";
   onSort: (key: RequestSort) => void;
@@ -115,6 +106,7 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
   const [loaded, setLoaded] = useState<Loaded>();
   const [detail, setDetail] = useState<{ id: number; attempt: number; record?: LoanRequest; error?: string }>();
   const [showFilters, setShowFilters] = useState(false);
+  const [editorDirty, setEditorDirty] = useState(false);
   const isDrafts = view === "drafts";
 
   const query = new URLSearchParams({
@@ -235,8 +227,9 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
 
   const record = detail?.id === selected && detail?.attempt === attempt ? detail : undefined;
   const agencyError = agencies.error && <LoadError message={agencies.error} retry={() => setAgencyAttempt(value => value + 1)} />;
+  const applyInDialog = Boolean(applicant) && selected === "new";
 
-  if (selected !== null) return <div className="space-y-3">
+  if (selected !== null && !applyInDialog) return <div className="space-y-3">
     {agencyError}
     {selected === "new" || record?.record ? <RequestEditor key={selected + ":" + attempt} initial={record?.record ?? null}
       agencies={agencies.items} applicant={applicant} onBack={showList} onReload={id => { setSelected(id); setAttempt(value => value + 1); }} /> :
@@ -246,7 +239,6 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
       </div>}
   </div>;
 
-  const summaryActive = (nextView: RequestView, status: string) => view === nextView && filters.status === status;
   const dateLabel = view === "in-progress" ? "Filed" : "Last updated";
 
   return <div className="space-y-4">
@@ -260,26 +252,6 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
       <Button type="button" onClick={() => setSelected("new")}><Plus /> {applicant ? "Apply for a loan" : "New request"}</Button>
     </header>
     {agencyError}
-
-    {summary ? <section aria-label="Request queue summary" className="space-y-2">
-      <p className="text-xs font-medium text-muted-foreground">Queue overview</p>
-      <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
-        <SummaryCard label="Drafts" value={summary.DRAFT} active={summaryActive("drafts", "")} onClick={() => changeView("drafts")}
-          icon={FileText} tone="amber" ringClass="ring-amber-500/40" detail="Unfinished requests" />
-        <SummaryCard label="Awaiting approval" value={summary.REQUESTED} active={summaryActive("in-progress", "REQUESTED")}
-          icon={Clock3} tone="sky" ringClass="ring-sky-500/40" detail="Waiting for a decision"
-          onClick={() => { setView("in-progress"); setFilters(previous => ({ ...previous, status: "REQUESTED" })); setPage(1); setSort("filed"); }} />
-        <SummaryCard label="Approved · awaiting agency" value={summary.APPROVED} active={summaryActive("in-progress", "APPROVED")}
-          icon={CheckCircle2} tone="emerald" ringClass="ring-emerald-500/40" detail="Waiting for agency approval"
-          onClick={() => { setView("in-progress"); setFilters(previous => ({ ...previous, status: "APPROVED" })); setPage(1); setSort("filed"); }} />
-        <SummaryCard label="Returned for correction" value={summary.RETURNED} active={summaryActive("decided", "RETURNED")}
-          icon={RotateCcw} tone="rose" ringClass="ring-rose-500/40" detail="Needs correction"
-          onClick={() => { setView("decided"); setFilters(previous => ({ ...previous, status: "RETURNED" })); setPage(1); setSort("updated"); }} />
-      </div>
-    </section> : !loaded?.error ? <div className="space-y-2" aria-busy="true">
-      <p className="text-xs font-medium text-muted-foreground">Queue overview</p>
-      <MetricCardsSkeleton />
-    </div> : null}
 
     <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Loan request view">
       {(Object.keys(requestViews) as RequestView[]).map(item => <Button key={item} type="button" size="sm"
@@ -365,6 +337,22 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
         </div>
       </nav>}
     </div>
+    {applyInDialog && <Dialog open onOpenChange={open => {
+      if (open) return;
+      if (!editorDirty || window.confirm("Discard unsaved changes?")) showList();
+    }}>
+      <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl" showCloseButton={false}>
+        <DialogHeader className="shrink-0 border-b p-4">
+          <DialogTitle>Apply for a loan</DialogTitle>
+          <DialogDescription>{applicant?.name} · Loan application</DialogDescription>
+        </DialogHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+          <RequestEditor key={`apply-${attempt}`} initial={null} agencies={agencies.items} applicant={applicant}
+            embedded onDirtyChange={setEditorDirty}
+            onBack={showList} onReload={id => { setSelected(id); setAttempt(value => value + 1); }} />
+        </div>
+      </DialogContent>
+    </Dialog>}
   </div>;
 
   function filterControls() {

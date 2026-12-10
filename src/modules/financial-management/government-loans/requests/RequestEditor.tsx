@@ -49,7 +49,7 @@ function SelectField({ label, value, onChange, options, placeholder = "— choos
 
 function EmployeeDetails({ employee }: { employee: EmployeeSummary }) {
   const details = [
-    ["Employee ID", employee.id], ["Department", employee.department], ["Position", employee.position],
+    ["Department", employee.department], ["Position", employee.position],
     ["Employment status", employee.status], ["Date hired", employee.hiredOn ? date(employee.hiredOn) : null],
     ["SSS no.", employee.sssNumber], ["Pag-IBIG MID", employee.pagIbigNumber],
     ["Basic monthly pay", employee.basicPay ? peso(employee.basicPay) : null], ["Mobile", employee.phone], ["Email", employee.email],
@@ -62,10 +62,13 @@ function EmployeeDetails({ employee }: { employee: EmployeeSummary }) {
   </dl>;
 }
 
-export function RequestEditor({ initial, agencies, applicant, onBack, onReload }: {
+export function RequestEditor({ initial, agencies, applicant, onBack, onReload, embedded, onDirtyChange }: {
   initial: LoanRequest | null; agencies: AgencyChoice[];
   applicant?: Pick<EmployeeChoice, "id" | "name">;
   onBack: (view?: RequestView, notice?: string) => void; onReload: (id: number) => void;
+  /** Rendered inside a dialog: the dialog supplies the heading and the footer pins to its body. */
+  embedded?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const api = applicant ? employeeRequestApi : staffRequestApi;
   const { assess, requestDocumentUrl, saveDraft, submitDraft, uploadRequestDocument } = api;
@@ -99,6 +102,10 @@ export function RequestEditor({ initial, agencies, applicant, onBack, onReload }
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty, readOnly]);
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
 
   useEffect(() => {
     if (readOnly) return;
@@ -222,10 +229,10 @@ export function RequestEditor({ initial, agencies, applicant, onBack, onReload }
 
   const options = (values: readonly string[]) => values.map(value => ({ value, label: value }));
   return <div className="space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-2">
+    {!embedded && <div className="flex flex-wrap items-center justify-between gap-2">
       <Button type="button" variant="ghost" disabled={busy} onClick={backToRequests}><ArrowLeft /> Back to requests</Button>
       <h2 className="font-semibold">{record ? record.reference + " · Draft" : applicant ? "Apply for a loan" : "New loan request"}</h2>
-    </div>
+    </div>}
     <p className="max-w-3xl text-sm text-muted-foreground">
       Everything the approver needs to decide. After the agency or lender approves the loan, HR enrolls it for payroll deduction.
     </p>
@@ -346,7 +353,8 @@ export function RequestEditor({ initial, agencies, applicant, onBack, onReload }
       </Section>
     </fieldset>
 
-    <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-4">
+    <section className={"flex flex-wrap items-center justify-between gap-3 border bg-card p-4 " +
+      (embedded ? "sticky bottom-0 z-10 rounded-none border-x-0 border-b-0" : "rounded-lg")}>
       <p className={`text-sm ${dirty ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}`}>
         {dirty ? "Unsaved changes" : "All changes saved"}
         <span className="ml-2 text-muted-foreground">{missingCount
