@@ -1,18 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
-import { cashCountApprovalQueue, cashCountDetail, cashCountHistory } from "@/modules/financial-management/petty-cash/server/cash-count-history";
-import { cashCountPeople } from "@/modules/financial-management/petty-cash/server/cash-count-people";
-import { pettyCashCompany } from "@/modules/financial-management/petty-cash/server/company-identity";
+import { cashCountApprovalQueue, cashCountDetail, cashCountHistory } from "../../../../../modules/financial-management/petty-cash/cash-count/server/cash-count-history";
+import { cashCountPeople } from "../../../../../modules/financial-management/petty-cash/cash-count/server/cash-count-people";
+import { pettyCashCompany } from "../../../../../modules/financial-management/petty-cash/server/company-identity";
 import { logoDataUrl } from "../_company";
 import { withDirectusPettyCashAccess } from "../_directus-access";
-import { cashCountPdf } from "../master-list/_print";
+import { cashCountPdf } from "./_print";
 
 function error(status: number, code: string, message: string) {
   return NextResponse.json({ code, message }, { status, headers: { "Cache-Control": "no-store" } });
 }
 
 export function readCashCountHistory(request: NextRequest, workspace: "cash-count" | "replenishment-approval" = "cash-count") {
-  return withDirectusPettyCashAccess(request, workspace, ({ activePersonnel }) => {
-    if (!activePersonnel) return error(403, "ACCESS_DENIED", "Active personnel status is required.");
+  return withDirectusPettyCashAccess(request, workspace, ({}) => {
     const query = request.nextUrl.searchParams;
     const page = Number(query.get("page") ?? "1");
     const size = Number(query.get("pageSize") ?? "25");
@@ -33,8 +32,7 @@ export function readCashCountHistory(request: NextRequest, workspace: "cash-coun
 }
 
 export function readCashCountPeople(request: NextRequest, approvers: boolean) {
-  return withDirectusPettyCashAccess(request, "cash-count", ({ activePersonnel }) => {
-    if (!activePersonnel) return error(403, "ACCESS_DENIED", "Active personnel status is required.");
+  return withDirectusPettyCashAccess(request, "cash-count", ({}) => {
     const params = request.nextUrl.searchParams;
     const page = Number(params.get("page") ?? "1");
     const pageSize = Number(params.get("pageSize") ?? "25");
@@ -49,8 +47,7 @@ export function readCashCountPeople(request: NextRequest, approvers: boolean) {
 
 export function readSavedCashCount(request: NextRequest, rawId: string, print: boolean,
   workspace: "cash-count" | "replenishment-approval" | "master-list" = "cash-count") {
-  return withDirectusPettyCashAccess(request, workspace, async ({ activePersonnel }) => {
-    if (!activePersonnel) return error(403, "ACCESS_DENIED", "Active personnel status is required.");
+  return withDirectusPettyCashAccess(request, workspace, async ({}) => {
     const id = Number(rawId);
     if (!Number.isSafeInteger(id)) return error(404, "NOT_FOUND", "Cash count not found.");
     const count = await cashCountDetail(id, request.signal);

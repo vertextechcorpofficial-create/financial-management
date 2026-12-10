@@ -1,8 +1,8 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
-import { heading, table, finish, printMoney } from "../disbursement/_print";
-import { voucherCents } from "@/modules/financial-management/petty-cash/utils/voucherMoney";
-import type { ReportPrintData, CertificateDocument, ReportRow } from "@/modules/financial-management/petty-cash/report-types";
+import { heading, table, finish, printMoney } from "./_print-kernel";
+import { voucherCents } from "../../../../../modules/financial-management/petty-cash/reports/utils/voucherMoney";
+import type { ReportPrintData, CertificateDocument, ReportRow } from "../../../../../modules/financial-management/petty-cash/reports/report-types";
 
 export function reportPdf(data: ReportPrintData) {
   const { report } = data, wide = report.columns.length > 6;

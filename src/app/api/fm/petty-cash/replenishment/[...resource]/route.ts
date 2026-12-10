@@ -1,16 +1,16 @@
 import { NextRequest } from "next/server";
-import { postPettyCashAccrual } from "@/modules/financial-management/petty-cash/server/accrual-command";
+import { postPettyCashAccrual } from "../../../../../../modules/financial-management/petty-cash/replenishment/server/accrual-command";
 import { readPrintCompany } from "../../_company";
 import { withDirectusPettyCashAccess } from "../../_directus-access";
-import { fileError, readPrivatePettyCashFile, removeVoucherFile, uploadVoucherFile } from "../../disbursement/_files";
+import { fileError, readPrivatePettyCashFile, removeVoucherFile, uploadVoucherFile } from "../_files";
 import { replenishmentPdf } from "../_print";
-import type { ReplenishmentPreview } from "@/modules/financial-management/petty-cash/replenishment-types";
-import { readyReplenishmentAttachment, replenishmentAccruals, replenishmentDraftStatus, replenishmentFunds, replenishmentHistory, savedReplenishment } from "@/modules/financial-management/petty-cash/server/replenishment-reads";
-import { ReportFilterError } from "@/modules/financial-management/petty-cash/server/report-filters";
-import { saveReplenishmentDraft, submitReplenishment } from "@/modules/financial-management/petty-cash/server/replenishment-draft-command";
-import { runReplenishmentFileCommand } from "@/modules/financial-management/petty-cash/server/replenishment-file-command";
-import { previewPettyCashAccrual, previewPettyCashReplenishment } from "@/modules/financial-management/petty-cash/server/replenishment-preview";
-import { FundCommandError } from "@/modules/financial-management/petty-cash/server/fund-commands";
+import type { ReplenishmentPreview } from "../../../../../../modules/financial-management/petty-cash/replenishment/replenishment-types";
+import { readyReplenishmentAttachment, replenishmentAccruals, replenishmentDraftStatus, replenishmentFunds, replenishmentHistory, savedReplenishment } from "../../../../../../modules/financial-management/petty-cash/replenishment/server/replenishment-reads";
+import { ReportFilterError } from "../../../../../../modules/financial-management/petty-cash/replenishment/server/report-filters";
+import { saveReplenishmentDraft, submitReplenishment } from "../../../../../../modules/financial-management/petty-cash/replenishment/server/replenishment-draft-command";
+import { runReplenishmentFileCommand } from "../../../../../../modules/financial-management/petty-cash/replenishment/server/replenishment-file-command";
+import { previewPettyCashAccrual, previewPettyCashReplenishment } from "../../../../../../modules/financial-management/petty-cash/replenishment/server/replenishment-preview";
+import { FundCommandError } from "../../../../../../modules/financial-management/petty-cash/replenishment/server/fund-commands";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ resource: string[] }> };
@@ -22,8 +22,7 @@ async function forward(request: NextRequest, { params }: Context) {
   const history = p.length === 1 && p[0] === "requests";
   if (method === "GET" && fund && (p.length === 3 && ["preview", "print"].includes(p[2])
     || p.length === 4 && p[2] === "accruals" && p[3] === "preview")) {
-    return withDirectusPettyCashAccess(request, "replenishment", async ({ activePersonnel }) => {
-      if (!activePersonnel) return fileError("Active personnel status is required.", 403);
+    return withDirectusPettyCashAccess(request, "replenishment", async ({}) => {
       try {
         if (p[2] === "accruals") return await previewPettyCashAccrual(p[1], request.nextUrl.searchParams.get("periodEnd"), request.signal);
         const preview = await previewPettyCashReplenishment(p[1], request.nextUrl.searchParams.get("countedCash"), request.signal);
@@ -41,8 +40,7 @@ async function forward(request: NextRequest, { params }: Context) {
   }
   if (method === "GET" && (history || activeFunds || fund && p.length === 3 && ["accruals", "draft"].includes(p[2])
     || record && (p.length === 2 || p.length === 3 && p[2] === "print" || p.length === 4 && p[2] === "attachments" && id(p[3])))) {
-    return withDirectusPettyCashAccess(request, "replenishment", async ({ activePersonnel }) => {
-      if (!activePersonnel) return fileError("Active personnel status is required.", 403);
+    return withDirectusPettyCashAccess(request, "replenishment", async ({}) => {
       if (activeFunds) return replenishmentFunds(request.signal);
       if (history) {
         try { return await replenishmentHistory(request.nextUrl.searchParams, request.signal); }
@@ -73,8 +71,7 @@ async function forward(request: NextRequest, { params }: Context) {
   if (record && p[2] === "attachments") {
     if (method !== "POST" || !(p.length === 3 || p.length === 5 && id(p[3]) && p[4] === "remove"))
       return fileError("This attachment action is unavailable.", 404);
-    return withDirectusPettyCashAccess(request, "replenishment", async ({ context, activePersonnel }) => {
-      if (!activePersonnel) return fileError("Active personnel status is required.", 403);
+    return withDirectusPettyCashAccess(request, "replenishment", async ({ context }) => {
       const backend = async (path: string, init?: RequestInit) => {
         const parts = path.split("/");
         const target = parts[4];
@@ -103,8 +100,7 @@ async function forward(request: NextRequest, { params }: Context) {
   const submit = method === "POST" && record && p.length === 3 && p[2] === "submit";
   const accrue = method === "POST" && fund && p.length === 3 && p[2] === "accruals";
   if (saveDraft || submit || accrue) {
-    return withDirectusPettyCashAccess(request, "replenishment", async ({ context, activePersonnel }) => {
-      if (!activePersonnel) return fileError("Active personnel status is required.", 403);
+    return withDirectusPettyCashAccess(request, "replenishment", async ({ context }) => {
       let body: unknown;
       try { body = await request.json(); } catch { return fileError("Send a valid JSON document.", 400); }
       try {

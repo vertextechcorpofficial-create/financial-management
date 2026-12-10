@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { FundCommandError } from "@/modules/financial-management/petty-cash/server/fund-commands";
-import { pettyCashMasterRegister, pettyCashMasterSummary } from "@/modules/financial-management/petty-cash/server/fund-position-report";
-import { pettyCashMasterFundRecord } from "@/modules/financial-management/petty-cash/server/master-fund-record";
-import { FundChangeSubmissionValidation, submitPettyCashFundChange } from "@/modules/financial-management/petty-cash/server/fund-change-submission";
-import type { MasterFundRecord } from "@/modules/financial-management/petty-cash/master-types";
-import { onboardingLookup } from "@/modules/financial-management/petty-cash/server/onboarding-lookups";
+import { FundCommandError } from "../../../../../../modules/financial-management/petty-cash/master-list/server/fund-commands";
+import { pettyCashMasterRegister, pettyCashMasterSummary } from "../../../../../../modules/financial-management/petty-cash/master-list/server/fund-position-report";
+import { pettyCashMasterFundRecord } from "../../../../../../modules/financial-management/petty-cash/master-list/server/master-fund-record";
+import { FundChangeSubmissionValidation, submitPettyCashFundChange } from "../../../../../../modules/financial-management/petty-cash/master-list/server/fund-change-submission";
+import type { MasterFundRecord } from "../../../../../../modules/financial-management/petty-cash/master-list/master-types";
+import { onboardingLookup } from "../../../../../../modules/financial-management/petty-cash/master-list/server/onboarding-lookups";
 import { withDirectusPettyCashAccess } from "../../_directus-access";
 import { readPrintCompany } from "../../_company";
 import { fundRecordPdf, masterListPdf } from "../_print";
@@ -16,10 +16,7 @@ async function forward(request: NextRequest, context: Context) { return forwardM
 export async function GET(request: NextRequest, context: Context) {
   const { resource } = await context.params;
   if (resource.length === 3 && resource[0] === "funds" && /^[1-9]\d{0,17}$/.test(resource[1]) && ["record", "print"].includes(resource[2])) {
-    return withDirectusPettyCashAccess(request, "master-list", async ({ activePersonnel, canViewJournal }) => {
-      if (!activePersonnel) return NextResponse.json({ code: "ACCESS_DENIED", message: "Active personnel status is required." }, {
-        status: 403, headers: { "Cache-Control": "no-store" },
-      });
+    return withDirectusPettyCashAccess(request, "master-list", async ({ canViewJournal }) => {
       const id = Number(resource[1]);
       const data = Number.isSafeInteger(id) ? await pettyCashMasterFundRecord(id, canViewJournal, request.signal) : null;
       if (!data) return NextResponse.json({ code: "NOT_FOUND", message: "Petty Cash fund not found." }, {
@@ -37,10 +34,7 @@ export async function GET(request: NextRequest, context: Context) {
   const [mode] = resource;
   if (resource.length !== 1 || !["summary", "register", "print-list", "print", "people"].includes(mode))
     return forwardMaster(request, "master-list", resource);
-  return withDirectusPettyCashAccess(request, "master-list", async ({ context: actor, activePersonnel }) => {
-    if (!activePersonnel) return NextResponse.json({ code: "ACCESS_DENIED", message: "Active personnel status is required." }, {
-      status: 403, headers: { "Cache-Control": "no-store" },
-    });
+  return withDirectusPettyCashAccess(request, "master-list", async ({ context: actor }) => {
     try {
       if (mode === "summary") return await pettyCashMasterSummary(request.signal);
       if (mode !== "people") {
@@ -76,8 +70,7 @@ export async function POST(request: NextRequest, context: Context) {
   if (resource.length !== 3 || resource[0] !== "funds" || resource[2] !== "changes" || !/^[1-9]\d{0,17}$/.test(resource[1]))
     return forward(request, context);
   const id = Number(resource[1]), headers = { "Cache-Control": "no-store" };
-  return withDirectusPettyCashAccess(request, "master-list", async ({ context: actor, activePersonnel }) => {
-    if (!activePersonnel) return NextResponse.json({ code: "ACCESS_DENIED", message: "Active personnel status is required." }, { status: 403, headers });
+  return withDirectusPettyCashAccess(request, "master-list", async ({ context: actor }) => {
     if (!Number.isSafeInteger(id)) return NextResponse.json({ code: "NOT_FOUND", message: "Petty Cash fund not found." }, { status: 404, headers });
     let body: unknown;
     try { body = await request.json(); }

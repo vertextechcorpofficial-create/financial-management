@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { voucherFileError, VOUCHER_FILE_LIMIT } from "@/modules/financial-management/petty-cash/utils/voucherFiles";
-import type { VoucherAttachment } from "@/modules/financial-management/petty-cash/voucher-types";
+import { voucherFileError, VOUCHER_FILE_LIMIT } from "../../../../../modules/financial-management/petty-cash/disbursement/utils/voucherFiles";
+import type { VoucherAttachment } from "../../../../../modules/financial-management/petty-cash/disbursement/voucher-types";
 
 export function fileError(message: string, status: number) { return NextResponse.json({ code: "INVALID_REQUEST", message, requestId: crypto.randomUUID() }, { status, headers: { "Cache-Control": "no-store" } }); }
 function directus() {

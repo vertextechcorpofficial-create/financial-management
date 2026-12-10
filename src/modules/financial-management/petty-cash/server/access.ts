@@ -5,15 +5,15 @@ import { directusId, readPettyCashRows } from "./directus";
 
 export const PETTY_CASH_ROOT = "/fm/petty-cash";
 const definitions = {
-  onboarding: ["Onboarding", "ONBOARDING", ["READ_ONBOARDING", "EDIT_SETTINGS", "MANAGE_PAYEE_PROFILES", "MANAGE_TAX_RULES", "SUBMIT_FUND_REQUEST", "EDIT_PENDING_FUNDS", "DELETE_PENDING_FUNDS"]],
-  "onboarding-approval": ["Onboarding Approval", "FUND_APPROVAL", ["READ_FUND_APPROVALS", "DECIDE_FUND_REQUESTS", "DECIDE_FUND_CHANGES"]],
-  disbursement: ["Disbursement", "VOUCHER_OPERATIONS", ["READ_VOUCHER_DRAFTS", "EDIT_VOUCHER_DRAFTS", "OPERATE_VOUCHERS"]],
-  "disbursement-approval": ["Disbursement Approval", "VOUCHER_APPROVAL", ["READ_VOUCHER_APPROVALS", "DECIDE_VOUCHERS"]],
-  replenishment: ["Replenishment", "REPLENISHMENT", ["READ_REPLENISHMENT", "SUBMIT_REPLENISHMENT", "POST_ACCRUAL"]],
-  "replenishment-approval": ["Replenishment Approval", "REPLENISHMENT_APPROVAL", ["READ_REPLENISHMENT_APPROVALS", "DECIDE_REPLENISHMENT"]],
-  "master-list": ["Master List", "FUND_MASTER", ["READ_FUND_MASTER", "REQUEST_FUND_CHANGES"]],
-  "cash-count": ["Cash Count", "CASH_COUNT", ["READ_CASH_COUNTS", "RECORD_CASH_COUNTS"]],
-  reports: ["Reports & Audit Trail", "REPORTS", ["READ_REPORTS", "EXPORT_REPORTS", "GENERATE_CERTIFICATES"]],
+  onboarding: ["Onboarding", "ONBOARDING"],
+  "onboarding-approval": ["Onboarding Approval", "FUND_APPROVAL"],
+  disbursement: ["Disbursement", "VOUCHER_OPERATIONS"],
+  "disbursement-approval": ["Disbursement Approval", "VOUCHER_APPROVAL"],
+  replenishment: ["Replenishment", "REPLENISHMENT"],
+  "replenishment-approval": ["Replenishment Approval", "REPLENISHMENT_APPROVAL"],
+  "master-list": ["Master List", "FUND_MASTER"],
+  "cash-count": ["Cash Count", "CASH_COUNT"],
+  reports: ["Reports & Audit Trail", "REPORTS"],
 } as const;
 
 export const personnelFlag = z.union([
@@ -44,6 +44,8 @@ export async function pettyCashAccess(actorId: number, signal: AbortSignal) {
     limit: "1",
   }, signal);
   if (!user || user.is_deleted || user.is_blocked) return { status: 401 } as const;
+  const separated = user.separation_date !== null && user.separation_date.slice(0, 10) <= businessDate.format(new Date());
+  if (separated) return { status: 403 } as const;
 
   const [rows, grants] = await Promise.all([
     readPettyCashRows("modules", Module, {
@@ -65,8 +67,8 @@ export async function pettyCashAccess(actorId: number, signal: AbortSignal) {
     const path = `${PETTY_CASH_ROOT}/${key}`;
     const matches = rows.filter(row => row.parent_module_id === root.id && row.base_path === path);
     if (matches.length !== 1 || granted && !granted.has(matches[0].id)) return [];
-    const [title, stage, capabilities] = definitions[key];
-    return [{ key, title, path, stage, capabilities }];
+    const [title, stage] = definitions[key];
+    return [{ key, title, path, stage }];
   });
   if (granted && !granted.has(root.id) && !workspaces.length) return { status: 403 } as const;
   return {
