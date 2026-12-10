@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useVoucherRead } from "./hooks/useVouchers";
@@ -64,6 +64,14 @@ function Disbursement() {
   const [search, setSearch] = useState(""), [status, setStatus] = useState("ALL"), [dateFrom, setDateFrom] = useState(""), [dateTo, setDateTo] = useState("");
   const selected = funds.data?.find(fund => fund.id === fundId) || funds.data?.[0] || null;
   const editorFund = editor && editor !== "new" ? funds.data?.find(fund => fund.id === editor.voucher.fundId) : selected;
+  // Revalidate the fund while the editor is open so balance/version changes
+  // surface in an open payment confirmation instead of going stale.
+  const refreshFunds = funds.refresh;
+  useEffect(() => {
+    if (!editor) return;
+    const timer = window.setInterval(() => refreshFunds(), 5000);
+    return () => window.clearInterval(timer);
+  }, [editor, refreshFunds]);
   const invalidRange = Boolean(dateFrom && dateTo && dateFrom > dateTo);
   const filtered = Boolean(search.trim() || status !== "ALL" || dateFrom || dateTo);
   const registerParams = new URLSearchParams({ fundId: String(selected?.id || ""), page: String(page), pageSize: "25", status });

@@ -75,7 +75,6 @@ export async function pettyCashAccess(actorId: number, signal: AbortSignal) {
     status: 200,
     isAdmin: granted === null,
     canViewJournal: granted === null || rows.some(row => row.base_path === journalPath && granted.has(row.id)),
-    activePersonnel: user.separation_date === null || user.separation_date.slice(0, 10) > businessDate.format(new Date()),
     context: {
       actorId,
       actorName: [user.user_fname, user.user_mname, user.user_lname].filter(Boolean).join(" ").trim(),
