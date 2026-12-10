@@ -613,9 +613,9 @@ export default function InvestmentDonationsModule({ workspace, canPost, canRever
               className={activeTab === index ? "border-b-2 border-primary bg-muted font-semibold text-foreground shadow-none" : "text-muted-foreground"}
               onClick={() => setSelectedTab({ workspace, index })}>{tabIcon(label)} {label}</Button>)}
           </nav>}
-           <div className="space-y-2">
+           <div className="flex flex-wrap items-start justify-between gap-3">
+            {entryOptions.length > 0 && !entrySelection && !(workspace === "inflows-investing" && activeTab !== 1) && !(workspace === "capital-stock" && activeTab === 0) && <EntryLauncher className="min-w-[12rem] flex-1" options={entryOptions} onSelect={chooseEntry} disabled={!canPost} disabledReason={!canPost ? restriction : undefined} />}
             {workspace === "capital-stock" && activeTab !== 0 && <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" onClick={() => downloadCsv("stock-and-transfer-book.csv", stockReports(entries, asOfRegisters, asOf).book)}><Download /> Stock and transfer book</Button><Button variant="outline" onClick={() => downloadCsv("gis-stockholders-workpaper.csv", stockReports(entries, asOfRegisters, asOf).gis)}><Download /> GIS stockholders workpaper</Button></div>}
-            {entryOptions.length > 0 && !entrySelection && !(workspace === "inflows-investing" && activeTab !== 1) && !(workspace === "capital-stock" && activeTab === 0) && <EntryLauncher className="w-full" options={entryOptions} onSelect={chooseEntry} disabled={!canPost} disabledReason={!canPost ? restriction : undefined} />}
            </div>
           {masterEdit && <MasterData key={`${masterEdit.kind}:${masterEdit.id}`} registers={registers} kind={masterEdit.kind} initialId={masterEdit.id} initialOpen hideLauncher formOnly canEdit={canPost && approved} onClose={() => setMasterEdit(undefined)} />}
            {priceHistory && <LedgerDialog open onOpenChange={open => { if (!open) setPriceHistory(undefined); }} title={`${priceHistory} price history`}><Grid headers={["Date", "Price", "Source"]} rows={[...(asOfRegisters.priceHist[priceHistory] ?? [])].sort((a, b) => b.date.localeCompare(a.date)).map(row => [row.date, peso(row.price), row.source ?? row.src])} /></LedgerDialog>}
