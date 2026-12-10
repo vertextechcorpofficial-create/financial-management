@@ -594,8 +594,7 @@ export default function InvestmentDonationsModule({ workspace, canPost, canRever
 
   return <main className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4 md:p-6">
     <header className="space-y-2">
-      <div className="flex flex-wrap items-center gap-3"><Badge variant="outline">Investment &amp; Donations</Badge><label className="text-sm">As of <Input type="date" value={asOf} max={fallbackAsOf} onChange={event => setAsOf(event.target.value)} /></label></div>
-      <h1 className="flex items-center gap-2 text-2xl font-semibold"><Landmark size={24} /> Investment &amp; Donations</h1>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><h1 className="flex items-center gap-2 text-2xl font-semibold"><Landmark size={24} /> Investment &amp; Donations</h1><label className="grid gap-1 text-sm sm:justify-items-end">As of <Input className="w-52" type="date" value={asOf} max={fallbackAsOf} onChange={event => setAsOf(event.target.value)} /></label></div>
        <p className="text-sm text-muted-foreground">{asOfRegisters.corp.name} · PHP · Accrual basis · As of {asOf}</p>
     </header>
       <section className="min-w-0 space-y-4" aria-label={section}>
