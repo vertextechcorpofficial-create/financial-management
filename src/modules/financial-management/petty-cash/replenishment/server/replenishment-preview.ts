@@ -227,7 +227,7 @@ export async function reviewPettyCashAccrual(id: string, periodEnd: string | nul
 const CountHead = z.object({ id: directusId, doc_no: z.string(), recorded_timestamp_text: z.string(), counted_cash: Money, approved_digest: z.string().nullable() });
 const Variance = CountHead.extend({ custodian_id: directusId, variance: Money,
   snapshot_json: Json.pipe(z.object({ fund: z.object({ custodian: z.string() }) })),
-  decision_snapshot: Json.pipe(z.object({ role: z.string().nullish(), account: z.custom<Choice>().nullish() }).nullable()),
+  decision_snapshot: Json.pipe(z.object({ role: z.string().nullish(), account: z.custom<Choice>().nullish(), deferredVariance: z.boolean().optional() }).nullable()),
 });
 const JournalLink = z.object({ journal_id: z.object({ id: directusId, status: z.string() }), event_id: z.object({ fund_id: directusId.nullable() }) });
 
@@ -240,13 +240,14 @@ function recordedAt(raw: string) {
 
 export async function draftAccountingSources(fund: number, signal: AbortSignal) {
   const fund_id = { _eq: fund }, approved = { fund_id, state: { _eq: "APPROVED" } };
-  const [counts, [last], resolutions, pendingRequests, pendingChanges, financial, links] = await Promise.all([
+  const [counts, [last], resolutions, pendingRequests, pendingPayouts, pendingChanges, financial, links] = await Promise.all([
     readAllPettyCashRows("petty_cash_counts", Variance, { fields: "id,doc_no,recorded_timestamp_text,counted_cash,approved_digest,custodian_id,variance,snapshot_json,decision_snapshot",
       sort: "id", filter: JSON.stringify({ ...approved, variance: { _neq: 0 } }),
     }, signal),
-    readPettyCashRows("petty_cash_counts", CountHead, { fields: "id,doc_no,recorded_timestamp_text,counted_cash,approved_digest", sort: "-decided_at,-id", limit: "1", filter: JSON.stringify(approved) }, signal),
+    readPettyCashRows("petty_cash_counts", Variance, { fields: "id,doc_no,recorded_timestamp_text,counted_cash,approved_digest,custodian_id,variance,snapshot_json,decision_snapshot", sort: "-decided_at,-id", limit: "1", filter: JSON.stringify(approved) }, signal),
     readAllPettyCashRows("petty_cash_count_resolutions", z.object({ count_id: directusId }), { fields: "count_id", sort: "count_id", filter: JSON.stringify({ fund_id }) }, signal),
     readPettyCashRows("petty_cash_replenishments", z.object({ id: directusId }), { fields: "id", limit: "1", filter: JSON.stringify({ fund_id, state: { _eq: "PENDING" } }) }, signal),
+    readPettyCashRows("petty_cash_replenishments", z.object({ id: directusId }), { fields: "id", limit: "1", filter: JSON.stringify({ fund_id, payout_state: { _eq: "AWAITING" } }) }, signal),
     readPettyCashRows("petty_cash_fund_changes", z.object({ id: directusId }), { fields: "id", limit: "1", filter: JSON.stringify({ fund_id, state: { _eq: "PENDING" } }) }, signal),
     cashCountFinancialSource(fund, signal),
     readAllPettyCashRows("petty_cash_journal_links", JournalLink.extend({ journal_role: z.string(), event_id: JournalLink.shape.event_id.extend({ event_kind: z.string() }) }), {
@@ -260,7 +261,9 @@ export async function draftAccountingSources(fund: number, signal: AbortSignal) 
     custodian: row.snapshot_json.fund.custodian, variance: countMoney(countCents(row.variance)), role: row.decision_snapshot?.role ?? "",
     account: row.decision_snapshot?.account ?? null, reimbursable: row.decision_snapshot?.role === "CASH_OVER_SHORT",
   }));
-  return { last, adjustments, pendingRequests, pendingChanges, financial, links };
+  const previouslyAppliedVariance = counts.filter(row => !resolved.has(row.id) && !row.decision_snapshot?.deferredVariance)
+    .reduce((sum, row) => sum + countCents(row.variance), 0n);
+  return { last: last?.decision_snapshot?.deferredVariance ? last : undefined, adjustments, previouslyAppliedVariance, pendingRequests, pendingPayouts, pendingChanges, financial, links };
 }
 
 export async function previewPettyCashReplenishment(id: string, countedInput: string | null, signal: AbortSignal): Promise<ReplenishmentPreview> {
@@ -271,13 +274,13 @@ export async function previewPettyCashReplenishment(id: string, countedInput: st
     row.company_id === null ? null : pettyCashCompany({ companyId: row.company_id }, signal),
   ]);
   const { vouchers, lines, blockers, amount, account, lookup, loadAccounts, mappings } = source;
-  const { last, adjustments, pendingRequests, pendingChanges, financial, links } = accounting;
+  const { last, adjustments, previouslyAppliedVariance, pendingRequests, pendingPayouts, pendingChanges, financial, links } = accounting;
   if (!reviewers.total) blockers.push("No active Replenishment Approval reviewer is configured. Ask an administrator to assign module access.");
   const variance = adjustments.reduce((sum, item) => sum + countCents(item.variance), 0n);
   const reimbursable = adjustments.reduce((sum, item) => sum + (item.reimbursable ? countCents(item.variance) : 0n), 0n);
   const imprest = countCents(fund.imprest), cash = countCents(fund.expectedCash), receipt = amount - reimbursable;
-  const current = !!last && last.approved_digest === cashSourceDigest({ ...fund, status: row.status,
-    custodianId: row.custodian_id?.user_id ?? 0 }, financial.vouchers, financial.movement);
+  const current = !!last && [false, true].some(wrapped => last.approved_digest === cashSourceDigest({ ...fund, status: row.status,
+    custodianId: row.custodian_id?.user_id ?? 0 }, financial.vouchers, financial.movement, wrapped));
   if (!last) blockers.push("Record and approve a Cash Count before submitting replenishment.");
   else {
     if (!current) blockers.push("The fund changed after the approved count. Record and approve a fresh Cash Count.");
@@ -291,6 +294,7 @@ export async function previewPettyCashReplenishment(id: string, countedInput: st
     const noVouchers = blockers.indexOf("There are no paid, unreplenished vouchers.");
     if (noVouchers >= 0) blockers.splice(noVouchers, 1);
   }
+  if (pendingPayouts.length) blockers.push("Confirm the previous replenishment payout before submitting another request.");
   if (pendingRequests.length) blockers.push("A replenishment is already Pending for this fund. Decide it in Replenishment Approval first.");
   if (pendingChanges.length) blockers.push("Decide the Pending fund change in Onboarding Approval before submitting replenishment.");
   const custodianAccounts = new Set(mappings.filter(mapping => ["DUE_FROM_CUSTODIAN", "DUE_TO_CUSTODIAN"].includes(mapping.role)).map(mapping => mapping.coa_id));
@@ -311,7 +315,7 @@ export async function previewPettyCashReplenishment(id: string, countedInput: st
       if (custodianAccounts.has(line.coa_id)) custodianBalance += (countCents(line.debit) - credit) * BigInt(postedCounts.get(line.aje_id) ?? 0);
     }
   }
-  if (cash + financial.open + custodianBalance - variance !== imprest) blockers.push("Operational cash, paid vouchers and approved variances do not reconcile to imprest.");
+  if (cash + financial.open + custodianBalance - previouslyAppliedVariance !== imprest) blockers.push("Operational cash, paid vouchers and approved variances do not reconcile to imprest.");
   await loadAccounts([...fundSources, ...adjustments.flatMap(item => item.account?.id ?? [])]);
   const asset = account(row.account_snapshot?.id ?? null, "PETTY_CASH_FUND"), funding = account(fundSources.length === 1 ? fundSources[0] : null, "FUNDING_CASH");
   const roles: Record<string, string> = {};

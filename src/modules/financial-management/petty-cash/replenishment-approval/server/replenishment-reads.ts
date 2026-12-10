@@ -27,14 +27,16 @@ const Entry = z.object({ journal_role: z.enum(["ORIGINAL", "REVERSAL"]), event_i
   journal_id: z.object({ je_no: z.string().nullable() }),
 });
 const SavedRequest = z.object({
-  id: directusId, fund_id: directusId, doc_no: z.string().nullable(), state: z.enum(["DRAFT", "PENDING", "POSTED", "REJECTED"]),
+  id: directusId, fund_id: directusId, doc_no: z.string().nullable(), state: z.enum(["DRAFT", "PENDING", "POSTED", "REJECTED", "VOID"]),
   version: z.coerce.number().int().nonnegative(), counted_cash: Money.nullable(), created_by: Person.nullable(),
   approver_id: Person.extend({ user_id: directusId }).nullable(), decided_by: Person.nullable(),
+  payout_state: z.enum(["AWAITING", "CONFIRMED", "NOT_REQUIRED"]).nullish(), payout_amount: Money.nullish(),
+  payout_date: z.string().nullish(), payout_reference: z.string().nullish(),
   submitted_at: z.string().nullable(), decision_reason: z.string().nullable(), decided_at: z.string().nullable(),
   snapshot_json: z.union([z.string().transform(value => JSON.parse(value) as unknown), z.unknown()])
     .pipe(z.looseObject({ fund: z.object({ id: directusId }).loose(), vouchers: z.array(z.unknown()), lines: z.array(z.unknown()) }).nullable()),
 });
-const savedFields = ["id,fund_id,doc_no,state,version,counted_cash,submitted_at,decision_reason,decided_at,snapshot_json",
+const savedFields = ["id,fund_id,doc_no,state,version,counted_cash,submitted_at,decision_reason,decided_at,snapshot_json,payout_state,payout_amount,payout_date,payout_reference",
   personFields("created_by"), "approver_id.user_id", personFields("approver_id"), personFields("decided_by")].join(",");
 const Attachment = z.object({ id: directusId, replenishment_id: directusId, file_id: z.uuid(), filename: z.string(),
   mime_type: z.string(), file_size: z.coerce.number().int().positive(), sha256: z.string(), state: z.enum(["RESERVED", "READY"]) });
@@ -43,7 +45,7 @@ const HistoryMatch = SavedRequest.pick({ id: true, doc_no: true, fund_id: true, 
 const historyOrder = "-submitted_at,-id";
 const normalize = (value: string) => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 const ReviewJournalLink = z.object({ journal_role: z.enum(["ORIGINAL", "COUNT_VARIANCE", "CORRECTION"]), accounting_date: z.string(),
-  event_id: z.object({ replenishment_id: directusId }), journal_id: z.object({ id: directusId, je_no: z.string().nullable() }),
+  event_id: z.object({ replenishment_id: directusId, event_kind: z.string() }), journal_id: z.object({ id: directusId, je_no: z.string().nullable() }),
 });
 
 async function materialize(rows: z.output<typeof SavedRequest>[], signal: AbortSignal): Promise<ReplenishmentRequest[]> {
@@ -63,7 +65,9 @@ async function materialize(rows: z.output<typeof SavedRequest>[], signal: AbortS
   return rows.map(row => ({ id: row.id, docNo: row.doc_no ?? "", fundId: row.fund_id, state: row.state, version: row.version,
     countedCash: row.counted_cash, approverId: row.approver_id?.user_id ?? null, preparedBy: name(row.created_by), approver: name(row.approver_id),
     submittedAt: row.submitted_at?.replace("T", " ") ?? "", decisionReason: row.decision_reason ?? "", decidedBy: name(row.decided_by),
-    decidedAt: row.decided_at?.replace("T", " ") ?? "", snapshot: row.snapshot_json as ReplenishmentPreview | null, attachments: grouped.get(row.id) ?? [] }));
+    decidedAt: row.decided_at?.replace("T", " ") ?? "", snapshot: row.snapshot_json as ReplenishmentPreview | null,
+    ...(row.payout_state && row.payout_amount != null ? { payout: { state: row.payout_state, amount: row.payout_amount,
+      date: row.payout_date ?? null, reference: row.payout_reference ?? null } } : {}), attachments: grouped.get(row.id) ?? [] }));
 }
 
 export async function savedReplenishment(id: string, signal: AbortSignal): Promise<ReplenishmentRequest | null> {
@@ -74,7 +78,7 @@ export async function savedReplenishment(id: string, signal: AbortSignal): Promi
 }
 
 export async function replenishmentHistory(query: URLSearchParams, signal: AbortSignal): Promise<Page<ReplenishmentRequest>> {
-  const status = z.enum(["ALL", "PENDING", "POSTED", "REJECTED"]).safeParse(query.get("status")?.trim().toUpperCase() || "ALL");
+  const status = z.enum(["ALL", "PENDING", "POSTED", "REJECTED", "VOID"]).safeParse(query.get("status")?.trim().toUpperCase() || "ALL");
   if (!status.success) throw new ReportFilterError("Choose a valid status.");
   return replenishmentPage(query, status.data === "ALL" ? { _neq: "DRAFT" } : { _eq: status.data }, historyOrder, signal);
 }
@@ -83,26 +87,26 @@ export async function replenishmentApprovalQueue(query: URLSearchParams, canView
   const queue = query.get("queue") || "pending";
   if (queue !== "pending" && queue !== "history") throw new ReportFilterError("Choose a valid queue and page.");
   const pending = queue === "pending";
-  const page = await replenishmentPage(query, pending ? { _eq: "PENDING" } : { _in: ["POSTED", "REJECTED"] },
+  const page = await replenishmentPage(query, pending ? { _eq: "PENDING" } : { _in: ["POSTED", "REJECTED", "VOID"] },
     pending ? "submitted_at,id" : "-decided_at,-id", signal);
   return { ...page, items: await approvalRows(page.items, canViewJournal, signal) };
 }
 
 async function approvalRows(requests: ReplenishmentRequest[], canViewJournal: boolean, signal: AbortSignal): Promise<ReplenishmentApprovalRow[]> {
   const links = requests.length ? await readAllPettyCashRows("petty_cash_journal_links", ReviewJournalLink, {
-    fields: "journal_role,accounting_date,event_id.replenishment_id,journal_id.id,journal_id.je_no", sort: "id",
+    fields: "journal_role,accounting_date,event_id.replenishment_id,event_id.event_kind,journal_id.id,journal_id.je_no", sort: "id",
     filter: JSON.stringify({ journal_role: { _in: ["ORIGINAL", "COUNT_VARIANCE", "CORRECTION"] }, event_id: {
-      replenishment_id: { _in: requests.map(row => row.id) }, event_kind: { _eq: "REPLENISHMENT_APPROVED" },
+      replenishment_id: { _in: requests.map(row => row.id) }, event_kind: { _in: ["REPLENISHMENT_APPROVED", "REPLENISHMENT_PAID"] },
     } }),
   }, signal) : [];
   const journals = new Map<string, ReplenishmentJournal>();
   for (const row of links) {
-    const key = row.event_id.replenishment_id + ":" + row.journal_role;
+    const key = row.event_id.replenishment_id + ":" + (row.event_id.event_kind === "REPLENISHMENT_PAID" ? "PAYOUT" : row.journal_role);
     if (!journals.has(key)) journals.set(key, { id: row.journal_id.id, number: row.journal_id.je_no ?? "", accountingDate: row.accounting_date });
   }
   return requests.map(request => ({ request, decidedBy: request.decidedBy ?? "", decidedAt: request.decidedAt ?? "",
     journal: journals.get(request.id + ":ORIGINAL") ?? null, varianceJournal: journals.get(request.id + ":COUNT_VARIANCE") ?? null,
-    correctionJournal: journals.get(request.id + ":CORRECTION") ?? null, assigned: true, canViewJournal }));
+    correctionJournal: journals.get(request.id + ":CORRECTION") ?? null, payoutJournal: journals.get(request.id + ":PAYOUT") ?? null, assigned: true, canViewJournal }));
 }
 
 export async function decidedReplenishmentReview(request: ReplenishmentRequest, canViewJournal: boolean, signal: AbortSignal): Promise<ReplenishmentReview> {

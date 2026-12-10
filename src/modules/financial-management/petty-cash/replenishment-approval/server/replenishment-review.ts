@@ -112,12 +112,19 @@ export async function prepareReplenishmentApproval(request: ReplenishmentRequest
     || counted < 0n || counted > imprest || memberTotal !== variance + receipt)) blockers.push("The submitted reconciliation does not match its voucher amounts.");
   const reimbursable = recon?.adjustments.reduce((sum, part) => sum + ((recon.calculationVersion >= 3 ? part.reimbursable : part.role === "CASH_OVER_SHORT")
     ? countCents(part.variance) : 0n), 0n) ?? 0n;
+  if (!recon || accounting.last?.id !== recon.countId)
+    blockers.push("Reject this request and submit a new replenishment based on a cleared cash count.");
+  const clearingMappings = receipt === 0n ? [] : await readPettyCashRows("petty_cash_account_mappings",
+    z.object({ coa_id: directusId }), { fields: "coa_id", limit: "2",
+      filter: JSON.stringify({ settings_id: { _eq: 1 }, is_current: { _eq: 1 }, role: { _eq: "REPLENISHMENT_CLEARING" } }),
+    }, signal);
+  const clearingAccountId = clearingMappings.length === 1 ? clearingMappings[0].coa_id : null;
   const assetId = fund.account_snapshot?.id ?? 0;
   const roles = new Map<number, string>(), expenses = new Map<string, bigint>();
   const funding = accounting.links.filter(link => link.event_id.fund_id === fundId && link.event_id.event_kind === "FUND_APPROVED" && link.journal_role === "ORIGINAL")
     .flatMap(link => journalLines.filter(line => line.aje_id === link.journal_id.id && countCents(line.credit) > 0n).map(line => line.coa_id));
   const ledgerIds = [...Object.keys(recon?.accountRoles ?? {}).map(Number), ...p.lines.map(line => line.account.id),
-    ...(recon?.adjustments.flatMap(item => item.account?.id ?? []) ?? []), ...lines.map(line => line.expense_coa_id), ...funding, assetId];
+    ...(recon?.adjustments.flatMap(item => item.account?.id ?? []) ?? []), ...lines.map(line => line.expense_coa_id), ...funding, assetId, clearingAccountId ?? 0];
   const ledger = await readInBatches(ledgerIds.filter(Boolean), batch => readPettyCashRows("chart_of_accounts", ReplenishmentLedgerAccount, {
     fields: replenishmentLedgerFields, limit: String(batch.length), filter: JSON.stringify({ coa_id: { _in: batch } }),
   }, signal));
@@ -125,6 +132,11 @@ export async function prepareReplenishmentApproval(request: ReplenishmentRequest
     const found = ledger.find(row => row.coa_id === account);
     return found ? replenishmentAccountChoice(found, role) : null;
   };
+  const clearingAccount = ledger.find(row => row.coa_id === clearingAccountId);
+  if (receipt !== 0n && (!clearingAccount || clearingAccount.status?.toLowerCase() !== "approved"
+    || clearingAccount.bsis_code?.bsis_code !== "BS" || clearingAccount.account_type?.account_name !== "CURRENT LIABILITIES"
+    || (recon?.accountRoles ?? {})[clearingAccount.coa_id]))
+    blockers.push("Map an approved and distinct Replenishment Clearing liability account in Onboarding.");
   if (recon) {
     if (recon.adjustments.reduce((sum, item) => sum + countCents(item.variance), 0n) !== variance || memberTotal - reimbursable !== receipt)
       blockers.push("The reimbursement does not match paid vouchers less reimbursable variances.");
@@ -227,12 +239,13 @@ export async function prepareReplenishmentApproval(request: ReplenishmentRequest
   else if (cutoff[0].closed_through_date && date <= cutoff[0].closed_through_date) blockers.push("Today's Manila accounting date is in a closed period.");
   const canonicalRequest = { ...request, submittedAt: replenishmentTimestamp(times.submitted_timestamp_text) };
   const cutoffEvidence = cutoff.map(row => ({ ...row, closed_through_date: row.closed_through_date ? springSqlDate(row.closed_through_date) : null }));
-  const reviewToken = replenishmentPreviewToken({ request: canonicalRequest, members: memberEvidence, accounts, cutoff: cutoffEvidence, date, blockers,
+  const reviewToken = replenishmentPreviewToken({ request: canonicalRequest, members: memberEvidence, accounts, clearingAccount, cutoff: cutoffEvidence, date, blockers,
     ...(recon ? { counts: recon } : {}) });
   return {
     review: { ...review, row: { ...review.row, request: canonicalRequest }, accountingDate: date, reviewToken,
+      clearingAccount: clearingAccount ? { code: clearingAccount.gl_code, name: clearingAccount.account_title } : null,
       blockers: [...new Set(blockers)], canApprove: blockers.length === 0, canReject: true },
-    evidence: { fundVersion: fund.version, cutoffVersion: cutoff[0]?.version ?? null,
+    evidence: { clearingAccountId, fundVersion: fund.version, cutoffVersion: cutoff[0]?.version ?? null,
       vouchers: vouchers.map(item => ({ id: item.id, version: item.version })),
       accounts: ledger.map(item => ({ id: item.coa_id, code: item.gl_code, title: item.account_title, status: item.status,
         classification: (item.bsis_code?.bsis_code ?? "") + " / " + (item.account_type?.account_name ?? "") })),

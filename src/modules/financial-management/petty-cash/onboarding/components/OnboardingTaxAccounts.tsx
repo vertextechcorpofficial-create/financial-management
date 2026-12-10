@@ -11,7 +11,7 @@ import { ErrorBox } from "./OnboardingCommon";
 import { FormSkeleton } from "../../components/PettyCashSkeletons";
 import { onboardingFieldError } from "../utils/onboardingFeedback";
 
-type TaxRole = "INPUT_VAT" | "EWT_PAYABLE" | "CASH_OVER_SHORT" | "DUE_FROM_CUSTODIAN" | "DUE_TO_CUSTODIAN";
+type TaxRole = "INPUT_VAT" | "EWT_PAYABLE" | "CASH_OVER_SHORT" | "DUE_FROM_CUSTODIAN" | "DUE_TO_CUSTODIAN" | "REPLENISHMENT_CLEARING";
 function savedAccount(settings: Settings, role: TaxRole): Choice | null {
   const id = settings.accounts[role]?.[0];
   return id == null ? null : settings.resolvedAccounts[role]?.find(account => account.id === id) || {
@@ -31,6 +31,7 @@ export function OnboardingTaxAccounts({ onClose, onSaved }: { onClose: () => voi
 function TaxAccountEditor({ settings, onClose, onSaved, reload, onBusyChange }: { settings: Settings; onClose: () => void; onSaved: () => void; reload: () => void; onBusyChange: (busy: boolean) => void }) {
   const [vat, setVat] = useState(() => savedAccount(settings, "INPUT_VAT")), [ewt, setEwt] = useState(() => savedAccount(settings, "EWT_PAYABLE"));
   const [overShort, setOverShort] = useState(() => savedAccount(settings, "CASH_OVER_SHORT"));
+  const [clearing, setClearing] = useState(() => savedAccount(settings, "REPLENISHMENT_CLEARING"));
   const [dueFrom, setDueFrom] = useState(() => savedAccount(settings, "DUE_FROM_CUSTODIAN")), [dueTo, setDueTo] = useState(() => savedAccount(settings, "DUE_TO_CUSTODIAN"));
   const command = useOnboardingCommand();
   const conflict = command.error instanceof OnboardingError && command.error.status === 409;
@@ -39,7 +40,7 @@ function TaxAccountEditor({ settings, onClose, onSaved, reload, onBusyChange }: 
     event.preventDefault(); if (command.busy || conflict || unsuitable) return;
     onBusyChange(true);
     try {
-      const choices = { INPUT_VAT: vat, EWT_PAYABLE: ewt, CASH_OVER_SHORT: overShort, DUE_FROM_CUSTODIAN: dueFrom, DUE_TO_CUSTODIAN: dueTo };
+      const choices = { INPUT_VAT: vat, EWT_PAYABLE: ewt, CASH_OVER_SHORT: overShort, DUE_FROM_CUSTODIAN: dueFrom, DUE_TO_CUSTODIAN: dueTo, REPLENISHMENT_CLEARING: clearing };
       const accountUpdates = Object.fromEntries(Object.entries(choices)
         .filter(([role, choice]) => (choice?.id ?? null) !== (settings.accounts[role as TaxRole]?.[0] ?? null))
         .map(([role, choice]) => [role, choice ? [choice.id] : []]));
@@ -52,6 +53,7 @@ function TaxAccountEditor({ settings, onClose, onSaved, reload, onBusyChange }: 
     <OnboardingChoice label="EWT Payable" id="tax-ewt-payable" resource="accounts" role="EWT_PAYABLE" selected={ewt} onSelect={value => { setEwt(value); command.clearError(); }} disabled={command.busy || conflict} error={onboardingFieldError(command.error, "accounts.EWT_PAYABLE")} />
     <OnboardingChoice label="Cash Over/Short" id="posting-over-short" resource="accounts" role="CASH_OVER_SHORT" selected={overShort} onSelect={value => { setOverShort(value); command.clearError(); }} disabled={command.busy || conflict} error={onboardingFieldError(command.error, "accounts.CASH_OVER_SHORT")} />
     <OnboardingChoice label="Due from Custodian (shortage)" id="posting-due-from" resource="accounts" role="DUE_FROM_CUSTODIAN" selected={dueFrom} onSelect={value => { setDueFrom(value); command.clearError(); }} eligibleOnly disabled={command.busy || conflict} error={onboardingFieldError(command.error, "accounts.DUE_FROM_CUSTODIAN")} />
+    <OnboardingChoice label="Replenishment clearing" id="posting-replenishment-clearing" resource="accounts" role="REPLENISHMENT_CLEARING" selected={clearing} onSelect={value => { setClearing(value); command.clearError(); }} eligibleOnly disabled={command.busy || conflict} error={onboardingFieldError(command.error, "accounts.REPLENISHMENT_CLEARING")} />
     <OnboardingChoice label="Due to Custodian (overage)" id="posting-due-to" resource="accounts" role="DUE_TO_CUSTODIAN" selected={dueTo} onSelect={value => { setDueTo(value); command.clearError(); }} eligibleOnly disabled={command.busy || conflict} error={onboardingFieldError(command.error, "accounts.DUE_TO_CUSTODIAN")} />
   </fieldset>
     <p className="text-sm text-muted-foreground">Unused accounts may be left blank. Transactions requiring a tax or variance account need a suitable selection before continuing.</p>

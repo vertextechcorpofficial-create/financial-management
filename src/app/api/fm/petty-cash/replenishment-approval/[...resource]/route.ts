@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { approveReplenishment } from "../../../../../../modules/financial-management/petty-cash/replenishment-approval/server/replenishment-approval-command";
+import { confirmReplenishmentPayout } from "../../../../../../modules/financial-management/petty-cash/replenishment-approval/server/replenishment-payout";
 import { readPrintCompany } from "../../_company";
 import { fileError, readPrivatePettyCashFile } from "../_files";
 import { withDirectusPettyCashAccess } from "../../_directus-access";
@@ -67,12 +68,13 @@ async function forward(request: NextRequest, { params }: Context) {
       return new Response(Buffer.from(bytes), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${document.docNo}-replenishment.pdf"`, "Cache-Control": "no-store" } });
     });
   }
-  if (!(method === "POST" && record && p.length === 3 && ["approve", "reject"].includes(p[2])))
+  if (!(method === "POST" && record && p.length === 3 && ["approve", "reject", "payout"].includes(p[2])))
     return fileError("Unknown replenishment approval resource or action.", 404);
   let body: unknown;
   try { body = await request.json(); } catch { return fileError("Send a valid JSON decision.", 400); }
   return withDirectusPettyCashAccess(request, "replenishment-approval", async ({ context, canViewJournal }) => {
-    const decide = p[2] === "approve" ? approveReplenishment : rejectReplenishment;
+    const decide = p[2] === "approve" ? approveReplenishment
+      : p[2] === "payout" ? confirmReplenishmentPayout : rejectReplenishment;
     try { return await decide(p[1], body, context.actorId, canViewJournal, request.signal); }
     catch (failure) {
       if (!(failure instanceof FundCommandError)) throw failure;
