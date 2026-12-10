@@ -1,4 +1,4 @@
-import { getMemberRegister, submitMembership } from "@/modules/financial-management/cooperative/server/member-service";
+import { getMemberRegister, submitMembership } from "@/modules/financial-management/cooperative/members/server/member-service";
 import { withMembers } from "./_response";
 
 export const runtime = "nodejs";

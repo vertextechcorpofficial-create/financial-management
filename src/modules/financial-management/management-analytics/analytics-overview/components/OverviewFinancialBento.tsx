@@ -35,13 +35,20 @@ interface AgingBucket {
 interface WorkingCapitalAgingPayload {
   sample?: boolean;
   companyCode?: string;
-  arAging?: AgingBucket[];
-  apAging?: AgingBucket[];
-  inventoryAging?: AgingBucket[];
+  asOfDate?: string;
+  arAging?: AgingBucket[] | null;
+  apAging?: AgingBucket[] | null;
+  inventoryAging?: AgingBucket[] | null;
+  inputs?: {
+    arTotal?: number;
+    arInvoiceCount?: number;
+    arDueDateAssumedCount?: number;
+    [k: string]: unknown;
+  };
   companies?: WorkingCapitalAgingPayload[];
 }
 
-function aggregateAgingBuckets(lists: Array<AgingBucket[] | undefined>): AgingBucket[] {
+function aggregateAgingBuckets(lists: Array<AgingBucket[] | null | undefined>): AgingBucket[] {
   const byBucket = new Map<string, number>();
   for (const list of lists) {
     if (!list) continue;
@@ -60,12 +67,17 @@ function aggregateAgingBuckets(lists: Array<AgingBucket[] | undefined>): AgingBu
 function normalizeAgingPayload(data: WorkingCapitalAgingPayload | null): WorkingCapitalAgingPayload | null {
   if (!data) return null;
   if (!data.companies?.length) return data;
+  const arAging = aggregateAgingBuckets(data.companies.map((c) => c.arAging));
+  const apAging = aggregateAgingBuckets(data.companies.map((c) => c.apAging));
+  const inventoryAging = aggregateAgingBuckets(data.companies.map((c) => c.inventoryAging));
   return {
     sample: data.sample,
     companyCode: data.companyCode,
-    arAging: aggregateAgingBuckets(data.companies.map((c) => c.arAging)),
-    apAging: aggregateAgingBuckets(data.companies.map((c) => c.apAging)),
-    inventoryAging: aggregateAgingBuckets(data.companies.map((c) => c.inventoryAging)),
+    asOfDate: data.asOfDate ?? data.companies.find((c) => c.asOfDate)?.asOfDate,
+    arAging: arAging.length ? arAging : null,
+    apAging: apAging.length ? apAging : null,
+    inventoryAging: inventoryAging.length ? inventoryAging : null,
+    inputs: data.inputs,
   };
 }
 
@@ -191,7 +203,7 @@ export function OverviewFinancialBento({
     opexSupported ? "financial/opex-breakdown" : null,
     { period: asOf, companyCode },
   );
-  const aging = useErpEndpoint<WorkingCapitalAgingPayload>("financial/working-capital-aging", { period: asOf, companyCode });
+  const aging = useErpEndpoint<WorkingCapitalAgingPayload>("financial/working-capital-aging", { companyCode });
 
   if (!opex.loading && !aging.loading && !opex.available && !aging.available) {
     return null;
@@ -322,7 +334,11 @@ export function OverviewFinancialBento({
       <Panel className="flex flex-col">
         <PanelHead
           title="Working Capital & Aging"
-          description="AR, AP, and Inventory aging profile."
+          description={
+            agingData?.asOfDate
+              ? `AR, AP, and Inventory aging profile (as of ${agingData.asOfDate}).`
+              : "AR, AP, and Inventory aging profile."
+          }
           right={null}
         />
         <div className="flex-1 p-4">
@@ -339,10 +355,20 @@ export function OverviewFinancialBento({
               ) : null}
               {agingData.apAging?.length ? (
                 <AgingBarRow title="Accounts Payable" buckets={agingData.apAging} symbol={symbol} scale={scale} />
-              ) : null}
+              ) : (
+                <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span className="font-medium">Accounts Payable</span>
+                  <span className="text-[11px]">Not tracked in ERP</span>
+                </div>
+              )}
               {agingData.inventoryAging?.length ? (
                 <AgingBarRow title="Inventory Aging" buckets={agingData.inventoryAging} symbol={symbol} scale={scale} />
-              ) : null}
+              ) : (
+                <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span className="font-medium">Inventory Aging</span>
+                  <span className="text-[11px]">Valuation pending in ERP</span>
+                </div>
+              )}
             </div>
           )}
         </div>

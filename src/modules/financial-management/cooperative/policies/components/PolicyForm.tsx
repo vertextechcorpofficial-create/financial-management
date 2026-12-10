@@ -61,33 +61,24 @@ export function PolicyDialog({ title, description, editor, onClose, onSubmit, ch
   wide?: boolean;
 }) {
   return <Dialog open onOpenChange={open => { if (!open && !editor.busy) onClose(); }}>
-    <DialogContent showCloseButton={false}
-      className={`flex max-h-[calc(100dvh-2rem)] min-h-0 flex-col gap-0 overflow-hidden p-0 ${wide ? "sm:max-w-4xl" : "sm:max-w-lg"}`}>
-      <DialogHeader className="shrink-0 border-b px-5 py-4 text-left">
+    <DialogContent
+      className={`flex max-h-[calc(100dvh-2rem)] min-h-0 flex-col gap-0 overflow-hidden p-0 ${wide ? "sm:max-w-4xl" : "sm:max-w-xl"}`}>
+      <DialogHeader className="shrink-0 px-6 pb-3 pr-12 pt-6 text-left">
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>{description}</DialogDescription>
       </DialogHeader>
       <form noValidate onSubmit={onSubmit} className="flex min-h-0 flex-col">
-        <div className="min-h-0 space-y-4 overflow-y-auto px-5 py-4">
+        <div className="min-h-0 space-y-4 overflow-y-auto px-6 pb-6 pt-1">
           <fieldset disabled={editor.busy} className="min-w-0 space-y-4">{children}</fieldset>
         </div>
-        {(editor.error || editor.message) && <div className="max-h-[30dvh] shrink-0 overflow-y-auto border-t px-5 py-2">
+        {(editor.error || editor.message) && <div className="max-h-[30dvh] shrink-0 overflow-y-auto border-t bg-background/95 px-6 py-2">
           <PolicyFeedback editor={editor} />
         </div>}
-        <DialogFooter className="shrink-0 border-t px-5 py-3">
+        <DialogFooter className="shrink-0 border-t bg-background/95 px-6 py-3">
           <Button type="button" variant="outline" onClick={onClose} disabled={editor.busy}>Cancel</Button>
           <Button type="submit" disabled={editor.busy || editor.stale}>{editor.busy ? "Saving…" : "Save"}</Button>
         </DialogFooter>
       </form>
     </DialogContent>
   </Dialog>;
-}
-
-export function PolicyPager({ page, more, onPage }: { page: number; more: boolean; onPage: (page: number) => void }) {
-  if (page === 1 && !more) return null;
-  return <div className="flex flex-wrap items-center justify-end gap-2">
-    <span className="pr-2 text-sm text-muted-foreground">Page {page}</span>
-    <Button type="button" variant="outline" size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>Previous</Button>
-    <Button type="button" variant="outline" size="sm" disabled={!more} onClick={() => onPage(page + 1)}>Next</Button>
-  </div>;
 }

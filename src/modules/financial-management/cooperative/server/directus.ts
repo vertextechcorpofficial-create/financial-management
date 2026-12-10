@@ -22,8 +22,8 @@ type Collection =
   | typeof foundationCollections[number]
   | "cooperative_documents"
   | "cooperative_clearances"
-  | "cooperative_loans"
-  | "cooperative_loan_installments"
+  | "cooperative_policy_versions"
+  | "cooperative_loans"  | "cooperative_loan_installments"
   | "cooperative_loan_payments"
   | "cooperative_loan_payment_allocations"
   | "cooperative_memberships"
@@ -36,6 +36,7 @@ type Collection =
   | "cooperative_reconciliation_evidence"
   | "cooperative_dividend_drafts"
   | "cooperative_dividend_runs"
+  | "cooperative_dividend_approvals"
   | "cooperative_withdrawal_requests"
   | "cooperative_official_receipts"
   | "payroll_run"

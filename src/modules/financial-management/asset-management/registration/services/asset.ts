@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { cachedDirectusList } from "@/app/api/fm/asset-management/_lib/lookupCache";
 import {
   AssetTableData,
   Department,
@@ -7,6 +8,7 @@ import {
   User,
   AssetClass,
   AssetCondition,
+  DepreciationMethodOption,
 } from "../types";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
@@ -39,12 +41,12 @@ const FALLBACK_USERS: User[] = [
   { user_id: 6, user_fname: "Ramon", user_lname: "Dela Cruz", department_id: 5 },
 ];
 
-const FALLBACK_CLASSES: AssetClass[] = [
-  { id: 1, name: "IT Equipment", tag_prefix: "ITE", depreciation_method_id: 1, default_life_months: 36, residual_percent: 0 },
-  { id: 2, name: "Furniture & Fixtures", tag_prefix: "FUR", depreciation_method_id: 1, default_life_months: 60, residual_percent: 5 },
-  { id: 3, name: "Machinery & Equipment", tag_prefix: "MCH", depreciation_method_id: 1, default_life_months: 120, residual_percent: 5 },
-  { id: 4, name: "Vehicles", tag_prefix: "VEH", depreciation_method_id: 2, default_life_months: 60, residual_percent: 10 },
-  { id: 5, name: "Office Equipment", tag_prefix: "OFF", depreciation_method_id: 1, default_life_months: 48, residual_percent: 0 },
+const FALLBACK_DEPRECIATION_METHODS: DepreciationMethodOption[] = [
+  { id: 1, code: "SL", name: "Straight-line" },
+  { id: 2, code: "DDB", name: "Double-declining balance" },
+  { id: 3, code: "SYD", name: "Sum-of-the-years' digits" },
+  { id: 4, code: "UOP", name: "Units of production" },
+  { id: 5, code: "NONE", name: "Non-depreciable" },
 ];
 
 const FALLBACK_CONDITIONS: AssetCondition[] = [
@@ -125,13 +127,12 @@ export async function appendAuditLog(params: {
 export async function fetchDepartments(): Promise<Department[]> {
   try {
     if (!API_BASE_URL) return FALLBACK_DEPARTMENTS;
-    const res = await fetch(`${API_BASE_URL}/items/department?limit=-1`, {
-      headers: AUTH_HEADERS,
-      cache: "no-store",
-    });
-    if (!res.ok) return FALLBACK_DEPARTMENTS;
-    const json = (await res.json()) as { data?: Department[] };
-    return json.data?.length ? json.data : FALLBACK_DEPARTMENTS;
+    const rows = await cachedDirectusList<Department>(
+      API_BASE_URL,
+      AUTH_HEADERS,
+      "/items/department?fields=department_id,department_name&limit=500"
+    );
+    return rows.length ? rows : FALLBACK_DEPARTMENTS;
   } catch {
     return FALLBACK_DEPARTMENTS;
   }
@@ -140,13 +141,19 @@ export async function fetchDepartments(): Promise<Department[]> {
 export async function fetchUsers(): Promise<User[]> {
   try {
     if (!API_BASE_URL) return FALLBACK_USERS;
-    const res = await fetch(`${API_BASE_URL}/items/user?limit=-1`, {
-      headers: AUTH_HEADERS,
-      cache: "no-store",
-    });
-    if (!res.ok) return FALLBACK_USERS;
-    const json = (await res.json()) as { data?: User[] };
-    return json.data?.length ? json.data : FALLBACK_USERS;
+    const rows = await cachedDirectusList<Record<string, unknown>>(
+      API_BASE_URL,
+      AUTH_HEADERS,
+      "/items/user?fields=user_id,user_fname,user_mname,user_lname,user_department&limit=1000"
+    );
+    if (!rows.length) return FALLBACK_USERS;
+    return rows.map((u) => ({
+      user_id: Number(u.user_id),
+      user_fname: String(u.user_fname || ""),
+      user_mname: u.user_mname ? String(u.user_mname) : null,
+      user_lname: String(u.user_lname || ""),
+      department_id: u.user_department ? Number(u.user_department) : null,
+    }));
   } catch {
     return FALLBACK_USERS;
   }
@@ -154,30 +161,46 @@ export async function fetchUsers(): Promise<User[]> {
 
 export async function fetchAssetClasses(): Promise<AssetClass[]> {
   try {
-    if (!API_BASE_URL) return FALLBACK_CLASSES;
-    const res = await fetch(`${API_BASE_URL}/items/asset_classes?limit=-1`, {
-      headers: AUTH_HEADERS,
-      cache: "no-store",
-    });
-    if (!res.ok) return FALLBACK_CLASSES;
+    if (!API_BASE_URL) return [];
+    const res = await fetch(
+      `${API_BASE_URL}/items/asset_classes?filter[is_active][_eq]=1&sort=id&limit=200`,
+      {
+        headers: AUTH_HEADERS,
+        cache: "no-store",
+      }
+    );
+    if (!res.ok) return [];
     const json = (await res.json()) as { data?: AssetClass[] };
-    return json.data?.length ? json.data : FALLBACK_CLASSES;
+    return Array.isArray(json.data) ? json.data : [];
   } catch {
-    return FALLBACK_CLASSES;
+    return [];
+  }
+}
+
+export async function fetchDepreciationMethods(): Promise<DepreciationMethodOption[]> {
+  try {
+    if (!API_BASE_URL) return FALLBACK_DEPRECIATION_METHODS;
+    const rows = await cachedDirectusList<DepreciationMethodOption>(
+      API_BASE_URL,
+      AUTH_HEADERS,
+      "/items/asset_depreciation_methods?fields=id,code,name&sort=sort_order,id&limit=20"
+    );
+    return rows.length ? rows : FALLBACK_DEPRECIATION_METHODS;
+  } catch {
+    return FALLBACK_DEPRECIATION_METHODS;
   }
 }
 
 export async function fetchConditions(): Promise<AssetCondition[]> {
   try {
     if (!API_BASE_URL) return FALLBACK_CONDITIONS;
-    const res = await fetch(`${API_BASE_URL}/items/asset_conditions?limit=-1&sort=sort_order`, {
-      headers: AUTH_HEADERS,
-      cache: "no-store",
-    });
-    if (!res.ok) return FALLBACK_CONDITIONS;
-    const json = (await res.json()) as { data?: Array<Record<string, unknown>> };
-    if (!json.data?.length) return FALLBACK_CONDITIONS;
-    return json.data.map((c) => ({
+    const rows = await cachedDirectusList<Record<string, unknown>>(
+      API_BASE_URL,
+      AUTH_HEADERS,
+      "/items/asset_conditions?fields=id,condition_name,is_impairment_indicator,sort_order,is_active&limit=100&sort=sort_order"
+    );
+    if (!rows.length) return FALLBACK_CONDITIONS;
+    return rows.map((c) => ({
       id: Number(c.id),
       condition_name: String(c.name || c.condition_name || "Good"),
       is_impairment_indicator: Number(c.is_impairment_indicator || 0),
@@ -192,14 +215,12 @@ export async function fetchConditions(): Promise<AssetCondition[]> {
 export async function fetchItemTypes(): Promise<ItemType[]> {
   try {
     if (API_BASE_URL) {
-      const res = await fetch(`${API_BASE_URL}/items/item_type?limit=-1`, {
-        headers: AUTH_HEADERS,
-        cache: "no-store",
-      });
-      if (res.ok) {
-        const json = (await res.json()) as { data?: ItemType[] };
-        if (json.data?.length) return json.data;
-      }
+      const rows = await cachedDirectusList<ItemType>(
+        API_BASE_URL,
+        AUTH_HEADERS,
+        "/items/item_type?fields=id,type_name&limit=500"
+      );
+      if (rows.length) return rows;
     }
   } catch {
     // fallback below
@@ -228,36 +249,73 @@ export async function fetchItemClassifications(): Promise<ItemClassification[]> 
 export async function fetchItems() {
   try {
     if (API_BASE_URL) {
-      const [itemsRes, typesRes, classRes] = await Promise.all([
-        fetch(`${API_BASE_URL}/items/items?limit=-1`, { headers: AUTH_HEADERS, cache: "no-store" }),
-        fetch(`${API_BASE_URL}/items/item_type?limit=-1`, { headers: AUTH_HEADERS, cache: "no-store" }),
-        fetch(`${API_BASE_URL}/items/item_classification?limit=-1`, { headers: AUTH_HEADERS, cache: "no-store" }),
+      const [itemsData, typesData, classData] = await Promise.all([
+        cachedDirectusList<DirectusRecord>(
+          API_BASE_URL,
+          AUTH_HEADERS,
+          "/items/items?fields=id,item_name,item_type,item_classification&limit=1000"
+        ),
+        cachedDirectusList<DirectusRecord>(
+          API_BASE_URL,
+          AUTH_HEADERS,
+          "/items/item_type?fields=id,type_name&limit=500"
+        ),
+        cachedDirectusList<DirectusRecord>(
+          API_BASE_URL,
+          AUTH_HEADERS,
+          "/items/item_classification?fields=id,classification_name&limit=500"
+        ),
       ]);
-      if (itemsRes.ok) {
-        const itemsJson = (await itemsRes.json()) as { data?: DirectusRecord[] };
-        const typesJson = typesRes.ok ? ((await typesRes.json()) as { data?: DirectusRecord[] }) : { data: [] };
-        const classJson = classRes.ok ? ((await classRes.json()) as { data?: DirectusRecord[] }) : { data: [] };
 
-        const typeMap = new Map<number, string>();
-        (typesJson.data || []).forEach((t) => typeMap.set(Number(t.id), String(t.type_name || "")));
+      const typeMap = new Map<number, string>();
+      typesData.forEach((t) => typeMap.set(Number(t.id), String(t.type_name || "")));
 
-        const classMap = new Map<number, string>();
-        (classJson.data || []).forEach((c) => classMap.set(Number(c.id), String(c.classification_name || "")));
+      const classMap = new Map<number, string>();
+      classData.forEach((c) => classMap.set(Number(c.id), String(c.classification_name || "")));
 
-        if (itemsJson.data?.length) {
-          return itemsJson.data.map((i) => ({
-            id: Number(i.id),
-            item_name: String(i.item_name || ""),
-            item_type: { type_name: typeMap.get(Number(i.item_type)) || "" },
-            item_classification: { classification_name: classMap.get(Number(i.item_classification)) || "" },
-          }));
-        }
+      if (itemsData.length) {
+        return itemsData.map((i) => ({
+          id: Number(i.id),
+          item_name: String(i.item_name || ""),
+          item_type: { type_name: typeMap.get(Number(i.item_type)) || "" },
+          item_classification: { classification_name: classMap.get(Number(i.item_classification)) || "" },
+        }));
       }
     }
   } catch (err) {
     console.warn("fetchItems failed:", err);
   }
   return [];
+}
+
+export async function fetchRegistrationLookups() {
+  const [
+    departments,
+    users,
+    itemTypes,
+    classifications,
+    conditions,
+    items,
+    depreciationMethods,
+  ] = await Promise.all([
+    fetchDepartments(),
+    fetchUsers(),
+    fetchItemTypes(),
+    fetchItemClassifications(),
+    fetchConditions(),
+    fetchItems(),
+    fetchDepreciationMethods(),
+  ]);
+
+  return {
+    departments,
+    users,
+    itemTypes,
+    classifications,
+    conditions,
+    items,
+    depreciationMethods,
+  };
 }
 
 export async function fetchGeneralSetting(key: string): Promise<string | null> {
@@ -294,10 +352,10 @@ function mapRecordStatus(recordStatusId?: unknown, isActive?: unknown): "active"
 
 function mapDepreciationMethodId(methodName?: unknown): number {
   const m = String(methodName || "").toLowerCase();
-  if (m.includes("double") || m.includes("ddb")) return 2;
+  if (m.includes("double") || m.includes("declining") || m.includes("ddb")) return 2;
   if (m.includes("sum") || m.includes("syd")) return 3;
   if (m.includes("unit") || m.includes("uop")) return 4;
-  if (m.includes("none") || m.includes("not")) return 5;
+  if (m.includes("none") || m.includes("not") || m.includes("non-dep")) return 5;
   return 1; // Straight-line (SL)
 }
 
@@ -612,14 +670,13 @@ export async function createAsset(body: Record<string, unknown>): Promise<AssetT
     );
   }
 
-  // 3. RFID uniqueness check against live DB
+  // 3. Optional RFID uniqueness check against live DB
   const rfid = String(body.rfid_code || "").trim();
-  if (!rfid) {
-    throw new Error("RFID Tag (EPC) is required.");
-  }
-  const rfidCheck = await checkRfidUnique(rfid);
-  if (!rfidCheck.unique) {
-    throw new Error(`RFID Tag is already in use by ${rfidCheck.ownerName}. RFID EPC is never reused.`);
+  if (rfid) {
+    const rfidCheck = await checkRfidUnique(rfid);
+    if (!rfidCheck.unique) {
+      throw new Error(`RFID Tag is already in use by ${rfidCheck.ownerName}. RFID EPC is never reused.`);
+    }
   }
 
   // 4. Resolve lookups from DB
@@ -630,7 +687,17 @@ export async function createAsset(body: Record<string, unknown>): Promise<AssetT
   ]);
 
   const matchedClass = classes.find((c) => c.name.toLowerCase() === classification.toLowerCase());
-  const conditionName = String(body.condition || "Good");
+  if (!matchedClass) {
+    throw new Error(
+      classes.length === 0
+        ? "No active Asset Classes are configured yet. Please add Asset Classes in Settings before registering an asset."
+        : `Invalid Asset Class "${classification}". Please select a valid active Asset Class configured in Settings.`
+    );
+  }
+  const conditionName = String(body.condition || "").trim();
+  if (!conditionName) {
+    throw new Error("Condition is required.");
+  }
   const matchedCond = conditions.find((c) => c.condition_name.toLowerCase() === conditionName.toLowerCase());
 
   const assetTag = String(body.asset_tag || "").trim() || (await generateAssetTag(classification));
@@ -659,7 +726,7 @@ export async function createAsset(body: Record<string, unknown>): Promise<AssetT
     item_image: body.item_image || null,
     quantity: 1,
     asset_tag: assetTag,
-    rfid_code: rfid,
+    rfid_code: rfid || null,
     barcode: String(body.barcode || "").trim() || assetTag.replace("-", ""),
     serial: String(body.serial || "").trim() || null,
     brand: String(body.brand || "").trim() || null,
@@ -757,7 +824,7 @@ export async function createAsset(body: Record<string, unknown>): Promise<AssetT
     id: newAssetId,
     asset_tag: assetTag,
     barcode: (dbPayload.barcode as string) || null,
-    rfid_code: rfid,
+    rfid_code: rfid || null,
     serial: (dbPayload.serial as string) || null,
     brand: (dbPayload.brand as string) || null,
     model: (dbPayload.model as string) || null,

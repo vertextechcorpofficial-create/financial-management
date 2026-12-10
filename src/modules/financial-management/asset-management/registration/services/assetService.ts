@@ -22,6 +22,10 @@ export const assetService = {
 
   getConditions: () => apiRequest(`${API_ROUTE}?type=conditions`),
 
+  getDepreciationMethods: () => apiRequest(`${API_ROUTE}?type=depreciation_methods`),
+
+  getLookups: () => apiRequest(`${API_ROUTE}?type=lookups`),
+
   getGeneralSetting: (key: string) =>
     apiRequest(`${API_ROUTE}?type=setting&key=${key}`),
 

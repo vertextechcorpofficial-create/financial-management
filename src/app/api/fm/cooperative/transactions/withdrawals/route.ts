@@ -1,5 +1,5 @@
-import { listActiveCooperativeMembers } from "@/modules/financial-management/cooperative/server/loan-enrollment";
-import { getWithdrawalFilingReview, fileWithdrawal, listStaffWithdrawalRequests } from "@/modules/financial-management/cooperative/server/withdrawals";
+import { listActiveCooperativeMembers } from "../../../../../../modules/financial-management/cooperative/transactions/loans/server/loan-enrollment";
+import { getWithdrawalFilingReview, fileWithdrawal, listStaffWithdrawalRequests } from "@/modules/financial-management/cooperative/transactions/withdrawals/server/withdrawals";
 import { withLoans } from "../../loans/_response";
 
 export const runtime = "nodejs";

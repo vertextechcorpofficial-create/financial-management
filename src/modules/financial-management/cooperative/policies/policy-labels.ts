@@ -46,3 +46,13 @@ export function policyValue(key: string, value: unknown): string {
   }
   return String(value);
 }
+
+const manilaTimestamp = new Intl.DateTimeFormat("en-PH", {
+  timeZone: "Asia/Manila", dateStyle: "medium", timeStyle: "short",
+});
+
+/** Version timestamps are stored as UTC; decisions are made on PHT dates. */
+export function policyVersionDate(value: string) {
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value : manilaTimestamp.format(parsed);
+}

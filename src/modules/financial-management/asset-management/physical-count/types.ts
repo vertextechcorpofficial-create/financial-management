@@ -3,6 +3,7 @@ export type CountMethod = "RFID reader" | "Manual checklist";
 
 export interface CountSession {
   id: number;
+  transaction_no: string;
   name: string;
   count_date: string;
   method_id: number;
@@ -70,6 +71,8 @@ export interface PhysicalCountOverviewData {
     id: number;
     asset_tag: string;
   }[];
+  nextTransactionNo: string;
+  nextSequenceByYear: Record<string, number>;
   sessions: CountSession[];
 }
 

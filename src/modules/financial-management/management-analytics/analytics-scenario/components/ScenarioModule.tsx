@@ -95,13 +95,14 @@ function consolidateFinancialSummary(data: FinancialSummaryPayload | null): Fina
 
   for (const c of data.companies) {
     const rev = c.annualizedRevenue ?? c.scenarioAssumptions?.annualBudgetRevenue ?? (c.monthly?.netRevenue ?? 0) * 12;
-    annualizedRevenue += c.annualizedRevenue ?? 0;
-    annualizedOpex += c.annualizedOpex ?? 0;
+    const opex = c.annualizedOpex ?? (c.monthly?.operatingExpenses ?? 0) * 12;
+    annualizedRevenue += rev;
+    annualizedOpex += opex;
     annualizedEbitda += c.annualizedEbitda ?? 0;
     cashAndEquivalents += c.cashAndEquivalents ?? c.workingCapitalAndCash?.cashAndEquivalents ?? 0;
     totalDebt += c.totalDebt ?? 0;
 
-    annualBudgetRevenue += c.scenarioAssumptions?.annualBudgetRevenue ?? c.annualizedRevenue ?? 0;
+    annualBudgetRevenue += c.scenarioAssumptions?.annualBudgetRevenue ?? rev;
     monthlyNetRevenue += c.monthly?.netRevenue ?? 0;
     monthlyOpex += c.monthly?.operatingExpenses ?? 0;
     monthlyEbitda += c.monthly?.ebitda ?? 0;
@@ -225,16 +226,26 @@ export function ScenarioModule() {
   };
 
   const finData = React.useMemo(() => consolidateFinancialSummary(fin.data), [fin.data]);
-  const hasFinancialModel = fin.available && Boolean(finData?.scenarioAssumptions?.annualBudgetRevenue || finData?.annualizedRevenue);
+  const annualizedNetRev =
+    finData?.scenarioAssumptions?.annualBudgetRevenue ??
+    finData?.annualizedRevenue ??
+    (finData?.monthly?.netRevenue != null ? finData.monthly.netRevenue * 12 : 0);
+  const hasFinancialModel = fin.available && annualizedNetRev > 0;
 
   const model = React.useMemo(() => {
     if (!hasFinancialModel || !finData) return null;
     const a = finData.scenarioAssumptions ?? {};
-    const revBase = (a.annualBudgetRevenue ?? finData.annualizedRevenue ?? 0) / 1_000_000;
+    const revBase = annualizedNetRev / 1_000_000;
     const cmBudget = a.budgetContributionMarginPct ?? finData.contributionMarginPct ?? 18;
     const cmRun = finData.monthly?.contributionMarginPct ?? finData.contributionMarginPct ?? cmBudget;
     const ebitdaBudgetPct = a.budgetEbitdaMarginPct ?? 7;
-    const fixedBase = revBase * Math.max(0.01, (cmBudget - ebitdaBudgetPct) / 100);
+    const realAnnualOpexM =
+      finData.annualizedOpex != null && finData.annualizedOpex > 0
+        ? finData.annualizedOpex / 1_000_000
+        : finData.monthly?.operatingExpenses != null && finData.monthly.operatingExpenses > 0
+          ? (finData.monthly.operatingExpenses * 12) / 1_000_000
+          : null;
+    const fixedBase = realAnnualOpexM ?? revBase * Math.max(0.01, (cmBudget - ebitdaBudgetPct) / 100);
     const cccRun = finData.workingCapitalAndCash?.cashConversionCycleDays ?? finData.cashConversionCycleDays ?? 60;
     const importedShare = a.importedVariableCostShare ?? 0.5;
     const usdRevShare = a.usdRevenueShare ?? 0;
@@ -293,7 +304,7 @@ export function ScenarioModule() {
       shocks,
       version: a.assumptionVersion ?? "FY2026",
     };
-  }, [hasFinancialModel, finData, levers]);
+  }, [hasFinancialModel, finData, annualizedNetRev, levers]);
 
   if (scenario.error) {
     return (

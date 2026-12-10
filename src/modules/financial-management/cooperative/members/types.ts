@@ -1,6 +1,6 @@
-import type { LoanSource, LoanStatementActivity, LoanStatementTotals } from "../loans/loan-activity";
-import type { SalaryLoanRoom } from "../loans/loan-assessment";
-import type { WithdrawalBalance, WithdrawalSource } from "../server/withdrawal-balances";
+import type { LoanSource, LoanStatementActivity, LoanStatementTotals } from "./loans/loan-activity";
+import type { SalaryLoanRoom } from "./loans/loan-assessment";
+import type { WithdrawalBalance, WithdrawalSource } from "./transactions/withdrawals/server/withdrawal-balances";
 
 export type MemberRegisterStatus = "MEMBER" | "NON_MEMBER" | "SEPARATED";
 export type FeeChannel = "COUNTER" | "PAYROLL";
@@ -25,6 +25,8 @@ export type MemberDocument = {
 
 export type MemberPolicy = {
   revision: number;
+  policyVersionId: number | null;
+  policyVersionLabel: string | null;
   membershipFee: string;
   minimumSavings: string;
   maintainingBalance: string;
@@ -32,6 +34,26 @@ export type MemberPolicy = {
   floorFixedAmount: string | null;
   floorPercent: string | null;
   requiredDocuments: DocumentRequirement[];
+};
+
+export type MemberPolicyVersion = {
+  id: number;
+  label: string;
+  revision: number;
+  status: "ACTIVE" | "ARCHIVED";
+  effectiveAt: string;
+  summary: string | null;
+  createdByName: string | null;
+};
+
+export type MemberPolicyAssignment = {
+  versionId: number;
+  label: string;
+  status: "ACTIVE" | "ARCHIVED";
+  effectiveAt: string;
+  assignedAt: string | null;
+  assignedByName: string | null;
+  isActive: boolean;
 };
 
 export type PayrollReference = {
@@ -166,6 +188,7 @@ export type EnrollmentResult = {
     beneficiary: string | null;
     savingsBalance: string;
     policyRevision: number;
+    policyVersionId: number | null;
     agreementNo: string;
     signedAt: string;
     journalNo: string | null;
@@ -199,6 +222,7 @@ export type CurrentMembership = {
   journalNo: string | null;
   orNo: string | null;
   policyRevision: number;
+  policyVersionId: number | null;
   createdAt: string;
 };
 
@@ -208,6 +232,7 @@ export type MembershipAgreement = {
   agreementNo: string;
   signedAt: string;
   policyRevision: number;
+  policyVersionId: number | null;
   termsSnapshot: Record<string, unknown>;
   createdAt: string;
 };
@@ -265,6 +290,7 @@ export type MemberDetail = {
   documents: MemberDocument[];
   documentStorageReady: boolean;
   requiredDocuments: DocumentRequirement[];
+  policyVersion: MemberPolicyAssignment | null;
   savingsEntries: SavingsEntry[];
   payroll: PayrollReference;
   takeHome: {

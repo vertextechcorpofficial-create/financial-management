@@ -8,8 +8,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { date, dateTime, peso } from "@/modules/financial-management/cooperative/members/format";
-import { useRetainedLifecycleRead } from "../loans/lifecycle-client";
-import type { readLoanDashboard } from "../server/dashboard";
+import { useRetainedLifecycleRead } from "./components/lifecycle-client";
+import type { readLoanDashboard } from "./server/dashboard";
 
 type Dashboard = Awaited<ReturnType<typeof readLoanDashboard>>;
 type Deadline = Dashboard["deadlines"][number];

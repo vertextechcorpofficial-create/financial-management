@@ -1,37 +1,59 @@
 "use client";
 
 import { useEffect, useRef, useState, type ComponentType } from "react";
-import { Copy, FileText, HandCoins, MessageSquarePlus, Plus, SearchX, Wallet } from "lucide-react";
+import { AlertTriangle, Copy, FileText, HandCoins, MessageSquarePlus, Plus, SearchX, Wallet } from "lucide-react";
+import dynamic from "next/dynamic";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { date, dateTime, peso } from "@/modules/financial-management/cooperative/members/format";
 import { copyText } from "@/modules/financial-management/property-ledger/utils/clipboard";
-import { CardGridSkeleton, DetailSkeleton, EmptyState, MetricButton, MetricCard, MetricCardsSkeleton, StatusChip } from "../components/ui";
-import { PostingDisputesModule } from "../loans/PostingDisputesModule";
-import { useRetainedLifecycleRead } from "../loans/lifecycle-client";
-import { registerStatusLabels } from "../loans/types";
-import { LoanRequestsModule } from "../requests/LoanRequestsModule";
-import type { EmployeeChoice, RequestSummary } from "../requests/types";
-import type { listOwnLoans, readOwnLoan } from "../server/loan-reports";
+import { DetailSkeleton, EmptyState, MetricButton, MetricCard, MetricCardsSkeleton, StatusChip, TableRowsSkeleton } from "./components/ui";
+import { statusLabel } from "./components/status";
+import { PostingDisputesModule } from "./components/PostingDisputesModule";
+import { useRetainedLifecycleRead } from "./components/lifecycle-client";
+import { RequestReview } from "./components/RequestReview";
+import { employeeRequestApi } from "./components/request-api";
+import type { AgencyChoice, EmployeeChoice, LoanRequest, RequestView } from "./components/types";
+import type { listOwnLoanLedger, readOwnLoan } from "./server/loan-reports";
+
+const RequestEditor = dynamic(() => import("./components/RequestEditor").then(module => module.RequestEditor), {
+  ssr: false, loading: () => <DetailSkeleton />,
+});
 
 const endpoint = "/api/fm/government-loans/my-loans";
 type History = Awaited<ReturnType<typeof readOwnLoan>>;
-type Loan = Awaited<ReturnType<typeof listOwnLoans>>["loans"][number];
+type Ledger = Awaited<ReturnType<typeof listOwnLoanLedger>>;
+type LedgerRow = Ledger["rows"][number];
 type HistoryDeduction = History["deductions"][number];
+type LedgerTab = "active" | "in-progress" | "draft" | "closed" | "all";
+
+const ledgerTabs: { key: LedgerTab; label: string }[] = [
+  { key: "active", label: "Active / Enrolled" },
+  { key: "in-progress", label: "In progress" },
+  { key: "draft", label: "Drafts" },
+  { key: "closed", label: "Completed / Closed" },
+  { key: "all", label: "All" },
+];
+
+const tabKey = (value: string) => ledgerTabs.some(entry => entry.key === value) ? value as LedgerTab : "active";
 
 const monthFormat = new Intl.DateTimeFormat("en-PH", { month: "short", year: "numeric", timeZone: "Asia/Manila" });
 const monthLabel = (value: string) => monthFormat.format(new Date(value + "-01T00:00:00Z"));
 const displayAmount = (value: string | null) => value === null ? "—" : peso(value);
+const paidLabel = (row: LedgerRow) => row.counted === null || row.term === null ? "—" : `${row.counted} / ${row.term}`;
+const rowStatus = (row: LedgerRow) => row.loanStatus ?? row.status;
+/** A row is only a deduction record once Enrollment has produced a loan position. */
+const rowAction = (row: LedgerRow) => row.loanStatus ? "View deductions" : row.status === "DRAFT" ? "Continue" : "Review";
+
 const deductionLabels: Record<HistoryDeduction["status"], string> = {
   D: "Full deduction", P: "Partial deduction", F: "Not deducted", X: "Final pay",
   AWAITING: "Awaiting Payroll", NO_RESULT: "No result reported",
 };
-const refundLabels: Record<Loan["refunds"][number]["state"], string> = {
+const refundLabels: Record<LedgerRow["refunds"][number]["state"], string> = {
   QUEUED: "Queued for Payroll", EXPORTED: "Sent to Payroll", ACKNOWLEDGED: "Acknowledged by Payroll",
   RETRYABLE: "Awaiting Payroll retry", REVERSING: "Reversal pending", PAID: "Paid", CANCELLED: "Cancelled",
 };
@@ -59,9 +81,9 @@ function remittanceLabel(remittance: { state: string; date: string; reference: s
 
 function SummaryCard({ label, value, detail, active, onClick, icon, tone }: {
   label: string; value: string; detail?: string; active?: boolean; onClick?: () => void;
-  icon: ComponentType<{ className?: string }>; tone: "emerald" | "sky" | "amber";
+  icon: ComponentType<{ className?: string }>; tone: "emerald" | "sky" | "amber" | "rose";
 }) {
-  const card = <MetricCard icon={icon} label={label} value={value} detail={detail} tone={tone} />;
+  const card = <MetricCard icon={icon} label={label} value={value} detail={detail} tone={tone} alert={tone === "rose" && value !== "0"} />;
   return onClick ? <MetricButton active={active} onClick={onClick} label={label} ringClass="ring-sky-500/40">{card}</MetricButton> : card;
 }
 
@@ -71,7 +93,7 @@ function LoadError({ message, retry }: { message: string; retry: () => void }) {
   </div>;
 }
 
-function LoanNotices({ loan }: { loan: Loan }) {
+function LoanNotices({ loan }: { loan: LedgerRow }) {
   const { notice, refunds, agency, reference } = loan;
   const actionableRefunds = refunds.filter(refund => refund.state !== "PAID" && refund.state !== "CANCELLED");
   return <>
@@ -95,7 +117,7 @@ function LoanNotices({ loan }: { loan: Loan }) {
   </>;
 }
 
-function LoanHistory({ loan }: { loan: Loan }) {
+function LoanHistory({ loan }: { loan: { id: number; reference: string; program: string; agency: string } }) {
   const [refresh, retry] = useState(0);
   const loaded = useRetainedLifecycleRead<History>(endpoint + "/" + loan.id, refresh);
   const data = loaded.data;
@@ -158,33 +180,87 @@ function LoanHistory({ loan }: { loan: Loan }) {
   </>;
 }
 
+/**
+ * An application and the loan it becomes are one record, so a row opens the editor while it is
+ * still a draft and a read-only review once it is filed. Agencies load only for the editor.
+ */
+function RequestDialog({ id, editor, applicant, onClose }: {
+  id: number | null; editor: boolean;
+  applicant: Pick<EmployeeChoice, "id" | "name">; onClose: (view?: RequestView, notice?: string) => void;
+}) {
+  const [attempt, retry] = useState(0);
+  const [loaded, setLoaded] = useState<{ agencies: AgencyChoice[]; record?: LoanRequest; error?: string; ready?: boolean }>({ agencies: [] });
+  const [dirty, setDirty] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      const agencies: AgencyChoice[] = [];
+      if (editor) {
+        for (let page = 1; ; page++) {
+          const response = await employeeRequestApi.agencyOptions(page, controller.signal);
+          agencies.push(...response.items);
+          if (!response.hasMore) break;
+        }
+      }
+      const record = id === null ? undefined : await employeeRequestApi.getRequest(id, controller.signal);
+      if (!controller.signal.aborted) setLoaded({ agencies, record, ready: true });
+    }
+    void load().catch(error => {
+      if (!controller.signal.aborted) setLoaded({
+        agencies: [], error: error instanceof Error ? error.message : "The loan request could not be loaded.",
+      });
+    });
+    return () => controller.abort();
+  }, [attempt, editor, id]);
+
+  const record = loaded.record;
+  return <Dialog open onOpenChange={open => {
+    if (open) return;
+    if (dirty && !window.confirm("Discard unsaved changes?")) return;
+    onClose();
+  }}>
+    <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
+      <DialogHeader className="shrink-0 border-b p-4">
+        <DialogTitle>{record?.reference ?? "Apply for a loan"}</DialogTitle>
+        <DialogDescription>{record
+          ? [record.agencyName, record.program].filter(Boolean).join(" · ")
+          : `${applicant.name} · Loan application`}</DialogDescription>
+      </DialogHeader>
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        {loaded.error && <LoadError message={loaded.error} retry={() => retry(value => value + 1)} />}
+        {!loaded.error && !loaded.ready && <DetailSkeleton />}
+        {editor && loaded.ready && (id === null || record) && <RequestEditor key={record?.revision ?? "new"}
+          initial={record ?? null} agencies={loaded.agencies} applicant={applicant} embedded onDirtyChange={setDirty}
+          onBack={(view, notice) => onClose(view, notice)} onReload={() => retry(value => value + 1)} />}
+        {!editor && record && <RequestReview record={record} api={employeeRequestApi}
+          onBack={() => onClose()} onCancelled={() => onClose("decided", `${record.reference} cancelled.`)}
+          onReload={() => retry(value => value + 1)} />}
+      </div>
+    </DialogContent>
+  </Dialog>;
+}
+
 export function MyLoansModule({ applicant }: { applicant: Pick<EmployeeChoice, "id" | "name"> }) {
   const [refresh, reload] = useState(0);
-  const [agency, setAgency] = useState("");
-  const [status, setStatus] = useState("");
-  const [selected, setSelected] = useState<Loan>();
-  const [requestSummary, setRequestSummary] = useState<RequestSummary>();
-  const [applySignal, setApplySignal] = useState(0);
+  const [tab, setTab] = useState<LedgerTab>("active");
+  const [selected, setSelected] = useState<LedgerRow>();
+  const [detail, setDetail] = useState<{ id: number | null; editor: boolean }>();
   const [reportSignal, setReportSignal] = useState(0);
   const [copying, setCopying] = useState(false);
   const skipUrlWrite = useRef(true);
-  const loaded = useRetainedLifecycleRead<Awaited<ReturnType<typeof listOwnLoans>>>(endpoint, refresh);
-  const loans = loaded.data?.loans ?? [];
-  const visible = loans.filter(loan => (!agency || String(loan.agencyId) === agency) && (!status || loan.active === (status === "active")));
-  const hasFilters = Boolean(agency || status);
-  const activeLoans = loans.filter(loan => loan.active);
-  const monthly = activeLoans.reduce((sum, loan) => sum + Number(loan.next ?? 0), 0).toFixed(2);
-  const requests = requestSummary
-    ? requestSummary.REQUESTED + requestSummary.APPROVED + requestSummary.ENROLLED + requestSummary.RETURNED : null;
-  const noticeCount = loans.reduce((count, loan) => count + (loan.notice ? 1 : 0) +
-    loan.refunds.filter(refund => refund.state !== "PAID" && refund.state !== "CANCELLED").length, 0);
+  const loaded = useRetainedLifecycleRead<Ledger>(endpoint, refresh);
+  const rows = loaded.data?.rows ?? [];
+  const counts = loaded.data?.counts;
+  const visible = tab === "all" ? rows : rows.filter(row => row.lifecycle === tab);
+  const activeRows = rows.filter(row => row.lifecycle === "active");
+  const monthly = activeRows.reduce((sum, row) => sum + Number(row.next ?? 0), 0).toFixed(2);
+  const noticeCount = rows.reduce((count, row) => count + (row.notice ? 1 : 0) +
+    row.refunds.filter(refund => refund.state !== "PAID" && refund.state !== "CANCELLED").length, 0);
 
   useEffect(() => {
-    const syncFromLocation = () => {
-      const params = new URLSearchParams(window.location.search);
-      setAgency(params.get("ml_agency") ?? "");
-      setStatus(["active", "closed"].includes(params.get("ml_status") ?? "") ? params.get("ml_status")! : "");
-    };
+    // Read the shareable tab before the writer below runs, so a plain visit keeps a clean URL.
+    const syncFromLocation = () => setTab(tabKey(new URLSearchParams(window.location.search).get("ml_tab") ?? ""));
     syncFromLocation();
     skipUrlWrite.current = true;
     window.addEventListener("popstate", syncFromLocation);
@@ -194,22 +270,20 @@ export function MyLoansModule({ applicant }: { applicant: Pick<EmployeeChoice, "
   useEffect(() => {
     if (skipUrlWrite.current) { skipUrlWrite.current = false; return; }
     const params = new URLSearchParams(window.location.search);
-    const setOrDelete = (key: string, value: string) => value ? params.set(key, value) : params.delete(key);
-    setOrDelete("ml_agency", agency);
-    setOrDelete("ml_status", status);
-    const next = params.toString();
-    const target = window.location.pathname + (next ? "?" + next : "") + window.location.hash;
+    params.set("ml_tab", tab);
+    const next = window.location.pathname + "?" + params.toString() + window.location.hash;
     const current = window.location.pathname + window.location.search + window.location.hash;
-    if (target !== current) window.history.replaceState(window.history.state, "", target);
-  }, [agency, status]);
+    if (next !== current) window.history.replaceState(window.history.state, "", next);
+  }, [tab]);
 
   function scrollTo(id: string) {
     window.setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }), 40);
   }
 
-  function openApply() {
-    setApplySignal(value => value + 1);
-    scrollTo("my-loan-requests");
+  function openRow(row: LedgerRow) {
+    if (row.loanStatus) { setSelected(row); return; }
+    // Only a draft is still editable; every filed application opens to its read-only review.
+    setDetail({ id: row.id, editor: row.status === "DRAFT" });
   }
 
   function openReport() {
@@ -218,17 +292,17 @@ export function MyLoansModule({ applicant }: { applicant: Pick<EmployeeChoice, "
   }
 
   async function copyStatement() {
-    if (!loans.length || copying) return;
+    if (!rows.length || copying) return;
     setCopying(true);
-    const rows = [["Reference", "Agency", "Program", "Status", "Monthly amortization", "Paid", "Term", "Estimated balance",
-      "Next deduction", "Latest deduction", "Latest remittance"], ...loans.map(loan => [
-      loan.reference, loan.agency, loan.program, registerStatusLabels[loan.status], loan.amortization,
-      String(loan.counted), String(loan.term), loan.estimate ?? "", loan.next ?? "",
-      loan.latestDeduction ? `${monthLabel(loan.latestDeduction.month)} · ${deductionLabels[loan.latestDeduction.status]}` : "",
-      loan.latestDeduction ? remittanceLabel(loan.latestDeduction.remittance) : "",
+    const table = [["Reference", "Agency", "Program", "Status", "Monthly amortization", "Paid", "Term", "Estimated balance",
+      "Next deduction", "Latest deduction", "Latest remittance"], ...rows.map(row => [
+      row.reference, row.agency, row.program, statusLabel(rowStatus(row)), row.amortization ?? row.amount ?? "",
+      row.counted === null ? "" : String(row.counted), row.term === null ? "" : String(row.term), row.estimate ?? "", row.next ?? "",
+      row.latestDeduction ? `${monthLabel(row.latestDeduction.month)} · ${deductionLabels[row.latestDeduction.status]}` : "",
+      row.latestDeduction ? remittanceLabel(row.latestDeduction.remittance) : "",
     ])];
     try {
-      await copyText(rows.map(row => row.map(value => `"${String(value).replaceAll('"', '""')}"`).join(",")).join("\r\n"));
+      await copyText(table.map(row => row.map(value => `"${String(value).replaceAll('"', '""')}"`).join(",")).join("\r\n"));
       toast.success("Statement copied to clipboard.");
     } catch {
       toast.error("Could not copy the statement.");
@@ -242,82 +316,94 @@ export function MyLoansModule({ applicant }: { applicant: Pick<EmployeeChoice, "
       <div>
         <h2 className="text-lg font-semibold">Hi, {applicant.name.split(" ")[0]}</h2>
         <p className="max-w-3xl text-sm text-muted-foreground">
-          Your loans deducted through payroll, and when each deduction was remitted to the agency or lender.
+          Your loans and applications, and how each deduction was remitted.
         </p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" onClick={() => void copyStatement()} disabled={!loans.length || copying}>
+        <Button type="button" variant="outline" onClick={() => void copyStatement()} disabled={!rows.length || copying}>
           <Copy className="size-4" />{copying ? "Preparing…" : "Copy my statement"}
         </Button>
         <Button type="button" variant="outline" onClick={openReport}><MessageSquarePlus className="size-4" />Report a posting problem</Button>
-        <Button type="button" onClick={openApply}><Plus className="size-4" />Apply for a loan</Button>
+        <Button type="button" onClick={() => setDetail({ id: null, editor: true })}><Plus className="size-4" />Apply for a loan</Button>
       </div>
     </div>
     {loaded.error && <LoadError message={loaded.error} retry={() => reload(value => value + 1)} />}
     {!loaded.data && !loaded.error && <div className="space-y-3" aria-busy="true">
-      <MetricCardsSkeleton count={3} className="xl:grid-cols-3" />
-      <CardGridSkeleton count={4} height="h-48" className="sm:grid-cols-1 lg:grid-cols-2 xl:grid-cols-2" />
+      <MetricCardsSkeleton count={4} />
+      <div className="overflow-x-auto rounded-lg border"><Table><TableBody><TableRowsSkeleton rows={4} columns={8} /></TableBody></Table></div>
     </div>}
     {loaded.data && <>
-      <div className={cn("grid grid-cols-2 gap-2 xl:grid-cols-3", loaded.pending && "opacity-60")}>
+      <div className={cn("grid grid-cols-2 gap-2 xl:grid-cols-4", loaded.pending && "opacity-60")}>
         <SummaryCard label="Monthly loan deductions" value={peso(monthly)} detail={peso((Number(monthly) / 2).toFixed(2)) + " per cut-off"} icon={Wallet} tone="emerald" />
-        <SummaryCard label="Active loans" value={String(activeLoans.length)} detail={activeLoans.length ? "Deducted through payroll" : "No active loans"}
-          icon={HandCoins} tone="sky" active={status === "active"} onClick={() => setStatus(current => current === "active" ? "" : "active")} />
-        <SummaryCard label="Requests in progress" value={requests === null ? "—" : String(requests)} detail="Open loan requests"
-          icon={FileText} tone="amber" onClick={() => scrollTo("my-loan-requests")} />
+        <SummaryCard label="Active loans" value={String(counts?.active ?? 0)} detail={activeRows.length ? "Deducted through payroll" : "No active loans"}
+          icon={HandCoins} tone="sky" />
+        <SummaryCard label="In progress" value={String(counts?.["in-progress"] ?? 0)} detail="Applications awaiting a decision"
+          icon={FileText} tone="amber" />
+        <SummaryCard label="Needs attention" value={String(noticeCount)} detail={noticeCount ? "Shortfalls and refunds to follow up" : "Nothing needs follow-up"}
+          icon={AlertTriangle} tone="rose" onClick={noticeCount ? () => scrollTo("my-notices") : undefined} />
       </div>
-      {noticeCount > 0 && <section className="space-y-2">
+      {noticeCount > 0 && <section id="my-notices" className="scroll-mt-4 space-y-2">
         <div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold">Notices</h3><Badge variant="outline">{noticeCount}</Badge></div>
-        <ul className="space-y-2 text-sm">{loans.map(loan => <LoanNotices key={loan.id} loan={loan} />)}</ul>
+        <ul className="space-y-2 text-sm">{rows.map(row => <LoanNotices key={row.id} loan={row} />)}</ul>
       </section>}
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div><h3 className="text-lg font-semibold">Loan history</h3><p className="text-sm text-muted-foreground">{visible.length} of {loans.length} loan(s) shown</p></div>
-          {hasFilters && <Button type="button" variant="ghost" size="sm" onClick={() => { setAgency(""); setStatus(""); }}>Clear filters</Button>}
+      <section aria-label="Your loans and applications" className="space-y-3">
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Loan and application view">
+          {ledgerTabs.map(entry => <Button key={entry.key} type="button" size="sm" aria-pressed={tab === entry.key}
+            variant={tab === entry.key ? "default" : "outline"} onClick={() => setTab(entry.key)}>
+            {entry.label} <span className="tabular-nums opacity-70">{counts?.[entry.key] ?? 0}</span>
+          </Button>)}
         </div>
-        {loans.length > 0 && <div className="flex flex-wrap items-end gap-3 rounded-lg border p-3">
-          <label className="grid gap-1 text-sm">Agency<NativeSelect value={agency} onChange={event => setAgency(event.target.value)}>
-            <option value="">All agencies</option>
-            {[...new Map(loans.map(loan => [loan.agencyId, loan.agency]))].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-          </NativeSelect></label>
-          <label className="grid gap-1 text-sm">Show<NativeSelect value={status} onChange={event => setStatus(event.target.value)}>
-            <option value="">All loans</option><option value="active">Active loans</option><option value="closed">Closed loans</option>
-          </NativeSelect></label>
-        </div>}
-        {!loans.length && <div className="rounded-lg border"><EmptyState icon={Wallet} title="You have no loans on record" description="Your government loans will appear here after enrollment." /></div>}
-        {loans.length > 0 && !visible.length && <div className="rounded-lg border"><EmptyState icon={SearchX} title="No loans match these filters" description="Try a different agency or status."
-          action={hasFilters ? <Button type="button" variant="outline" size="sm" onClick={() => { setAgency(""); setStatus(""); }}>Clear filters</Button> : undefined} /></div>}
-        <div className={cn("grid gap-3 lg:grid-cols-2", loaded.pending && "opacity-60")}>{visible.map(loan => {
-          const latest = loan.latestDeduction;
-          return <article key={loan.id} className="cursor-pointer space-y-3 rounded-lg border bg-card p-4 transition-colors hover:bg-muted/40"
-            onClick={() => setSelected(loan)}>
+        {!rows.length && <div className="rounded-lg border"><EmptyState icon={Wallet} title="You have no loans or applications yet"
+          description="Applications you file and the loans they become appear here." /></div>}
+        {rows.length > 0 && !visible.length && <div className="rounded-lg border"><EmptyState icon={SearchX}
+          title={`Nothing in ${ledgerTabs.find(entry => entry.key === tab)?.label ?? "this view"}`}
+          description="Choose another tab to see your other loans and applications." /></div>}
+        {visible.length > 0 && <div className={cn("hidden overflow-x-auto rounded-lg border md:block", loaded.pending && "opacity-60")}><Table>
+          <TableHeader><TableRow>
+            {["Loan", "Agency", "Program", "Status", "Monthly amortization", "Paid", "Next deduction", "Balance"].map((label, index) =>
+              <TableHead key={label} className={index >= 4 ? "text-right" : undefined}>{label}</TableHead>)}
+          </TableRow></TableHeader>
+          <TableBody>{visible.map(row => <TableRow key={row.id} className="cursor-pointer hover:bg-muted/50" onClick={() => openRow(row)}>
+            <TableCell>
+              <Button type="button" variant="link" className="h-auto p-0 font-mono text-xs font-semibold"
+                aria-label={`${rowAction(row)} for ${row.reference}`}
+                onClick={event => { event.stopPropagation(); openRow(row); }}>{row.reference}</Button>
+            </TableCell>
+            <TableCell><AgencyBadge name={row.agency} /></TableCell>
+            <TableCell>{row.program}</TableCell>
+            <TableCell><StatusChip status={rowStatus(row)} /></TableCell>
+            <TableCell className="text-right tabular-nums">{displayAmount(row.amortization ?? row.amount)}</TableCell>
+            <TableCell className="text-right tabular-nums">{paidLabel(row)}</TableCell>
+            <TableCell className="text-right tabular-nums">{displayAmount(row.next)}</TableCell>
+            <TableCell className="text-right tabular-nums">{displayAmount(row.estimate)}</TableCell>
+          </TableRow>)}</TableBody>
+        </Table></div>}
+        {visible.length > 0 && <div className={cn("space-y-2 md:hidden", loaded.pending && "opacity-60")}>{visible.map(row => {
+          const latest = row.latestDeduction;
+          return <article key={row.id} className="cursor-pointer space-y-3 rounded-lg border bg-card p-4 transition-colors hover:bg-muted/40"
+            onClick={() => openRow(row)}>
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0"><h4 className="break-all font-semibold">{loan.reference} · {loan.program}</h4>
-                <div className="mt-1 flex flex-wrap items-center gap-2"><AgencyBadge name={loan.agency} />
-                  <StatusChip status={loan.status} label={registerStatusLabels[loan.status]} /></div></div>
-              <p className="text-sm text-muted-foreground">{loan.counted} / {loan.term} paid</p>
+              <div className="min-w-0"><p className="break-all font-mono text-xs font-semibold">{row.reference}</p>
+                <p className="mt-1 text-sm">{row.program}</p></div>
+              <StatusChip status={rowStatus(row)} />
             </div>
-            <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
-              <div><dt className="text-muted-foreground">Monthly amortization</dt><dd className="font-medium">{peso(loan.amortization)}</dd></div>
-              <div><dt className="text-muted-foreground">Estimated balance</dt><dd>{displayAmount(loan.estimate)}</dd></div>
-              <div><dt className="text-muted-foreground">Next deduction</dt><dd>{displayAmount(loan.next)}</dd></div>
+            <div className="flex flex-wrap items-center gap-2"><AgencyBadge name={row.agency} />
+              {row.counted !== null && row.term !== null && <span className="text-xs text-muted-foreground">{row.counted} of {row.term} paid</span>}</div>
+            <dl className="grid grid-cols-2 gap-2 text-sm">
+              <div><dt className="text-muted-foreground">Monthly amortization</dt><dd className="font-medium">{displayAmount(row.amortization ?? row.amount)}</dd></div>
+              <div><dt className="text-muted-foreground">Next deduction</dt><dd>{displayAmount(row.next)}</dd></div>
+              <div><dt className="text-muted-foreground">Balance</dt><dd>{displayAmount(row.estimate)}</dd></div>
+              <div><dt className="text-muted-foreground">Applied</dt><dd>{row.appliedOn ? date(row.appliedOn) : "—"}</dd></div>
             </dl>
-            <div>
-              <div className="h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary"
-                style={{ width: Math.min(100, loan.term ? loan.counted / loan.term * 100 : 0) + "%" }} /></div>
-              <p className="mt-1 text-xs text-muted-foreground">{latest
-                ? `Last deduction ${monthLabel(latest.month)} · ${deductionLabels[latest.status]} · ${remittanceLabel(latest.remittance)}`
-                : "No deductions yet"}</p>
-            </div>
-            <Button type="button" size="sm" variant="outline" aria-label={`View deductions for ${loan.reference}`}
-              onClick={event => { event.stopPropagation(); setSelected(loan); }}>View deductions</Button>
+            <p className="text-xs text-muted-foreground">{latest
+              ? `Last deduction ${monthLabel(latest.month)} · ${deductionLabels[latest.status]} · ${remittanceLabel(latest.remittance)}`
+              : row.appliedOn ? "No deductions yet" : "Not filed yet"}</p>
+            <Button type="button" size="sm" variant="outline"
+              onClick={event => { event.stopPropagation(); openRow(row); }}>{rowAction(row)}</Button>
           </article>;
-        })}</div>
+        })}</div>}
       </section>
     </>}
-    <section id="my-loan-requests" className="scroll-mt-4">
-      <LoanRequestsModule key={`requests-${applySignal}`} applicant={applicant} initialNew={applySignal > 0} onSummary={setRequestSummary} />
-    </section>
     <section id="my-posting-disputes" className="scroll-mt-4">
       <PostingDisputesModule key={`disputes-${reportSignal}`} self initialFiling={reportSignal > 0} />
     </section>
@@ -326,5 +412,14 @@ export function MyLoansModule({ applicant }: { applicant: Pick<EmployeeChoice, "
         {selected && <LoanHistory key={selected.id} loan={selected} />}
       </DialogContent>
     </Dialog>
+    {detail && <RequestDialog key={`${detail.id ?? "new"}-${detail.editor}`} id={detail.id} editor={detail.editor}
+      applicant={applicant} onClose={(view, notice) => {
+        setDetail(undefined);
+        reload(value => value + 1);
+        if (notice) toast.success(notice);
+        if (view === "in-progress") setTab("in-progress");
+        else if (view === "drafts") setTab("draft");
+        else if (view === "decided") setTab("closed");
+      }} />}
   </div>;
 }

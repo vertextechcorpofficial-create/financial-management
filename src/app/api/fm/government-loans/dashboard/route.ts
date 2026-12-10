@@ -1,7 +1,7 @@
 import { ZodError } from "zod";
-import { readLoanDashboard } from "@/modules/financial-management/government-loans/server/dashboard";
-import { LoanRequestError } from "@/modules/financial-management/government-loans/server/request-input";
-import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/server/request-response";
+import { readLoanDashboard } from "@/modules/financial-management/government-loans/dashboard/server/dashboard";
+import { LoanRequestError } from "@/modules/financial-management/government-loans/dashboard/server/request-input";
+import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/dashboard/server/request-response";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

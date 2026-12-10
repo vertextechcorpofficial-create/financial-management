@@ -49,6 +49,7 @@ export function useAssetReports() {
       if (activityAction !== "ALL" && row.actionCode !== activityAction) return false;
       if (!q) return true;
       const inTag = (row.assetTag || "").toLowerCase().includes(q);
+      const inAssetName = (row.assetName || "").toLowerCase().includes(q);
       const inDetails = row.details.toLowerCase().includes(q);
       const inUser = row.userName.toLowerCase().includes(q);
       const inAction = row.actionName.toLowerCase().includes(q);
@@ -58,7 +59,7 @@ export function useAssetReports() {
           c.from.toLowerCase().includes(q) ||
           c.to.toLowerCase().includes(q)
       );
-      return inTag || inDetails || inUser || inAction || inChanges;
+      return inTag || inAssetName || inDetails || inUser || inAction || inChanges;
     });
   }, [data, activitySearch, activityUser, activityAction]);
 

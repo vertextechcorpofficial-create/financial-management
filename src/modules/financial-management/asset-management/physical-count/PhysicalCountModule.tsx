@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { format } from "date-fns";
 import { Plus, Loader2 } from "lucide-react";
@@ -38,15 +38,23 @@ export default function PhysicalCountModule() {
   const [isNewOpen, setIsNewOpen] = useState(false);
   const [creating, setCreating] = useState(false);
 
-  const [formName, setFormName] = useState(
-    `Count — ${format(new Date(), "MMM yyyy")}`
-  );
+  const [formName, setFormName] = useState("");
   const [formDate, setFormDate] = useState(format(new Date(), "yyyy-MM-dd"));
   const [formLocation, setFormLocation] = useState("");
   const [formMethod, setFormMethod] = useState<
     "RFID reader" | "Manual checklist"
   >("RFID reader");
   const [selectedDepts, setSelectedDepts] = useState<number[]>([]);
+
+  const previewTransactionNo = useMemo(() => {
+    const yearMatch = formDate.match(/^(\d{4})/);
+    const year = yearMatch ? yearMatch[1] : String(new Date().getFullYear());
+    const nextSeq = data?.nextSequenceByYear?.[year] ?? 1;
+    if (!data?.nextSequenceByYear && data?.nextTransactionNo) {
+      return data.nextTransactionNo;
+    }
+    return `CNT-${year}-${String(nextSeq).padStart(4, "0")}`;
+  }, [formDate, data]);
 
   const handleStartCount = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -66,8 +74,13 @@ export default function PhysicalCountModule() {
       };
 
       const session = await startSession(payload);
-      toast.success("Count session started");
+      toast.success(
+        session.transaction_no
+          ? `Count session ${session.transaction_no} started`
+          : "Count session started"
+      );
       setIsNewOpen(false);
+      setFormName("");
       router.push(`/fm/asset-management/physical-count/${session.id}`);
     } catch (err: unknown) {
       toast.error(
@@ -100,7 +113,7 @@ export default function PhysicalCountModule() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-black font-serif tracking-tight text-foreground">
-            Physical count
+            Asset count
           </h1>
           <p className="text-xs text-muted-foreground mt-1">
             Sweep a department with the RFID reader, reconcile reads against the
@@ -124,12 +137,29 @@ export default function PhysicalCountModule() {
           </h3>
 
           <form onSubmit={handleStartCount} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-foreground">
+                  Transaction No.
+                </label>
+                <Input
+                  value={previewTransactionNo}
+                  readOnly
+                  tabIndex={-1}
+                  aria-readonly="true"
+                  className="h-9 text-xs font-mono bg-muted/50 text-foreground cursor-default focus-visible:ring-0"
+                />
+                <p className="text-[10px] text-muted-foreground">
+                  Auto-generated system reference
+                </p>
+              </div>
+
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-foreground">
                   Name <span className="text-destructive">*</span>
                 </label>
                 <Input
+                  placeholder="e.g. Q4 Count — Finance & HR"
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
                   className="h-9 text-xs"

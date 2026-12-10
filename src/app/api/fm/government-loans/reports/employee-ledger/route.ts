@@ -1,5 +1,5 @@
-import { exportEmployeeLedger, reportEmployeeLedger, reportLedgerLoan } from "@/modules/financial-management/government-loans/server/loan-reports";
-import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/server/request-response";
+import { exportEmployeeLedger, reportEmployeeLedger, reportLedgerLoan } from "@/modules/financial-management/government-loans/reports/server/loan-reports";
+import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/reports/server/request-response";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
