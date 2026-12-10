@@ -3,8 +3,8 @@
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { useEffect, useState, type ComponentType } from "react";
-import { BadgeCheck, CheckCircle2, Plus, RotateCcw, Search, SearchX, ShieldCheck } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Plus, Search, SearchX } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { peso } from "@/modules/financial-management/cooperative/members/format";
-import { EmptyState, MetricButton, MetricCard, MetricCardsSkeleton, DetailSkeleton, PersonAvatar, StatusChip, TableRowsSkeleton } from "../components/ui";
+import { EmptyState, DetailSkeleton, PersonAvatar, StatusChip, TableRowsSkeleton } from "../components/ui";
 import { agencyOptions, requestDocumentUrl } from "../requests/request-api";
 import { applicationPageSizes, requestStatusLabels, type AgencyChoice, type EmployeeChoice } from "../requests/types";
 import { getEnrollment, listEnrollments } from "./api";
@@ -71,16 +71,6 @@ function LoadError({ message, retry }: { message: string; retry: () => void }) {
   return <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
     <span className="min-w-0 flex-1">{message}</span><Button type="button" variant="outline" size="sm" onClick={retry}>Retry</Button>
   </div>;
-}
-
-function SummaryCard({ label, value, active, onClick, icon, tone, ringClass, detail }: {
-  label: string; value: number; active: boolean; onClick: () => void;
-  icon: ComponentType<{ className?: string }>; tone: "emerald" | "sky" | "amber" | "rose" | "slate";
-  ringClass: string; detail: string;
-}) {
-  return <MetricButton active={active} onClick={onClick} label={label} ringClass={ringClass}>
-    <MetricCard icon={icon} label={label} value={value} detail={detail} tone={tone} />
-  </MetricButton>;
 }
 
 function SortHeader({ label, sortKey, sort, direction, align, onSort }: {
@@ -215,11 +205,6 @@ export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { trans
     setPage(1);
   }
 
-  function applyStatus(status: string) {
-    setFilters(previous => ({ ...previous, status: previous.status === status ? "" : status }));
-    setPage(1);
-  }
-
   function toggleSort(next: EnrollmentSort) {
     if (next === sort) setDirection(value => value === "asc" ? "desc" : "asc");
     else { setSort(next); setDirection(next === "reference" ? "desc" : "asc"); }
@@ -256,8 +241,6 @@ export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { trans
     </div>;
   }
 
-  const summary = data?.summary;
-
   return <div className="space-y-4">
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div>
@@ -271,25 +254,6 @@ export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { trans
       </div>
     </header>
     {agencyError}
-
-    {summary ? <section aria-label="Enrollment queue summary" className="space-y-2">
-      <p className="text-xs font-medium text-muted-foreground">Queue overview</p>
-      <div className="grid grid-cols-2 gap-2 xl:grid-cols-5">
-        <SummaryCard label="Approved · awaiting agency" value={summary.APPROVED} active={filters.status === "APPROVED"} onClick={() => applyStatus("APPROVED")}
-          icon={CheckCircle2} tone="emerald" ringClass="ring-emerald-500/40" detail="Ready to enroll" />
-        <SummaryCard label="For verification" value={summary.ENROLLED} active={filters.status === "ENROLLED"} onClick={() => applyStatus("ENROLLED")}
-          icon={ShieldCheck} tone="sky" ringClass="ring-sky-500/40" detail="Waiting for a second reviewer" />
-        <SummaryCard label="Returned for correction" value={summary.RETURNED} active={filters.status === "RETURNED"} onClick={() => applyStatus("RETURNED")}
-          icon={RotateCcw} tone="amber" ringClass="ring-amber-500/40" detail="Needs correction" />
-        <SummaryCard label="Verified · awaiting activation" value={summary.VERIFIED} active={filters.status === "VERIFIED"} onClick={() => applyStatus("VERIFIED")}
-          icon={BadgeCheck} tone="sky" ringClass="ring-sky-500/40" detail="Ready to activate" />
-        <SummaryCard label="Active" value={summary.ACTIVE} active={filters.status === "ACTIVE"} onClick={() => applyStatus("ACTIVE")}
-          icon={CheckCircle2} tone="emerald" ringClass="ring-emerald-500/40" detail="Deducted through Payroll" />
-      </div>
-    </section> : !loaded?.error ? <div className="space-y-2" aria-busy="true">
-      <p className="text-xs font-medium text-muted-foreground">Queue overview</p>
-      <MetricCardsSkeleton count={5} className="xl:grid-cols-5" />
-    </div> : null}
 
     <div className="sticky top-0 z-20 space-y-2 rounded-lg border bg-background p-3 shadow-xs">
       <div className="flex flex-wrap items-center gap-2">

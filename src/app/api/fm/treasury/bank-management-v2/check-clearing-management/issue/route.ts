@@ -22,6 +22,8 @@ const IssueSchema = z.object({
   remarks: z.string().trim().max(500).nullable().optional(),
   // P44: AP-CTL or NTP-CTL; AP-CTL is the default the form shows.
   controlKey: z.enum(["AP_CONTROL", "NTP_CONTROL"]).default("AP_CONTROL"),
+  // The form's suggestion, or what the operator typed over it. Absent allocates from the series.
+  checkNo: z.string().trim().max(40).nullable().optional(),
 });
 
 export async function POST(request: Request) {
@@ -48,6 +50,7 @@ export async function POST(request: Request) {
       payee: parsed.data.payee,
       remarks: parsed.data.remarks ?? null,
       controlKey: parsed.data.controlKey,
+      checkNo: parsed.data.checkNo ?? null,
     }, await currentUserId());
     return NextResponse.json({ success: true, data }, { status: 201 });
   } catch (error) {

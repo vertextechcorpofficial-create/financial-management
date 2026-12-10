@@ -25,10 +25,16 @@ interface ReconciliationPayload {
   companyCode?: string;
   checkedAt?: string;
   completeness?: { passed: boolean; unmappedFieldCount?: number };
-  glReconciliation?: GlReconciliationItem[];
-  intercompanyBalances?: IntercompanyBalanceItem[];
-  deduplication?: { passed: boolean; duplicatesRemovedCount?: number; note?: string };
+  glReconciliation?: GlReconciliationItem[] | null;
+  intercompanyBalances?: IntercompanyBalanceItem[] | null;
+  deduplication?: {
+    passed: boolean;
+    duplicatesRemovedCount?: number;
+    duplicatesDetectedCount?: number;
+    note?: string;
+  };
   referentialIntegrity?: { passed: boolean; orphanRecordCount?: number };
+  inputs?: { nullReasons?: Record<string, string> };
   companies?: ReconciliationPayload[];
 }
 
@@ -72,11 +78,13 @@ function normalizeReconciliation(data: ReconciliationPayload | null): Reconcilia
     deduplication: {
       passed: comps.every((c) => Boolean(c.deduplication?.passed)),
       duplicatesRemovedCount: comps.reduce((sum, c) => sum + (c.deduplication?.duplicatesRemovedCount ?? 0), 0),
+      duplicatesDetectedCount: comps.reduce((sum, c) => sum + (c.deduplication?.duplicatesDetectedCount ?? 0), 0),
     },
     referentialIntegrity: {
       passed: comps.every((c) => Boolean(c.referentialIntegrity?.passed)),
       orphanRecordCount: comps.reduce((sum, c) => sum + (c.referentialIntegrity?.orphanRecordCount ?? 0), 0),
     },
+    inputs: comps.find((c) => c.inputs?.nullReasons)?.inputs,
   };
 }
 
@@ -125,7 +133,7 @@ export function ErpDataHealthPanel({ period, companyCode = "ALL" }: { period: st
           detail:
             reconData.glReconciliation && reconData.glReconciliation.length > 0
               ? `${reconData.glReconciliation.length} subledger-to-GL ties checked`
-              : "Pending GL tie-out",
+              : (reconData.inputs?.nullReasons?.glReconciliation ?? "Pending GL tie-out"),
         },
         {
           key: "INTERCOMPANY",
@@ -139,14 +147,17 @@ export function ErpDataHealthPanel({ period, companyCode = "ALL" }: { period: st
           detail:
             intercompanyBalances.length > 0
               ? `${intercompanyBalances.length} counterparty balances reported`
-              : "No intercompany balances reported",
+              : (reconData.inputs?.nullReasons?.intercompanyBalances ?? "No intercompany balances reported"),
         },
         {
           key: "DEDUPLICATION",
           label: "Deduplication",
           state: reconData.deduplication ? (reconData.deduplication.passed ? "PASS" : "FAIL") : "PENDING",
           detail: reconData.deduplication
-            ? reconData.deduplication.note || `${reconData.deduplication.duplicatesRemovedCount ?? 0} duplicates removed`
+            ? reconData.deduplication.note ||
+              (reconData.deduplication.duplicatesDetectedCount !== undefined
+                ? `${reconData.deduplication.duplicatesDetectedCount} duplicate document rows detected`
+                : `${reconData.deduplication.duplicatesRemovedCount ?? 0} duplicates removed`)
             : "Not checked yet",
         },
         {
