@@ -390,7 +390,6 @@ export default function SettlementCommandCenter({ id, onClose, onChanged, autoAd
 
     const remainingToAllocate = roundCurrency(pouchTotal + ewtTotal + varianceTotal - totalAllocated);
     const cartBalanceTotals = getCartBalanceTotals(cartInvoices, allocations);
-    const cartTotalBalance = cartBalanceTotals.required;
     const cartTotalAppliedSession = cartBalanceTotals.applied;
     const underAllocatedInvoice = findUnderAllocatedInvoice(cartInvoices, allocations);
     const overAllocatedInvoice = findOverAllocatedInvoice(cartInvoices, allocations);
@@ -951,7 +950,7 @@ export default function SettlementCommandCenter({ id, onClose, onChanged, autoAd
                     <div className="flex-1 overflow-y-auto scrollbar-thin bg-muted/5 relative">
                         <SettlementInvoiceCartTable
                             isPosted={isPosted} cartInvoices={cartInvoices} allocations={allocations} wallet={wallet} credits={credits} combinedSources={combinedSources}
-                            cartTotalBalance={cartTotalBalance} cartTotalAppliedSession={cartTotalAppliedSession} removeFromCart={removeFromCart} handleInvoiceDiscrepancy={handleInvoiceDiscrepancy}
+                            cartTotalAppliedSession={cartTotalAppliedSession} removeFromCart={removeFromCart} handleInvoiceDiscrepancy={handleInvoiceDiscrepancy}
                             handleAutoCalculateEWT={handleAutoCalculateEWT} getInvoiceApplied={getInvoiceApplied} getUsedAmount={getUsedAmount}
                             activeInvoiceId={activeInvoiceId}
                             setActiveInvoiceId={setActiveInvoiceId}
