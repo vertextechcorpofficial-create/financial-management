@@ -2,8 +2,12 @@ import { NextResponse } from "next/server";
 import { cachedDirectusList } from "../_lib/lookupCache";
 import type {
   AssetDashboardData,
+  ClassFinancialBreakdown,
   ComplianceAlert,
+  DepartmentConditionRow,
+  MonthlyDepreciationPoint,
   RecentAccountingEvent,
+  RemainingLifeBucket,
 } from "@/modules/financial-management/asset-management/dashboard/types";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
@@ -17,11 +21,18 @@ interface DirectusAssetClass {
   name: string;
 }
 
+interface DirectusDepartment {
+  department_id: number;
+  department_name?: string | null;
+}
+
 interface DirectusAsset {
   id: number;
   asset_tag?: string | null;
   item_id?: number | null;
   asset_class_id?: number | null;
+  department?: number | null;
+  depreciation_method_id?: number | null;
   condition?: string | null;
   date_acquired?: string | null;
   available_for_use_date?: string | null;
@@ -126,7 +137,7 @@ export async function GET() {
     const currentYm = todayStr.slice(0, 7);
     const janYm = `${currentYear}-01`;
 
-    const [assets, items, assetClasses, allEvents, eventTypes, postings] = await Promise.all([
+    const [assets, items, assetClasses, departments, allEvents, eventTypes, postings] = await Promise.all([
       safeList<DirectusAsset>("/items/assets_and_equipment?limit=500&sort=-id"),
       cachedDirectusList<DirectusItem>(
         API_BASE_URL || "",
@@ -135,6 +146,11 @@ export async function GET() {
       ),
       safeList<DirectusAssetClass>(
         "/items/asset_classes?filter[is_active][_eq]=1&fields=id,name&sort=id&limit=200"
+      ),
+      cachedDirectusList<DirectusDepartment>(
+        API_BASE_URL || "",
+        AUTH_HEADERS,
+        "/items/department?fields=department_id,department_name&limit=200"
       ),
       safeList<DirectusEvent>("/items/asset_events?sort=-event_date,-id&limit=500"),
       cachedDirectusList<DirectusEventType>(
@@ -150,6 +166,9 @@ export async function GET() {
     const itemMap = new Map<number, DirectusItem>(items.map((i) => [i.id, i]));
     const classMap = new Map<number, string>(
       assetClasses.map((c) => [c.id, c.name])
+    );
+    const deptMap = new Map<number, string>(
+      departments.map((d) => [d.department_id, d.department_name || "Unassigned"])
     );
     const eventTypeMap = new Map<number, string>(
       eventTypes.map((t) => [t.id, t.name || t.code || "Accounting Event"])
@@ -176,9 +195,62 @@ export async function GET() {
     let assetsInUse = 0;
 
     const classCarryingMap = new Map<string, number>();
+    const classStatsMap = new Map<
+      string,
+      {
+        assetsInUse: number;
+        costValuation: number;
+        carryingAmount: number;
+        accumDep: number;
+        accumImp: number;
+      }
+    >();
     for (const c of assetClasses) {
       classCarryingMap.set(c.name, 0);
+      classStatsMap.set(c.name, {
+        assetsInUse: 0,
+        costValuation: 0,
+        carryingAmount: 0,
+        accumDep: 0,
+        accumImp: 0,
+      });
     }
+
+    // Build 18-month timeline: last 12 months actual (ending at currentYm) + next 6 months forecast
+    const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const timeline: MonthlyDepreciationPoint[] = [];
+    const baseYear = today.getFullYear();
+    const baseMonth = today.getMonth(); // 0-indexed
+    for (let offset = -11; offset <= 6; offset++) {
+      const dt = new Date(baseYear, baseMonth + offset, 1);
+      const y = dt.getFullYear();
+      const m = dt.getMonth();
+      const ym = `${y}-${String(m + 1).padStart(2, "0")}`;
+      const mName = MONTH_NAMES[m];
+      timeline.push({
+        ym,
+        monthLabel: mName,
+        yearLabel: m === 0 ? String(y) : undefined,
+        fullLabel: `${mName} ${y}`,
+        isForecast: offset > 0,
+        total: 0,
+        byClass: {},
+      });
+    }
+    const usedDepClasses = new Set<string>(assetClasses.map((c) => c.name));
+
+    // Remaining useful life buckets (PAS 16.79(b))
+    const lifeBuckets: RemainingLifeBucket[] = [
+      { bucket: "Fully depreciated", count: 0, isFullyDepreciated: true, tags: [] },
+      { bucket: "1–12 mo", count: 0, isFullyDepreciated: false, tags: [] },
+      { bucket: "13–24 mo", count: 0, isFullyDepreciated: false, tags: [] },
+      { bucket: "25–36 mo", count: 0, isFullyDepreciated: false, tags: [] },
+      { bucket: "37–60 mo", count: 0, isFullyDepreciated: false, tags: [] },
+      { bucket: "61+ mo", count: 0, isFullyDepreciated: false, tags: [] },
+    ];
+
+    // Condition by department (PAS 36.12(e))
+    const deptCondMap = new Map<string, DepartmentConditionRow>();
     const expiredWarranties: { id: number; tag: string; warranty: string }[] = [];
     const impairedAssets: { id: number; tag: string }[] = [];
     const assetDetailsMap = new Map<
@@ -264,6 +336,66 @@ export async function GET() {
             configuredClassName,
             r2((classCarryingMap.get(configuredClassName) || 0) + carrying)
           );
+          const stat = classStatsMap.get(configuredClassName);
+          if (stat) {
+            stat.assetsInUse += 1;
+            stat.costValuation = r2(stat.costValuation + cost);
+            stat.carryingAmount = r2(stat.carryingAmount + carrying);
+            stat.accumDep = r2(stat.accumDep + accumDep);
+            stat.accumImp = r2(stat.accumImp + accumImp);
+          }
+        }
+
+        // Monthly depreciation schedule across 18-month window
+        const isDepreciable = Number(asset.depreciation_method_id || 1) !== 5 && depreciable > 0 && monthlyDep > 0;
+        if (isDepreciable && startYm) {
+          const depClassKey = configuredClassName || "Unclassified";
+          usedDepClasses.add(depClassKey);
+          for (const pt of timeline) {
+            if (pt.ym >= startYm) {
+              const monthIndex = ymDiffInclusive(startYm, pt.ym);
+              if (monthIndex >= 1 && monthIndex <= lifeMonths) {
+                const depVal = r2(monthlyDep);
+                pt.byClass[depClassKey] = r2((pt.byClass[depClassKey] || 0) + depVal);
+                pt.total = r2(pt.total + depVal);
+              }
+            }
+          }
+
+          // Remaining useful life bucket
+          const elapsedNow = startYm <= currentYm ? ymDiffInclusive(startYm, currentYm) : 0;
+          const remainingMo = Math.max(0, lifeMonths - elapsedNow);
+          let bucketIdx = 0;
+          if (remainingMo <= 0 || carrying <= residual) bucketIdx = 0;
+          else if (remainingMo <= 12) bucketIdx = 1;
+          else if (remainingMo <= 24) bucketIdx = 2;
+          else if (remainingMo <= 36) bucketIdx = 3;
+          else if (remainingMo <= 60) bucketIdx = 4;
+          else bucketIdx = 5;
+
+          lifeBuckets[bucketIdx].count += 1;
+          if (lifeBuckets[bucketIdx].tags.length < 12) {
+            lifeBuckets[bucketIdx].tags.push(tag);
+          }
+        }
+
+        // Condition by department
+        const deptName = asset.department ? deptMap.get(Number(asset.department)) || "Unassigned" : "Unassigned";
+        let dRow = deptCondMap.get(deptName);
+        if (!dRow) {
+          dRow = { departmentName: deptName, total: 0, goodNew: 0, fair: 0, poor: 0, damaged: 0 };
+          deptCondMap.set(deptName, dRow);
+        }
+        dRow.total += 1;
+        const condLower = (asset.condition || "Good").toLowerCase();
+        if (condLower.includes("damage") || condLower.includes("repair") || condLower.includes("bad") || condLower.includes("discontinued")) {
+          dRow.damaged += 1;
+        } else if (condLower.includes("poor")) {
+          dRow.poor += 1;
+        } else if (condLower.includes("fair") || condLower.includes("maint")) {
+          dRow.fair += 1;
+        } else {
+          dRow.goodNew += 1;
         }
       }
 
@@ -373,6 +505,34 @@ export async function GET() {
       message: `${assets.length} asset(s) registered in system – schedule regular RFID physical count verification.`,
     });
 
+    const classBreakdown: ClassFinancialBreakdown[] = Array.from(classStatsMap.entries())
+      .map(([className, s]) => {
+        const denom = s.costValuation > 0 ? s.costValuation : 0;
+        const remainingPct = denom > 0 ? Math.round((s.carryingAmount / denom) * 100) : 0;
+        const impairedPct = denom > 0 ? Math.round((s.accumImp / denom) * 100) : 0;
+        const depreciatedPct = denom > 0 ? Math.max(0, 100 - remainingPct - impairedPct) : 0;
+        return {
+          className,
+          assetsInUse: s.assetsInUse,
+          costValuation: s.costValuation,
+          carryingAmount: s.carryingAmount,
+          accumulatedDepreciation: s.accumDep,
+          accumulatedImpairment: s.accumImp,
+          remainingPct,
+          depreciatedPct,
+          impairedPct,
+        };
+      })
+      .sort((a, b) => b.carryingAmount - a.carryingAmount);
+
+    const depreciationClassKeys = Array.from(usedDepClasses).filter((key) =>
+      timeline.some((pt) => (pt.byClass[key] || 0) > 0)
+    );
+
+    const conditionByDepartment: DepartmentConditionRow[] = Array.from(deptCondMap.values()).sort(
+      (a, b) => b.total - a.total
+    );
+
     const payload: AssetDashboardData = {
       asOfDate: todayStr,
       standard: "PFRS (PAS 16 / IAS 16)",
@@ -388,6 +548,11 @@ export async function GET() {
       carryingByClass,
       complianceAlerts,
       recentEvents,
+      monthlyDepreciation: timeline,
+      depreciationClassKeys,
+      classBreakdown,
+      remainingLifeBuckets: lifeBuckets,
+      conditionByDepartment,
     };
 
     return NextResponse.json(payload);

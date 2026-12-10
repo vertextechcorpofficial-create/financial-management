@@ -4,6 +4,9 @@ import React from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAssetDashboard } from "./hooks/useAssetDashboard";
 import DashboardKPICards from "./components/DashboardKPICards";
+import MonthlyDepreciationChart from "./components/MonthlyDepreciationChart";
+import CarryingAndCostRemainingCharts from "./components/CarryingAndCostRemainingCharts";
+import UsefulLifeAndConditionCharts from "./components/UsefulLifeAndConditionCharts";
 import CarryingAmountByClass from "./components/CarryingAmountByClass";
 import ComplianceReviewAlerts from "./components/ComplianceReviewAlerts";
 import RecentAccountingEventsTable from "./components/RecentAccountingEventsTable";
@@ -65,7 +68,17 @@ export default function AssetDashboardModule() {
     );
   }
 
-  const { metrics, carryingByClass, complianceAlerts, recentEvents } = data;
+  const {
+    metrics,
+    carryingByClass,
+    complianceAlerts,
+    recentEvents,
+    monthlyDepreciation,
+    depreciationClassKeys,
+    classBreakdown,
+    remainingLifeBuckets,
+    conditionByDepartment,
+  } = data;
 
   return (
     <div className="p-6 md:p-8 space-y-6 max-w-[1400px] mx-auto bg-background min-h-screen">
@@ -81,6 +94,22 @@ export default function AssetDashboardModule() {
 
       {/* Top 6 KPI Metric Cards */}
       <DashboardKPICards metrics={metrics} />
+
+      {/* Analytics Charts Section (directly below KPI row cards) */}
+      <MonthlyDepreciationChart
+        data={monthlyDepreciation || []}
+        classKeys={depreciationClassKeys || []}
+      />
+
+      <CarryingAndCostRemainingCharts
+        asOfDate={data.asOfDate}
+        data={classBreakdown || []}
+      />
+
+      <UsefulLifeAndConditionCharts
+        remainingLifeBuckets={remainingLifeBuckets || []}
+        conditionByDepartment={conditionByDepartment || []}
+      />
 
       {/* Middle Row: Carrying Amount by Class + Compliance & Review Alerts */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
