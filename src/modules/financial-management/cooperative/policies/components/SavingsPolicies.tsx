@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Panel } from "../../console/components/ui";
+import { Panel } from "./ui";
 import { type PolicyContext, usePolicyEditor } from "../policy-client";
 import { savingsRateYear, type Settings } from "../policy-types";
 import { PolicyFeedback, PolicyInput, PolicySelect } from "./PolicyForm";

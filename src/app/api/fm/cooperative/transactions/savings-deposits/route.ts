@@ -1,8 +1,8 @@
-import { listActiveCooperativeMembers } from "@/modules/financial-management/cooperative/server/loan-enrollment";
-import { LoanError } from "@/modules/financial-management/cooperative/server/loans";
-import { todayManila } from "@/modules/financial-management/cooperative/server/member-read";
-import { postSavingsDeposit, previewSavingsDeposit } from "@/modules/financial-management/cooperative/server/savings-deposits";
-import { transactionIndexEnabled } from "@/modules/financial-management/cooperative/server/transaction-index";
+import { listActiveCooperativeMembers } from "../../../../../../modules/financial-management/cooperative/transactions/loans/server/loan-enrollment";
+import { LoanError } from "../../../../../../modules/financial-management/cooperative/transactions/loans/server/loans";
+import { todayManila } from "../../../../../../modules/financial-management/cooperative/transactions/members/server/member-read";
+import { postSavingsDeposit, previewSavingsDeposit } from "../../../../../../modules/financial-management/cooperative/transactions/members/server/savings-deposits";
+import { transactionIndexEnabled } from "@/modules/financial-management/cooperative/transactions/server/transaction-index";
 import { withLoans } from "../../loans/_response";
 
 export const runtime = "nodejs";

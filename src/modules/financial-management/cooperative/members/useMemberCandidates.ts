@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { memberFetch } from "./client";
+import { memberFetch } from "../shared/client";
 import type { MemberCandidatePage } from "./types";
 
 type CandidateResult = MemberCandidatePage & { key: string; error: string };

@@ -3,11 +3,11 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { ConsoleDialog, Kv, Panel } from "../console/components/ui";
-import { useClearanceMutation } from "../console/clearance/useClearanceData";
-import { memberFetch } from "../members/client";
-import { date, peso } from "../members/format";
-import type { SettlementReversalPreview } from "../server/clearance-reversal";
+import { ConsoleDialog, Kv, Panel } from "./components/ui";
+import { useClearanceMutation } from "./exit-clearance/useClearanceData";
+import { memberFetch } from "../shared/client";
+import { date, peso } from "../shared/format";
+import type { SettlementReversalPreview } from "./exit-clearance/server/clearance-reversal";
 import { transactionLabels } from "./entries";
 
 export function SettlementReversalDialog({ id, onClose, onPosted }: {

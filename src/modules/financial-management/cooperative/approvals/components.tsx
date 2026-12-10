@@ -2,10 +2,10 @@
 
 import { ChevronRight, HandCoins, Landmark, PieChart } from "lucide-react";
 import { TableCell, TableRow } from "@/components/ui/table";
-import { StatusChip } from "../console/components/ui";
-import { PersonAvatar } from "../members/components";
-import { date, peso } from "../members/format";
-import type { ApprovalQueue } from "../server/approvals";
+import { StatusChip } from "./components/ui";
+import { PersonAvatar } from "./components/index";
+import { date, peso } from "../shared/format";
+import type { ApprovalQueue } from "./server/approvals";
 
 type Row = ApprovalQueue["rows"][number];
 

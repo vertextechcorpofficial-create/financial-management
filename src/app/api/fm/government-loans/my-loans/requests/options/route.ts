@@ -1,6 +1,6 @@
-import { listRequestAgencies, listRequestEmployees } from "@/modules/financial-management/government-loans/server/request-assessment";
-import { LoanRequestError } from "@/modules/financial-management/government-loans/server/request-input";
-import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/server/request-response";
+import { listRequestAgencies, listRequestEmployees } from "@/modules/financial-management/government-loans/my-loans/server/request-assessment";
+import { LoanRequestError } from "@/modules/financial-management/government-loans/my-loans/server/request-input";
+import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/my-loans/server/request-response";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

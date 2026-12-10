@@ -13,8 +13,8 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { date, dateTime, peso } from "@/modules/financial-management/cooperative/members/format";
-import { MetricCard } from "../components/ui";
-import { useLifecycleCommand } from "../loans/lifecycle-client";
+import { MetricCard } from "./components/ui";
+import { useLifecycleCommand } from "./components/lifecycle-client";
 import type { PayrollCoverageValidation, PeriodSetupView } from "./setup-types";
 
 const endpoint = "/api/fm/government-loans/period-setup";

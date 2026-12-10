@@ -1,4 +1,4 @@
-import { RequestApiError } from "../requests/request-api";
+import { RequestApiError } from "./components/request-api";
 import type { LoanRegisterPage, RegisterLoanDetail } from "./types";
 
 export type RegisterTab = "register" | "agency-balances";

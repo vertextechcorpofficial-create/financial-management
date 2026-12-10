@@ -1,5 +1,5 @@
 import { requireGovernmentLoansWorkspace } from "@/modules/financial-management/government-loans/server/access";
-import { AgencyError, type AgencyActor } from "@/modules/financial-management/government-loans/server/agencies";
+import { AgencyError, type AgencyActor } from "@/modules/financial-management/government-loans/remittances/server/agencies";
 
 export async function withAgencyAccess(handler: (actor: AgencyActor) => Promise<unknown>, status = 200) {
   const access = await requireGovernmentLoansWorkspace("remittances");

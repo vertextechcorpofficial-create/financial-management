@@ -1,4 +1,4 @@
-import { readEnrollmentCheck } from "@/modules/financial-management/cooperative/server/member-service";
+import { readEnrollmentCheck } from "@/modules/financial-management/cooperative/members/server/member-service";
 import { withMembers } from "../_response";
 
 export const runtime = "nodejs";

@@ -11,16 +11,16 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import { date, dateTime, peso } from "@/modules/financial-management/cooperative/members/format";
 import { copyText } from "@/modules/financial-management/property-ledger/utils/clipboard";
-import { DetailSkeleton, EmptyState, MetricButton, MetricCard, MetricCardsSkeleton, StatusChip, TableRowsSkeleton } from "../components/ui";
-import { statusLabel } from "../components/status";
-import { PostingDisputesModule } from "../loans/PostingDisputesModule";
-import { useRetainedLifecycleRead } from "../loans/lifecycle-client";
-import { RequestReview } from "../requests/RequestReview";
-import { employeeRequestApi } from "../requests/request-api";
-import type { AgencyChoice, EmployeeChoice, LoanRequest, RequestView } from "../requests/types";
-import type { listOwnLoanLedger, readOwnLoan } from "../server/loan-reports";
+import { DetailSkeleton, EmptyState, MetricButton, MetricCard, MetricCardsSkeleton, StatusChip, TableRowsSkeleton } from "./components/ui";
+import { statusLabel } from "./components/status";
+import { PostingDisputesModule } from "./components/PostingDisputesModule";
+import { useRetainedLifecycleRead } from "./components/lifecycle-client";
+import { RequestReview } from "./components/RequestReview";
+import { employeeRequestApi } from "./components/request-api";
+import type { AgencyChoice, EmployeeChoice, LoanRequest, RequestView } from "./components/types";
+import type { listOwnLoanLedger, readOwnLoan } from "./server/loan-reports";
 
-const RequestEditor = dynamic(() => import("../requests/RequestEditor").then(module => module.RequestEditor), {
+const RequestEditor = dynamic(() => import("./components/RequestEditor").then(module => module.RequestEditor), {
   ssr: false, loading: () => <DetailSkeleton />,
 });
 

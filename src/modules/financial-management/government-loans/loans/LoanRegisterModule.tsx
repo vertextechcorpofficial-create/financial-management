@@ -20,7 +20,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import { date, peso } from "@/modules/financial-management/cooperative/members/format";
 import { copyText } from "@/modules/financial-management/property-ledger/utils/clipboard";
-import { EmptyState, MetricCard, MetricCardsSkeleton, PersonAvatar, StatusChip } from "../components/ui";
+import { EmptyState, MetricCard, MetricCardsSkeleton, PersonAvatar, StatusChip } from "./components/ui";
 import { agencyStatementDocumentUrl, copyRegisterCsv, listRegister, type RegisterTab } from "./api";
 import { loanPanels, type LoanPanel } from "./loan-panels";
 import {

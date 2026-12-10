@@ -16,9 +16,9 @@ import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, Table
 import { Textarea } from "@/components/ui/textarea";
 import { dateTime, peso } from "@/modules/financial-management/cooperative/members/format";
 import { copyText } from "@/modules/financial-management/property-ledger/utils/clipboard";
-import { EmptyState, MetricButton, MetricCard, MetricCardsSkeleton, TableRowsSkeleton } from "../../components/ui";
-import { useLifecycleCommand, useLifecycleRead } from "../../loans/lifecycle-client";
-import type { getBillingContext, previewAgencyBilling, viewAgencyBilling } from "../../server/agency-billing";
+import { EmptyState, MetricButton, MetricCard, MetricCardsSkeleton, TableRowsSkeleton } from "../components/ui";
+import { useLifecycleCommand, useLifecycleRead } from "../components/lifecycle-client";
+import type { getBillingContext, previewAgencyBilling, viewAgencyBilling } from "../server/agency-billing";
 import { billingHeaders, billingMaxBytes } from "./csv";
 import type { BillingReason, BillingRow } from "./reconcile";
 

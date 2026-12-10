@@ -1,5 +1,5 @@
-import { getLoanDetail, LoanError } from "@/modules/financial-management/cooperative/server/loans";
-import { loanDocumentOptions } from "@/modules/financial-management/cooperative/server/loan-documents";
+import { getLoanDetail, LoanError } from "@/modules/financial-management/cooperative/loans/server/loans";
+import { loanDocumentOptions } from "@/modules/financial-management/cooperative/loans/server/loan-documents";
 import { withLoans } from "../_response";
 
 export const runtime = "nodejs";
