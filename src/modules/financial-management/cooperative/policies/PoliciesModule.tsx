@@ -6,8 +6,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { CooperativePageHero } from "../components/CooperativePageHero";
-import { MetricCard } from "../members/components";
+import { CooperativePageHero } from "./components/hero";
+import { MetricCard } from "./components/index";
 import { LoanProducts } from "./components/LoanProducts";
 import { SavingsPolicies } from "./components/SavingsPolicies";
 import { RequiredDocuments } from "./components/RequiredDocuments";

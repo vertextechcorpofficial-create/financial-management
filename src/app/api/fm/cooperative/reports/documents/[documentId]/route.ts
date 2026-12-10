@@ -1,5 +1,5 @@
-import { serveCooperativeDocument } from "@/modules/financial-management/cooperative/server/documents";
-import { reportDocumentScope } from "@/modules/financial-management/cooperative/server/report-documents";
+import { serveCooperativeDocument } from "@/modules/financial-management/cooperative/shared/documents/server/documents";
+import { reportDocumentScope } from "@/modules/financial-management/cooperative/reports/server/report-documents";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

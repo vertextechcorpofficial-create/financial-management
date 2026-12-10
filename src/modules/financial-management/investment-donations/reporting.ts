@@ -1,6 +1,8 @@
 import { accounts, balance, centavos, validateLines, type Entry } from "./ledger";
 import type { LedgerRegisters } from "./server/registers";
 import { certificateActiveAt, certificateHistory } from "./certificates";
+import { registersAtDate } from "./as-of";
+import type { AuditEvent, MasterEvent } from "./server/registers";
 
 type Cell = string | number | null | undefined;
 
@@ -82,15 +84,17 @@ export function financialStatementExport(entries: readonly Entry[], registers: L
   return { journal, trialBalance, marketMemo: csvReport(marketMemo), lastEntry: Math.max(afterEntry, ...selected.map(entry => entry.no)) };
 }
 
-export function stockReports(entries: readonly Entry[], registers: LedgerRegisters, asOf: string) {
-  const holders = [...registers.holders].sort((a, b) => a.name.localeCompare(b.name));
+export function stockReports(entries: readonly Entry[], registers: LedgerRegisters, asOf: string,
+  masterEvents: readonly MasterEvent[] = [], auditEvents: readonly AuditEvent[] = []) {
+  const effective = masterEvents.length || auditEvents.length ? registersAtDate(registers, asOf, entries, masterEvents, auditEvents) : registers;
+  const holders = [...effective.holders].sort((a, b) => a.name.localeCompare(b.name));
   const names = new Map(holders.map(row => [row.id, row.name]));
   const book: Cell[][] = [["Record type", "Date", "Stockholder", "Counterparty", "Reference", "Shares", "Amount (PHP)", "Status", "eCAR", "Deed", "Certificates"]];
   const gis: Cell[][] = [["Name", "TIN", "Nationality", "Address", "Shares originally subscribed", "Subscription amount (PHP)",
     "Paid subscription amount (PHP)", "Current shares held", "Active certificates"]];
   for (const holder of holders) {
-    const subs = registers.subs.filter(row => row.holderId === holder.id && row.date <= asOf);
-    const certs = registers.certs.filter(row => row.holderId === holder.id && row.date <= asOf);
+    const subs = effective.subs.filter(row => row.holderId === holder.id && row.date <= asOf);
+    const certs = effective.certs.filter(row => row.holderId === holder.id && row.date <= asOf);
     const liveSubs = subs.filter(row => !("cancelled" in row && row.cancelled));
     const liveCerts = certs.filter(row => certificateActiveAt(row, asOf));
     const total = liveSubs.reduce((sum, row) => sum + centavos(row.shares * row.price), 0);
@@ -118,7 +122,7 @@ export function stockReports(entries: readonly Entry[], registers: LedgerRegiste
       }
     }
   }
-  for (const row of registers.transfers.filter(row => row.date <= asOf)) {
+  for (const row of effective.transfers.filter(row => row.date <= asOf)) {
     book.push(["Transfer", row.date, names.get(row.fromId), names.get(row.toId), row.id, row.shares, row.shares * row.price,
       row.voidedAt && row.voidedAt <= asOf ? "Voided" : "Recorded", row.carRef, row.deedRef,
       `${row.surrendered.join("; ")} → ${row.newCerts.join("; ")}`]);
@@ -127,7 +131,9 @@ export function stockReports(entries: readonly Entry[], registers: LedgerRegiste
 }
 
 export function taxReports(entries: readonly Entry[], registers: LedgerRegisters,
-  filings: Record<string, { reference: string; status?: string; filedOn?: string | null; receiptReference?: string | null }> | null) {
+  filings: Record<string, { reference: string; status?: string; filedOn?: string | null; receiptReference?: string | null }> | null,
+  asOf?: string, masterEvents: readonly MasterEvent[] = [], auditEvents: readonly AuditEvent[] = []) {
+  const effective = asOf && (masterEvents.length || auditEvents.length) ? registersAtDate(registers, asOf, entries, masterEvents, auditEvents) : registers;
   const tax: Cell[][] = [["Journal", "Booked date", "Form", "Due date", "Tag", "Base/gain if recorded (PHP)",
     "Rate if recorded (%)", "Amount booked (PHP)", "Amount outstanding (PHP)", "Filing reference", "External filing status", "Filed on", "Receipt reference"]];
   const giving: Cell[][] = [["Journal", "Gift date", "Donee", "Accreditation status at gift", "Vehicle", "Fair value (PHP)", "Deduction basis (PHP)", "Donor's tax (PHP)", "Reversed"]];
@@ -143,13 +149,13 @@ export function taxReports(entries: readonly Entry[], registers: LedgerRegisters
         (filings?.[entry.id] ?? filings?.[`journal:${entry.no}`])?.receiptReference]);
     }
     if (entry.type === "donation") {
-      giving.push([entry.no, entry.date, registers.charities.find(row => row.id === entry.data.charityId)?.name,
+       giving.push([entry.no, entry.date, String(entry.data.charityName ?? effective.charities.find(row => row.id === entry.data.charityId)?.name ?? ""),
         String(entry.data.donee ?? ""), String(entry.data.vehicle ?? ""), Number(entry.data.amount), Number(entry.data.deductBasis),
         Number(entry.data.donorTax ?? 0), entry.reversedBy ? "Yes" : "No"]);
     }
     if (entry.type === "divpay" && Array.isArray(entry.data.payments)) {
       for (const row of entry.data.payments) {
-        const holder = registers.holders.find(item => item.id === row.holderId);
+        const holder = effective.holders.find(item => item.id === row.holderId);
         dividends.push([entry.no, entry.date, holder?.name, holder?.tin, row.gross, row.rate, row.withheld, row.cash]);
       }
     }
@@ -159,47 +165,48 @@ export function taxReports(entries: readonly Entry[], registers: LedgerRegisters
 
 /** Evidence package for accountant review, deliberately not a government filing format. */
 export function filingReviewPack(entries: readonly Entry[], registers: LedgerRegisters, asOf: string,
-  filings: Parameters<typeof taxReports>[2]) {
+  filings: Parameters<typeof taxReports>[2], masterEvents: readonly MasterEvent[] = [], auditEvents: readonly AuditEvent[] = []) {
+  const effective = masterEvents.length || auditEvents.length ? registersAtDate(registers, asOf, entries, masterEvents, auditEvents) : registers;
   const through = entries.filter(entry => entry.date <= asOf);
   const issues: string[] = [];
   for (const entry of through) {
     try { validateLines(entry.lines); }
     catch { issues.push(`JE-${entry.no}: invalid journal lines`); }
   }
-  if (!registers.corp.name?.trim() || !registers.corp.secReg?.trim()) issues.push("Corporation name or SEC registration is missing.");
-  for (const holder of registers.holders) {
+  if (!effective.corp.name?.trim() || !effective.corp.secReg?.trim()) issues.push("Corporation name or SEC registration is missing.");
+  for (const holder of effective.holders) {
     if (!holder.name?.trim() || !holder.tin?.trim() || !holder.address?.trim() || !holder.nationality?.trim()) {
       issues.push(`Stockholder ${holder.id}: incomplete identity, TIN, address or nationality.`);
     }
   }
   const seen = new Set<string>();
-  for (const cert of registers.certs) {
+  for (const cert of effective.certs) {
     if (seen.has(cert.no.toUpperCase())) issues.push(`Duplicate certificate number: ${cert.no}`);
     seen.add(cert.no.toUpperCase());
-    if (!registers.holders.some(holder => holder.id === cert.holderId) || !Number.isSafeInteger(cert.shares) || cert.shares < 1) {
+    if (!effective.holders.some(holder => holder.id === cert.holderId) || !Number.isSafeInteger(cert.shares) || cert.shares < 1) {
       issues.push(`Certificate ${cert.no}: invalid holder or share quantity.`);
     }
   }
-  const held = registers.certs.filter(cert => certificateActiveAt(cert, asOf)).reduce((sum, cert) => sum + cert.shares, 0) +
-    registers.subs.filter(sub => sub.date <= asOf && !("cancelled" in sub && sub.cancelled) &&
+   const held = effective.certs.filter(cert => certificateActiveAt(cert, asOf)).reduce((sum, cert) => sum + cert.shares, 0) +
+    effective.subs.filter(sub => sub.date <= asOf && !("cancelled" in sub && sub.cancelled) &&
       (!sub.issuedAt || sub.issuedAt > asOf)).reduce((sum, sub) => sum + sub.shares, 0);
-  const subscribed = registers.subs.filter(sub => sub.date <= asOf && !("cancelled" in sub && sub.cancelled))
+   const subscribed = effective.subs.filter(sub => sub.date <= asOf && !("cancelled" in sub && sub.cancelled))
     .reduce((sum, sub) => sum + sub.shares, 0);
   if (held !== subscribed) issues.push("Current certificate and unissued-subscription shares do not reconcile to subscribed shares.");
-  if (subscribed > registers.corp.authorized) issues.push("Subscribed shares exceed authorized capital.");
+   if (subscribed > effective.corp.authorized) issues.push("Subscribed shares exceed authorized capital.");
   for (const entry of through.filter(entry => entry.lines.some(line => line.acct === "2200" && line.cr > 0))) {
     if (!entry.data.taxForm || !entry.data.taxDue) issues.push(`JE-${entry.no}: tax form or due date requires review.`);
   }
   return {
     format: "investment-donations-accountant-review-v1",
-    asOf, corporation: registers.corp, officialSubmission: false, submittedByApplication: false,
+    asOf, corporation: effective.corp, officialSubmission: false, submittedByApplication: false,
     reviewStatus: "Pending independent accountant approval",
     notice: "Supporting workpapers only. Validate against current SEC/BIR forms and filing-channel requirements before external submission.",
     issues, totals: { subscribedShares: subscribed, heldShares: held,
       taxesPayable: -balance(through, "2200"), taxCreditsReceivable: balance(through, "1220"),
       charitableContributions: balance(through.filter(entry => entry.type !== "closing"), "5000"),
       journalNetCentavos: through.reduce((sum, entry) => sum + entry.lines.reduce((net, line) => net + centavos(line.dr) - centavos(line.cr), 0), 0) },
-    workpapers: { ...stockReports(through, registers, asOf), ...taxReports(through, registers, filings) },
+     workpapers: { ...stockReports(through, effective, asOf), ...taxReports(through, effective, filings) },
     filings: filings ?? {},
   };
 }

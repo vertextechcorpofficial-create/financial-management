@@ -1,5 +1,5 @@
-import { listRequestAgencies, listRequestEmployees } from "@/modules/financial-management/government-loans/server/request-assessment";
-import { LoanRequestError } from "@/modules/financial-management/government-loans/server/request-input";
+import { listRequestAgencies, listRequestEmployees } from "@/modules/financial-management/government-loans/loan-applications/server/request-assessment";
+import { LoanRequestError } from "@/modules/financial-management/government-loans/loan-applications/server/request-input";
 import { withRequestAccess } from "../_response";
 
 export const runtime = "nodejs";

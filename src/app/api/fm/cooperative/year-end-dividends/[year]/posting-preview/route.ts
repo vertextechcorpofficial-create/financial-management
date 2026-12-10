@@ -1,5 +1,5 @@
-import { parseDividendYear } from "@/modules/financial-management/cooperative/server/dividend-drafts";
-import { reviewDividendPosting } from "@/modules/financial-management/cooperative/server/dividend-review";
+import { parseDividendYear } from "@/modules/financial-management/cooperative/year-end-dividends/server/dividend-drafts";
+import { reviewDividendPosting } from "@/modules/financial-management/cooperative/year-end-dividends/server/dividend-review";
 import { withDividends } from "../../_response";
 
 export const runtime = "nodejs";

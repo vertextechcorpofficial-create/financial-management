@@ -2,8 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { withDirectusPettyCashAccess } from "../_directus-access";
 
 export function withApprovalRead(request: NextRequest, read: (canViewJournal: boolean, actor: number) => unknown | Promise<unknown>) {
-  return withDirectusPettyCashAccess(request, "onboarding-approval", ({ activePersonnel, canViewJournal, context }) => activePersonnel ? read(canViewJournal, context.actorId)
-    : NextResponse.json({ code: "ACCESS_DENIED", message: "Active personnel status is required." }, { status: 403, headers: { "Cache-Control": "no-store" } }));
+  return withDirectusPettyCashAccess(request, "onboarding-approval", ({ canViewJournal, context }) => read(canViewJournal, context.actorId));
 }
 
 export function approvalPage(request: NextRequest) {

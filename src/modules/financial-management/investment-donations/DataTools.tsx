@@ -9,8 +9,8 @@ import { Input } from "@/components/ui/input";
 import { exportFinancialStatements, exportFullJournal, exportLedgerBackup, loadLedgerSample, restoreLedgerBackup, readLedgerActivity } from "./server/commands";
 import { mutationError, mutationToast } from "./mutation-toast";
 
-export function DataTools({ maintenanceEnabled = false, canExport = true, onExportJournal }: {
-  maintenanceEnabled?: boolean; canExport?: boolean; onExportJournal?: () => void;
+export function DataTools({ maintenanceEnabled = false, canExport = true, onExportJournal, unmappedAccounts = 0 }: {
+  maintenanceEnabled?: boolean; canExport?: boolean; onExportJournal?: () => void; unmappedAccounts?: number;
 }) {
   const actionLabels: Record<string, string> = { create: "Created", update: "Updated", delete: "Removed", restore: "Restored", export: "Exported" };
   const router = useRouter();
@@ -84,10 +84,11 @@ export function DataTools({ maintenanceEnabled = false, canExport = true, onExpo
       <h4 className="font-medium sm:col-span-2">Mapped financial-statement export</h4>
       <label>After JE number (0 = all entries)<Input type="number" min="0" step="1" value={afterEntry} disabled={saving} onChange={event => setAfterEntry(Number(event.target.value))} /></label>
       <label className="flex items-center gap-2"><input type="checkbox" checked={includeClosing} disabled={saving} onChange={event => setIncludeClosing(event.target.checked)} />Include year-end closing entries</label>
-       <Button type="button" variant="outline" disabled={saving || !Number.isSafeInteger(afterEntry) || afterEntry < 0} onClick={() => exportCsv(true)}><Download className="h-4 w-4" aria-hidden="true" />Export mapped financial statements CSV</Button>
+        <Button type="button" variant="outline" disabled={saving || unmappedAccounts > 0 || !Number.isSafeInteger(afterEntry) || afterEntry < 0} onClick={() => exportCsv(true)}><Download className="h-4 w-4" aria-hidden="true" />Export mapped financial statements CSV</Button>
+        {unmappedAccounts > 0 && <p role="alert" className="text-sm text-amber-700">{unmappedAccounts} accounts with ledger activity are not mapped. Complete their mappings before exporting.</p>}
       <p className="text-sm text-muted-foreground sm:col-span-2">Maintain all required main-COA mappings below. Use the checkpoint to avoid exporting entries already imported into the main ledger. Exporting never records an import or changes the journal.</p>
     </div>}
-    <p className="text-sm text-muted-foreground">Full-ledger exports require permission to view all workspaces. Restore and sample loading are disabled in production, require server configuration and full administrator approval permissions, and only accept an empty ledger. Existing records are never replaced or cleared.</p>
+    <p className="text-sm text-muted-foreground">Restore and sample data are turned off in production.</p>
     {mode && maintenanceAllowed && <form onSubmit={submit} className="max-w-2xl space-y-3 rounded-md border p-3">
       <h4 className="font-medium">{mode === "restore" ? "Restore a verified backup" : "Load sample records"}</h4>
       {mode === "restore" && <label className="grid gap-1">Backup JSON<Input type="file" accept=".json,application/json" required disabled={saving} onChange={async event => {

@@ -1,4 +1,4 @@
-import { getPolicyVersion, PolicyError } from "@/modules/financial-management/cooperative/server/policies";
+import { getPolicyVersion, PolicyError } from "@/modules/financial-management/cooperative/policies/server/policies";
 import { withPolicies } from "../../_response";
 
 export const runtime = "nodejs";

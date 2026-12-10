@@ -1,6 +1,6 @@
-import { decideClearance, editClearance } from "@/modules/financial-management/cooperative/server/clearance-commands";
-import { getClearanceDetail } from "@/modules/financial-management/cooperative/server/clearance-store";
-import { settleClearance } from "@/modules/financial-management/cooperative/server/clearance-posting";
+import { decideClearance, editClearance } from "@/modules/financial-management/cooperative/exit-clearance/server/clearance-commands";
+import { getClearanceDetail } from "@/modules/financial-management/cooperative/exit-clearance/server/clearance-store";
+import { settleClearance } from "@/modules/financial-management/cooperative/exit-clearance/server/clearance-posting";
 import { withClearance } from "../_response";
 
 export const runtime = "nodejs";

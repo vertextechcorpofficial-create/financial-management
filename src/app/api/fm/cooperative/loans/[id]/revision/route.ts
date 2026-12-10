@@ -1,4 +1,4 @@
-import { getLoanRevision, reviseLoan } from "@/modules/financial-management/cooperative/server/loan-revision";
+import { getLoanRevision, reviseLoan } from "@/modules/financial-management/cooperative/loans/server/loan-revision";
 import { withLoans } from "../../_response";
 
 export const runtime = "nodejs";

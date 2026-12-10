@@ -1,8 +1,6 @@
 export const INVESTMENT_DONATIONS_PARENT = {
-  title: "Capital & Giving Ledger",
-  // The deployed Directus registry uses the renamed parent slug; child paths
-  // intentionally retain the existing investment-donations URL segment.
-  slug: "capital-giving-ledger",
+  title: "Investment & Donations",
+  slug: "investment-donations",
   path: "/fm/investment-donations",
   iconName: "Landmark",
 } as const;

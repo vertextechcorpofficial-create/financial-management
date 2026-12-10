@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { pettyCashJournalSource } from "@/modules/financial-management/petty-cash/server/journal-source";
+import { pettyCashJournalSource } from "@/modules/financial-management/petty-cash/reports/server/journal-source";
 import { readPettyCashSession } from "@/modules/financial-management/petty-cash/server/session";
 import { proxySpring, refreshedAccessToken } from "../../adjusting-journal-entries/_spring";
 export const runtime = "nodejs";

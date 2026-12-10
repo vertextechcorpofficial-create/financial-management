@@ -47,6 +47,44 @@ export interface RecentAccountingEvent {
   assetDetails?: RecentAccountingEventAssetDetails;
 }
 
+export interface MonthlyDepreciationPoint {
+  ym: string;
+  monthLabel: string;
+  yearLabel?: string;
+  fullLabel: string;
+  isForecast: boolean;
+  total: number;
+  byClass: Record<string, number>;
+}
+
+export interface ClassFinancialBreakdown {
+  className: string;
+  assetsInUse: number;
+  costValuation: number;
+  carryingAmount: number;
+  accumulatedDepreciation: number;
+  accumulatedImpairment: number;
+  remainingPct: number;
+  depreciatedPct: number;
+  impairedPct: number;
+}
+
+export interface RemainingLifeBucket {
+  bucket: string;
+  count: number;
+  isFullyDepreciated: boolean;
+  tags: string[];
+}
+
+export interface DepartmentConditionRow {
+  departmentName: string;
+  total: number;
+  goodNew: number;
+  fair: number;
+  poor: number;
+  damaged: number;
+}
+
 export interface AssetDashboardData {
   asOfDate: string;
   standard: string;
@@ -55,4 +93,9 @@ export interface AssetDashboardData {
   carryingByClass: ClassCarryingAmount[];
   complianceAlerts: ComplianceAlert[];
   recentEvents: RecentAccountingEvent[];
+  monthlyDepreciation: MonthlyDepreciationPoint[];
+  depreciationClassKeys: string[];
+  classBreakdown: ClassFinancialBreakdown[];
+  remainingLifeBuckets: RemainingLifeBucket[];
+  conditionByDepartment: DepartmentConditionRow[];
 }

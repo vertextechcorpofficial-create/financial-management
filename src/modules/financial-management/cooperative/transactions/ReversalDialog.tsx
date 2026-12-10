@@ -5,10 +5,10 @@ import { AlertTriangle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { ConsoleDialog, Kv, Panel, StatusChip } from "../console/components/ui";
-import { MemberApiError, memberFetch, newRequestKey } from "../members/client";
-import { date, peso } from "../members/format";
-import type { LoanPaymentResult, LoanReversalPreview } from "../server/loan-payments";
+import { ConsoleDialog, Kv, Panel, StatusChip } from "./components/ui";
+import { MemberApiError, memberFetch, newRequestKey } from "../shared/client";
+import { date, peso } from "../shared/format";
+import type { LoanPaymentResult, LoanReversalPreview } from "./loans/server/loan-payments";
 
 export type ReversiblePayment = {
   id: number;

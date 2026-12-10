@@ -8,16 +8,14 @@ import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ConsoleDialog, EmptyState, Kv, Panel, StatusChip } from "../console/components/ui";
+import { ConsoleDialog, EmptyState, Kv, Panel, StatusChip } from "./components/ui";
 import { CooperativeDocuments } from "./MemberDocuments";
 import { MemberLoans } from "./MemberLoans";
 import { MemberPolicyDialog } from "./MemberPolicyDialog";
 import { MemberStatement } from "./MemberStatement";
 import { MetricCard, PersonAvatar } from "./components";
-import { memberFetch } from "./client";
-import {
-  date, dateTime, feeChannelLabel, isSavingsOutflow, MEMBER_STATUS_CHIP, MEMBER_STATUS_LABEL, peso, savingsKindLabel,
-} from "./format";
+import { memberFetch } from "../shared/client";
+import { date, dateTime, feeChannelLabel, isSavingsOutflow, MEMBER_STATUS_CHIP, MEMBER_STATUS_LABEL, peso, savingsKindLabel } from "../shared/format";
 import type { MemberDetail, SavingsEntry } from "./types";
 
 const tabTriggerClass = "shrink-0 gap-1.5 whitespace-nowrap data-[state=active]:bg-background";

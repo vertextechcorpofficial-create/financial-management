@@ -19,10 +19,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { date, dateTime, peso } from "@/modules/financial-management/cooperative/members/format";
 import { copyText } from "@/modules/financial-management/property-ledger/utils/clipboard";
-import { MetricCard, MetricCardsSkeleton, ListRowsSkeleton, StatusChip, TableRowsSkeleton } from "../components/ui";
-import { useLifecycleCommand, useRetainedLifecycleRead } from "../loans/lifecycle-client";
+import { MetricCard, MetricCardsSkeleton, ListRowsSkeleton, StatusChip, TableRowsSkeleton } from "./components/ui";
+import { useLifecycleCommand, useRetainedLifecycleRead } from "./components/lifecycle-client";
 import { AgencyRollforward } from "./AgencyRollforward";
-import type { closeGovernmentLoanMonth, viewMonthEndClose } from "../server/month-end-close";
+import type { closeGovernmentLoanMonth, viewMonthEndClose } from "./server/month-end-close";
 
 const endpoint = "/api/fm/government-loans/month-end-close";
 type View = Awaited<ReturnType<typeof viewMonthEndClose>>;
