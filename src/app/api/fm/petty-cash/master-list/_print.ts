@@ -1,7 +1,7 @@
 import { jsPDF } from "jspdf";
-import { heading, table, finish, printMoney as money } from "../disbursement/_print";
-import type { FundPosition, MasterFundRecord, CashCount } from "@/modules/financial-management/petty-cash/master-types";
-import { COUNT_TYPES, cashCountStatus } from "@/modules/financial-management/petty-cash/master-types";
+import { heading, table, finish, printMoney as money } from "./_print-kernel";
+import type { FundPosition, MasterFundRecord, CashCount } from "../../../../../modules/financial-management/petty-cash/master-list/master-types";
+import { COUNT_TYPES, cashCountStatus } from "../../../../../modules/financial-management/petty-cash/master-list/master-types";
 export type MasterPrintList = { funds: FundPosition[]; company: Record<string, string>; asOf: string; preparedBy: string; status: string; search: string };
 const lastCount = (c: CashCount | null) => c ? `${c.snapshot.variance === "0.00" ? "Balanced" : money(c.snapshot.variance)} | ${c.recordedAt.slice(0, 10)}${c.resolution ? ` | posted in ${c.resolution}` : ""}` : "Not counted";
 export function masterListPdf(data: MasterPrintList) {

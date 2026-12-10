@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { cashCountDenominations, cashCountFunds, pendingCashCount } from "@/modules/financial-management/petty-cash/server/cash-count-reads";
+import { cashCountDenominations, cashCountFunds, pendingCashCount } from "../../../../../modules/financial-management/petty-cash/cash-count/server/cash-count-reads";
 import { withDirectusPettyCashAccess } from "../_directus-access";
 
 export async function readCashCountFromDirectus(request: NextRequest, resource: "funds" | "denominations" | "pending") {
@@ -11,10 +11,7 @@ export async function readCashCountFromDirectus(request: NextRequest, resource: 
     });
     return response;
   }
-  async function read(activePersonnel: boolean) {
-    if (!activePersonnel) {
-      return reply({ code: "ACCESS_DENIED", message: "Active personnel status is required.", requestId }, 403);
-    }
+  async function read() {
     if (resource === "denominations") return reply(await cashCountDenominations(request.signal));
     if (resource === "funds") return reply(await cashCountFunds(request.signal));
 
@@ -26,5 +23,5 @@ export async function readCashCountFromDirectus(request: NextRequest, resource: 
     const data = await pendingCashCount(id, request.signal);
     return data ? reply(data) : reply({ code: "NOT_FOUND", message: "Petty Cash fund not found.", requestId }, 404);
   }
-  return withDirectusPettyCashAccess(request, "cash-count", access => read(access.activePersonnel));
+  return withDirectusPettyCashAccess(request, "cash-count", () => read());
 }

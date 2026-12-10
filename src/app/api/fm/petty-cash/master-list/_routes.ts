@@ -1,15 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
-import { masterFundDetails, masterFundList } from "@/modules/financial-management/petty-cash/server/fund-approval-reads";
-import { readSavedCashCount } from "../cash-count/_history";
+import { masterFundDetails, masterFundList } from "../../../../../modules/financial-management/petty-cash/master-list/server/fund-approval-reads";
+import { readSavedCashCount } from "./_history";
 import { withDirectusPettyCashAccess } from "../_directus-access";
-import { approvalPage } from "../onboarding-approval/_directus-reads";
+function approvalPage(request: NextRequest) {
+  const query = request.nextUrl.searchParams;
+  const page = Number(query.get("page") ?? "1");
+  const pageSize = Number(query.get("pageSize") ?? "25");
+  if (!Number.isSafeInteger(page) || page < 1 || page > 42_949_672 || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 50) return null;
+  return { page, pageSize };
+}
 
 const headers = { "Cache-Control": "no-store" };
 const id = "[1-9]\\d{0,17}";
 
 export function readMasterFunds(request: NextRequest, fundId?: string) {
-  return withDirectusPettyCashAccess(request, "master-list", async ({ activePersonnel, canViewJournal }) => {
-    if (!activePersonnel) return NextResponse.json({ code: "ACCESS_DENIED", message: "Active personnel status is required." }, { status: 403, headers });
+  return withDirectusPettyCashAccess(request, "master-list", async ({ canViewJournal }) => {
     if (fundId) {
       const fund = Number.isSafeInteger(Number(fundId)) ? await masterFundDetails(fundId, request.signal, canViewJournal) : null;
       return fund ?? NextResponse.json({ code: "NOT_FOUND", message: "Petty Cash fund not found." }, { status: 404, headers });
