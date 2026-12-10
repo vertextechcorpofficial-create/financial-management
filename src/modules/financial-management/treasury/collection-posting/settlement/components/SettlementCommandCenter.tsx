@@ -47,6 +47,7 @@ import {
     capSettlementAllocation,
     findOverAllocatedInvoice,
     findUnderAllocatedInvoice,
+    formatSettlementAmount,
     getCartBalanceTotals,
     getInvoiceAllocationCapacity,
     getInvoiceAppliedForSettlement,
@@ -107,6 +108,7 @@ export default function SettlementCommandCenter({ id, onClose, onChanged, autoAd
     const [editAccountOpen, setEditAccountOpen] = useState(false);
 
     const [adjOpen, setAdjOpen] = useState(false);
+    const [choosingOverage, setChoosingOverage] = useState(false);
     const [pendingOverage, setPendingOverage] = useState<{ invoiceId: number; sourceId: string; gross: number } | null>(null);
     const [adjCoaId, setAdjCoaId] = useState<number | "">("");
     const [adjCoaOpen, setAdjCoaOpen] = useState(false);
@@ -395,6 +397,17 @@ export default function SettlementCommandCenter({ id, onClose, onChanged, autoAd
     const isPouchBalanced = Math.abs(remainingToAllocate) <= 0;
     const isCommitReady = isPouchBalanced && isCartBalanced;
     const canRecordOverage = cartInvoices.length > 0 && isCartBalanced && remainingToAllocate > 0;
+    const overageChoices = canRecordOverage ? cartInvoices.flatMap(invoice => wallet.flatMap(source => {
+        if (source.type !== "CASH" && source.type !== "CHECK") return [];
+        const applied = allocations.find(item => item.invoiceId === invoice.id && item.sourceTempId === source.id)?.amountApplied ?? 0;
+        if (applied <= 0) return [];
+        const additional = Math.min(remainingToAllocate, getSourceAllocationCapacity(source.originalAmount, getUsedAmount(source.id)));
+        if (additional <= 0) return [];
+        const existing = wallet.find(item => item.invoiceId === invoice.id && item.overageSourceId === source.id)?.originalAmount ?? 0;
+        const excess = roundCurrency(existing + additional);
+        return [{ invoiceId: invoice.id, invoiceNo: invoice.invoiceNo, sourceId: source.id, sourceLabel: source.label,
+            gross: roundCurrency(applied + excess), excess, additional }];
+    })) : [];
     const cartBalanceMessage = underAllocatedInvoice
         ? `Invoice ${underAllocatedInvoice.invoiceNo} still has ₱${(
             getInvoiceRequiredBalance(underAllocatedInvoice)
@@ -468,6 +481,7 @@ export default function SettlementCommandCenter({ id, onClose, onChanged, autoAd
     };
 
     const openOverage = (invoiceId: number, sourceId: string, gross: number, excess: number) => {
+        setChoosingOverage(false);
         setPendingOverage({ invoiceId, sourceId, gross });
         setAdjInvoiceId(invoiceId); setAdjBalanceType(1); setAdjAmount(excess.toFixed(3));
         setAdjCoaId(""); setAdjFindingId(""); setAdjRemarks("Overage"); setAdjOpen(true);
@@ -476,10 +490,19 @@ export default function SettlementCommandCenter({ id, onClose, onChanged, autoAd
     const handleAutoBalance = () => {
         setPendingOverage(null);
         if (remainingToAllocate > 0) {
-            if (cartInvoices.length === 1) setActiveInvoiceId(cartInvoices[0].id);
-            toast.info("Select the invoice and enter the full amount on its cash or check line to record the overage.");
+            const invoiceId = activeInvoiceId ?? (cartInvoices.length === 1 ? cartInvoices[0].id : null);
+            const selected = overageChoices.filter(choice => choice.invoiceId === invoiceId);
+            if (selected.length === 1 && selected[0].additional === remainingToAllocate) {
+                const { invoiceId, sourceId, gross, excess } = selected[0];
+                setActiveInvoiceId(invoiceId);
+                openOverage(invoiceId, sourceId, gross, excess);
+            } else {
+                setChoosingOverage(true);
+                setAdjOpen(true);
+            }
             return;
         }
+        setChoosingOverage(false);
         const requiredAdjustment = -remainingToAllocate;
         setAdjAmount(requiredAdjustment.toFixed(3));
         setAdjRemarks("Auto-balance: Shortage / Variance");
@@ -675,9 +698,25 @@ export default function SettlementCommandCenter({ id, onClose, onChanged, autoAd
                                                 </div>
                                             </PopoverContent>
                                         </Popover>
-                                        <Popover open={adjOpen} onOpenChange={open => { setAdjOpen(open); if (!open) setPendingOverage(null); }}>
-                                            <PopoverTrigger asChild><Button onClick={() => { setPendingOverage(null); setAdjInvoiceId(null); setAdjAmount(""); setAdjRemarks(""); setAdjBalanceType(2); setAdjCoaId(""); }} size="sm" variant="outline" className="h-5 text-[8px] px-1.5 font-black uppercase tracking-widest text-purple-600 border-purple-200 hover:bg-purple-50 gap-1"><Plus size={8} strokeWidth={3}/> Variance</Button></PopoverTrigger>
-                                            <PopoverContent className="w-[280px] p-4 space-y-3 shadow-xl border-purple-200" align="start">
+                                        <Popover open={adjOpen} onOpenChange={open => { setAdjOpen(open); if (!open) { setPendingOverage(null); setChoosingOverage(false); } }}>
+                                            <PopoverTrigger asChild><Button onClick={() => { setChoosingOverage(false); setPendingOverage(null); setAdjInvoiceId(null); setAdjAmount(""); setAdjRemarks(""); setAdjBalanceType(2); setAdjCoaId(""); }} size="sm" variant="outline" className="h-5 text-[8px] px-1.5 font-black uppercase tracking-widest text-purple-600 border-purple-200 hover:bg-purple-50 gap-1"><Plus size={8} strokeWidth={3}/> Variance</Button></PopoverTrigger>
+                                            <PopoverContent className="w-[280px] p-4 space-y-3 shadow-xl border-purple-200 data-[state=closed]:animate-none!" align="start">
+                                                {choosingOverage ? <div className="space-y-2">
+                                                    <h4 className="font-semibold">Choose an invoice and funding source</h4>
+                                                    {overageChoices.length === 0 ? <p className="text-xs text-muted-foreground">
+                                                        No allocated cash or check line has funds left. Use the invoice&apos;s cash or check input to review the excess for the correct source.
+                                                    </p> : <ul className="max-h-56 space-y-1 overflow-y-auto">
+                                                        {overageChoices.map(choice => <li key={choice.invoiceId + ":" + choice.sourceId}>
+                                                            <Button type="button" variant="outline" className="h-auto w-full justify-start whitespace-normal text-left" onClick={() => {
+                                                                setActiveInvoiceId(choice.invoiceId);
+                                                                openOverage(choice.invoiceId, choice.sourceId, choice.gross, choice.excess);
+                                                            }}>
+                                                                {choice.invoiceNo} &middot; {choice.sourceLabel} &middot; &#8369;{formatSettlementAmount(choice.additional)}
+                                                            </Button>
+                                                        </li>)}
+                                                    </ul>}
+                                                    <Button type="button" variant="ghost" size="sm" onClick={() => { setChoosingOverage(false); setAdjOpen(false); }}>Cancel</Button>
+                                                </div> : <>
                                                 <div className="space-y-0.5 mb-2 border-b border-border/50 pb-2"><h4 className="font-black text-xs text-foreground flex items-center gap-1.5"><Wallet size={14} className="text-purple-500"/> Record Variance</h4><p className="text-[9px] font-bold text-muted-foreground leading-tight">Select whether this increases assets or decreases them.</p></div>
                                                 <div className="space-y-2">
                                                     <div className="flex flex-col gap-1">
@@ -690,10 +729,12 @@ export default function SettlementCommandCenter({ id, onClose, onChanged, autoAd
                                                     <div className="flex flex-col gap-1"><label className="text-[9px] font-black text-muted-foreground uppercase tracking-widest">Category</label><Popover open={adjCoaOpen} onOpenChange={setAdjCoaOpen}><PopoverTrigger asChild><Button variant="outline" role="combobox" aria-label="Variance category" className={cn("w-full h-7 justify-between text-xs font-bold bg-background", !adjCoaId && "text-muted-foreground border-dashed border-primary/50")}><span className="truncate flex items-center gap-1.5"><Layers size={12}/>{adjCoaId ? uniqueCategories.find((c) => c.id === adjCoaId)?.title : "Select..."}</span><ChevronsUpDown className="ml-2 h-3 w-3 shrink-0 opacity-50"/></Button></PopoverTrigger><PopoverContent className="w-[260px] p-0" align="start"><Command><CommandInput placeholder="Search..." className="text-xs h-7"/><CommandList className="max-h-[200px] overflow-y-auto" onWheelCapture={(e) => e.stopPropagation()}><CommandEmpty>No categories found.</CommandEmpty><CommandGroup>{uniqueCategories.map((coa) => ( <CommandItem key={coa.id} value={coa.title} onSelect={() => { setAdjCoaId(coa.id); setAdjFindingId(""); setAdjCoaOpen(false); }} className="text-[11px] cursor-pointer py-1"><Check className={cn("mr-1.5 h-3 w-3 text-primary", adjCoaId === coa.id ? "opacity-100" : "opacity-0")}/>{coa.title}</CommandItem> ))}</CommandGroup></CommandList></Command></PopoverContent></Popover></div>
                                                     <div className="flex flex-col gap-1"><label className="text-[9px] font-black text-muted-foreground uppercase tracking-widest">Reason</label><Popover open={adjAccountOpen} onOpenChange={setAdjAccountOpen}><PopoverTrigger asChild><Button variant="outline" role="combobox" aria-label="Variance reason" disabled={!adjCoaId} className={cn("w-full h-7 justify-between text-xs font-bold bg-background", !adjFindingId && "text-muted-foreground border-dashed border-primary/50")}><span className="truncate pl-5">{adjFindingId ? filteredFindings.find((f) => f.id === adjFindingId)?.findingName : "Select reason..."}</span><ChevronsUpDown className="ml-2 h-3 w-3 shrink-0 opacity-50"/></Button></PopoverTrigger><PopoverContent className="w-[260px] p-0" align="start"><Command><CommandInput placeholder="Search reason..." className="text-xs h-7"/><CommandList className="max-h-[250px] overflow-y-auto" onWheelCapture={(e) => e.stopPropagation()}><CommandEmpty>No findings under this category.</CommandEmpty><CommandGroup>{filteredFindings.map((f) => ( <CommandItem key={f.id} value={f.findingName} onSelect={() => { setAdjFindingId(f.id); setAdjAccountOpen(false); }} className="text-[11px] cursor-pointer py-1"><Check className={cn("mr-1.5 h-3 w-3 text-primary", adjFindingId === f.id ? "opacity-100" : "opacity-0")}/>{f.findingName}</CommandItem> ))}</CommandGroup></CommandList></Command></PopoverContent></Popover></div>
                                                     <div className="flex flex-col gap-1"><label className="text-[9px] font-black text-muted-foreground uppercase tracking-widest">Amount (₱)</label><Input type="number" step={SETTLEMENT_STEP} placeholder="0.000" readOnly={Boolean(pendingOverage)} value={adjAmount} onChange={(e) => setAdjAmount(e.target.value)} className="h-7 text-xs"/></div>
-                                                    {pendingOverage ? <p className="text-xs">Invoice {cartInvoices.find(invoice => invoice.id === pendingOverage.invoiceId)?.invoiceNo}</p> :
+                                                    {pendingOverage ? <p className="text-xs">Invoice {cartInvoices.find(invoice => invoice.id === pendingOverage.invoiceId)?.invoiceNo} &middot; {wallet.find(source => source.id === pendingOverage.sourceId)?.label}</p> :
                                                         <div className="flex flex-col gap-1"><label className="text-[9px] font-black text-muted-foreground uppercase tracking-widest">Remarks</label><Input placeholder="Reason for variance" value={adjRemarks} onChange={(e) => setAdjRemarks(e.target.value)} className="h-7 text-xs"/></div>}
                                                     <Button className="w-full mt-1 h-7 text-[9px] font-black uppercase tracking-widest bg-purple-600 hover:bg-purple-700 text-white" disabled={!adjFindingId || (parseSettlementAmount(adjAmount) ?? 0) <= 0 || isCreatingAdj} onClick={handleCreateAdjustment}>{isCreatingAdj ? <Loader2 size={12} className="animate-spin"/> : pendingOverage ? "Confirm overage" : "Inject into Pouch"}</Button>
+                                                    {pendingOverage && <Button type="button" variant="ghost" size="sm" onClick={() => { setPendingOverage(null); setAdjOpen(false); }}>Cancel</Button>}
                                                 </div>
+                                                </>}
                                             </PopoverContent>
                                         </Popover>
                                     </div>
