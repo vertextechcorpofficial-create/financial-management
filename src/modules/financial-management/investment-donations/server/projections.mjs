@@ -16,7 +16,7 @@ const safeDataKeys = ["amount", "sym", "acctType", "qty", "price", "fees", "taxC
   "gross", "net", "withheld", "fwt", "fwtRate", "recId", "payDate", "kind", "shares", "holderId", "subId", "certId", "perShare", "recordDate",
   "dst", "dstBase", "base", "rate", "periodClose", "month", "reverses", "cashCommand", "giftCommand", "tradeCommand", "source", "principal", "interest",
   "wht", "donorTax", "annualDonorTax", "capitalCommand", "dividendId", "loanId", "incId", "fromDeposits", "paid", "par", "transferId", "holderType",
-  "taxDue", "taxId", "dstRate", "vehicle", "donee", "deductBasis", "fullDeduct", "receipt", "consumed", "lotId", "payments", "valuation", "recordDate", "boardRef"];
+  "taxDue", "taxId", "dstRate", "vehicle", "donee", "charityName", "deductBasis", "fullDeduct", "receipt", "consumed", "lotId", "payments", "valuation", "recordDate", "boardRef"];
 
 /** Aggregates retain account balances but never original IDs, free text or metadata. */
 export function aggregateJournal(journal, tagMap = new Map()) {

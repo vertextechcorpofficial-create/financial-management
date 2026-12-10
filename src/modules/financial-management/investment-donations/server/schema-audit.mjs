@@ -8,7 +8,7 @@ export async function migrationManifest() {
   const triggers = [];
   for (const file of files) {
     const sql = await readFile(new URL(file, import.meta.url), "utf8");
-    for (const match of sql.matchAll(/CREATE TABLE (\w+) \(([\s\S]*?)\) ENGINE=/g)) {
+    for (const match of sql.matchAll(/CREATE TABLE(?: IF NOT EXISTS)? (\w+) \(([\s\S]*?)\) ENGINE=/g)) {
       const columns = [...match[2].matchAll(/^\s{4}(\w+)\s+(BIGINT UNSIGNED|INT UNSIGNED|VARCHAR\(\d+\)|DATETIME\(\d+\)|DATE|JSON)[^\r\n]*/gm)]
         .map(column => ({ name: column[1], definition: column[0].trim() }));
       tables.push({ file, name: match[1], columns,

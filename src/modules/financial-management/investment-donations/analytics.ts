@@ -7,6 +7,9 @@ import type { ReconciliationRecord } from "./server/reconciliation-access";
 import type { ReviewEvent } from "./annual-review";
 import { cgtBalance } from "./trades";
 import { loanInterest } from "./loans";
+import { rateEffectiveOn, type RatePolicy } from "./rates";
+import { documentsAtDate, registersAtDate } from "./as-of";
+import type { AuditEvent, MasterEvent } from "./server/registers";
 
 type GivingPolicy = { giveMode?: string; netIncome: number; givePct: number; giveFixed?: number; gainsPct?: number };
 
@@ -34,7 +37,7 @@ export function capitalSummary(entries: readonly Entry[], registers: LedgerRegis
       { label: "At least 25% of authorized shares subscribed", ok: subscribed >= authorizedAtDate * 0.25 },
       { label: "At least 25% of subscriptions paid", ok: amount > 0 && amount - unpaid >= amount * 0.25 },
       { label: "Subscriptions within authorized capital", ok: subscribed <= authorizedAtDate },
-      { label: "Certificates for all fully paid subscriptions", ok: subs.every(row => balance(entries, "3020", row.id, date) > 0 || Boolean(row.issuedAt && row.issuedAt <= date)) },
+       { label: "Certificates for all fully paid subscriptions", ok: subs.every(row => balance(entries, "3020", row.id, date) <= 0.005 || Boolean(row.issuedAt && row.issuedAt <= date)) },
       ...registers.corp.increases.filter(row => row.date <= date).flatMap(increase => {
         const related = subs.filter(row => row.incId === increase.id);
         const shares = related.reduce((sum, row) => sum + row.shares, 0);
@@ -51,35 +54,36 @@ export function charitableDeduction(entries: readonly Entry[], registers: Ledger
   let full = 0, limited = 0;
   const gifts = entries.filter(row => row.type === "donation" && !row.reversedBy && row.date >= from && row.date <= to);
   for (const gift of gifts) {
-    const org = registers.charities.find(row => row.id === gift.data.charityId);
-    if (!org) continue;
     const basis = centavos(Number(gift.data.deductBasis ?? gift.data.amount));
     if (gift.data.fullDeduct === true || (gift.data.fullDeduct !== false && gift.data.exempt === true)) full += basis;
-    else if (org.donee !== "none" || gift.data.deductible === true) limited += basis;
+    else if (String(gift.data.donee ?? "none") !== "none" || gift.data.deductible === true) limited += basis;
   }
   const itemized = policy.itemizes !== "no" && policy.itemizes !== "osd";
-  const limit = centavos(Math.max(0, policy.taxableIncome ?? 0) * (policy.deductCap ?? 5) / 100);
+  const limit = centavos(Math.max(0, policy.taxableIncome ?? 0) * rateEffectiveOn(policy, "deductCap", to) / 100);
   const deductible = itemized ? full + Math.min(limited, limit) : 0;
   return { full: full / 100, limited: limited / 100, limit: limit / 100, deductible: deductible / 100,
-    saving: centavos(deductible / 100 * (policy.marginalRate ?? 25) / 100) / 100, itemized };
+    saving: centavos(deductible / 100 * rateEffectiveOn(policy, "marginalRate", to) / 100) / 100, itemized };
 }
 
 export function giftCandidates(registers: LedgerRegisters, date: string) {
   return registers.lots.filter(lot => lot.acctType === "Taxable" && lot.date <= date && lot.openQty > 0).flatMap(lot => {
     const security = registers.securities[lot.sym];
-    if (!security || security.price * lot.openQty <= (lot.openCost ?? lot.cost * lot.openQty / lot.qty)) return [];
+    const historicalPrice = security ? (registers.priceHist[lot.sym] ?? []).filter(row => row.date <= date).sort((a, b) => b.date.localeCompare(a.date))[0]?.price ?? (security.priceDate <= date ? security.price : 0) : 0;
+    if (!security || historicalPrice * lot.openQty <= (lot.openCost ?? lot.cost * lot.openQty / lot.qty)) return [];
     const cost = lot.openCost ?? lot.cost * lot.openQty / lot.qty;
-    const fairValue = centavos(security.price * lot.openQty) / 100;
+    const fairValue = centavos(historicalPrice * lot.openQty) / 100;
     const policy = registers.policy as LedgerRegisters["policy"] & { sttRateOld?: number; sttRate?: number; cgtUnlisted?: number };
-    const tax = security.taxClass === "listed" ? fairValue * (date < "2025-07-01" ? policy.sttRateOld ?? 0.6 : policy.sttRate ?? 0.1) / 100 :
-      security.taxClass === "unlisted" ? Math.max(0, fairValue - cost) * (policy.cgtUnlisted ?? 15) / 100 : 0;
-    return [{ lot, security, cost, fairValue, gain: fairValue - cost, tax: centavos(tax) / 100,
+    const tax = security.taxClass === "listed" ? fairValue * rateEffectiveOn(policy, "sttRate", date) / 100 :
+      security.taxClass === "unlisted" ? Math.max(0, fairValue - cost) * rateEffectiveOn(policy, "cgtUnlisted", date) / 100 : 0;
+     if (security.taxClass !== "listed") return [];
+     return [{ lot, security, cost, fairValue, gain: fairValue - cost, tax: centavos(tax) / 100,
       giftDeduction: cost, cashDeduction: centavos(fairValue - tax) / 100 }];
   });
 }
 
 export function periodChecklist(month: string, entries: readonly Entry[], registers: LedgerRegisters, today: string,
-  signed?: { snap: Record<string, number>; cash: Record<string, number | string | null>; units: Record<string, number | string | null> }) {
+  signed?: { snap: Record<string, number>; cash: Record<string, number | string | null>; units: Record<string, number | string | null> },
+  documents?: Record<string, { status?: string }> | null) {
   const end = new Date(`${month}-01T00:00:00Z`);
   if (!Number.isFinite(+end)) return [];
   end.setUTCMonth(end.getUTCMonth() + 1, 0);
@@ -94,25 +98,34 @@ export function periodChecklist(month: string, entries: readonly Entry[], regist
   try { accrued = registers.debts.filter(debt => !("cancelled" in debt && debt.cancelled)).every(debt =>
     centavos(loanInterest(entries, debt, through, registers.policy.dayCount)) === 0); }
   catch { /* Invalid loan settings must not make the close checklist pass. */ }
+  const positionsAtClose = reconciliationLines(month, entries, registers.lots)
+    .filter(line => !line.isCash && line.current > 0);
   return [
     { label: "The month has ended", required: true, ok: through < today },
     { label: "Previous month is closed", required: true, ok: month === first || Boolean(registers.periods[previous.toISOString().slice(0, 7)]?.closedAt) },
     { label: "Reconciliation signed and unchanged", required: true, ok: unchanged },
-    { label: "Month-end accruals posted (or none needed)", required: true, ok: accrued },
+    { label: "Month-end accruals posted (or none needed)", required: true, ok: through < today && (Boolean(registers.periods[month]?.accruedAt) || accrued) },
     { label: "Income receivable reviewed", required: false, ok: ["1200", "1210"].every(code => Math.abs(balance(entries, code, undefined, through)) < 0.005) },
-    { label: "BIR payments and returns reviewed", required: false, ok: Math.abs(balance(entries, "2200", undefined, through)) < 0.005 },
-    { label: "Month-end prices recorded for holdings", required: false, ok: registers.lots.filter(lot => lot.date <= through && lot.openQty > 0)
-      .every(lot => registers.securities[lot.sym]?.priceDate?.slice(0, 7) === month) },
+     { label: "BIR payments and returns due by month-end settled", required: true, ok: documents != null && Math.abs(balance(entries, "2200", undefined, through)) < 0.005 && !entries.some(entry => entry.date <= through && entry.data.taxForm && !String(entry.data.taxForm).includes("2322") && !entry.reversedBy && (!entry.data.taxDue || String(entry.data.taxDue) <= through) && (documents[entry.id] ?? documents[`journal:${entry.no}`])?.status !== "filed-manually") },
+     { label: "Month-end prices recorded for holdings", required: true, ok: positionsAtClose.every(position => {
+         const [sym] = position.key.split("|");
+         const security = registers.securities[sym];
+          const history = (registers.priceHist[sym] ?? []).filter(row => row.date <= through).sort((a, b) => b.date.localeCompare(a.date));
+           const lastBusinessDay = new Date(`${through}T00:00:00Z`);
+           while ([0, 6].includes(lastBusinessDay.getUTCDay())) lastBusinessDay.setUTCDate(lastBusinessDay.getUTCDate() - 1);
+           return through < today && Boolean(security && history.some(row => row.date === through || row.date === lastBusinessDay.toISOString().slice(0, 10)));
+       }) },
   ];
 }
 
-export function donorYear(entries: readonly Entry[], year: string, rate: number, exemption: number) {
+export function donorYear(entries: readonly Entry[], year: string, rate: number | RatePolicy, exemption: number) {
   let cumulative = 0;
   return entries.filter(row => row.type === "donation" && !row.reversedBy && row.date.startsWith(year) && !row.data.exempt)
     .sort((a, b) => a.date.localeCompare(b.date) || a.no - b.no).map(row => {
       const before = Math.max(0, cumulative - centavos(exemption));
       cumulative += centavos(Number(row.data.amount));
-      const tax = Math.round((Math.max(0, cumulative - centavos(exemption)) - before) * rate / 100) / 100;
+    const effective = typeof rate === "number" ? rate : rateEffectiveOn(rate, "donorRate", row.date);
+    const tax = Math.round((Math.max(0, cumulative - centavos(exemption)) - before) * effective / 100) / 100;
       return { entry: row, cumulative: cumulative / 100, tax };
     });
 }
@@ -133,7 +146,9 @@ export function annualReviewEvidence(entries: readonly Entry[], registers: Ledge
     String(sources.get(String(row.data.reverses))?.type ?? row.data.sourceType) : row.type));
   const raised = ["1000", "1010", "1020"].reduce((sum, account) => sum + balance(funding, account), 0);
   let reconciled = 0;
+  let months = 0;
   for (let month = new Date(`${fy.from}T00:00:00Z`); month.toISOString().slice(0, 10) <= fy.to; month.setUTCMonth(month.getUTCMonth() + 1)) {
+    months++;
     const key = month.toISOString().slice(0, 7);
     const live = recons?.find(row => row.month_start.slice(0, 7) === key);
     const historic = registers.recons[key];
@@ -145,15 +160,23 @@ export function annualReviewEvidence(entries: readonly Entry[], registers: Ledge
   const target = givingTarget(registers.policy, entries, fy.from, fy.to);
   const capitalTarget = Number(registers.policy.savingsTarget ?? 0);
   const format = (amount: number) => amount.toLocaleString("en-PH", { style: "currency", currency: "PHP" });
-  const portfolio = registers.lots.reduce((sum, row) => sum + row.openQty * (registers.securities[row.sym]?.price ?? 0), 0);
+  const entriesAtYearEnd = entries.filter(row => row.date <= fy.to);
+  const positionsAtYearEnd = reconciliationLines(fy.to.slice(0, 7), entriesAtYearEnd, registers.lots).filter(row => !row.isCash && row.current > 0);
+  const priceAtYearEnd = (sym: string) => {
+    const security = registers.securities[sym];
+    const history = (registers.priceHist[sym] ?? []).filter(row => row.date <= fy.to).sort((a, b) => b.date.localeCompare(a.date));
+    return history[0]?.price ?? (security?.priceDate && security.priceDate <= fy.to ? security.price : 0);
+  };
+  const portfolio = positionsAtYearEnd.reduce((sum, row) => sum + row.current * priceAtYearEnd(row.key.split("|")[0]), 0);
   const drift = registers.classes.filter(group => {
-    const amount = registers.lots.filter(row => registers.securities[row.sym]?.cls === group.id).reduce((sum, row) => sum + row.openQty * (registers.securities[row.sym]?.price ?? 0), 0);
+     const amount = positionsAtYearEnd.filter(row => registers.securities[row.key.split("|")[0]]?.cls === group.id)
+       .reduce((sum, row) => sum + row.current * priceAtYearEnd(row.key.split("|")[0]), 0);
     return portfolio > 0 && Math.abs(amount / portfolio * 100 - group.target) > group.band;
   }).length;
   return [
-    `${format(raised)} raised against the ${format(capitalTarget)} annual target; ${reconciled}/12 months signed and unchanged`,
+    `${format(raised)} raised against the ${format(capitalTarget)} annual target; ${reconciled}/${months} months signed and unchanged`,
     `${format(-balance(activity, "4100"))} realized gain/loss; ${format(balance(activity, "5100"))} fees; ${drift} classes currently outside policy bands`,
-    `${giftCandidates(registers, new Date().toISOString().slice(0, 10)).length} currently held taxable lots with gains`,
+    `${giftCandidates(registers, fy.to).length} currently held taxable lots with gains`,
     `${format(balance(activity, "5000"))} given; ${format(target)} target; ${missing} gifts with missing documents`,
     `Policy effective ${registers.policy.effectiveDate}; allocation targets total ${registers.classes.reduce((sum, row) => sum + row.target, 0)}%`,
   ];
@@ -168,9 +191,11 @@ export function requiredDonationDocs(entry: Entry, evidence?: DocumentEvidence) 
   return [form, ...(entry.data.consumed ? [{ key: "deed" as const, label: "Deed and securities transfer confirmation",
     ok: evidence?.documents?.deed ?? Boolean(receipt?.deed) }] : [])];
 }
-export function buildOverviewAlerts(entries: readonly Entry[], registers: LedgerRegisters,
+export function buildOverviewAlerts(entries: readonly Entry[], inputRegisters: LedgerRegisters,
   documents: Record<string, DocumentEvidence> | null = {}, recons: readonly ReconciliationRecord[] | null = [],
-  reviews: readonly ReviewEvent[] | null = [], asOf = new Date().toISOString().slice(0, 10)) {
+  reviews: readonly ReviewEvent[] | null = [], asOf = new Date().toISOString().slice(0, 10),
+  masterEvents: readonly MasterEvent[] = [], auditEvents: readonly AuditEvent[] = []) {
+  const registers = masterEvents.length || auditEvents.length ? registersAtDate(inputRegisters, asOf, entries, masterEvents, auditEvents) : inputRegisters;
   const output: { text: string; href: string }[] = [];
   const add = (key: WorkspaceKey, text: string) => output.push({ text, href: INVESTMENT_DONATIONS_WORKSPACES.find(row => row.key === key)!.path });
   const after = (days: number) => new Date(Date.parse(`${asOf}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
@@ -187,7 +212,7 @@ export function buildOverviewAlerts(entries: readonly Entry[], registers: Ledger
   if (balance(entries, "1020", undefined, asOf) < policy.liquidityNeed - 0.005) add("inflows-investing", "The short-term liquidity reserve is below policy.");
   registers.debts.filter(row => row.rate > policy.debtThreshold && !row.scheduled && balance(entries, "2000", row.id, asOf) < -0.005)
     .forEach(row => add("inflows-investing", `${row.name}: high-interest debt has no payoff schedule.`));
-  const docs = documents ?? {};
+  const docs = documentsAtDate(documents as unknown as Parameters<typeof documentsAtDate>[0], auditEvents, entries, asOf) ?? {};
   const taxTags = new Set<string>();
   for (const entry of entries) {
     for (const line of entry.lines.filter(line => line.acct === "2200" && line.cr > 0)) {
@@ -230,7 +255,7 @@ export function buildOverviewAlerts(entries: readonly Entry[], registers: Ledger
   const previousDate = new Date(`${fy.from}T00:00:00Z`);
   previousDate.setUTCDate(previousDate.getUTCDate() - 1);
   const previous = fiscalDates(previousDate.toISOString().slice(0, 10), policy.fyStart);
-  const cgt = cgtBalance(entries, previous.from, previous.to, policy.cgtUnlisted);
+  const cgt = cgtBalance(entries, previous.from, previous.to, rateEffectiveOn(policy, "cgtUnlisted", asOf));
   if (cgt.due !== cgt.booked) add("tax-compliance", `Form 1707-A for the financial year ended ${previous.to} needs a true-up review.`);
   const reviewYears = new Set(entries.filter(row => row.date <= asOf).map(row => fiscalDates(row.date, policy.fyStart).from));
   for (const start of reviewYears) {
