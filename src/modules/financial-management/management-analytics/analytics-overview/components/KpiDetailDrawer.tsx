@@ -62,9 +62,11 @@ interface DriversPayload {
   sample?: boolean;
   driverSource?: string;
   drivers?: Array<{
+    companyCode?: string;
+    companyName?: string;
     code: string;
     label: string;
-    sharePct: number;
+    sharePct: number | null;
     impactValue: number | null;
     recordCount?: number;
   }>;
@@ -74,6 +76,8 @@ interface TransactionsPayload {
   sample?: boolean;
   totalRecords?: number;
   rows?: Array<{
+    companyCode?: string;
+    companyName?: string;
     recordId: string;
     postedDate: string;
     unitName?: string;
@@ -370,18 +374,25 @@ export function KpiDetailDrawer({
                 ) : drivers.data?.drivers?.length ? (
                   <div className="space-y-2.5">
                     {drivers.data.drivers.map((d) => (
-                      <div key={d.code} className="space-y-1">
+                      <div key={`${d.companyCode ?? ""}-${d.code}`} className="space-y-1">
                         <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="font-medium text-foreground">{d.label}</span>
+                          <span className="font-medium text-foreground">
+                            {d.label}
+                            {d.companyCode ? (
+                              <span className="ml-1.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                                {d.companyCode}
+                              </span>
+                            ) : null}
+                          </span>
                           <span className="font-mono tabular-nums text-muted-foreground">
-                            {formatNumber(d.sharePct, 1)}%
+                            {d.sharePct != null ? `${formatNumber(d.sharePct, 1)}%` : "—"}
                             {d.recordCount !== undefined ? ` · ${d.recordCount} rec` : ""}
                           </span>
                         </div>
                         <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
                           <div
                             className="h-full rounded-full bg-teal-700 dark:bg-teal-400"
-                            style={{ width: `${Math.min(100, Math.max(4, d.sharePct))}%` }}
+                            style={{ width: `${Math.min(100, Math.max(4, d.sharePct ?? 0))}%` }}
                           />
                         </div>
                       </div>
@@ -537,9 +548,16 @@ export function KpiDetailDrawer({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border/50">
-                        {transactions.data.rows.slice(0, 8).map((tx) => (
-                          <tr key={tx.recordId}>
-                            <td className="py-2 pr-2 font-mono text-[11px]">{tx.recordId}</td>
+                        {transactions.data.rows.slice(0, 8).map((tx, idx) => (
+                          <tr key={`${tx.companyCode ?? ""}-${tx.recordId}-${idx}`}>
+                            <td className="py-2 pr-2 font-mono text-[11px]">
+                              <span>{tx.recordId}</span>
+                              {tx.companyCode ? (
+                                <span className="ml-1.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                                  {tx.companyCode}
+                                </span>
+                              ) : null}
+                            </td>
                             <td className="py-2 pr-2 font-mono text-[11px] text-muted-foreground">{tx.postedDate}</td>
                             <td className="py-2 pr-2">
                               <span className="font-medium">{tx.accountOrCause ?? "—"}</span>

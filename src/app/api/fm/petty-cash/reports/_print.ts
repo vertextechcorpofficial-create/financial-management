@@ -1,8 +1,8 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
-import { heading, table, finish, printMoney } from "../disbursement/_print";
-import { voucherCents } from "@/modules/financial-management/petty-cash/utils/voucherMoney";
-import type { ReportPrintData, CertificateDocument, ReportRow } from "@/modules/financial-management/petty-cash/report-types";
+import { heading, table, finish, printMoney } from "./_print-kernel";
+import { voucherCents } from "../../../../../modules/financial-management/petty-cash/reports/utils/voucherMoney";
+import type { ReportPrintData, CertificateDocument, ReportRow } from "../../../../../modules/financial-management/petty-cash/reports/report-types";
 
 export function reportPdf(data: ReportPrintData) {
   const { report } = data, wide = report.columns.length > 6;
@@ -27,11 +27,12 @@ const decimal = (n: bigint) => `${n < 0n ? "-" : ""}${(n < 0n ? -n : n) / 100n}.
 function sum(rows: ReportRow[], key: string) { return printMoney(decimal(rows.reduce((n, r) => n + voucherCents(String(r[key] || "0")), 0n))); }
 export function certificatePdf(data: CertificateDocument) {
   const doc = new jsPDF({ format: "a4", compress: true }), snapshot = data.snapshot;
+  const company = Object.fromEntries(Object.entries(snapshot.company).map(([key, value]) => [key, String(value ?? "")]));
   snapshot.certificates.forEach((certificate, i) => {
     if (i) doc.addPage();
-    let y = heading(doc, snapshot.company, "Certificate of Creditable Tax Withheld at Source", `BIR Form No. 2307 - prototype layout | ${snapshot.quarter}\nFor the period ${snapshot.from} to ${snapshot.to} | ${snapshot.fundLabel || "All funds"}`);
+    let y = heading(doc, company, "Certificate of Creditable Tax Withheld at Source", `BIR Form No. 2307 - prototype layout | ${snapshot.quarter}\nFor the period ${snapshot.from} to ${snapshot.to} | ${snapshot.fundLabel || "All funds"}`);
     y = table(doc, y, { head: [["Part I - Payee information", ""]], body: [["TIN", certificate.payee.tin], ["Payee's name", certificate.payee.name], ["Registered address", certificate.payee.address], ["ZIP code", certificate.payee.postalCode]] });
-    y = table(doc, y, { head: [["Part II - Payor information", ""]], body: [["TIN", snapshot.company.tin], ["Payor's name", snapshot.company.registeredName], ["Registered address", snapshot.company.address], ["ZIP code", snapshot.company.postalCode]] });
+    y = table(doc, y, { head: [["Part II - Payor information", ""]], body: [["TIN", company.tin], ["Payor's name", company.registeredName], ["Registered address", company.address], ["ZIP code", company.postalCode]] });
     const firstMonth = Number(snapshot.from.slice(5, 7)); const months = [0, 1, 2].map(offset => new Date(2000, firstMonth - 1 + offset, 1).toLocaleDateString("en-PH", { month: "short" }));
     y = table(doc, y, { head: [["Part III - Income payments", ...months.map(m => `Income ${m}`), "Total income", "Tax withheld"]], body: certificate.rows.map(r => [String(r.atc), ...["month1", "month2", "month3", "income", "tax"].map(key => printMoney(String(r[key] || "0")))]), foot: [["Total", ...["month1", "month2", "month3", "income", "tax"].map(key => sum(certificate.rows, key))]], styles: { fontSize: 7.5, cellPadding: 2 } });
     y = table(doc, y, { body: [["Money payments subject to withholding of business tax (government and others)", "None"], ["Supporting vouchers", certificate.vouchers.join(", ")], ["Output note", snapshot.note]] });

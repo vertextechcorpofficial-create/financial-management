@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { cachedDirectusList } from "../_lib/lookupCache";
 import type {
   AssetReportsPayload,
   AssetRegisterRow,
@@ -215,17 +216,49 @@ export async function GET(req: Request) {
       auditActions,
     ] = await Promise.all([
       safeFetchList<DirectusAsset>("/items/assets_and_equipment?limit=500&sort=id"),
-      safeFetchList<DirectusItem>("/items/items?limit=1000"),
-      safeFetchList<DirectusItemType>("/items/item_type?limit=500"),
-      safeFetchList<DirectusClassification>("/items/item_classification?limit=500"),
-      safeFetchList<DirectusDepartment>("/items/department?limit=200"),
-      safeFetchList<DirectusUser>("/items/user?limit=500"),
+      cachedDirectusList<DirectusItem>(
+        API_BASE_URL || "",
+        AUTH_HEADERS,
+        "/items/items?fields=id,item_name,item_type,item_classification&limit=1000"
+      ),
+      cachedDirectusList<DirectusItemType>(
+        API_BASE_URL || "",
+        AUTH_HEADERS,
+        "/items/item_type?fields=id,type_name&limit=500"
+      ),
+      cachedDirectusList<DirectusClassification>(
+        API_BASE_URL || "",
+        AUTH_HEADERS,
+        "/items/item_classification?fields=id,classification_name&limit=500"
+      ),
+      cachedDirectusList<DirectusDepartment>(
+        API_BASE_URL || "",
+        AUTH_HEADERS,
+        "/items/department?fields=department_id,department_name&limit=200"
+      ),
+      cachedDirectusList<DirectusUser>(
+        API_BASE_URL || "",
+        AUTH_HEADERS,
+        "/items/user?fields=user_id,user_fname,user_lname&limit=500"
+      ),
       safeFetchList<DirectusEvent>("/items/asset_events?limit=1000"),
       safeFetchList<DirectusMaintOrder>("/items/maintenance_work_orders?limit=500&sort=-id"),
-      safeFetchList<DirectusLookup>("/items/asset_maintenance_types?limit=50"),
-      safeFetchList<DirectusLookup>("/items/asset_maintenance_treatments?limit=50"),
+      cachedDirectusList<DirectusLookup>(
+        API_BASE_URL || "",
+        AUTH_HEADERS,
+        "/items/asset_maintenance_types?fields=id,code,name&limit=50"
+      ),
+      cachedDirectusList<DirectusLookup>(
+        API_BASE_URL || "",
+        AUTH_HEADERS,
+        "/items/asset_maintenance_treatments?fields=id,code,name&limit=50"
+      ),
       safeFetchList<DirectusAuditLog>("/items/asset_audit_log?limit=500&sort=-id"),
-      safeFetchList<DirectusLookup>("/items/asset_audit_actions?limit=100"),
+      cachedDirectusList<DirectusLookup>(
+        API_BASE_URL || "",
+        AUTH_HEADERS,
+        "/items/asset_audit_actions?fields=id,code,name&limit=100"
+      ),
     ]);
 
     // Build lookup maps
@@ -778,6 +811,49 @@ export async function GET(req: Request) {
     // =========================================================================
     // 7. ACTIVITY LOG (from asset_audit_log — ZERO mock data!)
     // =========================================================================
+    const resolveAuditFieldValue = (field: string, rawVal: unknown): string => {
+      if (rawVal === null || rawVal === undefined) return "—";
+      const str = String(rawVal).trim();
+      if (!str || str === "-" || str === "—") return "—";
+
+      const key = field.trim().toLowerCase();
+      const numVal = Number(str);
+      const isNumericId = /^\d+$/.test(str) && Number.isFinite(numVal);
+
+      if (isNumericId) {
+        if (
+          key === "department" ||
+          key === "department_id" ||
+          key === "dept" ||
+          key === "dept_id"
+        ) {
+          return deptMap.get(numVal) || str;
+        }
+        if (
+          key === "employee" ||
+          key === "employee_id" ||
+          key === "assigned_to" ||
+          key === "user_id" ||
+          key === "holder" ||
+          key === "custodian"
+        ) {
+          return userMap.get(numVal) || str;
+        }
+        if (
+          key === "classification" ||
+          key === "item_classification" ||
+          key === "classification_id"
+        ) {
+          return classMap.get(numVal) || str;
+        }
+        if (key === "item_type" || key === "item_type_id") {
+          return itemTypeMap.get(numVal) || str;
+        }
+      }
+
+      return str;
+    };
+
     const activityUsersSet = new Set<string>();
     const activityActionsMap = new Map<string, string>();
 
@@ -805,10 +881,11 @@ export async function GET(req: Request) {
         for (const ch of log.changes) {
           if (ch && typeof ch === "object") {
             const cObj = ch as Record<string, unknown>;
+            const fieldName = String(cObj.field || cObj.label || "");
             changesList.push({
-              field: String(cObj.field || cObj.label || ""),
-              from: String(cObj.from ?? cObj.old ?? "—"),
-              to: String(cObj.to ?? cObj.new ?? "—"),
+              field: fieldName,
+              from: resolveAuditFieldValue(fieldName, cObj.from ?? cObj.old),
+              to: resolveAuditFieldValue(fieldName, cObj.to ?? cObj.new),
             });
           }
         }
@@ -824,6 +901,7 @@ export async function GET(req: Request) {
         actionName,
         assetId: log.asset_id || null,
         assetTag: asset?.tag || (log.asset_id ? `AST-${String(log.asset_id).padStart(4, "0")}` : null),
+        assetName: asset?.name || null,
         details: detailsText || "—",
         changes: changesList,
       };

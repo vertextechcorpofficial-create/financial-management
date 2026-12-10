@@ -1,5 +1,5 @@
-import { exportYearEnd, reportYearEnd } from "@/modules/financial-management/government-loans/server/year-end-report";
-import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/server/request-response";
+import { exportYearEnd, reportYearEnd } from "@/modules/financial-management/government-loans/reports/server/year-end-report";
+import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/reports/server/request-response";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

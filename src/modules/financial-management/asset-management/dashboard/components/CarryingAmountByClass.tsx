@@ -29,7 +29,7 @@ export default function CarryingAmountByClass({ data }: CarryingAmountByClassPro
 
       {data.length === 0 ? (
         <p className="text-xs text-muted-foreground py-4 text-center">
-          No asset classes recorded yet.
+          No asset classes configured in Settings yet.
         </p>
       ) : (
         <ScrollArea className="flex-1 [&_[data-slot=scroll-area-viewport]]:max-h-[260px]">

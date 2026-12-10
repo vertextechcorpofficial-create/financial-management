@@ -107,7 +107,7 @@ export async function GET() {
     const linesByRequestId = new Map<number, ProcessedClearanceLine[]>();
 
     if (API_BASE_URL) {
-      const [crRes, linesRes] = await Promise.all([
+      const [crRes, linesRes, resigRes] = await Promise.all([
         fetch(`${API_BASE_URL}/items/clearance_request?fields=*&sort=-id&limit=-1`, {
           headers: AUTH_HEADERS,
           cache: "no-store",
@@ -116,20 +116,42 @@ export async function GET() {
           headers: AUTH_HEADERS,
           cache: "no-store",
         }).catch(() => null),
+        fetch(
+          `${API_BASE_URL}/items/resignation_request?fields=id,resignation_date,reason&limit=-1`,
+          {
+            headers: AUTH_HEADERS,
+            cache: "no-store",
+          }
+        ).catch(() => null),
       ]);
 
+      const resigMap = new Map<number, { resignation_date?: string | null; reason?: string | null }>();
+      if (resigRes && resigRes.ok) {
+        const rJson = (await resigRes.json()) as {
+          data?: Array<{ id: number; resignation_date?: string | null; reason?: string | null }>;
+        };
+        (rJson.data || []).forEach((r) => resigMap.set(Number(r.id), r));
+      }
+
       if (crRes && crRes.ok) {
-        const json = (await crRes.json()) as { data?: DirectusClearanceRequest[] };
+        const json = (await crRes.json()) as {
+          data?: Array<DirectusClearanceRequest & { resignation_id?: number; confirmed_at?: string | null }>;
+        };
         if (Array.isArray(json.data)) {
           json.data.forEach((cr) => {
             const empId = Number(cr.employee_id ?? cr.user_id ?? 0);
             if (empId > 0 && !clearanceRequestsMap.has(empId)) {
-              const rawDate = cr.last_day || cr.effective_date || null;
+              const resig = cr.resignation_id ? resigMap.get(Number(cr.resignation_id)) : undefined;
+              const rawDate = cr.last_day || cr.effective_date || resig?.resignation_date || null;
               clearanceRequestsMap.set(empId, {
                 status: mapClearanceStatus(cr.status),
                 last_day: rawDate ? String(rawDate).split("T")[0] : null,
-                reason: cr.reason ? String(cr.reason) : null,
-                cleared_at: cr.cleared_at ? String(cr.cleared_at) : null,
+                reason: cr.reason ? String(cr.reason) : resig?.reason ? String(resig.reason) : null,
+                cleared_at: cr.cleared_at
+                  ? String(cr.cleared_at)
+                  : cr.confirmed_at
+                  ? String(cr.confirmed_at)
+                  : null,
                 request_id: Number(cr.id),
               });
             }

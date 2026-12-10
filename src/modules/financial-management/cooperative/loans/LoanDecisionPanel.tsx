@@ -11,10 +11,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import { Kv, Panel } from "../console/components/ui";
-import { MemberApiError, memberFetch, newRequestKey } from "../members/client";
-import { date, peso } from "../members/format";
-import type { LoanDecisionPreview, LoanDecisionResult } from "../server/loan-decisions";
+import { Kv, Panel } from "./components/ui";
+import { MemberApiError, memberFetch, newRequestKey } from "../shared/client";
+import { date, peso } from "../shared/format";
+import type { LoanDecisionPreview, LoanDecisionResult } from "./server/loan-decisions";
 import { AssessmentCheck } from "./components";
 import { amountToCents } from "./loan-schedule";
 

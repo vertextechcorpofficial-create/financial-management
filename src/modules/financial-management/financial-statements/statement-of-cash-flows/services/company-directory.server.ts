@@ -22,7 +22,7 @@ export interface ClientCompanyOption {
 
 /**
  * Reads FM_COMPANY_KEYS from environment variables.
- * Fallback to MEN2 default if not configured in process.env.
+ * Returns an empty map if not configured in process.env.
  */
 export function getCompanyServiceKeys(): Record<string, string> {
   const raw = process.env.FM_COMPANY_KEYS?.trim();
@@ -34,10 +34,7 @@ export function getCompanyServiceKeys(): Record<string, string> {
     }
   }
 
-  // Built-in default key for dummy server MEN2
-  return {
-    MEN2: "rH_gl-Up0RdpgTEn1KoU8dLuIvX1B6aV6myP5K-m1zM",
-  };
+  return {};
 }
 
 /**

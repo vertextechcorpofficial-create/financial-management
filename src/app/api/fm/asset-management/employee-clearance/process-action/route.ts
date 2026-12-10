@@ -66,6 +66,26 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid clearance action." }, { status: 400 });
     }
 
+    // 0. Enforce that clearance has been initiated (status = in_clearance or pending) before processing assets
+    const activeCrRes = await fetch(
+      `${API_BASE_URL}/items/clearance_request?filter[user_id][_eq]=${employeeId}&sort=-id&limit=1`,
+      { headers: AUTH_HEADERS, cache: "no-store" }
+    );
+    const activeCrJson = activeCrRes.ok
+      ? ((await activeCrRes.json()) as { data?: Array<{ id?: number; status?: string }> })
+      : { data: [] };
+    const latestCr = activeCrJson.data?.[0];
+    const latestCrStatus = String(latestCr?.status || "").toLowerCase();
+    if (!latestCr || !["in_clearance", "pending", "in clearance", "ongoing"].includes(latestCrStatus)) {
+      return NextResponse.json(
+        {
+          error:
+            "Clearance must be started with a recorded Clearance Date before processing asset items.",
+        },
+        { status: 400 }
+      );
+    }
+
     // 1. Fetch existing asset, lookups, latest transfer, and settings in parallel
     const [assetRes, latestTransferRes, conditions, users, recorderId, thresholdStr, approvalOnStr] =
       await Promise.all([
@@ -159,7 +179,7 @@ export async function POST(req: Request) {
       }
       // PDF §16: employee in clearance / cleared cannot be selected as holder
       const crCheckRes = await fetch(
-        `${API_BASE_URL}/items/clearance_request?filter[employee_id][_eq]=${targetUserId}&limit=1`,
+        `${API_BASE_URL}/items/clearance_request?filter[user_id][_eq]=${targetUserId}&limit=1`,
         { headers: AUTH_HEADERS, cache: "no-store" }
       ).catch(() => null);
       if (crCheckRes && crCheckRes.ok) {
@@ -293,10 +313,10 @@ export async function POST(req: Request) {
     }
 
     // 5. Find or ensure clearance_request_id and insert into asset_clearance_lines
-    let clearanceRequestId = body.clearanceRequestId ? Number(body.clearanceRequestId) : null;
+    let clearanceRequestId = body.clearanceRequestId ? Number(body.clearanceRequestId) : Number(latestCr.id || 0) || null;
     if (!clearanceRequestId) {
       const crFindRes = await fetch(
-        `${API_BASE_URL}/items/clearance_request?filter[employee_id][_eq]=${employeeId}&sort=-id&limit=1`,
+        `${API_BASE_URL}/items/clearance_request?filter[user_id][_eq]=${employeeId}&sort=-id&limit=1`,
         { headers: AUTH_HEADERS, cache: "no-store" }
       ).catch(() => null);
       if (crFindRes && crFindRes.ok) {

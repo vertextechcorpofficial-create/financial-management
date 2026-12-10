@@ -1,7 +1,7 @@
-import { normalizedReference } from "../../enrollment/rules";
-import { centavos } from "../../payroll-handoff/contract";
-import { amountFromCentavos } from "../../loans/position";
-import type { MonthlyResult } from "../../loans/monthly-payroll";
+import { normalizedReference } from "../components/rules-enrollment";
+import { centavos } from "../components/contract";
+import { amountFromCentavos } from "../components/position";
+import type { MonthlyResult } from "../components/monthly-payroll";
 import type { BillingLine } from "./csv";
 
 export type BillingLoan = {

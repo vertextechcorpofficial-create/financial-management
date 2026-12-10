@@ -4,10 +4,10 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { EmptyState, Panel, StatusChip } from "../console/components/ui";
-import { LoanDialog } from "../loans/LoansModule";
-import { loanStatusLabel } from "../loans/loan-status";
-import { peso } from "./format";
+import { EmptyState, Panel, StatusChip } from "./components/ui";
+import { LoanDialog } from "./loans/LoansModule";
+import { loanStatusLabel } from "./loans/loan-status";
+import { peso } from "../shared/format";
 import type { MemberDetail } from "./types";
 
 const openStatuses = new Set(["PENDING", "APPROVED", "ACTIVE"]);

@@ -7,7 +7,7 @@ import {
     isAbortError,
     readResponseBody,
     springErrorResponse,
-} from "../collections/_spring";
+} from "@/modules/financial-management/treasury/server/spring";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

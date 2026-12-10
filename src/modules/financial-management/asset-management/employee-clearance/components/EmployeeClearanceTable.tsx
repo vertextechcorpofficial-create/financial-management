@@ -1,6 +1,8 @@
 import React from "react";
 import Link from "next/link";
+import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import type { EmployeeClearanceRecord } from "../types";
+import type { ClearanceSortKey, SortDirection } from "../hooks/useEmployeeClearance";
 
 const formatCurrency = (val?: number | null) => {
   if (val === null || val === undefined) return "—";
@@ -12,10 +14,35 @@ const formatCurrency = (val?: number | null) => {
 
 interface EmployeeClearanceTableProps {
   employees: EmployeeClearanceRecord[];
+  sortKey: ClearanceSortKey;
+  sortDir: SortDirection;
+  onSort: (key: ClearanceSortKey) => void;
+}
+
+function SortIcon({
+  column,
+  activeKey,
+  dir,
+}: {
+  column: ClearanceSortKey;
+  activeKey: ClearanceSortKey;
+  dir: SortDirection;
+}) {
+  if (column !== activeKey) {
+    return <ArrowUpDown className="h-3 w-3 opacity-45 shrink-0" />;
+  }
+  return dir === "asc" ? (
+    <ArrowUp className="h-3 w-3 text-primary shrink-0" />
+  ) : (
+    <ArrowDown className="h-3 w-3 text-primary shrink-0" />
+  );
 }
 
 export default function EmployeeClearanceTable({
   employees,
+  sortKey,
+  sortDir,
+  onSort,
 }: EmployeeClearanceTableProps) {
   return (
     <div className="bg-card border rounded-xl shadow-2xs overflow-hidden">
@@ -23,11 +50,56 @@ export default function EmployeeClearanceTable({
         <table className="w-full text-xs text-left">
           <thead className="border-b font-semibold text-muted-foreground bg-muted/40">
             <tr>
-              <th className="py-3 px-4">Employee</th>
-              <th className="py-3 px-4">Department</th>
-              <th className="py-3 px-3 text-center">Assets held</th>
-              <th className="py-3 px-4 text-right">Carrying amount</th>
-              <th className="py-3 px-4">Status</th>
+              <th className="py-3 px-4">
+                <button
+                  type="button"
+                  onClick={() => onSort("employee_name")}
+                  className="inline-flex items-center gap-1 hover:text-foreground transition-colors cursor-pointer"
+                >
+                  Employee
+                  <SortIcon column="employee_name" activeKey={sortKey} dir={sortDir} />
+                </button>
+              </th>
+              <th className="py-3 px-4">
+                <button
+                  type="button"
+                  onClick={() => onSort("department_name")}
+                  className="inline-flex items-center gap-1 hover:text-foreground transition-colors cursor-pointer"
+                >
+                  Department
+                  <SortIcon column="department_name" activeKey={sortKey} dir={sortDir} />
+                </button>
+              </th>
+              <th className="py-3 px-3 text-center">
+                <button
+                  type="button"
+                  onClick={() => onSort("assets_held_count")}
+                  className="inline-flex items-center justify-center gap-1 hover:text-foreground transition-colors cursor-pointer"
+                >
+                  Assets held
+                  <SortIcon column="assets_held_count" activeKey={sortKey} dir={sortDir} />
+                </button>
+              </th>
+              <th className="py-3 px-4 text-right">
+                <button
+                  type="button"
+                  onClick={() => onSort("total_carrying_amount")}
+                  className="inline-flex items-center justify-end gap-1 hover:text-foreground transition-colors cursor-pointer ml-auto"
+                >
+                  Carrying amount
+                  <SortIcon column="total_carrying_amount" activeKey={sortKey} dir={sortDir} />
+                </button>
+              </th>
+              <th className="py-3 px-4">
+                <button
+                  type="button"
+                  onClick={() => onSort("status")}
+                  className="inline-flex items-center gap-1 hover:text-foreground transition-colors cursor-pointer"
+                >
+                  Status
+                  <SortIcon column="status" activeKey={sortKey} dir={sortDir} />
+                </button>
+              </th>
               <th className="py-3 px-4 text-right">Action</th>
             </tr>
           </thead>
@@ -66,7 +138,7 @@ export default function EmployeeClearanceTable({
                           </span>
                           {emp.last_day && (
                             <span className="block text-[10px] font-mono text-muted-foreground mt-0.5">
-                              last day {emp.last_day}
+                              clearance date {emp.last_day}
                             </span>
                           )}
                         </div>
@@ -91,7 +163,7 @@ export default function EmployeeClearanceTable({
             ) : (
               <tr>
                 <td colSpan={6} className="py-12 text-center text-muted-foreground italic">
-                  No employee clearance records found.
+                  No employee clearance records match your filters.
                 </td>
               </tr>
             )}

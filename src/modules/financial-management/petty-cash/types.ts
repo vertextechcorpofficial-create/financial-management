@@ -19,22 +19,23 @@ const navigationSchema = z.object({
   id: z.number().int().positive(), slug: z.string(), title: z.string(),
   basePath: z.literal(PETTY_CASH_ROOT), iconName: z.string().nullable(), sort: z.number().int().nullable(),
 });
+const workspaceStageKeys: Record<string, PettyCashWorkspaceKey> = {
+  REPORTS: "reports",
+  CASH_COUNT: "cash-count",
+  VOUCHER_APPROVAL: "disbursement-approval",
+  REPLENISHMENT_APPROVAL: "replenishment-approval",
+  REPLENISHMENT: "replenishment",
+  ONBOARDING: "onboarding",
+  VOUCHER_DRAFTS: "disbursement",
+  VOUCHER_OPERATIONS: "disbursement",
+  FUND_APPROVAL: "onboarding-approval",
+  FUND_MASTER: "master-list",
+};
 const workspaceSchema = z.object({
   key: z.string().refine(isPettyCashWorkspace), title: z.string(), path: z.string(),
   stage: z.enum(["FOUNDATION", "ONBOARDING", "VOUCHER_DRAFTS", "FUND_APPROVAL", "FUND_MASTER", "VOUCHER_OPERATIONS", "VOUCHER_APPROVAL", "REPLENISHMENT", "REPLENISHMENT_APPROVAL", "CASH_COUNT", "REPORTS"]),
-  capabilities: z.array(z.enum(["READ_ONBOARDING", "EDIT_SETTINGS", "MANAGE_PAYEE_PROFILES", "MANAGE_TAX_RULES", "SUBMIT_FUND_REQUEST", "EDIT_PENDING_FUNDS", "DELETE_PENDING_FUNDS", "READ_VOUCHER_DRAFTS", "EDIT_VOUCHER_DRAFTS", "READ_VOUCHER_APPROVALS", "DECIDE_VOUCHERS", "READ_FUND_APPROVALS", "DECIDE_FUND_REQUESTS", "READ_FUND_MASTER", "OPERATE_VOUCHERS", "READ_REPLENISHMENT", "SUBMIT_REPLENISHMENT", "POST_ACCRUAL", "READ_REPLENISHMENT_APPROVALS", "DECIDE_REPLENISHMENT", "READ_CASH_COUNTS", "RECORD_CASH_COUNTS", "REQUEST_FUND_CHANGES", "DECIDE_FUND_CHANGES", "READ_REPORTS", "EXPORT_REPORTS", "GENERATE_CERTIFICATES"])).max(7),
 }).refine(item => item.path === `${PETTY_CASH_ROOT}/${item.key}`)
-  .refine(item => item.stage === "FOUNDATION" ? item.capabilities.length === 0
-    : item.stage === "REPORTS" ? item.key === "reports" && item.capabilities.includes("READ_REPORTS")
-    : item.stage === "CASH_COUNT" ? item.key === "cash-count" && item.capabilities.includes("READ_CASH_COUNTS")
-    : item.stage === "VOUCHER_APPROVAL" ? item.key === "disbursement-approval" && item.capabilities.includes("READ_VOUCHER_APPROVALS")
-    : item.stage === "REPLENISHMENT_APPROVAL" ? item.key === "replenishment-approval" && item.capabilities.includes("READ_REPLENISHMENT_APPROVALS")
-    : item.stage === "REPLENISHMENT" ? item.key === "replenishment" && item.capabilities.includes("READ_REPLENISHMENT")
-    : item.stage === "ONBOARDING" ? item.key === "onboarding" && item.capabilities.includes("READ_ONBOARDING")
-      : item.stage === "VOUCHER_DRAFTS" ? item.key === "disbursement" && item.capabilities.includes("READ_VOUCHER_DRAFTS")
-        : item.stage === "FUND_APPROVAL" ? item.key === "onboarding-approval" && item.capabilities.includes("READ_FUND_APPROVALS")
-          : item.stage === "VOUCHER_OPERATIONS" ? item.key === "disbursement" && item.capabilities.includes("OPERATE_VOUCHERS")
-            : item.key === "master-list" && item.capabilities.includes("READ_FUND_MASTER"));
+  .refine(item => item.stage === "FOUNDATION" ? false : workspaceStageKeys[item.stage] === item.key);
 const contextSchema = z.object({
   actorId: z.number().int().positive(), actorName: z.string(), parent: navigationSchema,
   workspaces: z.array(workspaceSchema).max(9), stage: z.enum(["FOUNDATION", "ONBOARDING", "VOUCHER_DRAFTS"]),
