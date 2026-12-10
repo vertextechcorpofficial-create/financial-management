@@ -3,12 +3,11 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import imageCompression from "browser-image-compression";
 import Image from "next/image";
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useState, useMemo, useCallback } from "react";
 import { useForm, type Resolver } from "react-hook-form";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import {
-  CalendarIcon,
   ChevronDown,
   ChevronRight,
   Loader2,
@@ -16,12 +15,12 @@ import {
   UploadCloud,
   X,
 } from "lucide-react";
-import { cn } from "../../utils/lib";
 
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -47,13 +46,8 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
-import { Calendar } from "@/components/ui/calendar";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
 import { SearchableSelect } from "../SearchableSelect";
+import { DualDateInput } from "../DualDateInput";
 import { assetService } from "../../services/assetService";
 import {
   assetFormSchema,
@@ -64,6 +58,7 @@ import {
   ItemType,
   User,
   AssetCondition,
+  DepreciationMethodOption,
 } from "../../types";
 
 interface AddAssetModalProps {
@@ -82,156 +77,294 @@ interface AssetItem {
   default_life?: number;
 }
 
+const DEFAULT_DEPRECIATION_METHODS: DepreciationMethodOption[] = [
+  { id: 1, code: "SL", name: "Straight-line" },
+  { id: 2, code: "DDB", name: "Double-declining balance" },
+  { id: 3, code: "SYD", name: "Sum-of-the-years' digits" },
+  { id: 4, code: "UOP", name: "Units of production" },
+  { id: 5, code: "NONE", name: "Non-depreciable" },
+];
+
+function getInitialFormValues(): AssetFormValues {
+  const today = new Date();
+  return {
+    item_name: "",
+    item_type: "",
+    item_classification: "",
+    asset_tag: "",
+    rfid_code: "",
+    barcode: "",
+    serial: "",
+    brand: "",
+    model: "",
+    department: 0,
+    employee: null,
+    location: "",
+    date_acquired: today,
+    available_for_use_date: today,
+    warranty_until: null,
+    cost_per_item: undefined as unknown as number,
+    life_span: undefined as unknown as number,
+    condition: "",
+    security_tag: "",
+    supplier_name: "",
+    invoice_no: "",
+    po_no: "",
+    remarks: "",
+    depreciation_method: "Straight-line",
+    residual_value: 0,
+    total_units: null,
+    units_per_year: null,
+    is_active_warning: 0,
+  };
+}
+
 export default function AddAssetModal({
   onSuccess,
   onLocalAppend,
 }: AddAssetModalProps) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [lookupsLoading, setLookupsLoading] = useState(false);
+
   const [departments, setDepartments] = useState<Department[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [types, setTypes] = useState<ItemType[]>([]);
   const [classifications, setClassifications] = useState<ItemClassification[]>([]);
   const [conditions, setConditions] = useState<AssetCondition[]>([]);
   const [items, setItems] = useState<AssetItem[]>([]);
-  
+  const [depreciationMethods, setDepreciationMethods] = useState<DepreciationMethodOption[]>(
+    DEFAULT_DEPRECIATION_METHODS
+  );
+
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  
+
   // Collapsible sections
   const [purchaseDetailsOpen, setPurchaseDetailsOpen] = useState(false);
   const [depreciationOpen, setDepreciationOpen] = useState(false);
 
-  // Date picker popovers
-  const [dateAcquiredOpen, setDateAcquiredOpen] = useState(false);
-  const [availDateOpen, setAvailDateOpen] = useState(false);
-  const [warrantyOpen, setWarrantyOpen] = useState(false);
-
   const form = useForm<AssetFormValues>({
-    resolver: zodResolver(assetFormSchema) as unknown as Resolver<AssetFormValues, unknown, AssetFormValues>,
-    defaultValues: {
-      item_name: "",
-      item_type: "",
-      item_classification: "",
-      asset_tag: "",
-      rfid_code: "",
-      barcode: "",
-      serial: "",
-      brand: "",
-      model: "",
-      department: 0,
-      employee: null,
-      location: "",
-      date_acquired: new Date(),
-      available_for_use_date: new Date(),
-      warranty_until: null,
-      cost_per_item: 0,
-      life_span: 5,
-      condition: "Good",
-      security_tag: "Deactivated",
-      supplier_name: "",
-      invoice_no: "",
-      po_no: "",
-      remarks: "",
-      depreciation_method: "Straight-line",
-      residual_value: 0,
-      total_units: null,
-      units_per_year: null,
-      is_active_warning: 0,
-    },
+    resolver: zodResolver(assetFormSchema) as unknown as Resolver<
+      AssetFormValues,
+      unknown,
+      AssetFormValues
+    >,
+    defaultValues: getInitialFormValues(),
   });
+
+  const resetModalState = useCallback(() => {
+    form.reset(getInitialFormValues());
+    setSelectedFile(null);
+    setPreviewUrl(null);
+    setPurchaseDetailsOpen(false);
+    setDepreciationOpen(false);
+  }, [form]);
+
+  const handleOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      if (!nextOpen) {
+        resetModalState();
+      } else {
+        resetModalState();
+      }
+      setOpen(nextOpen);
+    },
+    [resetModalState]
+  );
 
   const watchValues = form.watch();
   const cost = Number(watchValues.cost_per_item || 0);
   const residual = Number(watchValues.residual_value || 0);
-  const lifeSpan = Number(watchValues.life_span || 1);
+  const lifeSpan = Number(watchValues.life_span || 0);
 
   // Derived financial metrics
   const depreciableAmount = Math.max(0, cost - residual);
   const annualDepreciation = lifeSpan > 0 ? depreciableAmount / lifeSpan : 0;
 
-  // Track required fields remaining
+  // Track required fields remaining (RFID Tag is optional)
   const requiredCount = useMemo(() => {
     let missing = 0;
     if (!watchValues.item_name?.trim()) missing++;
     if (!watchValues.item_type?.trim()) missing++;
     if (!watchValues.item_classification?.trim()) missing++;
-    if (!watchValues.rfid_code?.trim()) missing++;
     if (!watchValues.department || Number(watchValues.department) === 0) missing++;
     if (!watchValues.date_acquired) missing++;
     if (!watchValues.available_for_use_date) missing++;
     if (!watchValues.cost_per_item || Number(watchValues.cost_per_item) <= 0) missing++;
     if (!watchValues.life_span || Number(watchValues.life_span) <= 0) missing++;
+    if (!watchValues.condition?.trim()) missing++;
     return missing;
   }, [watchValues]);
 
+  // Single combined lookup fetch when modal opens (fast cached server response + live asset_classes)
   useEffect(() => {
-    if (open) {
-      const fetchData = async () => {
-        try {
-          const [depData, userData, typeData, classData, itemData, condData] =
-            await Promise.all([
-              assetService.getDepartments(),
-              assetService.getUsers(),
-              assetService.getItemTypes(),
-              assetService.getItemClassifications(),
-              assetService.getItems(),
-              assetService.getConditions(),
-            ]);
-
-          setDepartments(Array.isArray(depData) ? depData : []);
-          setUsers(Array.isArray(userData) ? userData : []);
-          setTypes(Array.isArray(typeData) ? typeData : []);
-          setClassifications(Array.isArray(classData) ? classData : []);
-          setItems(Array.isArray(itemData) ? itemData : []);
-          setConditions(Array.isArray(condData) ? condData : []);
-        } catch (error) {
-          console.error("Failed to load dropdown options", error);
+    if (!open) return;
+    let active = true;
+    const fetchLookups = async () => {
+      setLookupsLoading(true);
+      try {
+        const res = await assetService.getLookups();
+        if (!active) return;
+        setDepartments(Array.isArray(res.departments) ? res.departments : []);
+        setUsers(Array.isArray(res.users) ? res.users : []);
+        setTypes(Array.isArray(res.itemTypes) ? res.itemTypes : []);
+        setClassifications(Array.isArray(res.classifications) ? res.classifications : []);
+        setConditions(Array.isArray(res.conditions) ? res.conditions : []);
+        setItems(Array.isArray(res.items) ? res.items : []);
+        if (Array.isArray(res.depreciationMethods) && res.depreciationMethods.length > 0) {
+          setDepreciationMethods(res.depreciationMethods);
         }
-      };
-      fetchData();
-    }
+      } catch (error) {
+        console.error("Failed to load dropdown options", error);
+      } finally {
+        if (active) setLookupsLoading(false);
+      }
+    };
+    fetchLookups();
+    return () => {
+      active = false;
+    };
   }, [open]);
 
-  // When classification changes, auto-generate tag prefix & default life span
-  const handleClassificationChange = async (classVal: string) => {
-    form.setValue("item_classification", classVal);
-    const foundClass = classifications.find(
-      (c) => c.classification_name.toLowerCase() === classVal.toLowerCase()
-    );
-    if (foundClass) {
-      if (foundClass.default_life_months) {
-        form.setValue("life_span", Math.round(foundClass.default_life_months / 12));
-      }
-      if (foundClass.residual_percent && cost > 0) {
-        form.setValue("residual_value", (cost * foundClass.residual_percent) / 100);
-      }
+  // Memoized dropdown option lists to prevent re-renders on every keystroke
+  const typeOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const list: { label: string; value: string }[] = [];
+    for (const t of types) {
+      const name = (t.type_name || "").trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push({ label: name, value: name });
     }
-    try {
-      const res = await assetService.getAssetTag(classVal);
-      if (res?.tag) {
-        form.setValue("asset_tag", res.tag);
-      }
-    } catch (err) {
-      console.warn("Could not fetch next tag", err);
-    }
-  };
+    return list;
+  }, [types]);
 
-  // When item name is selected or typed, pre-fill template values if matched
-  const handleItemSelect = (name: string) => {
-    form.setValue("item_name", name);
-    const matched = items.find((i) => i.item_name.toLowerCase() === name.toLowerCase());
-    if (matched) {
-      if (matched.item_type?.type_name) form.setValue("item_type", matched.item_type.type_name);
-      if (matched.item_classification?.classification_name) {
-        handleClassificationChange(matched.item_classification.classification_name);
-      }
-      if (matched.brand) form.setValue("brand", matched.brand);
-      if (matched.model) form.setValue("model", matched.model);
-      if (matched.default_cost) form.setValue("cost_per_item", matched.default_cost);
-      if (matched.default_life) form.setValue("life_span", matched.default_life);
+  const classificationOptions = useMemo(
+    () =>
+      classifications.map((c) => ({
+        label: c.classification_name,
+        value: c.classification_name,
+        subLabel: c.tag_prefix ? `Prefix: ${c.tag_prefix}` : undefined,
+      })),
+    [classifications]
+  );
+
+  const departmentOptions = useMemo(
+    () =>
+      departments.map((d) => ({
+        label: d.department_name,
+        value: String(d.department_id),
+      })),
+    [departments]
+  );
+
+  const userOptions = useMemo(
+    () => [
+      { label: "Unassigned", value: "unassigned" },
+      ...users.map((u) => ({
+        label: `${u.user_fname} ${u.user_lname}`.trim(),
+        value: String(u.user_id),
+      })),
+    ],
+    [users]
+  );
+
+  const conditionOptions = useMemo(() => {
+    if (conditions.length > 0) {
+      return conditions.map((c) => ({
+        label: c.condition_name,
+        value: c.condition_name,
+      }));
     }
-  };
+    return [
+      { label: "New", value: "New" },
+      { label: "Good", value: "Good" },
+      { label: "Under Maintenance", value: "Under Maintenance" },
+      { label: "Poor", value: "Poor" },
+      { label: "Damaged", value: "Damaged" },
+      { label: "For repair", value: "For repair" },
+    ];
+  }, [conditions]);
+
+  const methodOptions = useMemo(
+    () =>
+      depreciationMethods.map((m) => ({
+        label: m.code === "NONE" ? "Non-depreciable" : m.name,
+        value: m.code === "NONE" ? "Non-depreciable" : m.name,
+      })),
+    [depreciationMethods]
+  );
+
+  // When classification changes, auto-generate tag prefix & apply configured class defaults
+  const handleClassificationChange = useCallback(
+    async (classVal: string) => {
+      form.setValue("item_classification", classVal, { shouldValidate: true });
+      const foundClass = classifications.find(
+        (c) => c.classification_name.toLowerCase() === classVal.toLowerCase()
+      );
+      if (foundClass) {
+        if (foundClass.default_life_months) {
+          form.setValue("life_span", Math.round(foundClass.default_life_months / 12), {
+            shouldValidate: true,
+          });
+        }
+        const currentCost = Number(form.getValues("cost_per_item") || 0);
+        if (foundClass.residual_percent && currentCost > 0) {
+          form.setValue("residual_value", (currentCost * foundClass.residual_percent) / 100);
+        }
+        if (foundClass.depreciation_method_id) {
+          const matchedMethod = depreciationMethods.find(
+            (m) => m.id === foundClass.depreciation_method_id
+          );
+          if (matchedMethod) {
+            form.setValue(
+              "depreciation_method",
+              matchedMethod.code === "NONE" ? "Non-depreciable" : matchedMethod.name
+            );
+          }
+        }
+      }
+      try {
+        const res = await assetService.getAssetTag(classVal);
+        if (res?.tag) {
+          form.setValue("asset_tag", res.tag);
+        }
+      } catch (err) {
+        console.warn("Could not fetch next tag", err);
+      }
+    },
+    [classifications, depreciationMethods, form]
+  );
+
+  // When item name is selected or typed, pre-fill template values only if matched
+  const handleItemSelect = useCallback(
+    (name: string) => {
+      form.setValue("item_name", name, { shouldValidate: true });
+      const matched = items.find((i) => i.item_name.toLowerCase() === name.toLowerCase());
+      if (matched) {
+        if (matched.item_type?.type_name) {
+          form.setValue("item_type", matched.item_type.type_name, { shouldValidate: true });
+        }
+        // Only apply classification if it exists in active Settings asset_classes
+        if (matched.item_classification?.classification_name) {
+          const validClass = classifications.find(
+            (c) =>
+              c.classification_name.toLowerCase() ===
+              matched.item_classification?.classification_name?.toLowerCase()
+          );
+          if (validClass) {
+            handleClassificationChange(validClass.classification_name);
+          }
+        }
+        if (matched.brand) form.setValue("brand", matched.brand);
+        if (matched.model) form.setValue("model", matched.model);
+      }
+    },
+    [classifications, form, handleClassificationChange, items]
+  );
 
   const handleGenBarcode = () => {
     const tag = form.getValues("asset_tag");
@@ -239,7 +372,6 @@ export default function AddAssetModal({
     const classification = form.getValues("item_classification");
 
     if (tag && tag.trim()) {
-      // Rule from spec: "Gen" sets it to the tag without the hyphen (e.g., ITE-0001 -> ITE0001)
       const cleaned = tag.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
       form.setValue("barcode", cleaned, { shouldValidate: true, shouldDirty: true });
       toast.success(`Generated barcode: ${cleaned}`);
@@ -248,8 +380,9 @@ export default function AddAssetModal({
       form.setValue("barcode", cleaned, { shouldValidate: true, shouldDirty: true });
       toast.success(`Generated barcode: ${cleaned}`);
     } else {
-      // Fallback: Generate standard 12-digit numeric barcode (Code 128 / EAN compatible)
-      const prefix = classification ? classification.slice(0, 3).toUpperCase().replace(/[^A-Z]/g, "AST") : "AST";
+      const prefix = classification
+        ? classification.slice(0, 3).toUpperCase().replace(/[^A-Z]/g, "AST")
+        : "AST";
       const randomDigits = Math.floor(100000 + Math.random() * 900000);
       const generated = `${prefix}${randomDigits}`;
       form.setValue("barcode", generated, { shouldValidate: true, shouldDirty: true });
@@ -291,15 +424,23 @@ export default function AddAssetModal({
     // 1. Check Land / Building rejection rule
     const nameLower = values.item_name.toLowerCase();
     const classLower = values.item_classification.toLowerCase();
-    if (nameLower.startsWith("land") || nameLower.startsWith("building") ||
-        classLower.startsWith("land") || classLower.startsWith("building")) {
-      toast.error("Land and buildings must be registered in a separate real-property module. This system must reject them.");
+    if (
+      nameLower.startsWith("land") ||
+      nameLower.startsWith("building") ||
+      classLower.startsWith("land") ||
+      classLower.startsWith("building")
+    ) {
+      toast.error(
+        "Land and buildings must be registered in a separate real-property module. This system must reject them."
+      );
       return;
     }
 
     // 2. Capitalisation threshold check
     if (values.cost_per_item < 15000) {
-      toast.error("Acquisition cost is below ₱15,000 threshold. It must be expensed and cannot be capitalized as PPE.");
+      toast.error(
+        "Acquisition cost is below ₱15,000 threshold. It must be expensed and cannot be capitalized as PPE."
+      );
       return;
     }
 
@@ -318,7 +459,9 @@ export default function AddAssetModal({
 
       const payload = {
         ...values,
-        quantity: 1, // 1:1 RFID granularity
+        rfid_code: values.rfid_code?.trim() || null,
+        security_tag: values.security_tag?.trim() || "Deactivated",
+        quantity: 1, // 1:1 granularity
         date_acquired: format(values.date_acquired, "yyyy-MM-dd"),
         available_for_use_date: format(values.available_for_use_date, "yyyy-MM-dd"),
         warranty_until: values.warranty_until ? format(values.warranty_until, "yyyy-MM-dd") : null,
@@ -339,7 +482,7 @@ export default function AddAssetModal({
       toast.success("Asset registered successfully");
       onLocalAppend(json.data);
       onSuccess();
-      setOpen(false);
+      handleOpenChange(false);
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : "Failed to register asset";
       toast.error(errMsg);
@@ -349,7 +492,7 @@ export default function AddAssetModal({
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
         <Button className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium">
           <Plus className="mr-2 h-4 w-4" /> Add New Asset
@@ -358,9 +501,9 @@ export default function AddAssetModal({
       <DialogContent className="sm:max-w-3xl w-full max-h-[92vh] overflow-y-auto p-0 gap-0">
         <DialogHeader className="p-6 pb-2">
           <DialogTitle className="text-xl font-bold">Create New Asset</DialogTitle>
-          <p className="text-xs text-muted-foreground">
+          <DialogDescription className="text-xs text-muted-foreground">
             Fill in the details below to add a new asset to the inventory.
-          </p>
+          </DialogDescription>
         </DialogHeader>
 
         {/* Upload Container */}
@@ -420,14 +563,12 @@ export default function AddAssetModal({
                     Item Name <span className="text-destructive">*</span>
                   </FormLabel>
                   <FormControl>
-                    <div className="relative">
-                      <Input
-                        placeholder="Search or type asset name..."
-                        {...field}
-                        onChange={(e) => handleItemSelect(e.target.value)}
-                        className="h-10 text-sm"
-                      />
-                    </div>
+                    <Input
+                      placeholder="Search or type asset name..."
+                      {...field}
+                      onChange={(e) => handleItemSelect(e.target.value)}
+                      className="h-10 text-sm"
+                    />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -446,10 +587,10 @@ export default function AddAssetModal({
                     </FormLabel>
                     <FormControl>
                       <SearchableSelect
-                        options={types.map((t) => ({ label: t.type_name, value: t.type_name }))}
+                        options={typeOptions}
                         value={field.value}
                         onChange={field.onChange}
-                        placeholder="Search or type new..."
+                        placeholder={lookupsLoading ? "Loading item types..." : "Select item type..."}
                         searchPlaceholder="Search item type..."
                       />
                     </FormControl>
@@ -468,24 +609,32 @@ export default function AddAssetModal({
                     </FormLabel>
                     <FormControl>
                       <SearchableSelect
-                        options={classifications.map((c) => ({
-                          label: c.classification_name,
-                          value: c.classification_name,
-                          subLabel: c.tag_prefix ? `Prefix: ${c.tag_prefix}` : undefined,
-                        }))}
+                        options={classificationOptions}
                         value={field.value}
                         onChange={handleClassificationChange}
-                        placeholder="Search or type new..."
+                        placeholder={
+                          lookupsLoading
+                            ? "Loading classes..."
+                            : classificationOptions.length === 0
+                            ? "No asset classes configured in Settings"
+                            : "Select classification..."
+                        }
                         searchPlaceholder="Search classification..."
+                        disabled={!lookupsLoading && classificationOptions.length === 0}
                       />
                     </FormControl>
+                    {!lookupsLoading && classificationOptions.length === 0 && (
+                      <p className="text-[11px] text-amber-600">
+                        No asset classes configured yet. Add active classes under Settings first.
+                      </p>
+                    )}
                     <FormMessage />
                   </FormItem>
                 )}
               />
             </div>
 
-            {/* Row 3: Asset Tag, RFID Tag (EPC), Barcode */}
+            {/* Row 3: Asset Tag, RFID Tag (EPC) [Optional], Barcode */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <FormField
                 control={form.control}
@@ -501,7 +650,9 @@ export default function AddAssetModal({
                         className="h-10 text-sm"
                       />
                     </FormControl>
-                    <p className="text-[10px] text-muted-foreground h-4 leading-4">Unique register ID</p>
+                    <p className="text-[10px] text-muted-foreground h-4 leading-4">
+                      Unique register ID
+                    </p>
                   </FormItem>
                 )}
               />
@@ -511,18 +662,18 @@ export default function AddAssetModal({
                 name="rfid_code"
                 render={({ field }) => (
                   <FormItem className="space-y-1">
-                    <FormLabel className="text-xs font-semibold">
-                      RFID Tag (EPC) <span className="text-destructive">*</span>
-                    </FormLabel>
+                    <FormLabel className="text-xs font-semibold">RFID Tag (EPC)</FormLabel>
                     <FormControl>
                       <Input
-                        placeholder="Scan or type tag ID"
+                        placeholder="Optional — scan or type tag ID"
                         {...field}
                         value={field.value || ""}
                         className="h-10 text-sm"
                       />
                     </FormControl>
-                    <p className="text-[10px] text-muted-foreground h-4 leading-4">One tag per asset</p>
+                    <p className="text-[10px] text-muted-foreground h-4 leading-4">
+                      Optional · one tag per asset
+                    </p>
                     <FormMessage />
                   </FormItem>
                 )}
@@ -627,10 +778,7 @@ export default function AddAssetModal({
                     </FormLabel>
                     <FormControl>
                       <SearchableSelect
-                        options={departments.map((d) => ({
-                          label: d.department_name,
-                          value: String(d.department_id),
-                        }))}
+                        options={departmentOptions}
                         value={field.value ? String(field.value) : ""}
                         onChange={(val) => field.onChange(Number(val))}
                         placeholder="Select department"
@@ -650,13 +798,7 @@ export default function AddAssetModal({
                     <FormLabel className="text-xs font-semibold">Assigned To</FormLabel>
                     <FormControl>
                       <SearchableSelect
-                        options={[
-                          { label: "Unassigned", value: "unassigned" },
-                          ...users.map((u) => ({
-                            label: `${u.user_fname} ${u.user_lname}`.trim(),
-                            value: String(u.user_id),
-                          })),
-                        ]}
+                        options={userOptions}
                         value={field.value ? String(field.value) : "unassigned"}
                         onChange={(val) =>
                           field.onChange(val === "unassigned" ? null : Number(val))
@@ -688,7 +830,7 @@ export default function AddAssetModal({
               />
             </div>
 
-            {/* Row 6: Date Acquired, Available for Use, Warranty Until */}
+            {/* Row 6: Date Acquired, Available for Use, Warranty Until (Dual-purpose manual + calendar) */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <FormField
                 control={form.control}
@@ -698,33 +840,13 @@ export default function AddAssetModal({
                     <FormLabel className="text-xs font-semibold">
                       Date Acquired <span className="text-destructive">*</span>
                     </FormLabel>
-                    <Popover open={dateAcquiredOpen} onOpenChange={setDateAcquiredOpen}>
-                      <PopoverTrigger asChild>
-                        <FormControl>
-                          <Button
-                            variant="outline"
-                            className={cn(
-                              "w-full h-10 px-3 justify-between text-left font-normal text-sm",
-                              !field.value && "text-muted-foreground"
-                            )}
-                          >
-                            {field.value ? format(field.value, "MM/dd/yyyy") : "mm/dd/yyyy"}
-                            <CalendarIcon className="h-4 w-4 opacity-50" />
-                          </Button>
-                        </FormControl>
-                      </PopoverTrigger>
-                      <PopoverContent className="w-auto p-0" align="start">
-                        <Calendar
-                          mode="single"
-                          selected={field.value}
-                          onSelect={(d) => {
-                            if (d) field.onChange(d);
-                            setDateAcquiredOpen(false);
-                          }}
-                          initialFocus
-                        />
-                      </PopoverContent>
-                    </Popover>
+                    <FormControl>
+                      <DualDateInput
+                        value={field.value}
+                        onChange={(d) => field.onChange(d)}
+                        placeholder="mm/dd/yyyy"
+                      />
+                    </FormControl>
                     <div className="h-4" />
                     <FormMessage />
                   </FormItem>
@@ -739,33 +861,13 @@ export default function AddAssetModal({
                     <FormLabel className="text-xs font-semibold">
                       Available for Use <span className="text-destructive">*</span>
                     </FormLabel>
-                    <Popover open={availDateOpen} onOpenChange={setAvailDateOpen}>
-                      <PopoverTrigger asChild>
-                        <FormControl>
-                          <Button
-                            variant="outline"
-                            className={cn(
-                              "w-full h-10 px-3 justify-between text-left font-normal text-sm",
-                              !field.value && "text-muted-foreground"
-                            )}
-                          >
-                            {field.value ? format(field.value, "MM/dd/yyyy") : "mm/dd/yyyy"}
-                            <CalendarIcon className="h-4 w-4 opacity-50" />
-                          </Button>
-                        </FormControl>
-                      </PopoverTrigger>
-                      <PopoverContent className="w-auto p-0" align="start">
-                        <Calendar
-                          mode="single"
-                          selected={field.value}
-                          onSelect={(d) => {
-                            if (d) field.onChange(d);
-                            setAvailDateOpen(false);
-                          }}
-                          initialFocus
-                        />
-                      </PopoverContent>
-                    </Popover>
+                    <FormControl>
+                      <DualDateInput
+                        value={field.value}
+                        onChange={(d) => field.onChange(d)}
+                        placeholder="mm/dd/yyyy"
+                      />
+                    </FormControl>
                     <p className="text-[10px] text-muted-foreground h-4 leading-4">
                       Depreciation starts here (IAS 16.55)
                     </p>
@@ -780,40 +882,21 @@ export default function AddAssetModal({
                 render={({ field }) => (
                   <FormItem className="space-y-1">
                     <FormLabel className="text-xs font-semibold">Warranty Until</FormLabel>
-                    <Popover open={warrantyOpen} onOpenChange={setWarrantyOpen}>
-                      <PopoverTrigger asChild>
-                        <FormControl>
-                          <Button
-                            variant="outline"
-                            className={cn(
-                              "w-full h-10 px-3 justify-between text-left font-normal text-sm",
-                              !field.value && "text-muted-foreground"
-                            )}
-                          >
-                            {field.value ? format(field.value, "MM/dd/yyyy") : "mm/dd/yyyy"}
-                            <CalendarIcon className="h-4 w-4 opacity-50" />
-                          </Button>
-                        </FormControl>
-                      </PopoverTrigger>
-                      <PopoverContent className="w-auto p-0" align="start">
-                        <Calendar
-                          mode="single"
-                          selected={field.value || undefined}
-                          onSelect={(d) => {
-                            field.onChange(d || null);
-                            setWarrantyOpen(false);
-                          }}
-                          initialFocus
-                        />
-                      </PopoverContent>
-                    </Popover>
+                    <FormControl>
+                      <DualDateInput
+                        value={field.value}
+                        onChange={(d) => field.onChange(d ?? null)}
+                        placeholder="mm/dd/yyyy"
+                        nullable
+                      />
+                    </FormControl>
                     <div className="h-4" />
                   </FormItem>
                 )}
               />
             </div>
 
-            {/* Row 7: Acquisition Cost, Life Span, Condition, Security Tag */}
+            {/* Row 7: Acquisition Cost, Life Span, Condition, Security Tag (no auto-filled defaults) */}
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
               <FormField
                 control={form.control}
@@ -827,12 +910,28 @@ export default function AddAssetModal({
                       <Input
                         type="number"
                         step="0.01"
-                        {...field}
-                        onChange={(e) => field.onChange(Number(e.target.value))}
+                        min={0}
+                        placeholder="0.00"
+                        value={
+                          field.value === undefined ||
+                          field.value === null ||
+                          Number.isNaN(field.value)
+                            ? ""
+                            : field.value
+                        }
+                        onChange={(e) =>
+                          field.onChange(
+                            e.target.value === "" ? undefined : Number(e.target.value)
+                          )
+                        }
+                        onBlur={field.onBlur}
+                        name={field.name}
                         className="h-10 text-sm"
                       />
                     </FormControl>
-                    <p className="text-[10px] text-muted-foreground h-4 leading-4">Invoice price, net of VAT</p>
+                    <p className="text-[10px] text-muted-foreground h-4 leading-4">
+                      Invoice price, net of VAT
+                    </p>
                     <FormMessage />
                   </FormItem>
                 )}
@@ -849,8 +948,22 @@ export default function AddAssetModal({
                     <FormControl>
                       <Input
                         type="number"
-                        {...field}
-                        onChange={(e) => field.onChange(Number(e.target.value))}
+                        min={1}
+                        placeholder="e.g. 5"
+                        value={
+                          field.value === undefined ||
+                          field.value === null ||
+                          Number.isNaN(field.value)
+                            ? ""
+                            : field.value
+                        }
+                        onChange={(e) =>
+                          field.onChange(
+                            e.target.value === "" ? undefined : Number(e.target.value)
+                          )
+                        }
+                        onBlur={field.onBlur}
+                        name={field.name}
                         className="h-10 text-sm"
                       />
                     </FormControl>
@@ -865,24 +978,12 @@ export default function AddAssetModal({
                 name="condition"
                 render={({ field }) => (
                   <FormItem className="space-y-1">
-                    <FormLabel className="text-xs font-semibold">Condition</FormLabel>
+                    <FormLabel className="text-xs font-semibold">
+                      Condition <span className="text-destructive">*</span>
+                    </FormLabel>
                     <FormControl>
                       <SearchableSelect
-                        options={
-                          conditions.length > 0
-                            ? conditions.map((c) => ({
-                                label: c.condition_name,
-                                value: c.condition_name,
-                              }))
-                            : [
-                                { label: "New", value: "New" },
-                                { label: "Good", value: "Good" },
-                                { label: "Under Maintenance", value: "Under Maintenance" },
-                                { label: "Poor", value: "Poor" },
-                                { label: "Damaged", value: "Damaged" },
-                                { label: "For repair", value: "For repair" },
-                              ]
-                        }
+                        options={conditionOptions}
                         value={field.value}
                         onChange={field.onChange}
                         placeholder="Select condition"
@@ -890,6 +991,7 @@ export default function AddAssetModal({
                       />
                     </FormControl>
                     <div className="h-4" />
+                    <FormMessage />
                   </FormItem>
                 )}
               />
@@ -901,12 +1003,12 @@ export default function AddAssetModal({
                   <FormItem className="space-y-1">
                     <FormLabel className="text-xs font-semibold">Security Tag</FormLabel>
                     <Select
-                      value={field.value || "Deactivated"}
+                      value={field.value || ""}
                       onValueChange={field.onChange}
                     >
                       <FormControl>
                         <SelectTrigger className="h-10 text-sm w-full">
-                          <SelectValue />
+                          <SelectValue placeholder="Select status" />
                         </SelectTrigger>
                       </FormControl>
                       <SelectContent>
@@ -1018,11 +1120,12 @@ export default function AddAssetModal({
                     ) : (
                       <ChevronRight className="h-3.5 w-3.5" />
                     )}
-                    Depreciation & measurement
+                    Depreciation &amp; measurement
                   </button>
                 </CollapsibleTrigger>
                 <span className="text-[11px] text-muted-foreground font-mono">
-                  Straight-line · {lifeSpan * 12} mo
+                  {watchValues.depreciation_method || "Straight-line"} ·{" "}
+                  {lifeSpan > 0 ? `${lifeSpan * 12} mo` : "—"}
                 </span>
               </div>
               <CollapsibleContent className="space-y-3 pt-2">
@@ -1033,19 +1136,16 @@ export default function AddAssetModal({
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel className="text-xs">Method</FormLabel>
-                        <Select value={field.value} onValueChange={field.onChange}>
-                          <FormControl>
-                            <SelectTrigger className="h-9 text-xs">
-                              <SelectValue />
-                            </SelectTrigger>
-                          </FormControl>
-                          <SelectContent>
-                            <SelectItem value="Straight-line">Straight-line</SelectItem>
-                            <SelectItem value="Double-declining">Double-declining</SelectItem>
-                            <SelectItem value="Sum-of-years digits">Sum-of-years digits</SelectItem>
-                            <SelectItem value="Units of production">Units of production</SelectItem>
-                          </SelectContent>
-                        </Select>
+                        <FormControl>
+                          <SearchableSelect
+                            options={methodOptions}
+                            value={field.value}
+                            onChange={field.onChange}
+                            placeholder="Select method..."
+                            searchPlaceholder="Search method..."
+                            className="h-9 text-xs"
+                          />
+                        </FormControl>
                       </FormItem>
                     )}
                   />
@@ -1060,8 +1160,23 @@ export default function AddAssetModal({
                           <Input
                             type="number"
                             step="0.01"
-                            {...field}
-                            onChange={(e) => field.onChange(Number(e.target.value))}
+                            min={0}
+                            placeholder="0.00"
+                            value={
+                              field.value === undefined ||
+                              field.value === null ||
+                              field.value === 0 ||
+                              Number.isNaN(field.value)
+                                ? ""
+                                : field.value
+                            }
+                            onChange={(e) =>
+                              field.onChange(
+                                e.target.value === "" ? 0 : Number(e.target.value)
+                              )
+                            }
+                            onBlur={field.onBlur}
+                            name={field.name}
                             className="h-9 text-xs"
                           />
                         </FormControl>
@@ -1119,7 +1234,7 @@ export default function AddAssetModal({
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => setOpen(false)}
+                  onClick={() => handleOpenChange(false)}
                   disabled={loading}
                   className="h-9 text-xs px-4"
                 >

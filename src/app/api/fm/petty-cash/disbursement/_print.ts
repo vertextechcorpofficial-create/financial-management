@@ -1,8 +1,9 @@
 import { jsPDF } from "jspdf";
 import autoTable, { type UserOptions } from "jspdf-autotable";
-import type { VoucherFund, VoucherOperations } from "@/modules/financial-management/petty-cash/voucher-types";
+import type { VoucherFund } from "@/modules/financial-management/petty-cash/voucher-types";
+import type { VoucherPrintListRow, VoucherPrintRecord } from "@/modules/financial-management/petty-cash/server/voucher-reads";
 
-export type VoucherPrintList = { fund: VoucherFund; vouchers: VoucherOperations[]; company: Record<string, string>; asOf: string; preparedBy: string };
+export type VoucherPrintList = { fund: VoucherFund; vouchers: VoucherPrintListRow[]; company: Record<string, string>; asOf: string; preparedBy: string };
 const status = (value: string) => value.replaceAll("_", " ");
 export function printMoney(value: string) {
   const negative = value.startsWith("-"), [whole, cents = "00"] = value.replace(/^-/, "").split(".");
@@ -72,7 +73,7 @@ export function finish(doc: jsPDF, y: number, signatures: string[], reference: s
   for (let page = 1; page <= total; page++) { doc.setPage(page); doc.setFontSize(7).setTextColor(90); doc.text(reference, 13, 288); doc.text(`Page ${page} of ${total}`, 197, 288, { align: "right" }); }
   return new Uint8Array(doc.output("arraybuffer"));
 }
-export function voucherPdf(data: VoucherOperations) {
+export function voucherPdf(data: VoucherPrintRecord) {
   const doc = new jsPDF({ format: "a4", compress: true }), p = data.effective.saved;
   let y = heading(doc, data.company, "Petty Cash Voucher", `${data.voucher.docNo} | ${p.date} | ${status(data.voucher.state)}`);
   if (["DRAFT", "FOR_APPROVAL", "VOID", "REJECTED"].includes(data.voucher.state)) { doc.setFontSize(10).setFont("helvetica", "bold").text(`${status(data.voucher.state)}${["DRAFT", "FOR_APPROVAL"].includes(data.voucher.state) ? " - UNPAID" : ""}`, 13, y); y += 8; }
@@ -110,7 +111,7 @@ function listHeading(doc: jsPDF, company: Record<string, string>, fund: VoucherF
   doc.setFontSize(10.5).text("VOUCHER DISBURSEMENT SCHEDULE", 13, y);
   return y + 6;
 }
-function listTable(doc: jsPDF, y: number, vouchers: VoucherOperations[]) {
+function listTable(doc: jsPDF, y: number, vouchers: VoucherPrintListRow[]) {
   const body = vouchers.length ? vouchers.map(v => [v.voucher.docNo, v.effective.saved.date, v.effective.saved.payee.name, v.effective.saved.lines.map(line => line.receiptNo).join(",\n"), status(v.voucher.state).toUpperCase(), printMoney(v.paidNetCash)]) : [["No open vouchers", "", "", "", "", ""]];
   autoTable(doc, {
     startY: y,

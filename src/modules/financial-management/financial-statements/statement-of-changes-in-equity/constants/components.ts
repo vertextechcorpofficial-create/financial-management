@@ -5,6 +5,7 @@ export interface EquityColumnDefinition {
   header: string;
   subHeader: string;
   glCodes: string[];
+  excludeFromTotalEquity?: boolean;
 }
 
 export const EQUITY_COLUMNS: EquityColumnDefinition[] = [
@@ -49,6 +50,13 @@ export const EQUITY_COLUMNS: EquityColumnDefinition[] = [
     header: "TOTAL EQUITY",
     subHeader: "",
     glCodes: [],
+  },
+  {
+    key: "pendingSecDeposits",
+    header: "DEPOSITS FOR FUTURE STOCK SUBSCRIPTIONS",
+    subHeader: "Pending SEC · excl. from Total Equity",
+    glCodes: ["3150"],
+    excludeFromTotalEquity: true,
   },
 ];
 
@@ -100,6 +108,14 @@ export const EQUITY_GL_ACCOUNTS: GLAccountMapping[] = [
     accountTitle: "APIC - Treasury Share Transactions",
     category: "EQUITY · ADDITIONAL PAID-IN CAPITAL",
     componentKey: "apic",
+    normalBalance: "credit",
+  },
+  {
+    coaId: 3150,
+    glCode: "3150",
+    accountTitle: "Deposits for future stock subscriptions (pending SEC)",
+    category: "DEPOSITS FOR FUTURE STOCK SUBSCRIPTIONS (PENDING SEC)",
+    componentKey: "pendingSecDeposits",
     normalBalance: "credit",
   },
   {

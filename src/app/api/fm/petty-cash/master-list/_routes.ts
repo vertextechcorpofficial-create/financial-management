@@ -1,29 +1,36 @@
 import { NextRequest, NextResponse } from "next/server";
-import { readPettyCash } from "../_spring";
-import { readPrintCompany } from "../_company";
-import { masterListPdf, fundRecordPdf, cashCountPdf } from "./_print";
+import { masterFundDetails, masterFundList } from "@/modules/financial-management/petty-cash/server/fund-approval-reads";
+import { readSavedCashCount } from "../cash-count/_history";
+import { withDirectusPettyCashAccess } from "../_directus-access";
+import { approvalPage } from "../onboarding-approval/_directus-reads";
+
+const headers = { "Cache-Control": "no-store" };
 const id = "[1-9]\\d{0,17}";
-export async function forwardMaster(request: NextRequest, workspace: "master-list" | "cash-count" | "onboarding-approval", parts: string[]) {
-  const path = parts.join("/"), method = request.method, query = request.nextUrl.searchParams.toString(), tail = query ? `?${query}` : "";
-  const validGet = workspace === "master-list" ? /^(summary|register|people|print|print-list)$/.test(path) || new RegExp(`^funds(?:/${id}(?:/(record|print))?)?$`).test(path) || new RegExp(`^counts/${id}/print$`).test(path)
-    : workspace === "cash-count" ? /^(funds|denominations|people|approvers|counts|pending)$/.test(path) || new RegExp(`^counts/${id}(?:/print)?$`).test(path)
-      : path === "requests" || new RegExp(`^changes/${id}$`).test(path);
-  const validPost = workspace === "master-list" ? new RegExp(`^funds/${id}/changes$`).test(path) : workspace === "cash-count" ? ["preview", "counts"].includes(path) : new RegExp(`^changes/${id}/(approve|reject)$`).test(path);
-  if (!(method === "GET" ? validGet : method === "POST" && validPost)) return NextResponse.json({ code: "NOT_FOUND", message: "Unknown Petty Cash resource." }, { status: 404, headers: { "Cache-Control": "no-store" } });
-  let body: string | undefined;
-  if (method === "POST") { try { body = JSON.stringify(await request.json()); } catch { return NextResponse.json({ code: "INVALID_REQUEST", message: "Send a valid JSON document." }, { status: 400, headers: { "Cache-Control": "no-store" } }); } }
-  const print = method === "GET" && (path === "print" || path.endsWith("/print"));
-  const sourcePath = path === "print" ? "print-list" : path.startsWith("funds/") && path.endsWith("/print") ? path.replace(/\/print$/, "/record") : path.replace(/\/print$/, "");
-  const source = await readPettyCash(`${workspace}/${sourcePath}${tail}`, { method, ...(body ? { body } : {}) });
-  if (!print || !source.ok) return source;
-  try {
-    const data = await source.json();
-    const fundId = path.startsWith("funds/") ? Number(parts[1]) : path.startsWith("counts/") ? Number(data?.count?.fundId) : null;
-    const company = await readPrintCompany({ workspace, fundId: fundId && Number.isSafeInteger(fundId) && fundId > 0 ? fundId : null, allowDefault: path === "print" });
-    if (company instanceof Response) return company;
-    data.company = company;
-    const bytes = path === "print" ? masterListPdf(data) : path.startsWith("funds/") ? fundRecordPdf(data) : cashCountPdf(data);
-    const headers = new Headers(source.headers); headers.set("Content-Type", "application/pdf"); headers.set("Content-Disposition", `inline; filename="petty-cash-${path.replace(/[^a-zA-Z0-9_-]/g, "-")}.pdf"`); headers.set("Cache-Control", "private, no-store"); headers.set("X-Content-Type-Options", "nosniff"); headers.delete("Content-Length");
-    return new NextResponse(Buffer.from(bytes), { headers });
-  } catch { return NextResponse.json({ code: "FOUNDATION_UNAVAILABLE", message: "Unable to generate the Petty Cash document. Refresh and retry." }, { status: 503, headers: { "Cache-Control": "no-store" } }); }
+
+export function readMasterFunds(request: NextRequest, fundId?: string) {
+  return withDirectusPettyCashAccess(request, "master-list", async ({ activePersonnel, canViewJournal }) => {
+    if (!activePersonnel) return NextResponse.json({ code: "ACCESS_DENIED", message: "Active personnel status is required." }, { status: 403, headers });
+    if (fundId) {
+      const fund = Number.isSafeInteger(Number(fundId)) ? await masterFundDetails(fundId, request.signal, canViewJournal) : null;
+      return fund ?? NextResponse.json({ code: "NOT_FOUND", message: "Petty Cash fund not found." }, { status: 404, headers });
+    }
+    const params = request.nextUrl.searchParams;
+    const status = params.get("status") || "ALL";
+    const search = params.get("search") ?? "";
+    const pagination = approvalPage(request);
+    const message = !pagination || search.length > 200 ? "Invalid fund search or page."
+      : !["ALL", "PENDING", "ACTIVE", "REJECTED", "CLOSED"].includes(status) ? "Invalid fund status." : null;
+    if (!pagination || message) return NextResponse.json({ code: "INVALID_REQUEST", message }, { status: 400, headers });
+    return masterFundList(status, search.trim(), pagination.page, pagination.pageSize, request.signal);
+  });
+}
+
+export async function forwardMaster(request: NextRequest, workspace: "master-list" | "onboarding-approval", parts: string[]) {
+  const path = parts.join("/");
+  if (workspace === "master-list" && request.method === "GET") {
+    if (new RegExp(`^funds(?:/${id})?$`).test(path)) return readMasterFunds(request, parts[1]);
+    if (new RegExp(`^counts/${id}/print$`).test(path))
+      return readSavedCashCount(request, parts[1], true, workspace);
+  }
+  return NextResponse.json({ code: "NOT_FOUND", message: "Unknown Petty Cash resource." }, { status: 404, headers });
 }

@@ -18,11 +18,18 @@ const policySnapshot = z.object({
   penaltyBasis: z.enum(Object.keys(PENALTY_BASES) as [keyof typeof PENALTY_BASES, ...(keyof typeof PENALTY_BASES)[]]),
   penaltyRatePercent: z.string().nullable(), reminderDays: z.number().int(), revision: positiveId,
 });
+const programSnapshot = z.object({
+  program: z.string(), withheld: payrollMoney, due: paymentDate, penalty: payrollMoney.nullable(),
+  deadlineRule: policySnapshot.shape.deadlineRule, deadlineDay: policySnapshot.shape.deadlineDay,
+  penaltyBasis: policySnapshot.shape.penaltyBasis, penaltyRatePercent: policySnapshot.shape.penaltyRatePercent,
+  reminderDays: policySnapshot.shape.reminderDays,
+});
 const sourceSnapshot = z.object({
   receiptId: z.uuid(), receiptRevision: positiveId,
   billingRevisionId: z.uuid().nullable(), billingRevision: positiveId.nullable(),
   discrepancies: z.number().int().nonnegative(), missingBilling: z.boolean(),
   deductionCount: z.number().int().nonnegative(), partialCount: z.number().int().nonnegative(),
+  programs: z.array(programSnapshot).optional(),
 });
 const batch = z.object({
   id: z.uuid(), command_key: z.uuid(), request_hash: z.string(), payment_date: paymentDate,

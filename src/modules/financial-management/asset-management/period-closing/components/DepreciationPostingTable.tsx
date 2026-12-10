@@ -2,7 +2,12 @@ import React, { useMemo, useState } from "react";
 import { Download, FileSpreadsheet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { PostingRow } from "../types";
-import AssetPdfPreviewModal, { type AssetPdfSpec } from "./PdfPreviewModal";
+import dynamic from "next/dynamic";
+import type { AssetPdfSpec } from "./PdfPreviewModal";
+
+const AssetPdfPreviewModal = dynamic(() => import("./PdfPreviewModal"), {
+  ssr: false,
+});
 
 const formatCurrency = (val?: number | null) => {
   if (val === null || val === undefined || val === 0) return "—";
@@ -170,11 +175,13 @@ export default function DepreciationPostingTable({
         </div>
       </div>
 
-      <AssetPdfPreviewModal
-        open={pdfPreviewOpen}
-        onOpenChange={setPdfPreviewOpen}
-        spec={pdfSpec}
-      />
+      {pdfPreviewOpen && (
+        <AssetPdfPreviewModal
+          open={pdfPreviewOpen}
+          onOpenChange={setPdfPreviewOpen}
+          spec={pdfSpec}
+        />
+      )}
     </div>
   );
 }

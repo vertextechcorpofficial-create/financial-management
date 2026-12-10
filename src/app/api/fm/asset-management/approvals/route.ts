@@ -132,7 +132,7 @@ export async function GET() {
               if (s.code === "MANUAL") eventSourceMap.set(s.id, "Manual entry");
               else if (s.code === "MAINTENANCE") eventSourceMap.set(s.id, "Maintenance log");
               else if (s.code === "CLEARANCE") eventSourceMap.set(s.id, "Clearance");
-              else if (s.code === "COUNT") eventSourceMap.set(s.id, "Physical count");
+              else if (s.code === "COUNT") eventSourceMap.set(s.id, "Asset count");
               else if (s.code === "IMPAIRMENT_REVIEW") eventSourceMap.set(s.id, "Impairment review");
               else eventSourceMap.set(s.id, s.name);
             });

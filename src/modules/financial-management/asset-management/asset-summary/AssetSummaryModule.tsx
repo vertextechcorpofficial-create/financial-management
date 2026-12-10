@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Download, FileSpreadsheet, Loader2, Search } from "lucide-react";
+import { Download, FileSpreadsheet, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Select,
   SelectContent,
@@ -15,7 +16,13 @@ import { toast } from "sonner";
 import { useAssetSummary } from "./hooks/useAssetSummary";
 import AssetSummaryKPICards from "./components/AssetSummaryKPICards";
 import AssetSummaryTable from "./components/AssetSummaryTable";
-import AssetPdfPreviewModal, { type AssetPdfSpec } from "./components/PdfPreviewModal";
+import dynamic from "next/dynamic";
+import type { AssetPdfSpec } from "./components/PdfPreviewModal";
+
+const AssetPdfPreviewModal = dynamic(
+  () => import("./components/PdfPreviewModal"),
+  { ssr: false }
+);
 
 export default function AssetSummaryModule() {
   const {
@@ -142,9 +149,31 @@ export default function AssetSummaryModule() {
 
   if (isLoading) {
     return (
-      <div className="flex flex-col items-center justify-center p-20 space-y-3">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-        <p className="text-xs text-muted-foreground">Loading asset summary...</p>
+      <div className="p-6 md:p-8 space-y-6 max-w-[1400px] mx-auto min-h-screen">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+          <div className="space-y-2">
+            <Skeleton className="h-9 w-52" />
+            <Skeleton className="h-3.5 w-96" />
+          </div>
+          <div className="flex gap-2">
+            <Skeleton className="h-9 w-28 rounded-md" />
+            <Skeleton className="h-9 w-28 rounded-md" />
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="bg-card border rounded-xl p-4 space-y-3 shadow-2xs">
+              <Skeleton className="h-3 w-28" />
+              <Skeleton className="h-7 w-32" />
+            </div>
+          ))}
+        </div>
+        <div className="bg-card border rounded-xl p-5 space-y-3 shadow-2xs">
+          <Skeleton className="h-9 w-full rounded-md" />
+          {Array.from({ length: 6 }).map((_, i) => (
+            <Skeleton key={i} className="h-11 w-full rounded-md" />
+          ))}
+        </div>
       </div>
     );
   }
@@ -247,11 +276,13 @@ export default function AssetSummaryModule() {
         totalProjectedValue={data.totalProjectedValue}
       />
 
-      <AssetPdfPreviewModal
-        open={pdfPreviewOpen}
-        onOpenChange={setPdfPreviewOpen}
-        spec={pdfSpec}
-      />
+      {pdfPreviewOpen && (
+        <AssetPdfPreviewModal
+          open={pdfPreviewOpen}
+          onOpenChange={setPdfPreviewOpen}
+          spec={pdfSpec}
+        />
+      )}
     </div>
   );
 }

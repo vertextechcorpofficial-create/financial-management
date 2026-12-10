@@ -43,6 +43,7 @@ export function ClearanceSettlementPreview({ path, revision, canConfirm, onRefre
       actions={<Button type="button" variant="outline" size="sm" disabled={loading || mutation.busy} onClick={() => reload()}>
         <RefreshCw className={cn("size-3.5", loading && "animate-spin")} /> Refresh preview
       </Button>}>
+      <div className="space-y-4">
       {loading && !preview && <SettlementPreviewSkeleton />}
       {error && <div role="alert" className="flex flex-wrap items-center gap-2 rounded-xl border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
         <AlertTriangle className="size-4 shrink-0" />
@@ -70,6 +71,7 @@ export function ClearanceSettlementPreview({ path, revision, canConfirm, onRefre
         <SettlementSummaryCards preview={preview} pendingPay={payPending} />
         {preview.issues.length > 0 && <IssueList issues={preview.issues} />}
       </>}
+      </div>
     </Panel>
 
     {preview && <>

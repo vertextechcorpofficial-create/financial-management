@@ -21,7 +21,8 @@ export default function PhysicalCountTable({ data }: PhysicalCountTableProps) {
           <table className="w-full text-xs text-left">
             <thead className="bg-muted/40 border-b font-semibold text-muted-foreground">
               <tr>
-                <th className="py-3 px-4">Count</th>
+                <th className="py-3 px-4">Transaction No.</th>
+                <th className="py-3 px-3">Count</th>
                 <th className="py-3 px-3">Date</th>
                 <th className="py-3 px-3">Scope</th>
                 <th className="py-3 px-3">Counted by</th>
@@ -43,7 +44,10 @@ export default function PhysicalCountTable({ data }: PhysicalCountTableProps) {
                   }
                   className="hover:bg-muted/30 cursor-pointer transition-colors"
                 >
-                  <td className="py-3 px-4 font-semibold text-foreground hover:underline">
+                  <td className="py-3 px-4 font-mono font-semibold text-primary whitespace-nowrap">
+                    {s.transaction_no}
+                  </td>
+                  <td className="py-3 px-3 font-semibold text-foreground hover:underline">
                     {s.name}
                   </td>
                   <td className="py-3 px-3 font-mono text-muted-foreground whitespace-nowrap">

@@ -335,7 +335,6 @@ export function AgencyBillingModule() {
             <DropdownMenuItem onSelect={() => void exportCsv("download")}><Download className="size-4" />Download CSV</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>}
-        {data?.canImport && <Button onClick={() => setShowImport(true)}>{data.billingRevision ? "Replace billing" : "Import billing"}</Button>}
       </div>
     </div>
     {error && <div role="alert" className="flex items-center gap-2 text-sm text-destructive">{error}

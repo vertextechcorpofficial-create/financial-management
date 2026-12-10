@@ -2,9 +2,9 @@
 
 import { useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
-import { useEffect, useState, type ComponentType, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import {
-  AlertCircle, ArrowDown, ArrowUp, ChevronsUpDown, Clock3, Download, Landmark, RefreshCw, Rows3, Rows4, Scale, Search, SearchX, X,
+  AlertCircle, ArrowDown, ArrowUp, ChevronsUpDown, Clock3, Download, Landmark, RefreshCw, Rows3, Rows4, Scale, Search, SearchX,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -35,65 +35,14 @@ const LoanRegisterDialog = dynamic(() => import("./LoanRegisterDialog").then(mod
 const initialFilters = { q: "", agency: "", department: "", program: "", status: "", short: "", flagged: "", needsUpdate: "" };
 type RegisterFilters = typeof initialFilters;
 type Direction = "asc" | "desc";
-type SavedView = {
-  name: string; view: RegisterView; filters: RegisterFilters; sort: RegisterSort; direction: Direction; size: number;
-};
 type Loaded = { key: string; data?: LoanRegisterPage; error?: string };
 
 const activeStatuses = new Set(["ACTIVE", "SUSPENDED", "FINAL_PAY_REQUESTED"]);
 const emptyOptions: LoanRegisterPage["filters"] = { agencies: [], departments: [], programs: [] };
-const viewStorage = (tab: RegisterTab) => `government-loans:register-views:${tab}:v1`;
 const densityStorage = "government-loans:register-density";
 const amount = (value: string | null) => value === null ? "—" : peso(value);
 const timeLabel = (value: Date) => value.toLocaleTimeString("en-PH", { hour: "2-digit", minute: "2-digit" });
 
-function savedSignature(value: Pick<SavedView, "view" | "filters" | "sort" | "direction" | "size">) {
-  return JSON.stringify([value.view, Object.entries(value.filters).filter(([, entry]) => entry), value.sort, value.direction, value.size]);
-}
-
-function defaultViews(tab: RegisterTab): SavedView[] {
-  const base: Omit<SavedView, "name"> = { view: "active", filters: initialFilters, sort: "reference", direction: "desc", size: 25 };
-  return tab === "agency-balances" ? [
-    { ...base, name: "Active balances" },
-    { ...base, name: "Needs update", filters: { ...initialFilters, needsUpdate: "1" } },
-    { ...base, name: "Differs from agency", filters: { ...initialFilters, flagged: "1" } },
-  ] : [
-    { ...base, name: "Active loans" },
-    { ...base, name: "Short last deduction", filters: { ...initialFilters, short: "1" } },
-  ];
-}
-
-function readViews(tab: RegisterTab): SavedView[] {
-  try {
-    const raw = localStorage.getItem(viewStorage(tab));
-    if (!raw) return defaultViews(tab);
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return defaultViews(tab);
-    const views = parsed.flatMap(item => {
-      if (!item || typeof item !== "object") return [];
-      const view = item as SavedView;
-      if (typeof view.name !== "string" || !(view.view in registerViews)) return [];
-      return [{
-        ...view,
-        filters: { ...initialFilters, ...view.filters },
-        sort: (view.sort in registerSorts ? view.sort : "reference") as RegisterSort,
-        direction: (view.direction === "asc" ? "asc" : "desc") as Direction,
-        size: (registerPageSizes as readonly number[]).includes(Number(view.size)) ? Number(view.size) : 25,
-      }];
-    });
-    return views.length ? views : defaultViews(tab);
-  } catch {
-    return defaultViews(tab);
-  }
-}
-
-function writeViews(tab: RegisterTab, views: SavedView[]) {
-  try {
-    localStorage.setItem(viewStorage(tab), JSON.stringify(views));
-  } catch {
-    // Saved views stay in memory when storage is unavailable.
-  }
-}
 
 function seedFrom(params: { get(name: string): string | null } | null) {
   const text = (name: string, max = 120) => (params?.get(name) ?? "").trim().slice(0, max);
@@ -162,8 +111,6 @@ export function LoanRegisterModule({ tab }: { tab: RegisterTab }) {
   const [loaded, setLoaded] = useState<Loaded>();
   const [data, setData] = useState<LoanRegisterPage>();
   const [updatedAt, setUpdatedAt] = useState<Date>();
-  const [saved, setSaved] = useState<SavedView[]>([]);
-  const [saving, setSaving] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [density, setDensity] = useState<"comfortable" | "compact">("comfortable");
   const [exporting, setExporting] = useState(false);
@@ -187,13 +134,10 @@ export function LoanRegisterModule({ tab }: { tab: RegisterTab }) {
   const end = Math.min(page * size, total);
   const filterCount = Object.entries(filters).filter(([name, value]) => name !== "q" && value).length;
   const hasFilters = filterCount > 0 || !!filters.q;
-  const currentSignature = savedSignature({ view, filters, sort, direction, size });
-  const matchingSaved = saved.some(item => savedSignature(item) === currentSignature);
   const statusOptions = Object.entries(registerStatusLabels).filter(([value]) =>
     view === "all" || (view === "active") === activeStatuses.has(value));
 
   useEffect(() => {
-    setSaved(readViews(tab));
     try {
       setDensity(localStorage.getItem(densityStorage) === "compact" ? "compact" : "comfortable");
     } catch {
@@ -280,33 +224,6 @@ export function LoanRegisterModule({ tab }: { tab: RegisterTab }) {
     const next = compact ? "comfortable" : "compact";
     setDensity(next);
     try { localStorage.setItem(densityStorage, next); } catch { /* Keep the in-memory choice. */ }
-  }
-
-  function applyView(item: SavedView) {
-    setView(item.view);
-    setFilters({ ...initialFilters, ...item.filters });
-    setSort(item.sort);
-    setDirection(item.direction);
-    setSize(item.size);
-    setPage(1);
-  }
-
-  function saveView(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const name = String(new FormData(event.currentTarget).get("name") ?? "").trim().slice(0, 40);
-    if (!name) return;
-    const item: SavedView = { name, view, filters: { ...filters }, sort, direction, size };
-    const next = [...saved.filter(existing => existing.name !== name), item];
-    setSaved(next);
-    writeViews(tab, next);
-    setSaving(false);
-    toast.success(`Saved view “${name}”.`);
-  }
-
-  function removeView(name: string) {
-    const next = saved.filter(item => item.name !== name);
-    setSaved(next);
-    writeViews(tab, next);
   }
 
   async function copyCsv() {
@@ -443,26 +360,6 @@ export function LoanRegisterModule({ tab }: { tab: RegisterTab }) {
         <div className="h-full w-1/3 animate-pulse rounded-full bg-primary" />
       </div>}
     </div>
-
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span className="text-xs font-medium text-muted-foreground">Views</span>
-      {saved.map(item => {
-        const active = savedSignature(item) === currentSignature;
-        return <span key={item.name} className={cn("inline-flex items-center rounded-full border bg-muted/40 pl-2.5 text-xs",
-          active && "border-primary/40 bg-primary/10 text-primary")}>
-          <button type="button" className="py-1" onClick={() => applyView(item)}>{item.name}</button>
-          <button type="button" className="px-1.5 py-1 text-muted-foreground hover:text-foreground"
-            aria-label={`Remove saved view ${item.name}`} onClick={() => removeView(item.name)}><X className="size-3" /></button>
-        </span>;
-      })}
-      {!saving && !matchingSaved && <Button type="button" variant="ghost" size="sm" className="h-7 text-xs"
-        onClick={() => setSaving(true)}>Save view</Button>}
-    </div>
-    {saving && <form className="flex flex-wrap items-center gap-2" onSubmit={saveView}>
-      <Input name="name" autoFocus maxLength={40} placeholder="View name" aria-label="Saved view name" className="h-8 w-48" />
-      <Button type="submit" size="sm">Save</Button>
-      <Button type="button" size="sm" variant="ghost" onClick={() => setSaving(false)}>Cancel</Button>
-    </form>}
 
     {error && <div role="alert" className="flex flex-wrap items-start gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm">
       <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />

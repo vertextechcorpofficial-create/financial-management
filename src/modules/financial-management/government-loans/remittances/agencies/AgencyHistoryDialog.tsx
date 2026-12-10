@@ -23,6 +23,8 @@ const historyTimestamp = new Intl.DateTimeFormat("en-PH", {
 
 function displayValue(field: AgencyHistoryField, value: AgencyHistoryValue | undefined) {
   if (value == null) return "—";
+  if (field === "programPolicies" && Array.isArray(value))
+    return value.map(row => typeof row === "string" ? row : row.program).join(", ") || "—";
   if (Array.isArray(value)) return value.join(", ") || "—";
   if (typeof value === "boolean") return field === "isActive" ? (value ? "Active" : "Inactive") : (value ? "Yes" : "No");
   if (field === "penaltyRatePercent") return `${value}%`;

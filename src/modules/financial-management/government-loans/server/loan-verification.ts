@@ -4,7 +4,7 @@ import { z } from "zod";
 import { todayManila } from "@/modules/financial-management/cooperative/members/format";
 import { requestWaitingDays } from "../approval/rules";
 import { enrollmentReviewStatuses } from "../enrollment/types";
-import { canStartInOpenPeriod, needsImportTransferChoice, requiredEnrollmentEvidence } from "../enrollment/verification-rules";
+import { canStartInOpenPeriod, requiredEnrollmentEvidence } from "../enrollment/verification-rules";
 import {
   ENROLLMENT_PAGE_SIZE, enrollmentDecisions, verificationStatuses, type BulkVerificationResult, type VerificationOutcome,
   type VerificationQueue, type VerificationReview, type VerificationSelection,
@@ -71,9 +71,6 @@ async function verificationChecks(row: Enrollment, documents: StoredLoanDocument
     return { label: enrollmentEvidenceKinds[kind], reason: !file ? "Attach this document before verification." :
       duplicate ? "Resolve duplicate evidence before verification." : null };
   });
-  if (needsImportTransferChoice(row.enrollment)) {
-    checks.push({ label: "Import classification", reason: "Record whether this import is a transfer in Enrollment." });
-  }
   if (row.form.applicationType === "RENEWAL" && !row.enrollment.priorLoanId) {
     checks.push({ label: "Prior loan", reason: "Choose the prior loan for this renewal." });
   } else if (successor) {

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { cachedDirectusList } from "../_lib/lookupCache";
 import type {
   AssetDashboardData,
   ComplianceAlert,
@@ -11,10 +12,16 @@ const AUTH_HEADERS = {
   Authorization: `Bearer ${process.env.DIRECTUS_STATIC_TOKEN}`,
 };
 
+interface DirectusAssetClass {
+  id: number;
+  name: string;
+}
+
 interface DirectusAsset {
   id: number;
   asset_tag?: string | null;
   item_id?: number | null;
+  asset_class_id?: number | null;
   condition?: string | null;
   date_acquired?: string | null;
   available_for_use_date?: string | null;
@@ -32,11 +39,6 @@ interface DirectusItem {
   id: number;
   item_name?: string | null;
   item_classification?: number | null;
-}
-
-interface DirectusClassification {
-  id: number;
-  classification_name?: string | null;
 }
 
 interface DirectusEvent {
@@ -124,12 +126,22 @@ export async function GET() {
     const currentYm = todayStr.slice(0, 7);
     const janYm = `${currentYear}-01`;
 
-    const [assets, items, classifications, allEvents, eventTypes, postings] = await Promise.all([
+    const [assets, items, assetClasses, allEvents, eventTypes, postings] = await Promise.all([
       safeList<DirectusAsset>("/items/assets_and_equipment?limit=500&sort=-id"),
-      safeList<DirectusItem>("/items/items?limit=1000"),
-      safeList<DirectusClassification>("/items/item_classification?limit=500"),
+      cachedDirectusList<DirectusItem>(
+        API_BASE_URL || "",
+        AUTH_HEADERS,
+        "/items/items?fields=id,item_name,item_type,item_classification&limit=1000"
+      ),
+      safeList<DirectusAssetClass>(
+        "/items/asset_classes?filter[is_active][_eq]=1&fields=id,name&sort=id&limit=200"
+      ),
       safeList<DirectusEvent>("/items/asset_events?sort=-event_date,-id&limit=500"),
-      safeList<DirectusEventType>("/items/asset_event_types?limit=50"),
+      cachedDirectusList<DirectusEventType>(
+        API_BASE_URL || "",
+        AUTH_HEADERS,
+        "/items/asset_event_types?fields=id,code,name&limit=50"
+      ),
       safeList<DirectusPosting>(
         `/items/asset_depreciation_postings?filter[period][_starts_with]=${currentYear}&limit=1000`
       ),
@@ -137,7 +149,7 @@ export async function GET() {
 
     const itemMap = new Map<number, DirectusItem>(items.map((i) => [i.id, i]));
     const classMap = new Map<number, string>(
-      classifications.map((c) => [c.id, c.classification_name || "Unclassified"])
+      assetClasses.map((c) => [c.id, c.name])
     );
     const eventTypeMap = new Map<number, string>(
       eventTypes.map((t) => [t.id, t.name || t.code || "Accounting Event"])
@@ -164,8 +176,15 @@ export async function GET() {
     let assetsInUse = 0;
 
     const classCarryingMap = new Map<string, number>();
+    for (const c of assetClasses) {
+      classCarryingMap.set(c.name, 0);
+    }
     const expiredWarranties: { id: number; tag: string; warranty: string }[] = [];
     const impairedAssets: { id: number; tag: string }[] = [];
+    const assetDetailsMap = new Map<
+      number,
+      NonNullable<RecentAccountingEvent["assetDetails"]>
+    >();
 
     for (const asset of assets) {
       const tag = assetTagMap.get(asset.id) || `AST-${String(asset.id).padStart(4, "0")}`;
@@ -205,6 +224,31 @@ export async function GET() {
 
       const carrying = isDisposed ? 0 : Math.max(0, r2(cost - accumDep - accumImp));
 
+      const item = asset.item_id ? itemMap.get(asset.item_id) : undefined;
+      const configuredClassName = asset.asset_class_id
+        ? classMap.get(Number(asset.asset_class_id))
+        : undefined;
+      const clsName = configuredClassName || "Unclassified";
+
+      assetDetailsMap.set(asset.id, {
+        assetTag: tag,
+        itemName: item?.item_name || "Unnamed Asset",
+        classification: clsName,
+        condition: asset.condition || "Good",
+        status: isDisposed
+          ? "Disposed"
+          : isHfs
+          ? "Held for Sale"
+          : isDeactivated
+          ? "Inactive"
+          : "In Use",
+        dateAcquired: asset.date_acquired ? String(asset.date_acquired).slice(0, 10) : null,
+        usefulLifeMonths: lifeMonths,
+        acquisitionCost: r2(cost),
+        accumulatedDepAndImp: r2(accumDep + accumImp),
+        carryingAmount: carrying,
+      });
+
       if (isHfs) {
         heldForSaleTotal = r2(heldForSaleTotal + carrying);
       } else if (!isDisposed && !isDeactivated) {
@@ -215,11 +259,12 @@ export async function GET() {
         );
         carryingAmountPPE = r2(carryingAmountPPE + carrying);
 
-        const item = asset.item_id ? itemMap.get(asset.item_id) : undefined;
-        const clsName = item?.item_classification
-          ? classMap.get(item.item_classification) || "Unclassified"
-          : "Unclassified";
-        classCarryingMap.set(clsName, r2((classCarryingMap.get(clsName) || 0) + carrying));
+        if (configuredClassName) {
+          classCarryingMap.set(
+            configuredClassName,
+            r2((classCarryingMap.get(configuredClassName) || 0) + carrying)
+          );
+        }
       }
 
       if (
@@ -267,8 +312,11 @@ export async function GET() {
         assetTag: assetTagMap.get(e.asset_id) || `AST-${String(e.asset_id).padStart(4, "0")}`,
         assetId: e.asset_id,
         event: label,
+        eventType: typeLabel,
+        remarks: e.remarks || null,
         basis: basisForEventType(e.event_type_id),
         amount: Number(e.impact ?? e.amount ?? 0),
+        assetDetails: assetDetailsMap.get(e.asset_id),
       };
     });
 
@@ -277,14 +325,13 @@ export async function GET() {
       pendingEvents.reduce((sum, p) => sum + Number(p.impact ?? p.amount ?? 0), 0)
     );
 
-    // Build real actionable compliance alerts with navigation links
+    // Build static informational compliance alerts (no cross-module links)
     const complianceAlerts: ComplianceAlert[] = [
       {
         id: "alert-yearend",
         type: "warning",
         message:
           "Financial year-end approaching: review residual values, useful lives and depreciation methods for every asset (IAS 16.51, 16.61) and assess impairment indicators (IAS 36.9).",
-        href: "/fm/asset-management/impairment-review",
       },
     ];
 
@@ -296,7 +343,6 @@ export async function GET() {
           "en-US",
           { minimumFractionDigits: 2 }
         )}) – see Approvals.`,
-        href: "/fm/asset-management/approvals",
       });
     }
 
@@ -308,7 +354,6 @@ export async function GET() {
           .map((a) => a.tag)
           .slice(0, 3)
           .join(", ")}) – conclude them in the Impairment review (IAS 36.9).`,
-        href: "/fm/asset-management/impairment-review",
       });
     }
 
@@ -319,7 +364,6 @@ export async function GET() {
         type: "info",
         assetTag: first.tag,
         message: `Warranty expired ${first.warranty}.`,
-        href: `/fm/asset-management/registration/${first.id}`,
       });
     }
 
@@ -327,7 +371,6 @@ export async function GET() {
       id: "alert-count",
       type: "count",
       message: `${assets.length} asset(s) registered in system – schedule regular RFID physical count verification.`,
-      href: "/fm/asset-management/physical-count",
     });
 
     const payload: AssetDashboardData = {

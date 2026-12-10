@@ -1,4 +1,4 @@
-import type { AgencyChoice, Capacity, FieldErrors, PayrollLoan, RequestForm, RequestStatus } from "./types";
+import { emptyRequest, type AgencyChoice, type Capacity, type FieldErrors, type PayrollLoan, type RequestForm, type RequestStatus } from "./types";
 
 export function canCancelRequest(status: RequestStatus) {
   return status === "REQUESTED" || status === "APPROVED";
@@ -37,7 +37,10 @@ export function requiredFields(form: RequestForm, context: {
   if (!positiveMoney(form.amount)) errors.amount = "Enter a positive amount with up to two decimal places.";
   if (!positiveTerm(form.term)) errors.term = "Enter a positive term in whole months.";
   if (form.agencyAmortization && !positiveMoney(form.agencyAmortization)) errors.agencyAmortization = "Enter a positive amortization with up to two decimal places.";
-  if (form.payout && agency && !agency.payoutOptions.includes(form.payout)) errors.payout = "Choose a payout option for the selected agency.";
+  if (form.payout && agency) {
+    const policy = agency.programPolicies.find(row => row.program === form.program);
+    if (!(policy?.payoutOptions ?? agency.payoutOptions).includes(form.payout)) errors.payout = "Choose a payout option for the selected program.";
+  }
   if (form.applicationType === "RENEWAL" && !renewalValid) errors.renewalLoanId = "Choose an active loan for this employee and agency.";
   if (agency?.agencyType === "BANK" && (!coMakerActive || form.coMakerId === form.employeeId)) errors.coMakerId = "Choose another active employee as co-maker.";
   if (!form.deductionConsent) errors.deductionConsent = "Confirm the authority to deduct.";
@@ -80,11 +83,23 @@ export function changeRequestField<K extends keyof RequestForm>(form: RequestFor
     next.dataSharingConsent = false;
   }
   if (key === "employeeId") {
-    next.renewalLoanId = null;
-    next.coMakerId = null;
-    next.coMakerRelationship = "";
-    next.deductionConsent = false;
-    next.dataSharingConsent = false;
+    // A different employee invalidates everything sized or chosen for the previous one,
+    // so the loan details fall back to their blank defaults and assessment re-runs.
+    next.agencyId = emptyRequest.agencyId;
+    next.program = emptyRequest.program;
+    next.applicationType = emptyRequest.applicationType;
+    next.renewalLoanId = emptyRequest.renewalLoanId;
+    next.amount = emptyRequest.amount;
+    next.term = emptyRequest.term;
+    next.agencyAmortization = emptyRequest.agencyAmortization;
+    next.agencyReference = emptyRequest.agencyReference;
+    next.agencyFiledOn = emptyRequest.agencyFiledOn;
+    next.purpose = emptyRequest.purpose;
+    next.payout = emptyRequest.payout;
+    next.coMakerId = emptyRequest.coMakerId;
+    next.coMakerRelationship = emptyRequest.coMakerRelationship;
+    next.deductionConsent = emptyRequest.deductionConsent;
+    next.dataSharingConsent = emptyRequest.dataSharingConsent;
   }
   if (key === "applicationType") next.renewalLoanId = null;
   if (key === "coMakerId") next.coMakerRelationship = "";

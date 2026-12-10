@@ -133,7 +133,7 @@ function postedLoanLedger(row: Row, stored: Row[], records: Awaited<ReturnType<t
   const releases = records.releases.get(loanId) ?? [];
   const payments = records.payments.get(loanId) ?? [];
   const releasedOn = dateText(row.released_on);
-  if (!releasedOn && !releases.length && !payments.length && !stored.length && ["PENDING", "APPROVED", "REJECTED"].includes(text(row.status))) return null;
+  if (!releasedOn && !releases.length && !payments.length && !stored.length && ["DRAFT", "PENDING", "APPROVED", "REJECTED"].includes(text(row.status))) return null;
 
   const release = postingReference(releases[0]);
   if (releases.length !== 1 || releases[0].reverses_journal_id != null || release.date !== releasedOn || !stored.length) {
@@ -268,7 +268,9 @@ function requiredDocuments(snapshot: Row | null) {
     return [{
       documentTypeId,
       name: text(item.name) || `Document ${documentTypeId}`,
-      enforcement: text(item.enforcement).toUpperCase() === "BLOCK" ? "BLOCK" as const : "WARN" as const,
+      // Loan documents are mandatory. Legacy WARN snapshots are treated as
+      // blocking so existing loans follow the same submission rule.
+      enforcement: "BLOCK" as const,
     }];
   });
 }
@@ -281,14 +283,14 @@ function documentStatus(snapshot: Row | null, documents: Row[]) {
     required,
     done: required.filter(document => done.has(document.documentTypeId)),
     missing,
-    warnings: missing.filter(document => document.enforcement === "WARN"),
-    blocks: missing.filter(document => document.enforcement === "BLOCK"),
+    warnings: [] as typeof missing,
+    blocks: missing,
   };
 }
 
 /**
- * A loan may not be submitted for approval while a BLOCK document is missing.
- * WARN rules stay advisory, matching the approval check in loan-decisions.
+ * A loan may not be submitted for approval while any required document is missing.
+ * Loan documents are mandatory; legacy WARN rules are treated as blocking.
  */
 export function hasBlockingDocumentGap(snapshot: unknown, documents: Row[] = []) {
   return documentStatus(objectValue(snapshot), documents).blocks.length > 0;

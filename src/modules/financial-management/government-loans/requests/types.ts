@@ -98,7 +98,6 @@ export const requestDecisionLabels = {
   ENROLLMENT_RESUBMITTED: "Enrollment resubmitted",
   ENROLLMENT_VERIFIED: "Enrollment verified",
   ENROLLMENT_EVIDENCE_UPDATED: "Enrollment evidence updated",
-  ENROLLMENT_TRANSFER_RECORDED: "Import transfer status recorded",
   PAYROLL_HANDOFF_QUEUED: "Payroll handoff queued",
   PAYROLL_HANDOFF_CHECKED: "Payroll handoff checked",
   PAYROLL_HANDOFF_EXPORTED: "Payroll instructions downloaded",
@@ -140,6 +139,9 @@ export type AgencyChoice = {
   name: string;
   agencyType: "GOVERNMENT" | "BANK" | "OTHER";
   programs: string[];
+  programPolicies: Array<{
+    program: string; referenceExample: string | null; paymentReferenceLabel: string; payoutOptions: string[];
+  }>;
   payoutOptions: string[];
   referenceExample?: string | null;
 };

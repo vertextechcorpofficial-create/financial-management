@@ -16,9 +16,11 @@ import { deductionMonthLabel, deductionMonths, unusualReference } from "./rules"
 import { requiredEnrollmentEvidence } from "./verification-rules";
 import type { EnrollmentDetail, EnrollmentOutcome, EnrollmentTerms, ExistingLoanReview, PriorLoan } from "./types";
 
-function Field({ label, error, hint, children }: { label: string; error?: string; hint?: string; children: ReactNode }) {
+function Field({ label, required, error, hint, children }: {
+  label: string; required?: boolean; error?: string; hint?: string; children: ReactNode;
+}) {
   return <label className="block min-w-0 space-y-1 text-sm">
-    <span className="block font-medium">{label}</span>
+    <span className="block font-medium">{label}{required && <span aria-hidden="true" className="text-destructive"> *</span>}</span>
     {children}
     {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
     {error && <span className="block text-xs text-destructive">{error}</span>}
@@ -41,7 +43,7 @@ export function EnrollmentEditor({ record, agencies, openMonth, canOpenSetup, on
   const correcting = record?.status === "RETURNED";
   const [employee, setEmployee] = useState<EmployeeChoice | null>(transferEmployee ?? null);
   const [selectedAgency, setSelectedAgency] = useState("");
-  const [program, setProgram] = useState("");
+  const [program, setProgram] = useState(record?.program ?? "");
   const [transfer, setTransfer] = useState(!!transferEmployee);
   const [fields, setFields] = useState({
     agencyReference: saved?.agencyReference ?? filed?.agencyReference ?? "",
@@ -61,6 +63,7 @@ export function EnrollmentEditor({ record, agencies, openMonth, canOpenSetup, on
   const agencyId = filed?.agencyId ?? Number(selectedAgency);
   const employeeId = filed?.employeeId ?? employee?.id;
   const agency = agencies.find(item => item.id === agencyId);
+  const programPolicy = agency?.programPolicies.find(row => row.program === program);
   const lookupKey = employeeId + ":" + agencyId + ":" + priorAttempt;
   const choices = prior?.key === lookupKey ? prior : undefined;
   const months = deductionMonths(openMonth);
@@ -75,7 +78,7 @@ export function EnrollmentEditor({ record, agencies, openMonth, canOpenSetup, on
   const reviewed = review?.payload === identity ? review.result : null;
   const requiredEvidence = requiredEnrollmentEvidence({
     origin: saved?.origin ?? (record ? "REQUEST" : transfer ? "TRANSFER" : "EXISTING"),
-    installmentsPaid: terms.installmentsPaid, priorLoanId: terms.priorLoanId, importTransfer: saved?.importTransfer,
+    installmentsPaid: terms.installmentsPaid, priorLoanId: terms.priorLoanId,
   }, filed?.applicationType === "RENEWAL");
   const step = record ? 2 : reviewed ? 3 : pending === "review" ? 2 : 1;
 
@@ -124,12 +127,18 @@ export function EnrollmentEditor({ record, agencies, openMonth, canOpenSetup, on
     }
   }
 
-  async function checkExisting() {
+  async function submitExisting() {
     if (pending) return;
     setPending("review");
     setError(null);
     try {
-      setReview({ payload: identity, result: await previewExisting(existing) });
+      const result = await previewExisting(existing);
+      setReview({ payload: identity, result });
+      setPending("enroll");
+      const payload = { ...existing, token: result.token };
+      const key = JSON.stringify({ action: "enroll", payload });
+      if (attempt.current?.payload !== key) attempt.current = { payload: key, key: consignmentRequestId() };
+      onSaved(await enrollExisting(existing, attempt.current.key, result.token));
     } catch (cause) {
       showError(cause);
     } finally {
@@ -137,16 +146,34 @@ export function EnrollmentEditor({ record, agencies, openMonth, canOpenSetup, on
     }
   }
 
+  // Mirrors the server's required set so the primary action can be gated before any
+  // request is made. Keys match the API field errors, so messages render identically.
+  // Employee, agency, and program are only editable on a brand-new enrollment; when an
+  // existing record supplies them, holding them against local state would dead-end the form.
+  const missingRequired = (() => {
+    const found: string[] = [];
+    if (!record) {
+      if (!employeeId) found.push("employeeId");
+      if (!agencyId) found.push("agencyId");
+      if (!program.trim()) found.push("program");
+    }
+    if (!fields.agencyReference.trim()) found.push("agencyReference");
+    if (!fields.originalPrincipal.trim()) found.push("originalPrincipal");
+    if (!fields.monthlyAmortization.trim()) found.push("monthlyAmortization");
+    if (!fields.installmentCount.trim()) found.push("installmentCount");
+    if (!fields.firstDeductionMonth) found.push("firstDeductionMonth");
+    if (filed?.applicationType === "RENEWAL" && !fields.priorLoanId) found.push("priorLoanId");
+    return found;
+  })();
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (record && correcting) {
       void save("enroll", terms, key => resubmitEnrollment(record, terms, key));
     } else if (record) {
       void save("enroll", terms, key => enrollRequest(record, terms, key));
-    } else if (reviewed) {
-      void save("enroll", { ...existing, token: reviewed.token }, key => enrollExisting(existing, key, reviewed.token));
     } else {
-      void checkExisting();
+      void submitExisting();
     }
   }
 
@@ -168,7 +195,7 @@ export function EnrollmentEditor({ record, agencies, openMonth, canOpenSetup, on
       event.preventDefault();
       void save("decline", { reason }, key => declineAgency(record, reason.trim(), key));
     }}>
-      <Field label="Agency reason or reference">
+      <Field label="Agency reason or reference" required>
         <Textarea required maxLength={500} value={reason} disabled={Boolean(pending)} onChange={event => setReason(event.target.value)} />
       </Field>
       <div className="flex flex-wrap justify-end gap-2">
@@ -177,19 +204,19 @@ export function EnrollmentEditor({ record, agencies, openMonth, canOpenSetup, on
           {pending === "decline" ? "Saving…" : "Confirm agency decline"}
         </Button>
       </div>
-    </form> : <form className="space-y-4" onSubmit={submit}>
+    </form> : <form className="space-y-4" noValidate onSubmit={submit}>
       {record ? <dl className="grid gap-3 rounded-lg border bg-muted/30 p-3 text-sm sm:grid-cols-3">
         <div><dt className="text-muted-foreground">Employee</dt><dd>{record.employeeName}</dd>{errors?.employeeId && <dd className="text-destructive">{errors.employeeId}</dd>}</div>
         <div><dt className="text-muted-foreground">Agency</dt><dd>{record.agencyName}</dd>{errors?.agencyId && <dd className="text-destructive">{errors.agencyId}</dd>}</div>
         <div><dt className="text-muted-foreground">Program</dt><dd>{record.program}</dd>{errors?.program && <dd className="text-destructive">{errors.program}</dd>}</div>
       </dl> : <div className="grid gap-3 sm:grid-cols-3">
         <div className="space-y-1 text-sm">
-          <div className="font-medium">Employee</div>
+          <div className="font-medium">Employee<span aria-hidden="true" className="text-destructive"> *</span></div>
           <RequestEmployeePicker label="Employee" value={employee} invalid={Boolean(errors?.employeeId)} disabled={Boolean(pending)}
             onChange={choice => { setEmployee(choice); change("priorLoanId", ""); }} />
           {errors?.employeeId && <span className="text-xs text-destructive">{errors.employeeId}</span>}
         </div>
-        <Field label="Agency / lender" error={errors?.agencyId}>
+        <Field label="Agency / lender" required error={errors?.agencyId}>
           <NativeSelect className="w-full" required disabled={Boolean(pending)} value={selectedAgency} onChange={event => {
             setSelectedAgency(event.target.value);
             setProgram("");
@@ -200,7 +227,7 @@ export function EnrollmentEditor({ record, agencies, openMonth, canOpenSetup, on
             {agencies.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </NativeSelect>
         </Field>
-        <Field label="Program" error={errors?.program}>
+        <Field label="Program" required error={errors?.program}>
           <NativeSelect className="w-full" required value={program} disabled={!agency || Boolean(pending)}
             onChange={event => { setProgram(event.target.value); setError(null); }}>
             <option value="">Choose program</option>
@@ -210,7 +237,7 @@ export function EnrollmentEditor({ record, agencies, openMonth, canOpenSetup, on
       </div>}
       <fieldset disabled={Boolean(pending)} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <div className="space-y-2">
-          <Field label="Agency reference" hint={agency?.referenceExample ? "Example " + agency.referenceExample : "Enter the reference as printed on the agency notice."}
+          <Field label="Agency reference" required hint={programPolicy?.referenceExample ? "Example " + programPolicy.referenceExample : agency?.referenceExample ? "Example " + agency.referenceExample : "Enter the reference as printed on the agency notice."}
             error={errors?.agencyReference ?? errors?.referenceConfirmed}>
             <Input required value={fields.agencyReference} maxLength={120} aria-invalid={Boolean(errors?.agencyReference)}
               onChange={event => change("agencyReference", event.target.value)} />
@@ -221,15 +248,15 @@ export function EnrollmentEditor({ record, agencies, openMonth, canOpenSetup, on
             <span><span className="block text-xs text-muted-foreground">Unusual format for {agency?.name}.</span>Reference is correct as printed</span>
           </label>}
         </div>
-        <Field label="Original principal (₱)" error={errors?.originalPrincipal}>
+        <Field label="Original principal (₱)" required error={errors?.originalPrincipal}>
           <Input required inputMode="decimal" value={fields.originalPrincipal} maxLength={13}
             onChange={event => change("originalPrincipal", event.target.value)} />
         </Field>
-        <Field label="Exact monthly amortization (₱)" hint="Use the amount on the agency notice." error={errors?.monthlyAmortization}>
+        <Field label="Exact monthly amortization (₱)" required hint="Use the amount on the agency notice." error={errors?.monthlyAmortization}>
           <Input required inputMode="decimal" value={fields.monthlyAmortization} maxLength={13}
             onChange={event => change("monthlyAmortization", event.target.value)} />
         </Field>
-        <Field label="Number of installments" error={errors?.installmentCount}>
+        <Field label="Number of installments" required error={errors?.installmentCount}>
           <Input required type="number" step={1} min={1} value={fields.installmentCount}
             onChange={event => change("installmentCount", event.target.value)} />
         </Field>
@@ -237,20 +264,18 @@ export function EnrollmentEditor({ record, agencies, openMonth, canOpenSetup, on
           <Input type="number" step={1} min={0} value={fields.installmentsPaid} placeholder="0"
             onChange={event => change("installmentsPaid", event.target.value)} />
         </Field>
-        <Field label="First deduction month" error={errors?.firstDeductionMonth}>
-          {correcting && saved?.origin === "IMPORT" ? <Input type="month" required min={openMonth ?? undefined} disabled={!openMonth}
-            value={fields.firstDeductionMonth} onChange={event => change("firstDeductionMonth", event.target.value)} /> :
-            <NativeSelect className="w-full" required disabled={!months.length}
+        <Field label="First deduction month" required error={errors?.firstDeductionMonth}>
+          <NativeSelect className="w-full" required disabled={!months.length}
             value={months.includes(fields.firstDeductionMonth) ? fields.firstDeductionMonth : ""}
             onChange={event => change("firstDeductionMonth", event.target.value)}>
             <option value="">Choose month</option>
             {fields.firstDeductionMonth && !months.includes(fields.firstDeductionMonth) &&
               <option value={fields.firstDeductionMonth}>{deductionMonthLabel(fields.firstDeductionMonth)} (saved)</option>}
             {months.map(month => <option key={month} value={month}>{deductionMonthLabel(month)}</option>)}
-          </NativeSelect>}
+          </NativeSelect>
         </Field>
         <div className="space-y-1">
-          <Field label="Prior loan for renewal" error={errors?.priorLoanId}>
+          <Field label="Prior loan for renewal" required={filed?.applicationType === "RENEWAL"} error={errors?.priorLoanId}>
             <NativeSelect className="w-full" value={fields.priorLoanId} disabled={!employeeId || !agencyId || !choices?.supported}
               required={filed?.applicationType === "RENEWAL"} onChange={event => change("priorLoanId", event.target.value)}>
               <option value="">{filed?.applicationType === "RENEWAL" ? "Choose prior loan" : "No prior loan"}</option>
@@ -288,14 +313,17 @@ export function EnrollmentEditor({ record, agencies, openMonth, canOpenSetup, on
       <RequestSection title="Required for verification">
         <p className="text-sm text-muted-foreground">Attach these after saving. Verification cannot proceed without the required evidence.</p>
         <ul className="list-disc space-y-1 pl-5 text-sm">
-          {requiredEvidence.map(kind => <li key={kind}>{enrollmentEvidenceKinds[kind]}</li>)}
+          {requiredEvidence.map(kind => <li key={kind}>{enrollmentEvidenceKinds[kind]}
+            <span aria-hidden="true" className="text-destructive"> *</span></li>)}
         </ul>
       </RequestSection>
-      <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background/95 p-3 shadow-lg backdrop-blur">
-        <p className="text-sm text-muted-foreground">A second person verifies the enrollment before deductions start.</p>
-        <Button type="submit" disabled={Boolean(pending) || !months.length || Boolean(unusual && !fields.referenceConfirmed)}>
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-3">
+        <p className="text-sm text-muted-foreground">{missingRequired.length
+          ? `${missingRequired.length} required field${missingRequired.length === 1 ? "" : "s"} still empty.`
+          : "A second person verifies the enrollment before deductions start."}</p>
+        <Button type="submit" disabled={Boolean(pending) || !months.length || Boolean(unusual && !fields.referenceConfirmed) || missingRequired.length > 0}>
           {pending === "enroll" ? "Saving…" : pending === "review" ? "Checking…" :
-            correcting ? "Resubmit for verification" : record || reviewed ? "Save & send for verification" : "Check Payroll match"}
+            correcting ? "Resubmit for verification" : "Save & send for verification"}
         </Button>
       </div>
     </form>}

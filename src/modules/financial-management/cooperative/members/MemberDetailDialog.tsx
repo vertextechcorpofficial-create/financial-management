@@ -101,9 +101,6 @@ export function MemberDetailDialog({ userId, onClose, onDocumentsChanged }: {
               <span className="min-w-0 truncate">{item?.employeeName ?? `Employee ${userId}`}</span>
               {item && <StatusChip status={MEMBER_STATUS_CHIP[item.membershipStatus]} label={MEMBER_STATUS_LABEL[item.membershipStatus]} />}
             </span>
-            <span className="mt-0.5 block truncate text-xs font-normal text-muted-foreground">
-              {item ? `${item.employeeNumber} / ${item.departmentName ?? "No department"}` : "Loading member..."}
-            </span>
           </span>
         </span>
       )}

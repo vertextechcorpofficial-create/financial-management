@@ -25,14 +25,12 @@ export type ExistingLoanForm = EnrollmentTerms & {
 };
 
 export type EnrollmentSnapshot = EnrollmentTerms & {
-  origin: "REQUEST" | "EXISTING" | "TRANSFER" | "IMPORT";
+  origin: "REQUEST" | "EXISTING" | "TRANSFER";
   externalReferenceCheck: "VERIFIED" | "NEEDS_SOURCE";
   encodedBy: { id: number; name: string };
   encodedAt: string;
   payrollLoanId?: number | null;
   payrollWarnings?: string[];
-  sourceRow?: number;
-  importTransfer?: boolean;
   resubmittedBy?: { id: number; name: string };
   resubmittedAt?: string;
   returnReason?: string;
@@ -54,7 +52,6 @@ export type EnrollmentListItem = {
   agencyName: string | null;
   program: string;
   enrollment: EnrollmentSnapshot | null;
-  importBatchId: number | null;
   evidenceSummary?: { required: number; onFile: number } | null;
 };
 

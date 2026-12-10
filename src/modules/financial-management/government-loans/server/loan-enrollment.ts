@@ -10,7 +10,7 @@ import {
   enrollmentWorkflowStatuses, enrollmentStatuses, enrollmentSorts, type EnrollmentDetail, type EnrollmentListItem, type EnrollmentOutcome,
   type EnrollmentPage, type EnrollmentSnapshot, type EnrollmentSort, type EnrollmentSummary, type EnrollmentTerms, type ExistingLoanReview, type PriorLoan,
 } from "../enrollment/types";
-import { canStartInOpenPeriod, requiredEnrollmentEvidence } from "../enrollment/verification-rules";
+import { requiredEnrollmentEvidence } from "../enrollment/verification-rules";
 import { positiveMoney } from "../requests/request-rules";
 import { emptyRequest, enrollmentEvidenceKinds, requestStatusLabels, type AgencyChoice } from "../requests/types";
 import type { AgencyActor } from "./agencies";
@@ -45,14 +45,12 @@ const existingInput = z.strictObject({ form: existingForm, previewToken: z.strin
 const approvedInput = z.strictObject({ form: enrollmentTerms, expectedRevision: z.number().int().positive() });
 const staff = z.object({ id: positiveId, name: z.string() });
 const snapshot = z.object({ ...enrollmentTerms.shape,
-  origin: z.enum(["REQUEST", "EXISTING", "TRANSFER", "IMPORT"]),
+  origin: z.enum(["REQUEST", "EXISTING", "TRANSFER"]),
   externalReferenceCheck: z.enum(["VERIFIED", "NEEDS_SOURCE"]),
   encodedAt: z.string(),
   encodedBy: staff,
   payrollLoanId: positiveId.nullable().optional(),
   payrollWarnings: z.array(z.string()).optional(),
-  sourceRow: z.number().int().positive().optional(),
-  importTransfer: z.boolean().optional(),
   resubmittedBy: staff.optional(),
   resubmittedAt: z.string().optional(),
   returnReason: z.string().optional(),
@@ -63,10 +61,10 @@ const enrollmentStatus = z.enum(enrollmentStatuses);
 const workflowStatus = z.enum(enrollmentWorkflowStatuses);
 const listRow = requestRow.pick({ id: true, revision: true, employee_name: true, agency_name: true, requested_at: true, updated_at: true }).extend({
   status: enrollmentStatus, form: z.object({ program: z.string(), applicationType: z.string() }),
-  enrollment: snapshot, import_batch_id: positiveId.nullable(),
+  enrollment: snapshot,
 });
 const detailRow = requestDetailRow.extend({
-  status: enrollmentStatus, enrollment: snapshot, import_batch_id: positiveId.nullable(),
+  status: enrollmentStatus, enrollment: snapshot,
   live_reference_key: z.string().nullable(), payroll_loan_id: positiveId.nullable(),
 });
 export type EnrollmentRecord = z.output<typeof detailRow>;
@@ -77,24 +75,23 @@ export function enrollmentListItem(row: z.output<typeof listRow>): Omit<Enrollme
   return {
     id: row.id, reference: row.requested_at ? referenceFor(row.id) : "GL-" + String(row.id).padStart(6, "0"),
     status: row.status, employeeName: row.employee_name, agencyName: row.agency_name,
-    program: row.form.program, enrollment: row.enrollment, importBatchId: row.import_batch_id,
+    program: row.form.program, enrollment: row.enrollment,
   };
 }
 
 const listInput = z.object({
   q: z.string().trim().max(120).default(""), agency: positiveId.optional(),
-  status: z.enum(["APPROVED", ...enrollmentWorkflowStatuses]).optional(), batch: positiveId.optional(),
+  status: z.enum(["APPROVED", ...enrollmentWorkflowStatuses]).optional(),
   overdue: z.literal("1").optional(), page: pageNumber,
   sort: z.enum(Object.keys(enrollmentSorts) as [EnrollmentSort, ...EnrollmentSort[]]).default("employee"),
   direction: z.enum(["asc", "desc"]).default("asc"),
   size: z.coerce.number().int().refine(value => [10, 25, 50].includes(value)).default(25),
 });
 const summaryRow = z.object({ status: enrollmentStatus, count: z.object({ id: z.coerce.number().int().nonnegative() }) });
-async function enrollmentSummary(agency: number | undefined, batch: number | undefined): Promise<EnrollmentSummary> {
+async function enrollmentSummary(agency: number | undefined): Promise<EnrollmentSummary> {
   const summary = Object.fromEntries(enrollmentStatuses.map(status => [status, 0])) as EnrollmentSummary;
   const filter = {
     ...(agency ? { agency_id: { _eq: agency } } : {}),
-    ...(batch ? { import_batch_id: { _eq: batch } } : {}),
     _and: [{
       _or: [
         { status: { _eq: "APPROVED" }, requested_at: { _nnull: true } },
@@ -152,13 +149,12 @@ async function readAllEnrollmentRows(filter: object) {
 }
 
 export async function listEnrollmentRecords(params: URLSearchParams) {
-  const { q, agency, status, batch, overdue, page, sort, direction, size } = parseInput(listInput, Object.fromEntries(params));
+  const { q, agency, status, overdue, page, sort, direction, size } = parseInput(listInput, Object.fromEntries(params));
   const systemRef = /^(?:GLR?-)?0*([1-9]\d{0,9})$/i.exec(q)?.[1];
   const search = q.toLowerCase();
   const now = new Date();
   const filter = {
     ...(status ? { status: { _eq: status } } : {}), ...(agency ? { agency_id: { _eq: agency } } : {}),
-    ...(batch ? { import_batch_id: { _eq: batch } } : {}),
     _and: [
       { _or: [
         { status: { _eq: "APPROVED" }, requested_at: { _nnull: true } },
@@ -186,7 +182,7 @@ export async function listEnrollmentRecords(params: URLSearchParams) {
   const start = (page - 1) * size;
   return {
     items: matches.slice(start, start + size), total: matches.length, pageSize: size, hasMore: matches.length > start + size,
-    summary: await enrollmentSummary(agency, batch),
+    summary: await enrollmentSummary(agency),
   };
 }
 
@@ -206,7 +202,7 @@ export async function listLoanEnrollments(params: URLSearchParams): Promise<Enro
     if (!row.enrollment) return { ...item, evidenceSummary: null };
     const required = requiredEnrollmentEvidence({
       origin: row.enrollment.origin, installmentsPaid: row.enrollment.installmentsPaid,
-      priorLoanId: row.enrollment.priorLoanId, importTransfer: row.enrollment.importTransfer,
+      priorLoanId: row.enrollment.priorLoanId,
     }, row.form.applicationType === "RENEWAL");
     const onFile = required.filter(kind => byRequest.get(row.id)?.has(kind)).length;
     return { ...item, evidenceSummary: { required: required.length, onFile } };
@@ -349,7 +345,7 @@ const duplicateReference = () => new LoanRequestError(409, "The agency reference
 });
 
 async function validateEnrollment(form: EnrollmentTerms, selection: { agencyId: number | null; employeeId: number | null; program: string },
-  id?: number, origin: EnrollmentSnapshot["origin"] = id === undefined ? "EXISTING" : "REQUEST") {
+  id?: number) {
   if (form.installmentsPaid >= form.installmentCount) {
     throw new LoanRequestError(422, "Check the installment counts.", { installmentsPaid: "Installments already paid must be below the total." });
   }
@@ -358,10 +354,9 @@ async function validateEnrollment(form: EnrollmentTerms, selection: { agencyId: 
   ]);
   if (!openMonth) throw new LoanRequestError(503, "Set the Government Loans open month before saving an enrollment.");
   const allowedMonths = deductionMonths(openMonth);
-  if (origin === "IMPORT" ? !canStartInOpenPeriod(form.firstDeductionMonth, openMonth) : !allowedMonths.includes(form.firstDeductionMonth)) {
+  if (!allowedMonths.includes(form.firstDeductionMonth)) {
     throw new LoanRequestError(422, "Choose a first deduction month in the current enrollment window.", {
-      firstDeductionMonth: origin === "IMPORT" ? "Choose " + openMonth + " or later." :
-        "Choose a month from " + allowedMonths[0] + " through " + allowedMonths[3] + ".",
+      firstDeductionMonth: "Choose a month from " + allowedMonths[0] + " through " + allowedMonths[3] + ".",
     });
   }
   if (!employee) throw new LoanRequestError(422, "Choose an active employee.", { employeeId: "The employee is unavailable for enrollment." });
@@ -471,7 +466,7 @@ export async function resubmitLoanEnrollment(id: number, body: unknown, key: str
     if (row.form.applicationType === "RENEWAL" && !input.form.priorLoanId) {
       throw new LoanRequestError(422, "Choose the prior loan for this renewal.", { priorLoanId: "Choose an active prior loan." });
     }
-    const { pending, match, unusual } = await validateEnrollment(input.form, row.form, id, row.enrollment.origin);
+    const { pending, match, unusual } = await validateEnrollment(input.form, row.form, id);
     const now = new Date().toISOString();
     const enrollment: EnrollmentSnapshot = {
       ...row.enrollment, ...input.form, referenceConfirmed: unusual && input.form.referenceConfirmed,
@@ -483,26 +478,6 @@ export async function resubmitLoanEnrollment(id: number, body: unknown, key: str
       { ...enrollmentState(enrollment), payroll_loan_id: match.loanId },
       { status: row.status, enrollment: row.enrollment }, { status: "ENROLLED", enrollment }, now);
   });
-}
-
-const transferInput = z.strictObject({ expectedRevision: positiveId, transfer: z.boolean() });
-export async function recordImportTransfer(id: number, body: unknown, key: string | null, actor: AgencyActor) {
-  const input = parseInput(transferInput, body);
-  const command = loanCommand(key, { operation: "record-import-transfer", ...input }, actor, id);
-  const replay = await readCommandReceipt(command);
-  if (replay) return { id, revision: replay.revision };
-  const row = await readStagedEnrollment(id);
-  if ((row.status !== "ENROLLED" && row.status !== "RETURNED") || row.revision !== input.expectedRevision) {
-    throw new LoanRequestError(409, "Reload the enrollment before updating its transfer status.");
-  }
-  if (row.enrollment.origin !== "IMPORT" || row.enrollment.installmentsPaid !== 0) {
-    throw new LoanRequestError(422, "Transfer classification applies to imports with zero paid installments.");
-  }
-  const receipt = await commitRequestRevision(command, "ENROLLMENT_TRANSFER_RECORDED", row,
-    { enrollment: { ...row.enrollment, importTransfer: input.transfer } },
-    { status: row.status, importTransfer: row.enrollment.importTransfer ?? null },
-    { status: row.status, importTransfer: input.transfer });
-  return { id, revision: receipt.revision };
 }
 
 const declineInput = approvedInput.pick({ expectedRevision: true }).extend({

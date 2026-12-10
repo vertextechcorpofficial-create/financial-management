@@ -7,6 +7,7 @@ const AUTH_HEADERS = {
 };
 
 interface SessionRemarksPayload {
+  transaction_no?: string;
   resolutions?: Record<string, { resolution?: string; note?: string; transferToDeptId?: number }>;
   text?: string;
 }

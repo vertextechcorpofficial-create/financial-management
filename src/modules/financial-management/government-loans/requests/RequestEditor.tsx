@@ -31,14 +31,14 @@ function MissingField({ text }: { text?: string }) {
   return text ? <p className="text-xs font-medium text-destructive">{text}</p> : null;
 }
 
-function SelectField({ label, value, onChange, options, placeholder = "— choose —", required, disabled, error }: {
+function SelectField({ label, value, onChange, options, placeholder = "— choose —", required, disabled, error, field }: {
   label: string; value: string; onChange: (value: string) => void; options: Option[]; placeholder?: string;
-  required?: boolean; disabled?: boolean; error?: string;
+  required?: boolean; disabled?: boolean; error?: string; field?: string;
 }) {
   return <label className="min-w-0 space-y-1.5 text-sm [&_[data-slot=native-select-wrapper]]:w-full">
     <span className="block font-medium">{label}{required && <span aria-hidden="true" className="text-destructive"> *</span>}</span>
     <NativeSelect value={value} onChange={event => onChange(event.target.value)} disabled={disabled}
-      aria-required={required} aria-invalid={Boolean(error)}>
+      data-field={field} aria-required={required} aria-invalid={Boolean(error)}>
       <option value="">{placeholder}</option>
       {value && !options.some(option => option.value === value) && <option value={value}>Saved selection unavailable</option>}
       {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -116,6 +116,7 @@ export function RequestEditor({ initial, agencies, applicant, onBack, onReload }
   const data = currentPreview?.data;
   const employeeDetails = (data ?? preview?.data)?.employee;
   const agency = data?.agency ?? agencies.find(item => item.id === form.agencyId) ?? null;
+  const programPolicy = agency?.programPolicies.find(row => row.program === form.program);
   const bank = agency?.agencyType === "BANK";
   const employee = data?.employee ?? (selectedEmployee?.id === form.employeeId ? selectedEmployee : null) ??
     (record?.form.employeeId === form.employeeId && record.employeeName && form.employeeId
@@ -144,6 +145,10 @@ export function RequestEditor({ initial, agencies, applicant, onBack, onReload }
     if (actionLock.current || readOnly) return;
     if (submit && !ready) {
       setFieldErrors(missing);
+      const first = Object.keys(missing)[0];
+      if (first) requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>(`[data-field="${first}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
       return;
     }
     actionLock.current = true;
@@ -184,13 +189,25 @@ export function RequestEditor({ initial, agencies, applicant, onBack, onReload }
     }
   }
 
+  /**
+   * Submitting an incomplete form used to be a dead end: the button was disabled,
+   * so the inline field errors never appeared. Reveal them and jump to the first.
+   */
+  function requestSubmit() {
+    if (!ready) {
+      void finish(true);
+      return;
+    }
+    setConfirmSubmit(true);
+  }
+
   function textField(key: "amount" | "term" | "agencyAmortization" | "agencyReference" | "agencyFiledOn" | "coMakerRelationship",
     label: string, props: { max?: number; type?: string; inputMode?: "decimal" | "numeric"; placeholder?: string; required?: boolean } = {}) {
     const { max, required, ...inputProps } = props;
     return <label className="min-w-0 space-y-1.5 text-sm">
       <span className="block font-medium">{label}{required && <span aria-hidden="true" className="text-destructive"> *</span>}</span>
       <Input value={form[key]} onChange={event => change(key, event.target.value)} maxLength={max}
-        aria-required={required} aria-invalid={Boolean(shownErrors[key])} {...inputProps} />
+        data-field={key} aria-required={required} aria-invalid={Boolean(shownErrors[key])} {...inputProps} />
       <MissingField text={shownErrors[key]} />
     </label>;
   }
@@ -214,7 +231,7 @@ export function RequestEditor({ initial, agencies, applicant, onBack, onReload }
     </p>
     <fieldset disabled={busy} className="min-w-0 space-y-4">
       <Section step={1} title="Employee">
-        <div className="max-w-lg">
+        <div className="max-w-lg" data-field="employeeId">
           {applicant ? <p className="text-sm font-medium">{employee?.name ?? applicant.name} · {applicant.id}</p>
             : <RequestEmployeePicker label="Employee" value={employee} disabled={busy} invalid={Boolean(shownErrors.employeeId)}
               onChange={choice => { setEmployee(choice); change("employeeId", choice.id); }} />}
@@ -226,18 +243,18 @@ export function RequestEditor({ initial, agencies, applicant, onBack, onReload }
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <SelectField label="Agency / lender" value={form.agencyId?.toString() ?? ""}
             options={agencies.map(item => ({ value: String(item.id), label: item.name }))}
-            onChange={value => change("agencyId", value ? Number(value) : null)} required error={shownErrors.agencyId} />
+            onChange={value => change("agencyId", value ? Number(value) : null)} required error={shownErrors.agencyId} field="agencyId" />
           <SelectField label="Loan program" value={form.program} onChange={value => change("program", value)} required
-            options={options(agency?.programs ?? [])} disabled={!agency} error={shownErrors.program} />
+            options={options(agency?.programs ?? [])} disabled={!agency} error={shownErrors.program} field="program" />
           <SelectField label="Application type" value={form.applicationType} required
             onChange={value => change("applicationType", value as RequestForm["applicationType"])}
-            options={Object.entries(applicationTypes).map(([value, label]) => ({ value, label }))} error={shownErrors.applicationType} />
+            options={Object.entries(applicationTypes).map(([value, label]) => ({ value, label }))} error={shownErrors.applicationType} field="applicationType" />
           {form.applicationType === "RENEWAL" && <div className="space-y-1">
             <SelectField label="Loan being renewed" value={form.renewalLoanId?.toString() ?? ""} required
               onChange={value => change("renewalLoanId", value ? Number(value) : null)} error={shownErrors.renewalLoanId}
               options={(data?.loans ?? []).map(loan => ({ value: String(loan.id),
                 label: (loan.reference ?? "Loan " + loan.id) + " · " + peso(loan.amortization) + "/mo · " + loan.paid + "/" + loan.installments + " paid" }))}
-              disabled={!data?.loans.length} />
+              disabled={!data?.loans.length} field="renewalLoanId" />
             {data?.renewalUnavailable && <p className="text-xs text-muted-foreground">Payroll renewal loans could not be verified for this agency.</p>}
             {data && !data.renewalUnavailable && !data.loans.length && <p className="text-xs text-muted-foreground">No active loans found for this employee and agency.</p>}
           </div>}
@@ -245,9 +262,9 @@ export function RequestEditor({ initial, agencies, applicant, onBack, onReload }
           {textField("term", "Term (months)", { inputMode: "numeric", placeholder: "e.g. 24", max: 5, required: true })}
           {textField("agencyReference", "Agency application no.", { max: 120 })}
           {textField("agencyFiledOn", "Date filed with the agency", { type: "date" })}
-          <SelectField label="Purpose" value={form.purpose} onChange={value => change("purpose", value)} options={options(purposes)} />
+          <SelectField label="Purpose" value={form.purpose} onChange={value => change("purpose", value)} options={options(purposes)} field="purpose" />
           <SelectField label="Payout method" value={form.payout} onChange={value => change("payout", value)} disabled={!agency}
-            options={options(agency?.payoutOptions ?? [])} error={shownErrors.payout} />
+            options={options(programPolicy?.payoutOptions ?? agency?.payoutOptions ?? [])} error={shownErrors.payout} field="payout" />
         </div>
         <label className="block space-y-1.5 text-sm">
           <span className="block font-medium">Remarks</span>
@@ -257,7 +274,7 @@ export function RequestEditor({ initial, agencies, applicant, onBack, onReload }
 
       {bank && <Section step={3} title="Co-maker">
         <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-1.5">
+          <div className="space-y-1.5" data-field="coMakerId">
             <RequestEmployeePicker label="Co-maker" value={coMaker} exclude={form.employeeId} disabled={busy}
               lookup={api.employeeOptions} invalid={Boolean(shownErrors.coMakerId)}
               onChange={choice => { setCoMaker(choice); change("coMakerId", choice.id); }} />
@@ -314,14 +331,14 @@ export function RequestEditor({ initial, agencies, applicant, onBack, onReload }
 
       <Section step={bank ? 6 : 5} title="Employee consent">
         <label className="flex items-start gap-2 text-sm">
-          <input type="checkbox" checked={form.deductionConsent} className="mt-1 accent-primary"
+          <input type="checkbox" checked={form.deductionConsent} className="mt-1 accent-primary" data-field="deductionConsent"
             onChange={event => change("deductionConsent", event.target.checked)} />
           <span>{applicant ? "I authorize deduction of the loan amortization from my pay and of any unpaid balance from final pay if I separate."
             : "The employee authorizes deduction of the loan amortization from their pay and of any unpaid balance from final pay if they separate."}</span>
         </label>
         <MissingField text={shownErrors.deductionConsent} />
         <label className="flex items-start gap-2 text-sm">
-          <input type="checkbox" checked={form.dataSharingConsent} className="mt-1 accent-primary"
+          <input type="checkbox" checked={form.dataSharingConsent} className="mt-1 accent-primary" data-field="dataSharingConsent"
             onChange={event => change("dataSharingConsent", event.target.checked)} />
           <span>{applicant ? "I consent to sharing my employment and pay information with" : "The employee consents to sharing their employment and pay information with"} {agency?.name ?? "the agency or lender"} for this loan.</span>
         </label>
@@ -329,24 +346,16 @@ export function RequestEditor({ initial, agencies, applicant, onBack, onReload }
       </Section>
     </fieldset>
 
-    <section className="sticky bottom-0 z-10 space-y-3 rounded-lg border bg-background/95 p-4 shadow-lg backdrop-blur">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-        <p className={dirty ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}>
-          {dirty ? "Unsaved changes" : "All changes saved"}
-        </p>
-        <p className="text-muted-foreground">{missingCount
-          ? `${missingCount} required field${missingCount === 1 ? "" : "s"} remaining`
-          : "Ready to submit"}</p>
-      </div>
-      {missingCount > 0 && <div className="max-h-24 space-y-1 overflow-y-auto text-sm">
-        <h3 className="font-medium">Required before submission</h3>
-        <ul className="list-disc space-y-0.5 pl-5 text-xs text-muted-foreground">
-          {Object.entries(missing).map(([key, error]) => <li key={key}>{error}</li>)}
-        </ul>
-      </div>}
+    <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-4">
+      <p className={`text-sm ${dirty ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}`}>
+        {dirty ? "Unsaved changes" : "All changes saved"}
+        <span className="ml-2 text-muted-foreground">{missingCount
+          ? `· ${missingCount} required field${missingCount === 1 ? "" : "s"} remaining`
+          : "· Ready to submit"}</span>
+      </p>
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" variant="outline" disabled={busy} onClick={() => void finish(false)}>Save draft</Button>
-        <Button type="button" disabled={busy || !ready} onClick={() => setConfirmSubmit(true)}>{busy ? "Saving…" : "Submit for approval"}</Button>
+        <Button type="button" disabled={busy} onClick={requestSubmit}>{busy ? "Saving…" : "Submit for approval"}</Button>
       </div>
     </section>
 

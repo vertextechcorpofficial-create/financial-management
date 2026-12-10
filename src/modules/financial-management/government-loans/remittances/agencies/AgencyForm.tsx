@@ -7,8 +7,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { AgencyRequestError, saveAgency } from "./agencies-api";
-import { AGENCY_TYPES, DEADLINE_RULES, PENALTY_BASES, parseAgencyList, type Agency } from "./types";
+import { AGENCY_TYPES, DEADLINE_RULES, PENALTY_BASES, parseAgencyList, type Agency, type AgencyProgramPolicy } from "./types";
 
 function Field({ label, hint, error, required, children }: {
   label: string;
@@ -36,40 +37,84 @@ function choices(options: Record<string, string>) {
   return Object.entries(options).map(([value, label]) => <option key={value} value={value}>{label}</option>);
 }
 
+type ProgramDraft = {
+  program: string;
+  referenceExample: string;
+  paymentReferenceLabel: string;
+  payoutOptions: string;
+  deadlineRule: string;
+  deadlineDay: string;
+  penaltyBasis: string;
+  penaltyRatePercent: string;
+  reminderDays: string;
+};
+
+function blankProgram(): ProgramDraft {
+  return {
+    program: "", referenceExample: "", paymentReferenceLabel: "Payment reference", payoutOptions: "",
+    deadlineRule: "END_OF_MONTH", deadlineDay: "", penaltyBasis: "NONE", penaltyRatePercent: "", reminderDays: "5",
+  };
+}
+
+function toDraft(policy: AgencyProgramPolicy): ProgramDraft {
+  return {
+    program: policy.program,
+    referenceExample: policy.referenceExample ?? "",
+    paymentReferenceLabel: policy.paymentReferenceLabel,
+    payoutOptions: policy.payoutOptions.join(", "),
+    deadlineRule: policy.deadlineRule,
+    deadlineDay: policy.deadlineDay?.toString() ?? "",
+    penaltyBasis: policy.penaltyBasis,
+    penaltyRatePercent: policy.penaltyRatePercent ?? "",
+    reminderDays: String(policy.reminderDays),
+  };
+}
+
 export function AgencyForm({ agency, onCancel, onSaved, onReload }: {
   agency?: Agency;
   onCancel: () => void;
   onSaved: (saved: Agency) => void;
   onReload: () => void;
 }) {
-  const [rule, setRule] = useState<string>(agency?.deadlineRule ?? "");
-  const [day, setDay] = useState(agency?.deadlineDay?.toString() ?? "");
-  const [basis, setBasis] = useState<string>(agency?.penaltyBasis ?? "");
-  const [rate, setRate] = useState(agency?.penaltyRatePercent ?? "");
+  const [rows, setRows] = useState<ProgramDraft[]>(() =>
+    agency?.programPolicies.length ? agency.programPolicies.map(toDraft) : [blankProgram()]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<{ message: string; field?: string }>();
-  const fixedDay = rule === "FIXED_DAY";
-  const chargesPenalty = basis === "MONTHLY" || basis === "DAILY";
   const fieldError = (field: string) => error?.field === field ? error.message : undefined;
-  const detailFields = [
-    { name: "displayName", label: "Display name", value: agency?.displayName, max: 160, required: true },
-    { name: "fullName", label: "Full name", value: agency?.fullName, max: 160, required: true },
-  ] as const;
-  const programFields: { name: string; label: string; value?: string; max?: number; required?: boolean; hint?: string; placeholder?: string }[] = [
-    { name: "programs", label: "Loan programs", value: agency?.programs.join(", "), hint: "Separate program names with commas.", required: true },
-    { name: "referenceExample", label: "Reference example", value: agency?.referenceExample ?? "", max: 160, hint: "Enter the reference as printed on the agency notice." },
-    { name: "paymentReferenceLabel", label: "Payment reference label", value: agency?.paymentReferenceLabel ?? "", max: 80, placeholder: "Payment reference" },
-    { name: "payoutOptions", label: "Payout options", value: agency?.payoutOptions.join(", "), hint: "Separate choices with commas." },
-    { name: "employerNumber", label: "Employer number", value: agency?.employerNumber ?? "", max: 80 },
-  ];
+
+  function update(index: number, patch: Partial<ProgramDraft>) {
+    setRows(current => current.map((row, rowIndex) => rowIndex === index ? { ...row, ...patch } : row));
+  }
+
+  function addRow() {
+    setRows(current => {
+      const last = current.at(-1);
+      return [...current, last ? { ...last, program: "", referenceExample: "" } : blankProgram()];
+    });
+  }
+
+  function removeRow(index: number) {
+    setRows(current => current.length > 1 ? current.filter((_, rowIndex) => rowIndex !== index) : current);
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving) return;
-    const form = event.currentTarget;
-    const data = new FormData(form);
+    const data = new FormData(event.currentTarget);
     const text = (name: string) => String(data.get(name) ?? "");
     const status = text("agencyStatus");
+    const programPolicies: AgencyProgramPolicy[] = rows.map(row => ({
+      program: row.program.trim(),
+      referenceExample: row.referenceExample.trim() || null,
+      paymentReferenceLabel: row.paymentReferenceLabel.trim() || "Payment reference",
+      payoutOptions: parseAgencyList(row.payoutOptions),
+      deadlineRule: row.deadlineRule as AgencyProgramPolicy["deadlineRule"],
+      deadlineDay: row.deadlineRule === "FIXED_DAY" && row.deadlineDay ? Number(row.deadlineDay) : null,
+      penaltyBasis: row.penaltyBasis as AgencyProgramPolicy["penaltyBasis"],
+      penaltyRatePercent: row.penaltyBasis !== "NONE" ? row.penaltyRatePercent : null,
+      reminderDays: row.reminderDays ? Number(row.reminderDays) : 5,
+    }));
+    const first = programPolicies[0];
     setSaving(true);
     setError(undefined);
     try {
@@ -79,16 +124,17 @@ export function AgencyForm({ agency, onCancel, onSaved, onReload }: {
         displayName: text("displayName"),
         fullName: text("fullName"),
         agencyType: text("agencyType"),
-        programs: parseAgencyList(text("programs")),
-        referenceExample: text("referenceExample"),
-        paymentReferenceLabel: text("paymentReferenceLabel"),
-        payoutOptions: parseAgencyList(text("payoutOptions")),
+        programs: programPolicies.map(row => row.program),
+        programPolicies,
+        referenceExample: first.referenceExample,
+        paymentReferenceLabel: first.paymentReferenceLabel,
+        payoutOptions: first.payoutOptions,
         employerNumber: text("employerNumber"),
-        deadlineRule: rule,
-        deadlineDay: fixedDay && text("deadlineDay") ? Number(text("deadlineDay")) : null,
-        penaltyBasis: basis,
-        penaltyRatePercent: chargesPenalty ? text("penaltyRatePercent") : null,
-        reminderDays: text("reminderDays") ? Number(text("reminderDays")) : undefined,
+        deadlineRule: first.deadlineRule,
+        deadlineDay: first.deadlineDay,
+        penaltyBasis: first.penaltyBasis,
+        penaltyRatePercent: first.penaltyRatePercent,
+        reminderDays: first.reminderDays,
         catchUp: data.has("catchUp"),
         sendsBilling: data.has("sendsBilling"),
       }, agency?.id);
@@ -106,7 +152,7 @@ export function AgencyForm({ agency, onCancel, onSaved, onReload }: {
   }
 
   return <Sheet open onOpenChange={open => { if (!open && !saving) onCancel(); }}>
-    <SheetContent side="right" className="w-full gap-0 p-0 sm:max-w-2xl">
+    <SheetContent side="right" className="w-full gap-0 p-0 sm:max-w-6xl">
       <SheetHeader className="shrink-0 border-b p-4 pr-12">
         <SheetTitle>{agency ? `Edit ${agency.displayName}` : "Add an agency or lender"}</SheetTitle>
         <SheetDescription>Fields marked <span className="text-destructive">*</span> are required. Changes are recorded in agency history.</SheetDescription>
@@ -125,10 +171,17 @@ export function AgencyForm({ agency, onCancel, onSaved, onReload }: {
                   <option value="">Choose type</option>{choices(AGENCY_TYPES)}
                 </NativeSelect>}
               </Field>
-              {detailFields.map(field => <Field key={field.name} label={field.label} required={field.required} error={fieldError(field.name)}>
-                {id => <Input id={id} name={field.name} defaultValue={field.value ?? ""} maxLength={field.max} required={field.required}
-                  aria-invalid={!!fieldError(field.name)} />}
-              </Field>)}
+              <Field label="Display name" required error={fieldError("displayName")}>
+                {id => <Input id={id} name="displayName" defaultValue={agency?.displayName ?? ""} maxLength={160} required
+                  aria-invalid={!!fieldError("displayName")} />}
+              </Field>
+              <Field label="Full name" required error={fieldError("fullName")}>
+                {id => <Input id={id} name="fullName" defaultValue={agency?.fullName ?? ""} maxLength={160} required
+                  aria-invalid={!!fieldError("fullName")} />}
+              </Field>
+              <Field label="Employer number" error={fieldError("employerNumber")}>
+                {id => <Input id={id} name="employerNumber" defaultValue={agency?.employerNumber ?? ""} maxLength={80} />}
+              </Field>
               <Field label={agency ? "Status" : "Initial status"} required error={fieldError("isActive")}>
                 {id => <NativeSelect id={id} name="agencyStatus" defaultValue={agency ? (agency.isActive ? "active" : "inactive") : "active"}
                   required aria-invalid={!!fieldError("isActive")}>
@@ -137,65 +190,87 @@ export function AgencyForm({ agency, onCancel, onSaved, onReload }: {
               </Field>
             </div>
           </fieldset>
+
           <fieldset disabled={saving} className="space-y-3 border-t pt-5">
-            <legend className="text-sm font-semibold">Programs &amp; references</legend>
-            <div className="grid gap-4 sm:grid-cols-2">
-              {programFields.map(field => <Field key={field.name} label={field.label} hint={"hint" in field ? field.hint : undefined} required={"required" in field ? field.required : undefined}
-                error={fieldError(field.name)}>
-                {id => <Input id={id} name={field.name} defaultValue={field.value} placeholder={"placeholder" in field ? field.placeholder : undefined}
-                  maxLength={"max" in field ? field.max : undefined} required={"required" in field ? field.required : undefined}
-                  aria-invalid={!!fieldError(field.name)} />}
-              </Field>)}
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <div>
+                <legend className="text-sm font-semibold">Loan programs &amp; remittance policies</legend>
+                <p className="text-xs text-muted-foreground">Each program keeps its own reference, payout, deadline, penalty, and reminder settings.</p>
+              </div>
+              <Button type="button" variant="outline" size="sm" onClick={addRow}>+ Add Line Item</Button>
+            </div>
+            {fieldError("programPolicies") && <p role="alert" className="text-xs text-destructive">{fieldError("programPolicies")}</p>}
+            <div className="overflow-x-auto rounded-lg border">
+              <Table className="min-w-[1180px]">
+                <TableHeader><TableRow>{[
+                  "Loan Type / Program", "Reference Example", "Payment Reference Label", "Payout Options",
+                  "Remittance Deadline", "Deadline Day", "Late-Payment Penalty", "Penalty Rate (%)", "Reminder Days", "",
+                ].map(label => <TableHead key={label || "actions"}>{label}</TableHead>)}</TableRow></TableHeader>
+                <TableBody>{rows.map((row, index) => <TableRow key={index}>
+                  <TableCell>
+                    <Input aria-label={`Loan program ${index + 1}`} value={row.program} maxLength={160} required
+                      onChange={event => update(index, { program: event.target.value })} />
+                  </TableCell>
+                  <TableCell>
+                    <Input aria-label={`Reference example ${index + 1}`} value={row.referenceExample} maxLength={160}
+                      placeholder="As printed on the notice" onChange={event => update(index, { referenceExample: event.target.value })} />
+                  </TableCell>
+                  <TableCell>
+                    <Input aria-label={`Payment reference label ${index + 1}`} value={row.paymentReferenceLabel} maxLength={80}
+                      onChange={event => update(index, { paymentReferenceLabel: event.target.value })} />
+                  </TableCell>
+                  <TableCell>
+                    <Input aria-label={`Payout options ${index + 1}`} value={row.payoutOptions} maxLength={500}
+                      placeholder="Comma-separated" onChange={event => update(index, { payoutOptions: event.target.value })} />
+                  </TableCell>
+                  <TableCell>
+                    <NativeSelect aria-label={`Remittance deadline ${index + 1}`} value={row.deadlineRule}
+                      onChange={event => update(index, { deadlineRule: event.target.value })}>
+                      <option value="">Choose deadline</option>{choices(DEADLINE_RULES)}
+                    </NativeSelect>
+                  </TableCell>
+                  <TableCell>
+                    <Input aria-label={`Deadline day ${index + 1}`} type="number" min={1} max={28} step={1}
+                      value={row.deadlineDay} disabled={row.deadlineRule !== "FIXED_DAY"}
+                      onChange={event => update(index, { deadlineDay: event.target.value })} />
+                  </TableCell>
+                  <TableCell>
+                    <NativeSelect aria-label={`Late-payment penalty ${index + 1}`} value={row.penaltyBasis}
+                      onChange={event => update(index, { penaltyBasis: event.target.value })}>
+                      <option value="">Choose penalty</option>{choices(PENALTY_BASES)}
+                    </NativeSelect>
+                  </TableCell>
+                  <TableCell>
+                    <Input aria-label={`Penalty rate ${index + 1}`} type="number" min={0.01} step={0.01}
+                      value={row.penaltyRatePercent} disabled={row.penaltyBasis === "NONE" || row.penaltyBasis === ""}
+                      onChange={event => update(index, { penaltyRatePercent: event.target.value })} />
+                  </TableCell>
+                  <TableCell>
+                    <Input aria-label={`Reminder days ${index + 1}`} type="number" min={0} max={30} step={1}
+                      value={row.reminderDays} onChange={event => update(index, { reminderDays: event.target.value })} />
+                  </TableCell>
+                  <TableCell>
+                    <Button type="button" variant="ghost" size="sm" disabled={rows.length === 1}
+                      onClick={() => removeRow(index)}>Remove</Button>
+                  </TableCell>
+                </TableRow>)}</TableBody>
+              </Table>
             </div>
           </fieldset>
-          <fieldset disabled={saving} className="space-y-3 border-t pt-5">
-            <legend className="text-sm font-semibold">Remittance policy</legend>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Remittance deadline" required error={fieldError("deadlineRule")}>
-                {id => <NativeSelect id={id} value={rule} required aria-invalid={!!fieldError("deadlineRule")} onChange={event => {
-                  setRule(event.target.value);
-                  if (event.target.value !== "FIXED_DAY") setDay("");
-                }}>
-                  <option value="">Choose deadline</option>{choices(DEADLINE_RULES)}
-                </NativeSelect>}
-              </Field>
-              <Field label="Deadline day" required={fixedDay} hint="1–28, for a fixed-day deadline." error={fieldError("deadlineDay")}>
-                {id => <Input id={id} name="deadlineDay" type="number" min={1} max={28} step={1}
-                  disabled={!fixedDay} required={fixedDay} value={day} onChange={event => setDay(event.target.value)}
-                  aria-invalid={!!fieldError("deadlineDay")} />}
-              </Field>
-              <Field label="Late-payment penalty" required error={fieldError("penaltyBasis")}>
-                {id => <NativeSelect id={id} value={basis} required aria-invalid={!!fieldError("penaltyBasis")} onChange={event => {
-                  setBasis(event.target.value);
-                  if (event.target.value !== "MONTHLY" && event.target.value !== "DAILY") setRate("");
-                }}>
-                  <option value="">Choose penalty</option>{choices(PENALTY_BASES)}
-                </NativeSelect>}
-              </Field>
-              <Field label="Penalty rate (%)" required={chargesPenalty} error={fieldError("penaltyRatePercent")}
-                hint={chargesPenalty ? "Example: 0.10% per day on the withheld amount." : undefined}>
-                {id => <Input id={id} name="penaltyRatePercent" type="number" min={0.01} step={0.01}
-                  disabled={!chargesPenalty} required={chargesPenalty} value={rate} onChange={event => setRate(event.target.value)}
-                  aria-invalid={!!fieldError("penaltyRatePercent")} />}
-              </Field>
-              <Field label="Reminder days" hint="Days before the deadline to show a reminder." error={fieldError("reminderDays")}>
-                {id => <Input id={id} name="reminderDays" type="number" min={0} max={30} step={1} defaultValue={agency?.reminderDays ?? 5}
-                  aria-invalid={!!fieldError("reminderDays")} />}
-              </Field>
-            </div>
-            <div className="space-y-2">
-              <label className="flex items-start gap-2 text-sm">
-                <input type="checkbox" name="catchUp" className="mt-0.5 size-4 accent-primary" defaultChecked={agency?.catchUp} />
-                <span><span className="font-medium">Add missed deductions to next month</span>
-                  <span className="block text-xs text-muted-foreground">Carry a missed or partial deduction into the next billing cycle.</span></span>
-              </label>
-              <label className="flex items-start gap-2 text-sm">
-                <input type="checkbox" name="sendsBilling" className="mt-0.5 size-4 accent-primary" defaultChecked={agency ? agency.sendsBilling : true} />
-                <span><span className="font-medium">Sends a monthly billing</span>
-                  <span className="block text-xs text-muted-foreground">Enable when the agency sends a monthly CSV for Billing reconciliation.</span></span>
-              </label>
-              {(error?.field === "catchUp" || error?.field === "sendsBilling") && <p role="alert" className="text-xs text-destructive">{error.message}</p>}
-            </div>
+
+          <fieldset disabled={saving} className="space-y-2 border-t pt-5">
+            <legend className="text-sm font-semibold">Remittance settings</legend>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" name="catchUp" className="mt-0.5 size-4 accent-primary" defaultChecked={agency?.catchUp} />
+              <span><span className="font-medium">Add missed deductions to next month</span>
+                <span className="block text-xs text-muted-foreground">Carry a missed or partial deduction into the next billing cycle.</span></span>
+            </label>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" name="sendsBilling" className="mt-0.5 size-4 accent-primary" defaultChecked={agency ? agency.sendsBilling : true} />
+              <span><span className="font-medium">Sends a monthly billing</span>
+                <span className="block text-xs text-muted-foreground">Enable when the agency sends a monthly CSV for Billing reconciliation.</span></span>
+            </label>
+            {(error?.field === "catchUp" || error?.field === "sendsBilling") && <p role="alert" className="text-xs text-destructive">{error.message}</p>}
           </fieldset>
         </div>
         <SheetFooter className="shrink-0 border-t p-4 sm:flex-row sm:justify-end">

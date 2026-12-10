@@ -31,17 +31,15 @@ function AgencyCard({ agency, editing, busy, onEdit, onHistory, onToggle }: {
   onToggle: () => void;
 }) {
   const details = [
-    ["Loan programs", agency.programs.join(", ")],
-    ["Reference example", agency.referenceExample],
-    ["Payment reference label", agency.paymentReferenceLabel],
-    ["Payout options", agency.payoutOptions.join(", ")],
     ["Employer number", agency.employerNumber],
-    ["Remittance deadline", agency.deadlineRule === "FIXED_DAY" ? `Day ${agency.deadlineDay} of the following month` : DEADLINE_RULES[agency.deadlineRule]],
-    ["Late-payment penalty", agency.penaltyBasis === "NONE" ? PENALTY_BASES.NONE : `${agency.penaltyRatePercent}% · ${PENALTY_BASES[agency.penaltyBasis]}`],
-    ["Reminder", `${agency.reminderDays} days before deadline`],
     ["Add missed deductions to next month", agency.catchUp ? "Yes" : "No"],
     ["Sends a monthly billing", agency.sendsBilling ? "Yes" : "No"],
   ];
+  const policyText = (row: Agency["programPolicies"][number]) => {
+    const deadline = row.deadlineRule === "FIXED_DAY" ? `day ${row.deadlineDay} of the following month` : DEADLINE_RULES[row.deadlineRule];
+    const penalty = row.penaltyBasis === "NONE" ? PENALTY_BASES.NONE : `${row.penaltyRatePercent}% · ${PENALTY_BASES[row.penaltyBasis]}`;
+    return `${deadline} · ${penalty} · ${row.reminderDays} day(s) reminder`;
+  };
   return <article className="space-y-3 rounded-lg border bg-card p-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
@@ -69,6 +67,16 @@ function AgencyCard({ agency, editing, busy, onEdit, onHistory, onToggle }: {
         <dd className="wrap-anywhere">{value}</dd>
       </div>)}
     </dl>
+    <div className="space-y-2 border-t pt-3">
+      <p className="text-sm font-medium">Loan programs</p>
+      {agency.programPolicies.map(row => <div key={row.program} className="rounded-md border p-2 text-sm">
+        <p className="font-medium">{row.program}</p>
+        <p className="text-xs text-muted-foreground">{policyText(row)}</p>
+        <p className="text-xs text-muted-foreground">
+          Reference: {row.referenceExample || "—"} · Payment label: {row.paymentReferenceLabel} · Payout: {row.payoutOptions.join(", ") || "—"}
+        </p>
+      </div>)}
+    </div>
   </article>;
 }
 
@@ -157,6 +165,7 @@ export function AgenciesModule() {
         fullName: agency.fullName,
         agencyType: agency.agencyType,
         programs: agency.programs,
+        programPolicies: agency.programPolicies,
         referenceExample: agency.referenceExample,
         paymentReferenceLabel: agency.paymentReferenceLabel,
         payoutOptions: agency.payoutOptions,
