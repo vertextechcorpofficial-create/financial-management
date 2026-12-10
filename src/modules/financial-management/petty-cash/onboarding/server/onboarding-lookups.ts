@@ -25,7 +25,7 @@ const Person = z.object({
 const Branch = z.object({ id: directusId, branch_code: name, branch_name: name, isActive: personnelFlag, division_id: referenceId });
 const Company = OnboardingCompany.extend({ status: name, is_deleted: personnelFlag });
 const manila = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit" });
-const roles = ["EXPENSE", "INPUT_VAT", "EWT_PAYABLE", "PETTY_CASH_FUND", "FUNDING_CASH", "DUE_FROM_CUSTODIAN", "DUE_TO_CUSTODIAN", "CASH_OVER_SHORT"];
+const roles = ["EXPENSE", "INPUT_VAT", "EWT_PAYABLE", "PETTY_CASH_FUND", "FUNDING_CASH", "DUE_FROM_CUSTODIAN", "DUE_TO_CUSTODIAN", "REPLENISHMENT_CLEARING", "CASH_OVER_SHORT"];
 const expenseTypes = ["COST OF SALES", "COST OF SERVICE", "GENERAL AND ADMINISTRATIVE EXPENSES", "FINANCE COST"];
 const pettyCashTitles = ["petty cash", "cash on hand", "imprest"];
 const fundingTitles = ["cash in bank", "cash on hand", "cash at bank", "bank account", "checking", "savings"];
@@ -40,11 +40,11 @@ const badRequest = (message: string) => new FundCommandError(400, "INVALID_REQUE
 const positive = (value: string | null, fallback: number) => value === null || value === "" ? fallback : /^\d+$/.test(value) ? Number(value) : NaN;
 
 function accountFilters(role: string): Filter[] {
-  if (!["EXPENSE", "PETTY_CASH_FUND", "FUNDING_CASH", "DUE_FROM_CUSTODIAN", "DUE_TO_CUSTODIAN"].includes(role)) return [];
+  if (!["EXPENSE", "PETTY_CASH_FUND", "FUNDING_CASH", "DUE_FROM_CUSTODIAN", "DUE_TO_CUSTODIAN", "REPLENISHMENT_CLEARING"].includes(role)) return [];
   const filters: Filter[] = [
     { status: { _in: ["Pending", "Approved"] } },
     { bsis_code: { bsis_code: { _eq: role === "EXPENSE" ? "IS" : "BS" } } },
-    { account_type: { account_name: { _in: role === "EXPENSE" ? expenseTypes : [role === "DUE_TO_CUSTODIAN" ? "CURRENT LIABILITIES" : "CURRENT ASSETS"] } } },
+    { account_type: { account_name: { _in: role === "EXPENSE" ? expenseTypes : [["DUE_TO_CUSTODIAN", "REPLENISHMENT_CLEARING"].includes(role) ? "CURRENT LIABILITIES" : "CURRENT ASSETS"] } } },
     ...[{ _nstarts_with: "DMY-" }, { _nstarts_with: "QA-" }, { _nin: ["RTEST", "TEST"] }]
       .map(predicate => ({ _or: [{ gl_code: { _null: true } }, { gl_code: predicate }] })),
     { account_title: { _ncontains: "dummy" } }, { account_title: { _ncontains: "test" } },

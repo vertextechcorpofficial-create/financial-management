@@ -27,7 +27,7 @@ const Entry = z.object({ journal_role: z.enum(["ORIGINAL", "REVERSAL"]), event_i
   journal_id: z.object({ je_no: z.string().nullable() }),
 });
 const SavedRequest = z.object({
-  id: directusId, fund_id: directusId, doc_no: z.string().nullable(), state: z.enum(["DRAFT", "PENDING", "POSTED", "REJECTED"]),
+  id: directusId, fund_id: directusId, doc_no: z.string().nullable(), state: z.enum(["DRAFT", "PENDING", "POSTED", "REJECTED", "VOID"]),
   version: z.coerce.number().int().nonnegative(), counted_cash: Money.nullable(), created_by: Person.nullable(),
   approver_id: Person.extend({ user_id: directusId }).nullable(), decided_by: Person.nullable(),
   submitted_at: z.string().nullable(), decision_reason: z.string().nullable(), decided_at: z.string().nullable(),
@@ -74,7 +74,7 @@ export async function savedReplenishment(id: string, signal: AbortSignal): Promi
 }
 
 export async function replenishmentHistory(query: URLSearchParams, signal: AbortSignal): Promise<Page<ReplenishmentRequest>> {
-  const status = z.enum(["ALL", "PENDING", "POSTED", "REJECTED"]).safeParse(query.get("status")?.trim().toUpperCase() || "ALL");
+  const status = z.enum(["ALL", "PENDING", "POSTED", "REJECTED", "VOID"]).safeParse(query.get("status")?.trim().toUpperCase() || "ALL");
   if (!status.success) throw new ReportFilterError("Choose a valid status.");
   return replenishmentPage(query, status.data === "ALL" ? { _neq: "DRAFT" } : { _eq: status.data }, historyOrder, signal);
 }
@@ -83,7 +83,7 @@ export async function replenishmentApprovalQueue(query: URLSearchParams, canView
   const queue = query.get("queue") || "pending";
   if (queue !== "pending" && queue !== "history") throw new ReportFilterError("Choose a valid queue and page.");
   const pending = queue === "pending";
-  const page = await replenishmentPage(query, pending ? { _eq: "PENDING" } : { _in: ["POSTED", "REJECTED"] },
+  const page = await replenishmentPage(query, pending ? { _eq: "PENDING" } : { _in: ["POSTED", "REJECTED", "VOID"] },
     pending ? "submitted_at,id" : "-decided_at,-id", signal);
   return { ...page, items: await approvalRows(page.items, canViewJournal, signal) };
 }

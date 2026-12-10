@@ -10,7 +10,7 @@ import { OnboardingTaxAccounts } from "./OnboardingTaxAccounts";
 
 const POSTING_ROLES: Array<[AccountRole, string]> = [
   ["INPUT_VAT", "Input VAT"], ["EWT_PAYABLE", "EWT payable"], ["CASH_OVER_SHORT", "Cash over / short"],
-  ["DUE_FROM_CUSTODIAN", "Due from custodian"], ["DUE_TO_CUSTODIAN", "Due to custodian"],
+  ["DUE_FROM_CUSTODIAN", "Due from custodian"], ["DUE_TO_CUSTODIAN", "Due to custodian"], ["REPLENISHMENT_CLEARING", "Replenishment clearing"],
 ];
 
 const percent = (value: number | null | undefined) => value == null ? "Not set" : `${value}%`;

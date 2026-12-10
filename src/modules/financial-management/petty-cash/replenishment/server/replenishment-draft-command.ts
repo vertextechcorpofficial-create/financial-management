@@ -58,6 +58,10 @@ export async function saveReplenishmentDraft(fund: string, input: unknown, actor
         fields: "version", filter: JSON.stringify({ fund_id: { _eq: fundId.data }, state: { _eq: "DRAFT" } }), limit: "1",
       }, signal),
     ]);
+    if (failure instanceof Error && failure.message === "PCF:REPLENISHMENT_CLEARED_COUNT_REQUIRED")
+      throw new FundCommandError(409, "CONFLICT", "Record and clear a fresh cash count before saving a replenishment draft.");
+    if (failure instanceof Error && failure.message === "PCF:REPLENISHMENT_PAYOUT_REQUIRED")
+      throw new FundCommandError(409, "CONFLICT", "Confirm the previous replenishment payout before creating another request.");
     if (!currentFund) throw new FundCommandError(404, "NOT_FOUND", "Fund not found.");
     if (currentFund.status !== "ACTIVE") throw new FundCommandError(409, "CONFLICT", "Select an Active fund.");
     if ((currentDraft?.version ?? 0) !== command.version) throw new FundCommandError(409, "CONFLICT", "The draft changed. Reload it.");
