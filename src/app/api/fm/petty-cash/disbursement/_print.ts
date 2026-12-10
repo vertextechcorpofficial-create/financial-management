@@ -1,7 +1,7 @@
 import { jsPDF } from "jspdf";
 import autoTable, { type UserOptions } from "jspdf-autotable";
-import type { VoucherFund } from "@/modules/financial-management/petty-cash/voucher-types";
-import type { VoucherPrintListRow, VoucherPrintRecord } from "@/modules/financial-management/petty-cash/server/voucher-reads";
+import type { VoucherFund } from "../../../../../modules/financial-management/petty-cash/disbursement/voucher-types";
+import type { VoucherPrintListRow, VoucherPrintRecord } from "../../../../../modules/financial-management/petty-cash/disbursement/server/voucher-reads";
 
 export type VoucherPrintList = { fund: VoucherFund; vouchers: VoucherPrintListRow[]; company: Record<string, string>; asOf: string; preparedBy: string };
 const status = (value: string) => value.replaceAll("_", " ");

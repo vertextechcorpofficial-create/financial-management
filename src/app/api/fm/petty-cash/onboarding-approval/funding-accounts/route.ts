@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { fundingAccountChoices } from "@/modules/financial-management/petty-cash/server/funding-account-reads";
+import { fundingAccountChoices } from "../../../../../../modules/financial-management/petty-cash/onboarding-approval/server/funding-account-reads";
 import { approvalPage, invalidApprovalRead, withApprovalRead } from "../_directus-reads";
 
 export const runtime = "nodejs";

@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import NextLink from "next/link";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -51,7 +51,7 @@ export function PropertyLedgerModule({ view = "dashboard" }: { view?: LedgerPage
 function LedgerWorkspace({ view }: { view: LedgerPage }) {
   const router = useRouter();
   const params = useSearchParams();
-  const { state, loading, saving, error, refresh, save, month, through, entity, tag, setTag } = usePropertyLedgerContext();
+  const { state, loading, saving, error, refresh, save, month, setMonth, through, entity, tag, setTag } = usePropertyLedgerContext();
   const { confirm, confirmation } = useConfirmation();
   const [query, setQuery] = useState("");
   const [granularity, setGranularity] = useState<"monthly" | "quarterly" | "annual" | "custom">("annual");
@@ -67,6 +67,7 @@ function LedgerWorkspace({ view }: { view: LedgerPage }) {
   const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState(false);
   const portfolio = state?.portfolio;
+  useEffect(() => { if (view === "combined" && !params.get("property")) setScheduleAsset(""); }, [entity, view, params]);
   const linkedLandId = params.get("landId");
   const linkedDraft = useMemo(() => {
     const land = portfolio?.assets.find(a => a.id === linkedLandId && a.kind === "land");
@@ -224,7 +225,7 @@ function LedgerWorkspace({ view }: { view: LedgerPage }) {
          <Card><CardHeader><div className="flex flex-wrap items-center justify-between gap-2"><CardTitle className="text-sm">{title} · {granularity === "annual" ? "Annual" : granularity === "monthly" ? "Monthly" : granularity === "quarterly" ? "Quarterly" : "Custom"} · {selectedGroup?.label ?? (scheduleAsset ? schedulePortfolio?.assets.find(a => a.id === scheduleAsset)?.name : `All ${kind === "all" ? "properties" : kind === "land" ? "land" : "buildings"}`)}</CardTitle><CardDescription>{rows.length} rows · {formatMonth(from)} – {formatMonth(to)}</CardDescription></div></CardHeader><CardContent><LedgerTable key={`${view}:${granularity}:${breakdown}:${scheduleAsset}:${entity}:${tag}:${from}:${to}`} rows={breakdown === "asset" ? rows.slice(0, 2000) : rows} columns={scheduleColumns} label={title} footer={footer} />{breakdown === "asset" && rows.length > 2000 && <p className="text-xs text-muted-foreground">Showing the first 2,000 rows. CSV and Excel include all {rows.length} rows.</p>}<p className="mt-4 text-xs leading-relaxed text-muted-foreground">Flows (additions, depreciation, appreciation and sales) are period totals. Balances are the period’s last month. Opening values are the preceding month’s close. Depreciation starts in each component’s in-service month. Estimates only — not an appraisal or tax advice; no general-ledger entries are posted.</p></CardContent></Card>
       </section>}
       {view === "accounting-policies" && <PoliciesPanel key={`${state.revision}:${entity}:${tag}`} portfolio={portfolio} canManage={state.canManage} saving={saving} scopeLabel={`${entityName(entity)} · ${tag || "All groups"}`} onSave={save} />}
-      {selected && !editing && <AssetDetails key={selected.id} asset={selected} portfolio={portfolio} month={month} through={through} saving={saving} readOnly={!canRegister || selected.kind !== registerKind} canRegisterBuilding={state.canManage || state.editPages?.includes("building-register") === true} onOpen={setSelectedId} onClose={() => setSelectedId("")} onEdit={() => { setSelectedId(""); setEditing(selected); }} onExport={() => void download("pdf", selected)} onSave={saveAsset} onSavePortfolio={save} onRemove={() => void removeAsset(selected)} onDuplicate={() => {
+      {selected && !editing && <AssetDetails key={selected.id} asset={selected} portfolio={portfolio} month={month} through={through} saving={saving} readOnly={!canRegister || selected.kind !== registerKind} canRegisterBuilding={state.canManage || state.editPages?.includes("building-register") === true} onOpen={setSelectedId} onChangeMonth={setMonth} onClose={() => setSelectedId("")} onEdit={() => { setSelectedId(""); setEditing(selected); }} onExport={() => void download("pdf", selected)} onSave={saveAsset} onSavePortfolio={save} onRemove={() => void removeAsset(selected)} onDuplicate={() => {
        setSelectedId("");
        const partIds = new Map(selected.parts.map(p => [p.id, duplicateId()]));
       setEditing({ ...selected, id: duplicateId(), version: 1, name: `${selected.name.slice(0, 113)} (copy)`, sale: null,

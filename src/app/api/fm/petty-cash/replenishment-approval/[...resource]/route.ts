@@ -1,17 +1,17 @@
 import { NextRequest } from "next/server";
-import { approveReplenishment } from "@/modules/financial-management/petty-cash/server/replenishment-approval-command";
+import { approveReplenishment } from "../../../../../../modules/financial-management/petty-cash/replenishment-approval/server/replenishment-approval-command";
 import { readPrintCompany } from "../../_company";
-import { fileError, readPrivatePettyCashFile } from "../../disbursement/_files";
+import { fileError, readPrivatePettyCashFile } from "../_files";
 import { withDirectusPettyCashAccess } from "../../_directus-access";
-import { replenishmentPdf } from "../../replenishment/_print";
-import { readCashCountHistory, readSavedCashCount } from "../../cash-count/_history";
+import { replenishmentPdf } from "../_print";
+import { readCashCountHistory, readSavedCashCount } from "../_history";
 import { handleCountDecision } from "../_count-decision";
-import type { ReplenishmentReview } from "@/modules/financial-management/petty-cash/replenishment-types";
-import { decidedReplenishmentReview, readyReplenishmentAttachment, replenishmentApprovalQueue, savedReplenishment } from "@/modules/financial-management/petty-cash/server/replenishment-reads";
-import { rejectReplenishment } from "@/modules/financial-management/petty-cash/server/replenishment-rejection";
-import { FundCommandError } from "@/modules/financial-management/petty-cash/server/fund-commands";
-import { reviewPendingReplenishment } from "@/modules/financial-management/petty-cash/server/replenishment-review";
-import { ReportFilterError } from "@/modules/financial-management/petty-cash/server/report-filters";
+import type { ReplenishmentReview } from "../../../../../../modules/financial-management/petty-cash/replenishment-approval/replenishment-types";
+import { decidedReplenishmentReview, readyReplenishmentAttachment, replenishmentApprovalQueue, savedReplenishment } from "../../../../../../modules/financial-management/petty-cash/replenishment-approval/server/replenishment-reads";
+import { rejectReplenishment } from "../../../../../../modules/financial-management/petty-cash/replenishment-approval/server/replenishment-rejection";
+import { FundCommandError } from "../../../../../../modules/financial-management/petty-cash/replenishment-approval/server/fund-commands";
+import { reviewPendingReplenishment } from "../../../../../../modules/financial-management/petty-cash/replenishment-approval/server/replenishment-review";
+import { ReportFilterError } from "../../../../../../modules/financial-management/petty-cash/replenishment-approval/server/report-filters";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ resource: string[] }> };
@@ -31,8 +31,7 @@ async function forward(request: NextRequest, { params }: Context) {
   }
   const record = p[0] === "requests" && id(p[1] || "");
   if (method === "GET" && p.length === 1 && p[0] === "requests") {
-    return withDirectusPettyCashAccess(request, "replenishment-approval", async ({ activePersonnel, canViewJournal }) => {
-      if (!activePersonnel) return fileError("Active personnel status is required.", 403);
+    return withDirectusPettyCashAccess(request, "replenishment-approval", async ({ canViewJournal }) => {
       try { return await replenishmentApprovalQueue(request.nextUrl.searchParams, canViewJournal, request.signal); }
       catch (failure) {
         if (!(failure instanceof ReportFilterError)) throw failure;
@@ -41,15 +40,13 @@ async function forward(request: NextRequest, { params }: Context) {
     });
   }
   if (record && method === "GET" && p.length === 4 && p[2] === "attachments" && id(p[3])) {
-    return withDirectusPettyCashAccess(request, "replenishment-approval", async ({ activePersonnel }) => {
-      if (!activePersonnel) return fileError("Active personnel status is required.", 403);
+    return withDirectusPettyCashAccess(request, "replenishment-approval", async ({}) => {
       const file = await readyReplenishmentAttachment(p[1], p[3], true, request.signal);
       return file ? readPrivatePettyCashFile(file, request.nextUrl.searchParams.get("view") === "preview") : fileError("Supporting file not found.", 404);
     });
   }
   if (record && method === "GET" && (p.length === 2 || p.length === 3 && p[2] === "print")) {
-    return withDirectusPettyCashAccess(request, "replenishment-approval", async ({ activePersonnel, canViewJournal }) => {
-      if (!activePersonnel) return fileError("Active personnel status is required.", 403);
+    return withDirectusPettyCashAccess(request, "replenishment-approval", async ({ canViewJournal }) => {
       const document = await savedReplenishment(p[1], request.signal);
       if (!document || document.state === "DRAFT") return fileError("Submitted replenishment not found.", 404);
       if (p.length === 2 && document.state === "PENDING") {
@@ -75,8 +72,7 @@ async function forward(request: NextRequest, { params }: Context) {
     return fileError("Unknown replenishment approval resource or action.", 404);
   let body: unknown;
   try { body = await request.json(); } catch { return fileError("Send a valid JSON decision.", 400); }
-  return withDirectusPettyCashAccess(request, "replenishment-approval", async ({ context, activePersonnel, canViewJournal }) => {
-    if (!activePersonnel) return fileError("Active personnel status is required.", 403);
+  return withDirectusPettyCashAccess(request, "replenishment-approval", async ({ context, canViewJournal }) => {
     const decide = p[2] === "approve" ? approveReplenishment : rejectReplenishment;
     try { return await decide(p[1], body, context.actorId, canViewJournal, request.signal); }
     catch (failure) {

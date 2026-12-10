@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { cashCountPreview, recordCashCount } from "@/modules/financial-management/petty-cash/server/cash-count-command";
-import { FundCommandError } from "@/modules/financial-management/petty-cash/server/fund-commands";
+import { cashCountPreview, recordCashCount } from "../../../../../../modules/financial-management/petty-cash/cash-count/server/cash-count-command";
+import { FundCommandError } from "../../../../../../modules/financial-management/petty-cash/cash-count/server/fund-commands";
 import { withDirectusPettyCashAccess } from "../../_directus-access";
 import { readCashCountFromDirectus } from "../_directus-reads";
 import { readCashCountHistory, readCashCountPeople, readSavedCashCount } from "../_history";
@@ -28,8 +28,7 @@ export async function POST(request: NextRequest, context: Context) {
   const { resource } = await context.params;
   if (resource.length !== 1 || resource[0] !== "preview" && resource[0] !== "counts")
     return error(404, "NOT_FOUND", "Unknown Petty Cash resource.");
-  return withDirectusPettyCashAccess(request, "cash-count", async ({ activePersonnel, context: actor }) => {
-    if (!activePersonnel) return error(403, "ACCESS_DENIED", "Active personnel status is required.");
+  return withDirectusPettyCashAccess(request, "cash-count", async ({ context: actor }) => {
     let body: unknown;
     try { body = await request.json(); } catch { return error(400, "INVALID_REQUEST", "Send a valid JSON document."); }
     try {

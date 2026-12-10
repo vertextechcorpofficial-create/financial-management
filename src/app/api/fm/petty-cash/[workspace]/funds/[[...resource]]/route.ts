@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { decidedFundQueue, fundReview, pendingFundQueue } from "@/modules/financial-management/petty-cash/server/fund-approval-reads";
-import { decideFund, FundCommandError, fundingReview } from "@/modules/financial-management/petty-cash/server/fund-commands";
+import { decidedFundQueue, fundReview, pendingFundQueue } from "@/modules/financial-management/petty-cash/onboarding-approval/server/fund-approval-reads";
+import { decideFund, FundCommandError, fundingReview } from "@/modules/financial-management/petty-cash/master-list/server/fund-commands";
 import { readMasterFunds } from "../../../master-list/_routes";
 import { approvalPage, invalidApprovalRead, missingApprovalFund, withApprovalRead } from "../../../onboarding-approval/_directus-reads";
 

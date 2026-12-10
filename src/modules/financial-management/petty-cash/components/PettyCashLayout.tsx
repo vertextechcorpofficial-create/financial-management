@@ -13,16 +13,15 @@ import { PETTY_CASH_ROOT, PETTY_CASH_WORKSPACES, isPettyCashWorkspace, type Pett
 import { loadPettyCashContext, PettyCashApiError } from "../providers/foundation.api";
 import { loginUrl } from "../utils/sessionExpiry";
 import { PettyCashReloadProvider } from "./PettyCashReload";
-import { PettyCashPageHeader } from "./PettyCashPageHeader";
-import PettyCashOnboardingModule from "../PettyCashOnboardingModule";
-import PettyCashDisbursementModule from "../PettyCashDisbursementModule";
-import PettyCashDisbursementApprovalModule from "../PettyCashDisbursementApprovalModule";
-import PettyCashFundsModule from "../PettyCashFundsModule";
-import PettyCashOnboardingApprovalModule from "../PettyCashOnboardingApprovalModule";
-import PettyCashReplenishmentApprovalModule from "../PettyCashReplenishmentApprovalModule";
-import PettyCashReplenishmentModule from "../PettyCashReplenishmentModule";
-import PettyCashCashCountModule from "../PettyCashCashCountModule";
-import PettyCashReportsModule from "../PettyCashReportsModule";
+import PettyCashOnboardingModule from "../onboarding/PettyCashOnboardingModule";
+import PettyCashDisbursementModule from "../disbursement/PettyCashDisbursementModule";
+import PettyCashDisbursementApprovalModule from "../disbursement-approval/PettyCashDisbursementApprovalModule";
+import PettyCashFundsModule from "../master-list/PettyCashFundsModule";
+import PettyCashOnboardingApprovalModule from "../onboarding-approval/PettyCashOnboardingApprovalModule";
+import PettyCashReplenishmentApprovalModule from "../replenishment-approval/PettyCashReplenishmentApprovalModule";
+import PettyCashReplenishmentModule from "../replenishment/PettyCashReplenishmentModule";
+import PettyCashCashCountModule from "../cash-count/PettyCashCashCountModule";
+import PettyCashReportsModule from "../reports/PettyCashReportsModule";
 import type { PettyCashHeaderUser } from "../utils/headerUser";
 
 const Context = createContext<PettyCashContext | null>(null);
@@ -78,18 +77,14 @@ export function PettyCashWorkspace({ workspace }: { workspace?: PettyCashWorkspa
   if (!context) return null;
   if (!workspace) return first ? <PageSkeleton label="Opening your workspace" /> : <div className="rounded-xl border p-6"><h1 className="text-2xl font-semibold">Petty Cash</h1><p className="mt-2 text-muted-foreground" role="status">No Petty Cash submodules assigned. Ask your administrator to assign the required child modules.</p></div>;
   if (!context.workspaces.some(item => item.key === workspace)) return <div role="alert" className="rounded-xl border p-6"><h1 className="text-xl font-semibold">Access denied</h1><p className="mt-2">You do not have access to this Petty Cash workspace.</p></div>;
-  const capabilities = context.workspaces.find(item => item.key === workspace)?.capabilities;
-  if (workspace === "reports" && capabilities?.includes("READ_REPORTS")) return <PettyCashReportsModule />;
-  if (workspace === "disbursement-approval" && capabilities?.includes("READ_VOUCHER_APPROVALS")) return <PettyCashDisbursementApprovalModule />;
-  if (workspace === "cash-count" && capabilities?.includes("READ_CASH_COUNTS")) return <PettyCashCashCountModule actorId={context.actorId} actorName={context.actorName} />;
-  if (workspace === "replenishment-approval" && capabilities?.includes("READ_REPLENISHMENT_APPROVALS")) return <PettyCashReplenishmentApprovalModule />;
-  if (workspace === "replenishment" && capabilities?.includes("READ_REPLENISHMENT")) return <PettyCashReplenishmentModule />;
-  if (workspace === "onboarding" && capabilities?.includes("READ_ONBOARDING")) return <PettyCashOnboardingModule canSubmitFund={capabilities.includes("SUBMIT_FUND_REQUEST")} canEditFunds={capabilities.includes("EDIT_PENDING_FUNDS")} canDeleteFunds={capabilities.includes("DELETE_PENDING_FUNDS")} canEditSettings={capabilities.includes("EDIT_SETTINGS")} canManagePayees={capabilities.includes("MANAGE_PAYEE_PROFILES")} />;
-  if (workspace === "disbursement" && capabilities?.includes("READ_VOUCHER_DRAFTS")) return <PettyCashDisbursementModule canEdit={capabilities.includes("EDIT_VOUCHER_DRAFTS")} operational={capabilities.includes("OPERATE_VOUCHERS")} />;
-  if (workspace === "onboarding-approval" && capabilities?.includes("READ_FUND_APPROVALS")) return <PettyCashOnboardingApprovalModule canDecide={capabilities.includes("DECIDE_FUND_REQUESTS")} changesEnabled={capabilities.includes("DECIDE_FUND_CHANGES")} />;
-  if (workspace === "master-list" && capabilities?.includes("READ_FUND_MASTER")) return <Suspense fallback={<PageSkeleton label="Loading Master List" workspace="master-list" />}><PettyCashFundsModule canRequest={capabilities.includes("REQUEST_FUND_CHANGES")} /></Suspense>;
-  return <section className="space-y-4">
-    <PettyCashPageHeader title={PETTY_CASH_WORKSPACES[workspace].title} description={PETTY_CASH_WORKSPACES[workspace].description} />
-    <div className="rounded-xl border bg-card p-5"><h2 className="font-medium">Foundation only</h2><p className="mt-2 text-sm text-muted-foreground">This workspace is registered and access is verified. Its operational workflow will be delivered in a later increment.</p></div>
-  </section>;
+  if (workspace === "reports") return <PettyCashReportsModule />;
+  if (workspace === "disbursement-approval") return <PettyCashDisbursementApprovalModule />;
+  if (workspace === "cash-count") return <PettyCashCashCountModule actorId={context.actorId} actorName={context.actorName} />;
+  if (workspace === "replenishment-approval") return <PettyCashReplenishmentApprovalModule />;
+  if (workspace === "replenishment") return <PettyCashReplenishmentModule />;
+  if (workspace === "onboarding") return <PettyCashOnboardingModule />;
+  if (workspace === "disbursement") return <PettyCashDisbursementModule />;
+  if (workspace === "onboarding-approval") return <PettyCashOnboardingApprovalModule />;
+  if (workspace === "master-list") return <Suspense fallback={<PageSkeleton label="Loading Master List" workspace="master-list" />}><PettyCashFundsModule /></Suspense>;
+  return null;
 }

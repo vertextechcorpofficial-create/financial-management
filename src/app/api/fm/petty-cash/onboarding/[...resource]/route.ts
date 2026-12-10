@@ -1,15 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
-import { onboardingCompanies } from "@/modules/financial-management/petty-cash/server/onboarding-companies";
-import { AlertValidationError, saveOnboardingAlerts } from "@/modules/financial-management/petty-cash/server/onboarding-alerts";
-import { OnboardingReferenceValidation, saveOnboardingReference } from "@/modules/financial-management/petty-cash/server/onboarding-reference-commands";
-import { PostingSettingsValidation, saveOnboardingPostingSettings } from "@/modules/financial-management/petty-cash/server/onboarding-posting-settings";
-import { FundRequestValidation, writeOnboardingFund } from "@/modules/financial-management/petty-cash/server/onboarding-fund-request";
-import { OnboardingLookup, onboardingLookup } from "@/modules/financial-management/petty-cash/server/onboarding-lookups";
+import { onboardingCompanies } from "../../../../../../modules/financial-management/petty-cash/onboarding/server/onboarding-companies";
+import { AlertValidationError, saveOnboardingAlerts } from "../../../../../../modules/financial-management/petty-cash/onboarding/server/onboarding-alerts";
+import { OnboardingReferenceValidation, saveOnboardingReference } from "../../../../../../modules/financial-management/petty-cash/onboarding/server/onboarding-reference-commands";
+import { PostingSettingsValidation, saveOnboardingPostingSettings } from "../../../../../../modules/financial-management/petty-cash/onboarding/server/onboarding-posting-settings";
+import { FundRequestValidation, writeOnboardingFund } from "../../../../../../modules/financial-management/petty-cash/onboarding/server/onboarding-fund-request";
+import { OnboardingLookup, onboardingLookup } from "../../../../../../modules/financial-management/petty-cash/onboarding/server/onboarding-lookups";
 import {
   onboardingFund, onboardingFunds, onboardingMasterLinks, onboardingPayee, onboardingPayeeAccountOptions, onboardingPayees,
   onboardingReadiness, onboardingSettings, onboardingTaxRule, onboardingTaxRules,
-} from "@/modules/financial-management/petty-cash/server/onboarding-reference-reads";
-import { FundCommandError } from "@/modules/financial-management/petty-cash/server/fund-commands";
+} from "../../../../../../modules/financial-management/petty-cash/onboarding/server/onboarding-reference-reads";
+import { FundCommandError } from "../../../../../../modules/financial-management/petty-cash/onboarding/server/fund-commands";
 import { withDirectusPettyCashAccess } from "../../_directus-access";
 
 export const runtime = "nodejs";
@@ -82,9 +82,8 @@ async function forward(request: NextRequest, context: Context) {
       }, { status: failure.status, headers });
     }
   });
-  return withDirectusPettyCashAccess(request, "onboarding", async ({ context: access, activePersonnel }) => {
+  return withDirectusPettyCashAccess(request, "onboarding", async ({ context: access }) => {
     const headers = { "Cache-Control": "no-store" };
-    if (!activePersonnel) return NextResponse.json({ code: "ACCESS_DENIED", message: "Active personnel status is required." }, { status: 403, headers });
     const id = recordId === "submit" ? null : Number(recordId);
     if (id !== null && !Number.isSafeInteger(id)) return NextResponse.json({ code: "NOT_FOUND", message: "Unknown Onboarding resource." }, { status: 404, headers });
     try {

@@ -1,8 +1,8 @@
 import { jsPDF } from "jspdf";
-import { heading, table, finish, printMoney } from "../disbursement/_print";
-import { voucherCents } from "@/modules/financial-management/petty-cash/utils/voucherMoney";
-import { excludedAdjustments, exclusionLabel, includedAdjustments, varianceTotal } from "@/modules/financial-management/petty-cash/utils/replenishmentVariance";
-import type { ReplenishmentPreview, ReplenishmentRequest } from "@/modules/financial-management/petty-cash/replenishment-types";
+import { heading, table, finish, printMoney } from "./_print-kernel";
+import { voucherCents } from "../../../../../modules/financial-management/petty-cash/replenishment/utils/voucherMoney";
+import { excludedAdjustments, exclusionLabel, includedAdjustments, varianceTotal } from "../../../../../modules/financial-management/petty-cash/replenishment/utils/replenishmentVariance";
+import type { ReplenishmentPreview, ReplenishmentRequest } from "../../../../../modules/financial-management/petty-cash/replenishment/replenishment-types";
 export function replenishmentPdf(p: ReplenishmentPreview, r: ReplenishmentRequest | null, journals?: { original?: string; variance?: string; correction?: string }) {
   const doc = new jsPDF({ format: "a4", compress: true });
   const reference = `${r?.docNo || "DRAFT"} | ${p.fund.docNo} - ${p.fund.name} | ${p.date} | ${r?.state || "DRAFT"}`;

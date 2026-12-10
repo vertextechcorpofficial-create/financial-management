@@ -76,15 +76,15 @@ export function AssetDialog({ initial, portfolio, saving, onClose, onSave }: { i
     if (result.success && await onSave(result.data)) onClose();
     else setSaveError("Property was not saved. Review the notification and try again.");
   }
-  return <Dialog open onOpenChange={open => { if (!open && !saving) onClose(); }}>
-    <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl" onInteractOutside={e => e.preventDefault()}>
-      <DialogHeader className="shrink-0 border-b px-6 py-4 pr-12"><DialogTitle>{existing ? "Edit" : "Register"} {asset.kind}</DialogTitle><DialogDescription>{locked ? "Descriptive edits are allowed. Unlock the books before changing closed-period accounting facts." : "Record the acquisition and component details. Fields marked * are required."}</DialogDescription></DialogHeader>
+  return <><Dialog open onOpenChange={open => { if (!open && !saving) onClose(); }}>
+    <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-y-auto overscroll-contain p-0 sm:max-w-4xl" onInteractOutside={e => e.preventDefault()}>
+       <DialogHeader className="shrink-0 border-b px-6 py-4 pr-12"><DialogTitle>{existing ? "Edit" : "Register"} {asset.kind}</DialogTitle><DialogDescription>{locked ? "Descriptive edits are allowed. Unlock the books before changing closed-period accounting facts." : asset.kind === "building" ? "Record the building and component details. Fields marked * are required." : "Record the land acquisition and property details. Fields marked * are required."}</DialogDescription></DialogHeader>
       <ValidationContext.Provider value={errors}><form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={submit}>
-        <div className="max-h-[75vh] min-h-0 flex-1 overflow-y-auto px-6 py-4">
+        <div className="min-h-0 flex-1 px-6 py-4">
           <fieldset disabled={saving} className="space-y-5 disabled:opacity-70">
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Property name"><Input name="name" required maxLength={120} value={asset.name} onChange={e => update("name", e.target.value)} /></Field>
-              <Field label="Entity"><select name="entityId" required className={selectClass} value={asset.entityId} onChange={e => setAsset(a => ({ ...a, entityId: e.target.value, landId: "" }))}><option value="">Select company…</option>{portfolio.entities.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select></Field>
+               <Field label={asset.kind === "building" ? "Building name" : "Land name"}><Input name="name" required maxLength={120} value={asset.name} onChange={e => update("name", e.target.value)} /></Field>
+               <Field label="Entity"><select name="entityId" required className={selectClass} value={asset.entityId} onChange={e => setAsset(a => ({ ...a, entityId: e.target.value, landId: "" }))}><option value="">Select company…</option>{portfolio.entities.map((e, entityIndex) => <option key={`${e.id}-${entityIndex}`} value={e.id}>{e.name}</option>)}</select></Field>
               <Field label="Location"><Input name="location" required maxLength={120} value={asset.location} onChange={e => update("location", e.target.value)} /></Field>
               <Field label="Acquired month"><Input name="acquired" required type="month" min="1900-01" max="2199-12" value={asset.acquired} onChange={e => { const acquired = e.target.value; setAsset(a => ({ ...a, acquired, parts: a.parts.map(p => p.date === a.acquired ? { ...p, date: acquired } : p) })); }} /></Field>
                <Field label="Groups (comma separated)"><Input name="tags" required value={tags} onChange={e => setTags(e.target.value)} /></Field>
@@ -93,7 +93,7 @@ export function AssetDialog({ initial, portfolio, saving, onClose, onSave }: { i
                 <Field label="Projected annual growth (%)"><Input name="rate" required type="number" min={-50} max={100} step="0.01" value={numericValue(asset.rate)} onChange={e => update("rate", e.target.valueAsNumber)} /></Field>
                 <Field label="Projection method"><select name="growth" required className={selectClass} value={asset.growth} onChange={e => update("growth", e.target.value as Asset["growth"])}><option value="compound">Compound</option><option value="simple">Simple</option></select></Field>
               </> : <>
-                <Field label="Linked land"><select name="landId" className={selectClass} value={asset.landId} onChange={e => update("landId", e.target.value)}><option value="">No linked land</option>{portfolio.assets.filter(a => a.kind === "land" && a.entityId === asset.entityId).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>
+                 <Field label="Linked land"><select name="landId" className={selectClass} value={asset.landId} onChange={e => update("landId", e.target.value)}><option value="">No linked land</option>{portfolio.assets.filter(a => a.kind === "land" && a.entityId === asset.entityId).map((a, assetIndex) => <option key={`${a.id}-${assetIndex}`} value={a.id}>{a.name}</option>)}</select></Field>
                 <Field label="Depreciation method"><select name="method" required className={selectClass} value={asset.method} onChange={e => update("method", e.target.value as Asset["method"])}>{Object.entries(METHODS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
               </>}
             </div>
@@ -106,19 +106,19 @@ export function AssetDialog({ initial, portfolio, saving, onClose, onSave }: { i
                 update("parts", [...typicalParts(total, asset.acquired, portfolio.policies.componentSplit), ...improvements]);
               }}>Use typical split</Button></div>
               {errors.parts && <p className="text-xs text-destructive">{errors.parts}</p>}
-               {asset.parts.map((p, index) => <div key={p.id} className="grid items-end gap-3 rounded-md bg-muted/40 p-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_5rem_5rem_minmax(12rem,1.5fr)_2.25rem]">
+                {asset.parts.map((p, index) => <div key={`${p.id}-${index}`} className="grid items-end gap-3 rounded-md bg-muted/40 p-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_5rem_5rem_minmax(12rem,1.5fr)_2.25rem]">
                  <Field label="Name" labelClassName="min-h-10 flex items-end"><Input name={`parts.${index}.name`} required maxLength={120} value={p.name} onChange={e => updatePart(p.id, { name: e.target.value })} /></Field>
                  <Field label="Cost" labelClassName="min-h-10 flex items-end"><Input name={`parts.${index}.cost`} required inputMode="decimal" value={editingCosts[p.id] ?? moneyInput(p.cost)} onFocus={() => setEditingCosts(values => ({ ...values, [p.id]: Number.isFinite(p.cost) ? String(p.cost) : "" }))} onChange={e => { const raw = e.target.value; setEditingCosts(values => ({ ...values, [p.id]: raw })); const parsed = Number(raw.replace(/,/g, "")); if (raw.trim() === "" || Number.isFinite(parsed)) updatePart(p.id, { cost: raw.trim() === "" ? 0 : parsed }); }} onBlur={() => { const parsed = Number((editingCosts[p.id] ?? "").replace(/,/g, "")); updatePart(p.id, { cost: Number.isFinite(parsed) ? parsed : 0 }); setEditingCosts(values => { const next = { ...values }; delete next[p.id]; return next; }); }} /></Field>
                  <Field label="Life (years)" labelClassName="min-h-10 flex items-end"><Input name={`parts.${index}.life`} required type="number" min={1} max={100} value={numericValue(p.life)} onChange={e => updatePart(p.id, { life: e.target.valueAsNumber })} /></Field>
                  <Field label="Salvage (%)" labelClassName="min-h-10 flex items-end"><Input name={`parts.${index}.salvage`} required type="number" min={0} max={100} step="0.01" value={numericValue(p.salvage)} onChange={e => updatePart(p.id, { salvage: e.target.valueAsNumber })} /></Field>
-                 <Field label="In-service month" labelClassName="min-h-10 flex items-end"><Input name={`parts.${index}.date`} required className="min-w-[12rem]" type="month" min={asset.acquired} max="2199-12" value={p.date} onChange={e => updatePart(p.id, { date: e.target.value })} /></Field>
+                  <Field label="In-service month" labelClassName="min-h-10 flex items-end">{p.date === asset.acquired && !asset.events.some(event => event.improvementId === p.id) ? <p className="flex h-9 items-center rounded-md border bg-muted px-3 text-sm text-muted-foreground">Inherited from building</p> : <Input name={`parts.${index}.date`} required className="min-w-[12rem]" type="month" min={asset.acquired} max="2199-12" value={p.date} onChange={e => updatePart(p.id, { date: e.target.value })} />}</Field>
                  <Button type="button" variant="outline" size="icon" className="self-end" disabled={asset.parts.length === 1} onClick={() => update("parts", asset.parts.filter(x => x.id !== p.id))}><Trash2 className="size-4" /><span className="sr-only">Remove {p.name}</span></Button>
               </div>)}
               <Button type="button" variant="outline" size="sm" disabled={asset.parts.length >= 100} onClick={() => update("parts", [...asset.parts, { id: newLedgerId(), name: "New component", cost: 0, life: 10, salvage: 0, date: asset.acquired }])}><Plus className="size-4" />Add component</Button>
             </section>}
             <section className="space-y-3"><h3 className="text-sm font-semibold">Property details</h3><div className="grid gap-4 sm:grid-cols-2">
-              {(asset.kind === "land" ? LAND_DETAILS : BUILDING_DETAILS).map(([key, label]) => <Field key={key} label={label}>{DETAIL_OPTIONS[key]
-                ? <select name={`details.${key}`} className={selectClass} value={asset.details[key] ?? ""} onChange={e => update("details", { ...asset.details, [key]: e.target.value })}><option value="">Select…</option>{DETAIL_OPTIONS[key].map(option => <option key={option}>{option}</option>)}</select>
+               {(asset.kind === "land" ? LAND_DETAILS : BUILDING_DETAILS).map(([key, label]) => <Field key={key} label={label}>{DETAIL_OPTIONS[key]
+                 ? <select name={`details.${key}`} className={selectClass} value={asset.details[key] ?? ""} onChange={e => update("details", { ...asset.details, [key]: e.target.value })}><option value="">Select…</option>{DETAIL_OPTIONS[key].map((option, optionIndex) => <option key={`${key}-${option}-${optionIndex}`}>{option}</option>)}</select>
                 : <Input name={`details.${key}`} required={requiredDetailKeys.includes(key)} type={numericDetailKeys.includes(key) ? "number" : "text"} min={key === "yearBuilt" ? 1800 : key === "storeys" ? 1 : requiredDetailKeys.includes(key) ? 0.000001 : 0} max={key === "yearBuilt" ? new Date().getFullYear() + 5 : undefined} step={key === "storeys" || key === "yearBuilt" ? 1 : "any"} maxLength={240} value={asset.details[key] ?? ""} onChange={e => update("details", { ...asset.details, [key]: e.target.value })} />}</Field>)}
             </div></section>
             <Field label="Notes"><Textarea name="notes" maxLength={2000} value={asset.notes} onChange={e => update("notes", e.target.value)} /></Field>
@@ -129,6 +129,6 @@ export function AssetDialog({ initial, portfolio, saving, onClose, onSave }: { i
           <DialogFooter><Button type="button" variant="outline" disabled={saving} onClick={onClose}>Cancel</Button><Button type="submit" disabled={saving || (!existing && closedAcquisition)}>{saving ? "Saving…" : "Save property"}</Button></DialogFooter>
         </div>
       </form></ValidationContext.Provider>{confirmation}
-    </DialogContent>
-  </Dialog>;
+     </DialogContent>
+  </Dialog>{confirmation}</>;
 }

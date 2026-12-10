@@ -1,15 +1,15 @@
 import { NextRequest } from "next/server";
 import { fileError, readPrivatePettyCashFile, removeVoucherFile, uploadVoucherFile } from "../_files";
 import { withDirectusPettyCashAccess } from "../../_directus-access";
-import { disbursementFunds, readyVoucherAttachment, savedVoucher, voucherDraftPage, voucherWorkflow } from "@/modules/financial-management/petty-cash/server/voucher-reads";
-import { voucherLookup } from "@/modules/financial-management/petty-cash/server/voucher-lookups";
-import { runVoucherFileCommand, voucherFileMetadata } from "@/modules/financial-management/petty-cash/server/voucher-file-command";
-import { previewVoucher, VoucherValidationError } from "@/modules/financial-management/petty-cash/server/voucher-preview";
-import { discardVoucher } from "@/modules/financial-management/petty-cash/server/voucher-discard";
-import { saveVoucherDraft } from "@/modules/financial-management/petty-cash/server/voucher-draft";
-import { voucherPrintList, voucherRegister } from "@/modules/financial-management/petty-cash/server/voucher-queues";
-import { decideVoucher, type VoucherAction } from "@/modules/financial-management/petty-cash/server/voucher-decision-command";
-import { FundCommandError } from "@/modules/financial-management/petty-cash/server/fund-commands";
+import { disbursementFunds, readyVoucherAttachment, savedVoucher, voucherDraftPage, voucherWorkflow } from "../../../../../../modules/financial-management/petty-cash/disbursement/server/voucher-reads";
+import { voucherLookup } from "../../../../../../modules/financial-management/petty-cash/disbursement/server/voucher-lookups";
+import { runVoucherFileCommand, voucherFileMetadata } from "../../../../../../modules/financial-management/petty-cash/disbursement/server/voucher-file-command";
+import { previewVoucher, VoucherValidationError } from "../../../../../../modules/financial-management/petty-cash/disbursement/server/voucher-preview";
+import { discardVoucher } from "../../../../../../modules/financial-management/petty-cash/disbursement/server/voucher-discard";
+import { saveVoucherDraft } from "../../../../../../modules/financial-management/petty-cash/disbursement/server/voucher-draft";
+import { voucherPrintList, voucherRegister } from "../../../../../../modules/financial-management/petty-cash/disbursement/server/voucher-queues";
+import { decideVoucher, type VoucherAction } from "../../../../../../modules/financial-management/petty-cash/disbursement/server/voucher-decision-command";
+import { FundCommandError } from "../../../../../../modules/financial-management/petty-cash/disbursement/server/fund-commands";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ resource: string[] }> };
@@ -31,8 +31,7 @@ async function forward(request: NextRequest, { params }: Context) {
   const list = parts.length === 1 && ["register", "approvals", "print-list"].includes(parts[0]);
   if (method === "GET" && (collection || lookup || workflow || list || voucher && (parts.length === 2 || parts.length === 4 && parts[2] === "attachments" && id(parts[3])))) {
     const workspace = list && parts[0] === "approvals" ? "disbursement-approval" : "disbursement";
-    return withDirectusPettyCashAccess(request, workspace, async ({ context, activePersonnel }) => {
-      if (!activePersonnel) return fileError("Active personnel status is required to access voucher drafts.", 403);
+    return withDirectusPettyCashAccess(request, workspace, async ({ context }) => {
       try {
         if (parts[0] === "funds") return await disbursementFunds(request.signal);
         if (collection) return await voucherDraftPage(request.nextUrl.searchParams, request.signal);
@@ -49,8 +48,7 @@ async function forward(request: NextRequest, { params }: Context) {
   if (voucher && parts[2] === "attachments") {
     if (method !== "POST" || !(parts.length === 3 || parts.length === 5 && id(parts[3]) && parts[4] === "remove"))
       return fileError("This attachment action is unavailable.", 404);
-    return withDirectusPettyCashAccess(request, "disbursement", async ({ context, activePersonnel }) => {
-      if (!activePersonnel) return fileError("Active personnel status is required to change voucher attachments.", 403);
+    return withDirectusPettyCashAccess(request, "disbursement", async ({ context }) => {
       const backend = async (path: string, init?: RequestInit) => {
         const [, , , , target, action] = path.split("/");
         try {
@@ -75,8 +73,7 @@ async function forward(request: NextRequest, { params }: Context) {
   const createDraft = method === "POST" && parts.length === 2 && parts[0] === "vouchers" && parts[1] === "drafts";
   const updateDraft = method === "PUT" && voucher && parts.length === 3 && parts[2] === "draft";
   if (method === "POST" && (preview || discard) || createDraft || updateDraft) {
-    return withDirectusPettyCashAccess(request, "disbursement", async ({ context, activePersonnel }) => {
-      if (!activePersonnel) return fileError("Active personnel status is required to prepare a voucher.", 403);
+    return withDirectusPettyCashAccess(request, "disbursement", async ({ context }) => {
       let input: unknown;
       try { input = await request.json(); } catch { return fileError("Send a valid JSON document.", 400); }
       try {
@@ -91,8 +88,7 @@ async function forward(request: NextRequest, { params }: Context) {
   if (!validWrite) return fileError("Unknown voucher resource or action.", 404);
   const action = parts[2] as VoucherAction;
   const workspace = action === "approve" || action === "reject" ? "disbursement-approval" : "disbursement";
-  return withDirectusPettyCashAccess(request, workspace, async ({ context, activePersonnel }) => {
-    if (!activePersonnel) return fileError("Active personnel status is required to change a voucher.", 403);
+  return withDirectusPettyCashAccess(request, workspace, async ({ context }) => {
     let body: unknown;
     try { body = await request.json(); } catch { return fileError("Send a valid JSON document.", 400); }
     try { return await decideVoucher(parts[1], action, body, context.actorId, request.signal); }
