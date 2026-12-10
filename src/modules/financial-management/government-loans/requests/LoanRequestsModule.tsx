@@ -2,8 +2,8 @@
 
 import { useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
-import { useEffect, useState, type ComponentType } from "react";
-import { CheckCircle2, Clock3, FileText, Plus, RotateCcw, Search, SearchX } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Plus, Search, SearchX } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { dateTime, peso } from "@/modules/financial-management/cooperative/members/format";
-import { EmptyState, MetricButton, MetricCard, MetricCardsSkeleton, DetailSkeleton, PersonAvatar, StatusChip, TableRowsSkeleton } from "../components/ui";
+import { EmptyState, DetailSkeleton, PersonAvatar, StatusChip, TableRowsSkeleton } from "../components/ui";
 import { employeeRequestApi, staffRequestApi } from "./request-api";
 import {
   applicationPageSizes, requestSorts, requestStatusLabels, requestViews,
@@ -70,16 +70,6 @@ function LoadError({ message, retry }: { message: string; retry: () => void }) {
   return <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
     <span className="min-w-0 flex-1">{message}</span><Button type="button" variant="outline" size="sm" onClick={retry}>Retry</Button>
   </div>;
-}
-
-function SummaryCard({ label, value, active, onClick, icon, tone, ringClass, detail }: {
-  label: string; value: number; active: boolean; onClick: () => void;
-  icon: ComponentType<{ className?: string }>; tone: "emerald" | "sky" | "amber" | "rose" | "slate";
-  ringClass: string; detail: string;
-}) {
-  return <MetricButton active={active} onClick={onClick} label={label} ringClass={ringClass}>
-    <MetricCard icon={icon} label={label} value={value} detail={detail} tone={tone} />
-  </MetricButton>;
 }
 
 function SortHeader({ label, sortKey, sort, direction, align, onSort }: {
@@ -249,7 +239,6 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
       </div>}
   </div>;
 
-  const summaryActive = (nextView: RequestView, status: string) => view === nextView && filters.status === status;
   const dateLabel = view === "in-progress" ? "Filed" : "Last updated";
 
   return <div className="space-y-4">
@@ -263,26 +252,6 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
       <Button type="button" onClick={() => setSelected("new")}><Plus /> {applicant ? "Apply for a loan" : "New request"}</Button>
     </header>
     {agencyError}
-
-    {summary ? <section aria-label="Request queue summary" className="space-y-2">
-      <p className="text-xs font-medium text-muted-foreground">Queue overview</p>
-      <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
-        <SummaryCard label="Drafts" value={summary.DRAFT} active={summaryActive("drafts", "")} onClick={() => changeView("drafts")}
-          icon={FileText} tone="amber" ringClass="ring-amber-500/40" detail="Unfinished requests" />
-        <SummaryCard label="Awaiting approval" value={summary.REQUESTED} active={summaryActive("in-progress", "REQUESTED")}
-          icon={Clock3} tone="sky" ringClass="ring-sky-500/40" detail="Waiting for a decision"
-          onClick={() => { setView("in-progress"); setFilters(previous => ({ ...previous, status: "REQUESTED" })); setPage(1); setSort("filed"); }} />
-        <SummaryCard label="Approved · awaiting agency" value={summary.APPROVED} active={summaryActive("in-progress", "APPROVED")}
-          icon={CheckCircle2} tone="emerald" ringClass="ring-emerald-500/40" detail="Waiting for agency approval"
-          onClick={() => { setView("in-progress"); setFilters(previous => ({ ...previous, status: "APPROVED" })); setPage(1); setSort("filed"); }} />
-        <SummaryCard label="Returned for correction" value={summary.RETURNED} active={summaryActive("decided", "RETURNED")}
-          icon={RotateCcw} tone="rose" ringClass="ring-rose-500/40" detail="Needs correction"
-          onClick={() => { setView("decided"); setFilters(previous => ({ ...previous, status: "RETURNED" })); setPage(1); setSort("updated"); }} />
-      </div>
-    </section> : !loaded?.error ? <div className="space-y-2" aria-busy="true">
-      <p className="text-xs font-medium text-muted-foreground">Queue overview</p>
-      <MetricCardsSkeleton />
-    </div> : null}
 
     <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Loan request view">
       {(Object.keys(requestViews) as RequestView[]).map(item => <Button key={item} type="button" size="sm"
