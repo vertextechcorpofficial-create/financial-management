@@ -20,6 +20,7 @@ import { reverseFinancialEntry } from "./financial-reversal.mjs";
 import { applyMasterCommand, applyPrices } from "./master-data.mjs";
 import { annualEvidenceFingerprint } from "./annual-evidence.mjs";
 import { buildCashEntry } from "../cash-commands.ts";
+import { rateEffectiveOn } from "../rates.ts";
 const clone = value => structuredClone(value);
 const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const fail = message => { throw new StateEngineError(message); };
@@ -32,6 +33,17 @@ const cents = value => {
 };
 const amount = value => cents(value) / 100;
 const key = value => typeof value === "string" && value.trim().length > 0 && value.length <= 200;
+const proofUuid = value => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+const emptyReviewEvidence = () => Array.from({ length: 5 }, () => ({ note: "", reference: "" }));
+function reviewEvidence(value) {
+  if (value === undefined) return emptyReviewEvidence();
+  if (!Array.isArray(value) || value.length !== 5) fail("Annual review evidence requires five items.");
+  return value.map(item => {
+    if (!isObject(item) || typeof item.note !== "string" || typeof item.reference !== "string" ||
+        (item.snapshot !== undefined && typeof item.snapshot !== "string") || item.note.trim().length > 500 || item.reference.trim().length > 200 || String(item.snapshot ?? "").trim().length > 1000) fail("Annual review evidence is invalid.");
+    return { note: item.note.trim(), reference: item.reference.trim(), snapshot: String(item.snapshot ?? "").trim() };
+  });
+}
 
 export class StateEngineError extends Error {
   constructor(message, code = "invalid-command") { super(message); this.name = "StateEngineError"; this.code = code; }
@@ -175,8 +187,8 @@ function cashEntry(state, input) {
     case "fee": addLine(lines, "5100", value, 0); addLine(lines, account, 0, value); break;
     case "interest": case "dividend": {
       const policy = register(state, "policy", {});
-      const rate = input.fwtRate ?? (type === "interest" ? Number(policy.intFwt ?? policy.interestFwt ?? 20) : Number(policy.divFwt ?? 0)); if (!Number.isFinite(rate) || rate < 0 || rate > 100) fail("Invalid withholding rate.");
-      const tax = amount(value * rate / 100); Object.assign(data, { gross: value, fwt: tax, net: value - tax, rate });
+      const rate = input.fwtRate ?? (type === "interest" ? rateEffectiveOn(policy, "intFwt", input.date) : rateEffectiveOn(policy, "divFwt", input.date)); if (!Number.isFinite(rate) || rate < 0 || rate > 100) fail("Invalid withholding rate.");
+      const tax = amount(value * rate / 100); Object.assign(data, { gross: value, fwt: tax, net: value - tax, rate, rateEffectiveDate: input.date });
       addLine(lines, account, value - tax, 0); addLine(lines, "5300", tax, 0, input.sym ?? ""); addLine(lines, type === "interest" ? "4010" : "4000", 0, value, input.sym ?? ""); break;
     }
     case "taxpay":
@@ -189,7 +201,7 @@ function cashEntry(state, input) {
     case "accrueDividend": case "accrueInterest": addLine(lines, type === "accrueDividend" ? "1200" : "1210", value, 0, input.commandId ?? ""); addLine(lines, type === "accrueDividend" ? "4000" : "4010", 0, value, input.sym ?? ""); data.payDate = input.payDate ?? null; break;
     case "collectIncome": {
       const policy = register(state, "policy", {});
-      const entry = buildCashEntry(state.journal, [...closedMonths(state)], { ...input, memo: input.memo ?? "" }, `${input.commandId}:entry`, Number(policy.intFwt ?? policy.interestFwt ?? 20), Number(policy.divFwt ?? 0));
+      const entry = buildCashEntry(state.journal, [...closedMonths(state)], { ...input, memo: input.memo ?? "" }, `${input.commandId}:entry`, policy);
       entry.data.commandId = input.commandId;
       return entry;
     }
@@ -235,7 +247,7 @@ function simpleEntry(state, input, type, lines, data = {}) { assertPostingDate(s
 
 function applyPeriod(state, input, actor) {
   const month = input.month ?? input.month_start; if (!monthOK(month) || !["accrue", "close", "reopen"].includes(input.type)) fail("Invalid period command.");
-  const currentMonth = new Date().toISOString().slice(0, 7);
+   const currentMonth = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit" }).format(new Date());
   if (input.type !== "reopen" && month >= currentMonth) fail("The month has not ended.");
   const index = state.periods.findIndex(row => String(row.month_start).slice(0, 7) === month), current = clone(state.periods[index] ?? { month_start: `${month}-01`, closed_at: null });
   const periods = clone(state.periods), event = { id: state.periodEvents.length + 1, month, actor, commandId: input.commandId ?? null, action: input.type, entryId: null, reason: input.reason?.trim() ?? null, occurredAt: new Date().toISOString() };
@@ -310,7 +322,14 @@ function applyPeriod(state, input, actor) {
 }
 
 function applyRecon(state, input, actor) {
-  const month = input.month ?? String(input.month_start ?? "").slice(0, 7); if (!monthOK(month) || !["draft", "sign", "reopen"].includes(input.type)) fail("Invalid reconciliation request.");
+   const month = input.month ?? String(input.month_start ?? "").slice(0, 7); if (!monthOK(month) || !["draft", "sign", "reopen"].includes(input.type)) fail("Invalid reconciliation request.");
+   const currentMonth = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit" }).format(new Date());
+   if (month > currentMonth || (input.type === "sign" && month === currentMonth)) fail("Sign-off requires a completed month; future drafts are not allowed.");
+   const statement = input.statement ?? {};
+   if (input.type === "draft") {
+     if (!isObject(statement)) fail("Invalid reconciliation statement.");
+     if (statement.adjustments != null && (typeof statement.adjustments !== "object" || Object.values(statement.adjustments).some(value => typeof value !== "string" || value.length > 200))) fail("Adjustment references must be at most 200 characters.");
+   }
   if (state.periods.some(row => String(row.month_start).slice(0, 7) === month && (row.closed_at || row.closedAt))) fail("This month is closed.");
   if (state.registers.recons?.[month]?.at) fail("This month already has a historical signed snapshot.");
   const recons = clone(state.recons), index = recons.findIndex(row => String(row.month_start ?? row.month).slice(0, 7) === month), old = index < 0 ? null : recons[index];
@@ -324,7 +343,22 @@ function applyRecon(state, input, actor) {
     const error = reconciliationApprovalError(month, state.journal, state.registers.lots ?? [], old.payload);
     if (error) fail(error);
   }
-  const next = { ...(old ?? {}), month_start: `${month}-01`, revision: Number(input.revision ?? 0) + 1, prepared_by: input.type === "draft" ? actor : old.prepared_by, approved_by: input.type === "sign" ? actor : null, signed_at: input.type === "sign" ? new Date().toISOString() : null, payload: input.type === "draft" ? input.statement ?? null : old?.payload ?? null };
+   let nextPayload = input.type === "draft" ? clone(statement) : clone(old?.payload ?? null);
+   if (input.type === "draft") {
+     const evidenceFileId = statement.evidenceFileId ?? old?.payload?.evidenceFileId;
+     const evidenceFile = statement.evidenceFile ?? old?.payload?.evidenceFile;
+     if (evidenceFileId !== undefined || evidenceFile !== undefined) {
+       if (!proofUuid(evidenceFileId) || !isObject(evidenceFile) || evidenceFile.id !== evidenceFileId ||
+           typeof evidenceFile.filename !== "string" || !evidenceFile.filename.trim() || evidenceFile.filename.length > 255 ||
+           !["application/pdf", "image/jpeg", "image/png"].includes(evidenceFile.type) ||
+           !Number.isSafeInteger(evidenceFile.size) || evidenceFile.size < 1 || evidenceFile.size > 1024 * 1024) {
+         fail("Upload verified reconciliation evidence before saving the statement.");
+       }
+       nextPayload.evidenceFileId = evidenceFileId;
+       nextPayload.evidenceFile = { id: evidenceFile.id, filename: evidenceFile.filename, type: evidenceFile.type, size: evidenceFile.size };
+     }
+   }
+   const next = { ...(old ?? {}), month_start: `${month}-01`, revision: Number(input.revision ?? 0) + 1, prepared_by: input.type === "draft" ? actor : old.prepared_by, approved_by: input.type === "sign" ? actor : null, signed_at: input.type === "sign" ? new Date().toISOString() : null, payload: nextPayload };
   if (input.type === "reopen") Object.assign(next, { prepared_by: actor, approved_by: null, signed_at: null, reason: input.reason.trim() });
   if (index < 0) recons.push(next); else recons[index] = next;
   const event = { id: state.reconciliationEvents.length + 1, month_start: `${month}-01`, actor, commandId: input.commandId ?? null, revision: next.revision, action: input.type, before_state: old, after_state: next };
@@ -339,6 +373,7 @@ function applyAnnual(state, input, actor) {
   const history = state.annualReviewEvents.filter(row => row.fiscal_start === fiscalStart), latest = history.at(-1); const revision = Number(input.revision ?? 0);
   if (!Number.isSafeInteger(revision) || revision < 0) fail("Invalid annual review request.");
   if (Number(latest?.revision ?? 0) !== revision) fail("The review changed. Refresh before continuing.");
+  const evidence = input.type === "draft" ? reviewEvidence(input.evidence) : reviewEvidence(latest?.evidence);
   if (input.type === "draft" && (!Array.isArray(input.checks) || input.checks.length !== 5 || !input.checks.every(value => typeof value === "boolean") || latest?.action === "sign")) fail("Reopen the signed review before editing its checklist.");
   if (input.type === "sign" && (!latest || latest.action === "sign" || !Array.isArray(latest.checks) || latest.checks.length !== 5 || !latest.checks.every(value => value === true))) fail("Complete the saved checklist before approval.");
   if (input.type === "sign") {
@@ -348,8 +383,8 @@ function applyAnnual(state, input, actor) {
     if (today < end.toISOString().slice(0, 10)) fail("The financial year has not ended.");
     if (latest.evidenceFingerprint !== annualEvidenceFingerprint(state)) fail("Annual review evidence changed. Save a fresh checklist before signing.");
   }
-  if (input.type === "reopen" && (latest?.action !== "sign" || typeof input.reason !== "string" || !input.reason.trim() || input.reason.trim().length > 500)) fail("Select a signed review and enter a reason.");
-  const event = { id: state.annualReviewEvents.length + 1, fiscal_start: fiscalStart, revision: revision + 1, actor, commandId: input.commandId ?? null, prepared_by: input.type === "sign" ? latest.prepared_by : actor, action: input.type, checks: input.type === "draft" ? input.checks : latest.checks, evidenceFingerprint: annualEvidenceFingerprint(state), reason: input.type === "reopen" ? input.reason.trim() : null, occurred_at: new Date().toISOString() };
+  if (input.type === "reopen" && (!latest || latest.action === "reopen" || typeof input.reason !== "string" || input.reason.trim().length < 10 || input.reason.trim().length > 500)) fail("Select a saved review and enter a reason of at least 10 characters.");
+  const event = { id: state.annualReviewEvents.length + 1, fiscal_start: fiscalStart, revision: revision + 1, actor, commandId: input.commandId ?? null, prepared_by: input.type === "sign" ? latest.prepared_by : actor, action: input.type, checks: input.type === "draft" ? input.checks : latest.checks, evidence, evidenceFingerprint: annualEvidenceFingerprint(state), reason: input.type === "reopen" ? input.reason.trim() : null, occurred_at: new Date().toISOString() };
   return { state: { ...state, annualReviewEvents: [...state.annualReviewEvents, event] }, result: { ok: true, revision: event.revision } };
 }
 
@@ -379,8 +414,10 @@ function applyDocument(state, input, actor, cgt) {
   if (!target || (cgt ? !target.data?.taxForm : target.type !== "donation")) fail("Journal entry does not have the required tax treatment.");
   if (target.reversedBy || state.journal.some(row => row.data?.reverses === target.id)) fail("This entry has been reversed.");
   if (input.status !== undefined && !["reference-only", "filed-manually"].includes(input.status)) fail("Invalid filing status.");
-  if (!key(input.reference) || (input.status === "filed-manually" && (!dateOK(input.filedOn) || !key(input.receiptReference) || !key(input.evidenceFileId)))) fail("A manual filing requires a valid filing date, receipt reference and evidence file upload.");
-  if (input.status === "filed-manually" && input.filedOn < target.date) fail("The filing date cannot precede the transaction.");
+   if (!key(input.reference) || (input.status === "filed-manually" && (!dateOK(input.filedOn) || !key(input.receiptReference) || !key(input.evidenceFileId)))) fail("A manual filing requires a valid filing date, receipt reference and evidence file upload.");
+   if (input.status === "filed-manually" && input.filedOn < target.date) fail("The filing date cannot precede the transaction.");
+   const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+   if (input.status === "filed-manually" && input.filedOn > today) fail("The filing date cannot be in the future.");
   if (input.status === "filed-manually" && input.evidenceFile?.id !== input.evidenceFileId) fail("Upload server-verified filing evidence before marking filed.");
   const audit = { id: state.auditEvents.length + 1, entry_id: target.id, actor, commandId: input.commandId, action: cgt ? "cgt_filing" : "gift_document", after_state: { form: target.data?.taxForm ?? "Donation documents", journalNo: target.no, reference: input.reference.trim(), status: input.status ?? "reference-only", filedOn: input.filedOn ?? null, receiptReference: input.receiptReference ?? null, evidenceReference: input.evidenceReference ?? null, evidenceFileId: input.evidenceFileId ?? null, documents: input.documents ?? {} }, occurred_at: new Date().toISOString() };
   if (input.evidenceFile) audit.after_state.evidenceFile = clone(input.evidenceFile);
@@ -487,10 +524,11 @@ function capitalTransfer(state, input, actor) {
     fail("Enter unique certificate numbers for the buyer and any remaining shares.");
   }
   const corp = register(state, "corp", {}), policy = register(state, "policy", {});
-  if (!Number.isFinite(Number(corp.par)) || !Number.isFinite(Number(policy.dstTransfer)) || policy.dstTransfer < 0 || policy.dstTransfer > 100) fail("Invalid transfer tax settings.");
+  const dstRate = rateEffectiveOn(policy, "dstTransfer", input.date);
+  if (!Number.isFinite(Number(corp.par)) || dstRate < 0 || dstRate > 100) fail("Invalid transfer tax settings.");
   const id = input.commandId, after = { id, date: input.date, fromId: owner, toId: input.toId, shares: input.shares, price: input.price ?? null,
     carRef: input.carRef.trim(), deedRef: input.deedRef?.trim() ?? "", sourceCertId: sources[0].id, sourceCertIds: ids, surrendered: sources.map(cert => cert.no),
-    newCerts, dstSeller: amount(input.shares * Number(corp.par) * Number(policy.dstTransfer) / 100), recordedAt: new Date().toISOString() };
+    newCerts, dstSeller: amount(input.shares * Number(corp.par) * dstRate / 100), dstRate, rateEffectiveDate: input.date, recordedAt: new Date().toISOString() };
   const created = [{ id, no: input.buyerNo, holderId: input.toId, shares: input.shares, date: input.date, source: "transfer", transferId: id }];
   if (remaining) created.push({ id: `${id}-balance`, no: input.balanceNo, holderId: owner, shares: remaining, date: input.date, source: "transfer", transferId: id });
   const nextCerts = [...certs.map(cert => ids.includes(cert.id) ? { ...cert, cancelledAt: input.date, cancelledBy: id,
@@ -529,7 +567,7 @@ function capitalDividend(state, input, actor) {
     let cash = 0, tax = 0;
     const payments = record.allocations.map(allocation => {
       const holder = holders.find(row => row.id === allocation.holderId); if (!holder) fail("A stockholder is missing from the register.");
-      const rate = holder.type === "domestic" ? 0 : holder.type === "individual" ? Number(policy.divWhtInd) : ["nonresident", "nrfc", "nra"].includes(holder.type) ? Number(policy.divWhtNr) : NaN;
+      const rate = holder.type === "domestic" ? 0 : holder.type === "individual" ? rateEffectiveOn(policy, "divWhtInd", input.date) : ["nonresident", "nrfc", "nra"].includes(holder.type) ? rateEffectiveOn(policy, "divWhtNr", input.date) : NaN;
       if (!Number.isFinite(rate) || rate < 0 || rate > 100) fail("A stockholder has no supported withholding classification.");
       const gross = cents(allocation.gross), withheld = Math.round(gross * rate / 100); let remainder = gross - withheld, offsets = [];
       for (const sub of subs.filter(row => row.holderId === holder.id && !row.cancelled && row.callDue && row.callDue <= input.date).sort((a, b) => a.id.localeCompare(b.id))) {
@@ -585,7 +623,7 @@ function applyCgtReconcile(state, input, actor) {
   const gains = state.journal.filter(row => !reversed.has(row.id) && row.type === "sell" && row.data?.taxClass === "unlisted" && row.data?.acctType === "Taxable" && row.date >= fyStart && row.date <= end && row.date <= input.date)
     .reduce((sum, row) => sum + cents(Number(row.data.gain ?? 0)), 0);
   const booked = balance(state.journal.filter(row => row.data?.cgtFiscalStart === fyStart && row.type !== "closing" && !row.data?.periodClose), "5320", undefined, input.date);
-  const due = cents(Math.max(0, gains / 100) * Number(policy.cgtUnlisted) / 100), delta = due - booked;
+    const due = cents(Math.max(0, gains / 100) * rateEffectiveOn(policy, "cgtUnlisted", input.date) / 100), delta = due - booked;
   if (!delta) fail("No capital gains tax adjustment is due.");
   const value = Math.abs(delta) / 100, dueDate = new Date(`${end}T00:00:00Z`); dueDate.setUTCMonth(dueDate.getUTCMonth() + 4, 15);
   const data = { cgtFiscalStart: fyStart, cgtFiscalEnd: end, taxForm: "1707-A", taxDue: dueDate.toISOString().slice(0, 10), gain: gains / 100, booked: booked / 100, assessment: due / 100, delta: delta / 100, cgtReconcile: true };
@@ -680,7 +718,7 @@ export function applyLedgerCommand(state, command) {
       if (!fund.isDAF || recipient.isDAF || fund.id === recipient.id || !(input.amount > 0) || cents(input.amount) / 100 !== input.amount) fail("Enter a valid pooled fund, recipient, and grant amount.");
       if ([input.date, ...grants.filter(row => row.dafId === fund.id && row.date > input.date).map(row => row.date)].some(day =>
         input.amount > pooledBalance(state.journal, grants, fund.id, day))) fail("Grant exceeds the available pooled-fund balance on this or a later grant date.");
-      const grant = { id: commandId, date: input.date, dafId: fund.id, toId: recipient.id, amount: input.amount };
+      const grant = { id: commandId, date: input.date, dafId: fund.id, toId: recipient.id, amount: input.amount, memo: String(input.memo ?? "").trim().slice(0, 500) };
       transitioned = { ...state, registers: { ...state.registers, grants: [...grants, grant] }, auditEvents: capitalAudit(state, actor, input, "pooled_grant", grant) };
       result = { ok: true, id: commandId };
     }

@@ -1,5 +1,6 @@
 import { balance, centavos } from "./ledger.js";
 import { assertFutureBalances, validPostingDate } from "./financial-engine.mjs";
+import { rateEffectiveOn } from "./rates.js";
 export function donorTaxBalance(entries, year, through, policy) {
     if (!Number.isFinite(policy.donorRate) || policy.donorRate < 0 || policy.donorRate > 100 ||
         !Number.isFinite(policy.donorExempt) || policy.donorExempt < 0)
@@ -10,9 +11,17 @@ export function donorTaxBalance(entries, year, through, policy) {
         .reduce((sum, entry) => sum + centavos(Number(entry.data.amount)), 0);
     const booked = centavos(balance(entries.filter(row => row.type !== "closing" && !row.data.periodClose &&
         (row.data.taxYear ?? row.date.slice(0, 4)) === year), "5330", undefined, through));
-    return { taxable, booked, due: taxOn(taxable, policy) };
+    let cumulative = 0;
+    let due = 0;
+    for (const entry of entries.filter(row => row.type === "donation" && row.date.startsWith(year) && row.date <= through &&
+        row.data.exempt === false && !reversed.has(row.id)).sort((a, b) => a.date.localeCompare(b.date) || a.no - b.no)) {
+        const before = Math.max(0, cumulative - centavos(policy.donorExempt));
+        cumulative += centavos(Number(entry.data.amount));
+        const after = Math.max(0, cumulative - centavos(policy.donorExempt));
+        due += Math.round((after - before) * rateEffectiveOn(policy, "donorRate", entry.date) / 100);
+    }
+    return { taxable, booked, due };
 }
-const taxOn = (base, policy) => centavos(Math.max(0, base / 100 - policy.donorExempt) * policy.donorRate / 100);
 export function vetDonee(charity, date) {
     if (!charity || charity.inactive || charity.active === false)
         throw new Error("Select an active registered organization.");
@@ -41,11 +50,15 @@ export function buildCashDonation(entries, closed, command, id, organization, po
     if (!securities && amount > balance(entries, account, undefined, date))
         throw new Error("Payment exceeds the cash account balance.");
     const exempt = charity.donee === "government" || (charity.donee === "accredited" &&
-        Number.isFinite(charity.expenseRatio) && charity.expenseRatio >= 0 && charity.expenseRatio <= 30);
+        typeof charity.expenseRatio === "number" && Number.isFinite(charity.expenseRatio) && charity.expenseRatio >= 0 && charity.expenseRatio <= 30);
     const taxYear = date.slice(0, 4);
     const prior = donorTaxBalance(entries, taxYear, date, policy);
-    const annualTax = taxOn(prior.taxable + (exempt ? 0 : centavos(amount)), policy);
-    const donorTax = exempt ? 0 : (annualTax - prior.due) / 100;
+    const donorRate = rateEffectiveOn(policy, "donorRate", date);
+    const projected = exempt ? prior.due : donorTaxBalance([...entries, {
+            id: `${id}:tax`, no: entries.reduce((max, row) => Math.max(max, row.no), 0) + 1, date, type: "donation",
+            memo: "", data: { amount, exempt: false }, lines: [],
+        }], taxYear, date, policy).due;
+    const donorTax = exempt ? 0 : Math.max(0, (projected - prior.due) / 100);
     const due = new Date(`${date}T00:00:00Z`);
     due.setUTCDate(due.getUTCDate() + 30);
     const taxDue = exempt ? null : due.toISOString().slice(0, 10);
@@ -56,10 +69,10 @@ export function buildCashDonation(entries, closed, command, id, organization, po
     const entry = {
         id, no: entries.reduce((max, row) => Math.max(max, row.no), 0) + 1, date, type: "donation",
         memo: command.memo.trim() || `Gift · ${charity.name}`, lines,
-        data: { ...securities?.data, valuation: securities?.valuation, charityId: charity.id,
+        data: { ...securities?.data, valuation: securities?.valuation, charityId: charity.id, charityName: charity.name,
             vehicle: charity.isDAF ? "DAF" : securities ? "Securities" : "Cash", giftCommand: true,
-            amount, exempt, donorTax, donee: charity.donee, taxYear,
-            deductBasis: securities?.cost ?? amount, receipt: { cert: false, f1800: false }, taxForm: exempt ? null : "1800", taxDue },
+            amount, exempt, donorTax, donorRate: exempt ? 0 : donorRate, rateEffectiveDate: date, donee: charity.donee, taxYear,
+            deductBasis: securities?.cost ?? amount, receipt: { cert: command.receipt?.cert === true, f1800: command.receipt?.f1800 === true }, documentReference: command.documentReference?.trim() ?? "", taxForm: exempt ? null : "1800", taxDue },
     };
     assertFutureBalances(entries, entry);
     const totals = donorTaxBalance([...entries, entry], taxYear, `${taxYear}-12-31`, policy);

@@ -4,12 +4,17 @@ import { ledgerDatabase } from "./database";
 import { ledgerClient, ledgerRows } from "./directus-ledger.mjs";
 import { latestPostingSnapshot } from "./read-postings.mjs";
 
+const evidenceFile = z.object({ id: z.string().uuid(), filename: z.string().min(1).max(255),
+  type: z.enum(["application/pdf", "image/jpeg", "image/png"]), size: z.coerce.number().int().positive().max(1024 * 1024) }).strict();
 const payload = z.object({
   cash: z.record(z.string(), z.number().nullable()),
   units: z.record(z.string(), z.number().nullable()),
   notes: z.record(z.string(), z.string()),
+  adjustments: z.record(z.string(), z.string()).default({}),
   snap: z.record(z.string(), z.number()).default({}),
-});
+  evidenceFileId: z.string().uuid().optional(), evidenceFile: evidenceFile.optional(),
+}).refine(value => !value.evidenceFileId || value.evidenceFile?.id === value.evidenceFileId,
+  { path: ["evidenceFileId"], message: "Reconciliation evidence reference is incomplete." });
 const row = z.object({
   month_start: z.string(), revision: z.coerce.number().int().positive(),
   prepared_by: z.coerce.number(), approved_by: z.coerce.number().nullable(),
@@ -22,6 +27,8 @@ const historicalRow = z.object({
   cash: z.record(z.string(), z.union([z.number(), z.string(), z.null()])),
   units: z.record(z.string(), z.union([z.number(), z.string(), z.null()])),
   notes: z.record(z.string(), z.string()), snap: z.record(z.string(), z.number()),
+  adjustments: z.record(z.string(), z.string()).default({}),
+  evidenceFileId: z.string().uuid().optional(), evidenceFile: evidenceFile.optional(),
 });
 
 export function parseReconciliations(data: unknown): ReconciliationRecord[] {

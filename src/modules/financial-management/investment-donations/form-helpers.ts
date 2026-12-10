@@ -1,3 +1,5 @@
+import { rateEffectiveOn } from "./rates";
+
 export type FormLot = {
   id: string; sym: string; acctType: string; date: string; qty: number;
   openQty: number; cost: number; openCost?: number; seq?: number;
@@ -5,7 +7,7 @@ export type FormLot = {
 export type LotPick = { lotId: string; qty: number };
 export type LotOrder = "smallestgain" | "largestgain" | "oldest";
 export type FeeBreakdown = { comm: number; vat: number; pse: number; sccp: number };
-export type FeePolicy = { brokerRate: number; brokerMin: number; vatRate: number; pseFee: number; sccpFee: number };
+export type FeePolicy = { brokerRate: number; brokerMin: number; vatRate: number; pseFee: number; sccpFee: number; rateHistory?: import("./rates").RateHistory };
 export const roundMoney = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
 const units = (value: number) => Math.round(value * 1e6);
 
@@ -45,11 +47,14 @@ export function previewLotCost(lots: readonly FormLot[], picks: readonly LotPick
   }, 0));
 }
 
-export function automaticFees(gross: number, taxClass: string, policy: FeePolicy): FeeBreakdown {
+export function automaticFees(gross: number, taxClass: string, policy: FeePolicy, date?: string): FeeBreakdown {
   if (!Number.isFinite(gross) || gross <= 0 || taxClass !== "listed") return { comm: 0, vat: 0, pse: 0, sccp: 0 };
   const comm = roundMoney(Math.max(policy.brokerMin, gross * policy.brokerRate / 100));
-  return { comm, vat: roundMoney(comm * policy.vatRate / 100),
-    pse: roundMoney(gross * policy.pseFee / 100), sccp: roundMoney(gross * policy.sccpFee / 100) };
+  const vatRate = date ? rateEffectiveOn(policy, "vatRate", date) : policy.vatRate;
+  const pseFee = date ? rateEffectiveOn(policy, "pseFee", date) : policy.pseFee;
+  const sccpFee = date ? rateEffectiveOn(policy, "sccpFee", date) : policy.sccpFee;
+  return { comm, vat: roundMoney(comm * vatRate / 100),
+    pse: roundMoney(gross * pseFee / 100), sccp: roundMoney(gross * sccpFee / 100) };
 }
 
 export function totalFees(fees: FeeBreakdown) {
@@ -84,16 +89,17 @@ export function parsePriceCsv(csv: string, defaultDate: string, symbols: readonl
 }
 
 export function donationTaxPreview(input: {
-  date: string; amount: number; cost: number; donee: string; accredUntil?: string; expenseRatio?: number; priorTaxableGifts: number;
-  policy: { donorRate: number; donorExempt: number; itemizes: string; deductCap: number; taxableIncome: number };
+  date: string; amount: number; cost: number; donee: string; accredUntil?: string; expenseRatio?: number | null; priorTaxableGifts: number;
+  policy: { donorRate: number; donorExempt: number; itemizes: string; deductCap: number; taxableIncome: number; rateHistory?: import("./rates").RateHistory };
 }) {
   const { policy, amount, cost, priorTaxableGifts } = input;
   const accredited = input.donee === "accredited" && !!input.accredUntil && input.accredUntil >= input.date;
   const exempt = input.donee === "government" || (accredited && Number.isFinite(input.expenseRatio) && input.expenseRatio! >= 0 && input.expenseRatio! <= 30);
-  const tax = (total: number) => roundMoney(Math.max(0, total - policy.donorExempt) * policy.donorRate / 100);
+  const donorRate = rateEffectiveOn(policy, "donorRate", input.date);
+  const tax = (total: number) => roundMoney(Math.max(0, total - policy.donorExempt) * donorRate / 100);
   return { exempt, expired: input.donee === "accredited" && !accredited,
     donorTax: exempt ? 0 : roundMoney(tax(priorTaxableGifts + amount) - tax(priorTaxableGifts)),
-    deduction: policy.itemizes !== "yes" ? 0 : exempt ? cost : Math.min(cost, policy.taxableIncome * policy.deductCap / 100),
+    deduction: policy.itemizes !== "yes" ? 0 : exempt ? cost : Math.min(cost, policy.taxableIncome * rateEffectiveOn(policy, "deductCap", input.date) / 100),
     limited: !exempt, basis: cost };
 }
 
