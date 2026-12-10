@@ -336,9 +336,9 @@ export function MyLoansModule({ applicant }: { applicant: Pick<EmployeeChoice, "
       <div className={cn("grid grid-cols-2 gap-2 xl:grid-cols-4", loaded.pending && "opacity-60")}>
         <SummaryCard label="Monthly loan deductions" value={peso(monthly)} detail={peso((Number(monthly) / 2).toFixed(2)) + " per cut-off"} icon={Wallet} tone="emerald" />
         <SummaryCard label="Active loans" value={String(counts?.active ?? 0)} detail={activeRows.length ? "Deducted through payroll" : "No active loans"}
-          icon={HandCoins} tone="sky" active={tab === "active"} onClick={() => setTab("active")} />
+          icon={HandCoins} tone="sky" />
         <SummaryCard label="In progress" value={String(counts?.["in-progress"] ?? 0)} detail="Applications awaiting a decision"
-          icon={FileText} tone="amber" active={tab === "in-progress"} onClick={() => setTab("in-progress")} />
+          icon={FileText} tone="amber" />
         <SummaryCard label="Needs attention" value={String(noticeCount)} detail={noticeCount ? "Shortfalls and refunds to follow up" : "Nothing needs follow-up"}
           icon={AlertTriangle} tone="rose" onClick={noticeCount ? () => scrollTo("my-notices") : undefined} />
       </div>

@@ -345,7 +345,7 @@ const duplicateReference = () => new LoanRequestError(409, "The agency reference
 });
 
 async function validateEnrollment(form: EnrollmentTerms, selection: { agencyId: number | null; employeeId: number | null; program: string },
-  id?: number) {
+  origin: EnrollmentSnapshot["origin"], id?: number) {
   if (form.installmentsPaid >= form.installmentCount) {
     throw new LoanRequestError(422, "Check the installment counts.", { installmentsPaid: "Installments already paid must be below the total." });
   }
@@ -393,7 +393,7 @@ async function validateEnrollment(form: EnrollmentTerms, selection: { agencyId: 
 
 export async function previewExistingLoan(body: unknown): Promise<ExistingLoanReview> {
   const { form } = parseInput(existingInput, body);
-  return (await validateEnrollment(form, form)).review;
+  return (await validateEnrollment(form, form, form.transfer ? "TRANSFER" : "EXISTING")).review;
 }
 
 export function enrollmentState(enrollment: EnrollmentSnapshot) {
@@ -426,7 +426,8 @@ export async function saveLoanEnrollment(body: unknown, key: string | null, acto
     if (current?.form.applicationType === "RENEWAL" && !form.priorLoanId) {
       throw new LoanRequestError(422, "Choose the prior loan for this renewal.", { priorLoanId: "Choose an active prior loan." });
     }
-    const { employee, agency, reference, unusual, pending, match, review } = await validateEnrollment(form, selection, id);
+    const { employee, agency, reference, unusual, pending, match, review } = await validateEnrollment(form, selection,
+      input.path === "approved" ? "REQUEST" : input.form.transfer ? "TRANSFER" : "EXISTING", id);
     if (input.path === "existing" && input.previewToken && input.previewToken !== review.token) {
       throw new LoanRequestError(409, "The loan details or Payroll match changed. Review the enrollment again.");
     }
@@ -466,7 +467,7 @@ export async function resubmitLoanEnrollment(id: number, body: unknown, key: str
     if (row.form.applicationType === "RENEWAL" && !input.form.priorLoanId) {
       throw new LoanRequestError(422, "Choose the prior loan for this renewal.", { priorLoanId: "Choose an active prior loan." });
     }
-    const { pending, match, unusual } = await validateEnrollment(input.form, row.form, id);
+    const { pending, match, unusual } = await validateEnrollment(input.form, row.form, row.enrollment?.origin ?? "REQUEST", id);
     const now = new Date().toISOString();
     const enrollment: EnrollmentSnapshot = {
       ...row.enrollment, ...input.form, referenceConfirmed: unusual && input.form.referenceConfirmed,
