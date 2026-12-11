@@ -98,6 +98,20 @@ function setupAmount(value: unknown, field: "statementOpening" | "statementEndin
   return raw;
 }
 
+function normalizedAmount(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  const raw = String(value).trim().replaceAll(",", "");
+  if (!raw) return null;
+  if (!/^-?\d+(\.\d{1,2})?$/.test(raw)) return raw;
+  const negative = raw.startsWith("-");
+  const [whole, fraction = ""] = raw.replace(/^-/, "").split(".");
+  const cents = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"));
+  const signed = negative ? -cents : cents;
+  const sign = signed < 0n ? "-" : "";
+  const magnitude = signed < 0n ? -signed : signed;
+  return `${sign}${magnitude / 100n}.${String(magnitude % 100n).padStart(2, "0")}`;
+}
+
 function setupDate(value: unknown): string | null {
   if (value === null || value === undefined || value === "") return null;
   const raw = String(value).trim().slice(0, 10);
@@ -373,17 +387,25 @@ export async function savePeriod(
     const statementEnding = setupAmount(draft.statementEnding, "statementEnding");
     const periodEnd = setupDate(draft.periodEnd);
     const previousId = positiveId(current.previous_period_id);
-    if (previousId !== null && periodEnd !== null) {
-      const previous = await directusItem<{ period_end?: unknown }>("bank_reconciliation_periods", previousId, {
-        fields: "id,period_end",
+    if (previousId !== null) {
+      const previous = await directusItem<{ period_end?: unknown; statement_ending?: unknown }>("bank_reconciliation_periods", previousId, {
+        fields: "id,period_end,statement_ending",
         signal
       });
-      const previousEnd = dateOnly(previous?.period_end);
-      if (previousEnd) {
-        const range = nextMonthRange(previousEnd);
-        if (periodEnd < range.first || periodEnd > range.last) {
-          throw fieldError("periodEnd", `Choose a date in the following month: ${range.first.slice(0, 7)}.`);
+      if (periodEnd !== null) {
+        const previousEnd = dateOnly(previous?.period_end);
+        if (previousEnd) {
+          const range = nextMonthRange(previousEnd);
+          if (periodEnd < range.first || periodEnd > range.last) {
+            throw fieldError("periodEnd", `Choose a date in the following month: ${range.first.slice(0, 7)}.`);
+          }
         }
+      }
+      const previousEnding = normalizedAmount(previous?.statement_ending);
+      if (normalizedAmount(statementOpening) !== previousEnding) {
+        throw fieldError("statementOpening", previousEnding === null
+          ? "Statement opening balance must be empty because the previous period has no ending balance."
+          : `Statement opening balance must equal the previous period ending balance (${previousEnding}).`);
       }
     }
 

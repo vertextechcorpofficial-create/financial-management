@@ -6,6 +6,7 @@ import { getBankConfiguration, getOpenPeriod, getSetupPeriod, saveSetupPeriod, S
 import type { BankConfiguration, PeriodDraft, ReconciliationPeriod } from "../setup-types";
 import { getPeriodHistory } from "../providers/bankReconciliationLifecycleApi";
 import { sameSetup } from "../utils/reconcileDrafts";
+import { formatAmountInput } from "../utils/transactionDisplay";
 
 export type SetupFields = { bankId: number; companyId: number | null; currency: string; periodEnd: string; statementOpening: string; statementEnding: string };
 type SetupScope = { lifetime: number; selection: number; pathname: string };
@@ -17,7 +18,7 @@ export function setupMoney(value: string): string | null {
   return cleaned;
 }
 function fields(period: ReconciliationPeriod): SetupFields {
-  return { bankId: period.bankId, companyId: period.companyId, currency: period.currency, periodEnd: period.periodEnd || "", statementOpening: period.statementOpening || "", statementEnding: period.statementEnding || "" };
+  return { bankId: period.bankId, companyId: period.companyId, currency: period.currency, periodEnd: period.periodEnd || "", statementOpening: formatAmountInput(period.statementOpening || ""), statementEnding: formatAmountInput(period.statementEnding || "") };
 }
 function payload(draft: SetupFields): PeriodDraft {
   return { ...draft, periodEnd: draft.periodEnd || null, statementOpening: setupMoney(draft.statementOpening), statementEnding: setupMoney(draft.statementEnding) };
@@ -168,7 +169,7 @@ export function usePeriodSetup() {
         if (history.items.length) { const latest = history.items[0], result = await getSetupPeriod(latest.id, latest.closureId || undefined); if (ownsRead(source, request)) load(result, source); return; }
         owner.current.selection++; reading.current++;
         record.current = null; setPeriod(null); setBank(configuration); saved.current = ""; conflict.current = false; failed.current = false; unconfirmed.current = null; autoRetry.current = true;
-        current.current = { bankId: id, companyId: configuration.companyId ?? companyId, currency: configuration.currency, periodEnd: "", statementOpening: "", statementEnding: "" };
+        current.current = { bankId: id, companyId: configuration.companyId ?? companyId, currency: configuration.currency, periodEnd: "", statementOpening: formatAmountInput(configuration.openingBalance ?? ""), statementEnding: "" };
         baseline.current = { ...current.current }; setDirty(true); setDraft(current.current); setRecovery(null); setStatus("Unsaved changes"); setLoading(false); periodUrl(scope(), null);
       }
     } catch (e) { if (ownsRead(source, request)) setError(e instanceof Error ? e.message : "Unable to load setup."); }

@@ -30,7 +30,7 @@ export function ProofSkeleton({ label = "Loading reconciliation proof", count = 
 }
 
 export function TransactionPanesSkeleton({ label = "Loading transactions" }: { label?: string }) {
-  return <SkeletonRegion label={label}><div className="grid gap-4 xl:grid-cols-2"><Pane /><Pane /></div></SkeletonRegion>;
+  return <SkeletonRegion label={label}><div className="grid gap-4 2xl:grid-cols-2"><Pane /><Pane /></div></SkeletonRegion>;
 }
 
 export function PostingSkeleton({ label = "Loading Posting" }: { label?: string }) {

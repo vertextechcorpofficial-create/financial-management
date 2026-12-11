@@ -3,11 +3,14 @@ import { autoMatch, type AutoItem } from "./auto-matcher";
 import type { ReconciliationPeriod } from "../setup-types";
 import type { TransactionSide } from "../transaction-types";
 import { withCommandLease } from "./commands";
+import { proxySpring } from "@/app/api/fm/financial-statements/adjusting-journal-entries/_spring";
 import { directusCreate, directusDelete, directusItem, directusItems, directusUpdate } from "./directus";
 import { BankReconciliationRequestError } from "./errors";
 import { getPeriod } from "./periods";
 import {
   amount,
+  dateOnly,
+  flag,
   matchable,
   money,
   numberValue,
@@ -74,6 +77,22 @@ interface JournalRow {
 }
 
 const MATCH_FIELDS = "id,label,difference,difference_kind,offset_account_id,unmatched_at,unmatched_by";
+
+// Same Spring ledger-feed path the refresh route handler calls
+// (src/app/api/fm/treasury/bank-reconciliation/[...operation]/route.ts).
+const LEDGER_FEED_ROOT = "/api/v1/treasury/bank-reconciliation";
+
+/**
+ * Session context for the manual-match CHECK write-back: the owning app
+ * origin plus the caller's forwarded cookie header. The BR route handler
+ * ([...operation]/route.ts) supplies both; direct service import of the
+ * check-clearing module is not allowed (route silo), so the clear goes
+ * over HTTP to the check-clearing action endpoint with this cookie.
+ */
+export interface MatchOriginContext {
+  origin: string;
+  cookie: string;
+}
 
 function fieldError(field: string, message: string) {
   return new BankReconciliationRequestError(400, message, { [field]: message });
@@ -262,11 +281,512 @@ async function persistCandidates(
   }
 }
 
+function depositSlipId(sourceKey: string): number | null {
+  const match = /^DEPOSIT:(\d+)(?::CHK)?$/.exec(sourceKey);
+  return match ? positiveId(match[1]) : null;
+}
+
+function checkPaymentId(sourceKey: string): number | null {
+  const match = /^CHECK:(\d+)$/.exec(sourceKey);
+  return match ? positiveId(match[1]) : null;
+}
+
+// DEPOSITED slips cannot be cleared through Spring (its clear accepts only
+// PREPARED|PARTIALLY_BOUNCED), so the cleared state is mirrored in Directus:
+// header under a status compare-and-swap (a concurrent clear elsewhere also
+// satisfies the goal), then in-flight detail lines to CLEARED. The CAS also
+// stamps deposit_reference_no with depositReference — the same derived clear
+// reference the Spring branch sends (first matched bank line reference
+// sliced to 100 chars, else `BR-MATCH-<matchId>`) — so the unmatch revert in
+// revertClearedDepositsOnRelease can identify this slip as BR-cleared by its
+// reference evidence (empty reference, the released match's bank reference,
+// or `BR-MATCH-<matchId>`). cleared_by is
+// an integer User FK like prepared_by (Spring BankDeposit.cleared_by
+// @ManyToOne User; v2 writes prepared_by as a number, deposit.service.ts:859,
+// 1021), so the actor id goes as a number. Throws when the slip changed
+// underfoot; callers decide whether that rolls the match back (fail-closed
+// lifecycle lines) or is swallowed (best-effort cash-only lines).
+async function mirrorClearDepositedSlip(slipId: number, actorId: number, depositReference: string, signal?: AbortSignal) {
+  const updated = await directusUpdate(
+    "bank_deposit",
+    { id: { _eq: slipId }, status: { _eq: "DEPOSITED" } },
+    { status: "CLEARED", cleared_at: manilaNow(), cleared_by: actorId, deposit_reference_no: depositReference },
+    { signal }
+  );
+  if (updated.length === 0) {
+    const current = await directusItem<RawRow>("bank_deposit", slipId, { fields: "id,status", signal });
+    if (!current || text(current.status).toUpperCase() !== "CLEARED") {
+      throw new BankReconciliationRequestError(503, `Deposit slip #${slipId} changed before it could be cleared. The match was rolled back.`);
+    }
+    return;
+  }
+  await directusUpdate(
+    "bank_deposit_details",
+    { bank_deposit_id: { _eq: slipId }, deposit_status: { _in: "IN_TRANSIT,FOR_CLEARING,DEPOSITED" } },
+    { deposit_status: "CLEARED" },
+    { signal }
+  );
+}
+
+// Mirror-revert of mirrorClearDepositedSlip (best-effort, called only from
+// revertClearedDepositsOnRelease after its CLEARED + cleared_by == actor +
+// reference-evidence checks pass): header back to DEPOSITED with
+// cleared_at/cleared_by nulled under a status+actor CAS, then CLEARED detail
+// lines back to the values bank-management-v2 markDepositSlipDeposited
+// writes (cash DEPOSITED, checks FOR_CLEARING per payment_method 4 = CHECK).
+// Returns false when the CAS matched nothing (slip changed underfoot).
+async function mirrorRevertClearedDepositedSlip(slipId: number, actorId: number, signal?: AbortSignal) {
+  const updated = await directusUpdate(
+    "bank_deposit",
+    { id: { _eq: slipId }, status: { _eq: "CLEARED" }, cleared_by: { _eq: actorId } },
+    { status: "DEPOSITED", cleared_at: null, cleared_by: null },
+    { signal }
+  );
+  if (updated.length === 0) return false;
+  const details = await directusItems<RawRow>("bank_deposit_details", {
+    "filter[bank_deposit_id][_eq]": String(slipId),
+    "filter[deposit_status][_eq]": "CLEARED",
+    fields: "id,payment_method",
+    limit: "-1"
+  }, { signal });
+  const cashIds = details.filter(detail => numberValue(detail.payment_method) !== 4).map(detail => numberValue(detail.id)).filter(id => id > 0);
+  const checkIds = details.filter(detail => numberValue(detail.payment_method) === 4).map(detail => numberValue(detail.id)).filter(id => id > 0);
+  if (cashIds.length > 0) {
+    await directusUpdate(
+      "bank_deposit_details",
+      { id: { _in: cashIds.join(",") }, bank_deposit_id: { _eq: slipId }, deposit_status: { _eq: "CLEARED" } },
+      { deposit_status: "DEPOSITED" },
+      { signal }
+    );
+  }
+  if (checkIds.length > 0) {
+    await directusUpdate(
+      "bank_deposit_details",
+      { id: { _in: checkIds.join(",") }, bank_deposit_id: { _eq: slipId }, deposit_status: { _eq: "CLEARED" } },
+      { deposit_status: "FOR_CLEARING" },
+      { signal }
+    );
+  }
+  return true;
+}
+
+async function matchedLedgerLineIds(periodId: number, signal?: AbortSignal): Promise<Set<number>> {
+  const matches = await directusItems<MatchRow>("bank_reconciliation_matches", {
+    "filter[period_id][_eq]": String(periodId),
+    "filter[unmatched_at][_null]": "true",
+    fields: "id",
+    limit: "-1"
+  }, { signal });
+  const matchIds = matches.map(match => positiveId(match.id)).filter((value): value is number => value !== null);
+  const memberships = await matchMemberships(periodId, matchIds, signal);
+  return new Set(memberships.ledger.map(row => numberValue(row.line_id)));
+}
+
+// Deposit clear write-back after a successful MANUAL BR match only
+// (autoMatchPeriod deliberately does not invoke this: it is amount-driven
+// and bulk/undoable, so it must not fire an irreversible upstream clear).
+// When every current LIFECYCLE DEPOSIT line of a slip in this period is
+// matched, the slip is cleared upstream by status:
+// - PREPARED / PARTIALLY_BOUNCED: Spring clear (the endpoint the
+//   bank-deposits clear proxy calls, POST
+//   /api/v1/treasury/bank-deposits/<id>/clear, see
+//   src/app/api/fm/treasury/bank-deposits/[id]/clear/route.ts) with the
+//   depositReference from the matched bank line (or BR-MATCH-<matchId>),
+//   no validation document, invoked through proxySpring.
+// - DEPOSITED: Spring rejects these (clear accepts only
+//   PREPARED|PARTIALLY_BOUNCED with IN_TRANSIT lines), so the cleared state
+//   is mirrored directly in Directus instead — bank_deposit header
+//   {status:"CLEARED", cleared_at, cleared_by, deposit_reference_no} under a
+//   status CAS (deposit_reference_no stamped with the same derived clear
+//   reference the Spring branch sends, so the unmatch revert evidence check
+//   identifies the slip), plus its
+//   bank_deposit_details deposit_status moved to "CLEARED" for in-flight
+//   lines (field/values per bank-management-v2 deposit.service.ts:45,49,50,
+//   550,1042,1147; bounce-answer statuses are left untouched).
+// - CLEARED / CANCELLED / BOUNCED: skip.
+// Any failure throws and the caller rolls the just-created match back
+// through release() below.
+//
+// CHECK:<paymentId> lifecycle lines are written back by
+// clearCompletedChecks below (manual match only): the bank_checks row is
+// resolved by source_ref = DP-<paymentId> and cleared over HTTP through the
+// check-clearing action endpoint. On unmatch, release() mirror-reverts
+// deposit slips this BR cleared (best-effort); checks are deliberately NOT
+// reverted there — a cleared check stays CLEARED upstream.
+//
+// Residuals: (1) No unclear/revert endpoint exists on either path, so the
+// deposit revert in release() is a Directus mirror only: a slip Spring
+// cleared (PREPARED/PARTIALLY_BOUNCED) goes back to DEPOSITED in Directus
+// while its GL clearing posting stands. (2) Cash-only DEPOSITED slips have
+// no DEPOSIT:<id> lifecycle line to trigger the write-back here (their E07
+// cash posting zeroes the lifecycle cash remainder at refresh, refresh.ts
+// hasE07), so clearCashOnlyDepositedSlips below maps the matched GL cash
+// line back via the feed's E07 journal_reference on a best-effort basis. A
+// DEPOSITED slip that does rematerialize a :CHK lifecycle line still clears
+// via the Directus mirror above when its DEPOSIT-prefixed lines are all
+// matched (the GL cash line is not part of that gate).
+async function clearCompletedDeposits(
+  period: ReconciliationPeriod,
+  created: RawRow[],
+  ledgerRows: RawRow[],
+  bankRows: RawRow[],
+  actorId: number,
+  signal?: AbortSignal
+) {
+  const ledgerById = new Map(ledgerRows.map(row => [numberValue(row.id), row]));
+  const bankById = new Map(bankRows.map(row => [numberValue(row.id), row]));
+  const slips = new Map<number, { matchId: number; reference: string }>();
+  for (const match of created) {
+    const matchId = positiveId(match.id);
+    if (!matchId) continue;
+    const bankLineIds = Array.isArray(match.bankLineIds) ? match.bankLineIds : [];
+    const reference = bankLineIds
+      .map(id => bankById.get(numberValue(id)))
+      .map(row => row ? text(row.reference) : "")
+      .find(value => value !== "") ?? "";
+    const ledgerLineIds = Array.isArray(match.ledgerLineIds) ? match.ledgerLineIds : [];
+    for (const ledgerLineId of ledgerLineIds) {
+      const row = ledgerById.get(numberValue(ledgerLineId));
+      if (!row || text(row.origin) !== "LIFECYCLE") continue;
+      const slipId = depositSlipId(text(row.source_key));
+      if (slipId === null) continue;
+      slips.set(slipId, { matchId, reference });
+    }
+  }
+  if (slips.size === 0) return;
+  const matched = await matchedLedgerLineIds(period.id, signal);
+  for (const [slipId, info] of slips) {
+    // Current period lines by source_key prefix DEPOSIT:<slipId>; the
+    // anchored depositSlipId parse keeps slip 12 from counting DEPOSIT:123
+    // or DEPOSIT:123:CHK lines the _contains prefix query also returns.
+    const rows = await directusItems<RawRow>("bank_reconciliation_ledger_lines", {
+      "filter[period_id][_eq]": String(period.id),
+      "filter[source_key][_contains]": `DEPOSIT:${slipId}`,
+      "filter[deleted_at][_null]": "true",
+      fields: "id,source_key,origin,is_current,deleted_at",
+      limit: "-1"
+    }, { signal });
+    const lines = rows.filter(row =>
+      depositSlipId(text(row.source_key)) === slipId && flag(row.is_current) && row.deleted_at == null
+    );
+    if (lines.length === 0 || !lines.every(row => matched.has(numberValue(row.id)))) continue;
+    const slip = await directusItem<RawRow>("bank_deposit", slipId, { fields: "id,status", signal });
+    if (!slip) {
+      throw new BankReconciliationRequestError(503, `Deposit slip #${slipId} was not found. The match was rolled back.`);
+    }
+    const status = text(slip.status).toUpperCase();
+    if (["CLEARED", "CANCELLED", "BOUNCED"].includes(status)) continue;
+    const depositReference = (info.reference || `BR-MATCH-${info.matchId}`).slice(0, 100);
+    if (status === "DEPOSITED") {
+      await mirrorClearDepositedSlip(slipId, actorId, depositReference, signal);
+      continue;
+    }
+    if (!["PREPARED", "PARTIALLY_BOUNCED"].includes(status)) continue;
+    const response = await proxySpring(
+      `/api/v1/treasury/bank-deposits/${slipId}/clear`,
+      {
+        method: "POST",
+        body: JSON.stringify({ depositReference, validationDocumentFileId: null }),
+        signal
+      },
+      undefined,
+      60000
+    );
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null) as { message?: unknown } | null;
+      const message = payload && typeof payload.message === "string" && payload.message
+        ? payload.message
+        : "The matched deposit could not be cleared in the bank deposit module.";
+      throw new BankReconciliationRequestError(response.status >= 500 ? 503 : response.status, message);
+    }
+  }
+}
+
+// Check clear write-back after a successful MANUAL BR match only
+// (autoMatchPeriod deliberately does not invoke this, same rationale as the
+// deposit write-back above). For each newly matched LIFECYCLE CHECK:<paymentId>
+// line, the bank_checks row is resolved by source_ref = DP-<paymentId> (the
+// handoff key written by disbursements/_check-handoff.ts; collection/fields
+// per bank-management-v2 check-clearing checks.service.ts):
+// - multiple rows (reissues): the IN_CLEARING one wins (lowest id if several);
+// - none IN_CLEARING but one CLEARED: skip (already cleared);
+// - no row at all, or rows in other statuses (PENDING/RETURNED/CANCELLED):
+//   skip silently — there is nothing the CLEAR endpoint would accept.
+// Only a found IN_CLEARING row is cleared, via HTTP POST to the FM
+// check-clearing action endpoint ({action:"CLEAR", clearedDate}) on our own
+// origin with the caller's cookie forwarded by the BR route handler —
+// direct service import would cross the route silo. clearedDate is the
+// matched bank line's transaction_date; the endpoint enforces its own rules
+// (date >= check date and >= released/deposited date). Any endpoint or
+// transport failure throws and the caller rolls the just-created match back
+// through release() below (fail-closed, same as deposits). Checks are not
+// reverted on unmatch: a check cleared here stays CLEARED upstream.
+async function clearCompletedChecks(
+  created: RawRow[],
+  ledgerRows: RawRow[],
+  bankRows: RawRow[],
+  originContext: MatchOriginContext | undefined,
+  signal?: AbortSignal
+) {
+  const ledgerById = new Map(ledgerRows.map(row => [numberValue(row.id), row]));
+  const bankById = new Map(bankRows.map(row => [numberValue(row.id), row]));
+  const payments = new Map<number, string>();
+  for (const match of created) {
+    const bankLineIds = Array.isArray(match.bankLineIds) ? match.bankLineIds : [];
+    const clearedDate = bankLineIds
+      .map(id => bankById.get(numberValue(id)))
+      .map(row => row ? dateOnly(row.transaction_date) : null)
+      .find((value): value is string => value !== null) ?? "";
+    const ledgerLineIds = Array.isArray(match.ledgerLineIds) ? match.ledgerLineIds : [];
+    for (const ledgerLineId of ledgerLineIds) {
+      const row = ledgerById.get(numberValue(ledgerLineId));
+      if (!row || text(row.origin) !== "LIFECYCLE") continue;
+      const paymentId = checkPaymentId(text(row.source_key));
+      if (paymentId === null || payments.has(paymentId)) continue;
+      payments.set(paymentId, clearedDate);
+    }
+  }
+  if (payments.size === 0) return;
+  for (const [paymentId, clearedDate] of payments) {
+    const rows = await directusItems<RawRow>("bank_checks", {
+      "filter[source_ref][_eq]": `DP-${paymentId}`,
+      fields: "id,status,source_ref",
+      limit: "-1"
+    }, { signal });
+    if (rows.length === 0) continue;
+    const inClearing = rows
+      .filter(row => text(row.status).toUpperCase() === "IN_CLEARING")
+      .sort((left, right) => (positiveId(left.id) ?? 0) - (positiveId(right.id) ?? 0));
+    if (inClearing.length === 0) continue;
+    const checkId = positiveId(inClearing[0].id);
+    if (!checkId) {
+      throw new BankReconciliationRequestError(503, `Check for payment #${paymentId} has no valid id. The match was rolled back.`);
+    }
+    if (!originContext?.origin) {
+      throw new BankReconciliationRequestError(503, "The session context needed to clear the matched check is unavailable. The match was rolled back.");
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(clearedDate)) {
+      throw new BankReconciliationRequestError(503, "The matched bank line has no valid date to clear the check with. The match was rolled back.");
+    }
+    let response: Response;
+    try {
+      response = await fetch(
+        `${originContext.origin}/api/fm/treasury/bank-management-v2/check-clearing-management/${checkId}/action`,
+        {
+          method: "POST",
+          headers: {
+            Cookie: originContext.cookie,
+            "Content-Type": "application/json",
+            Accept: "application/json"
+          },
+          body: JSON.stringify({ action: "CLEAR", clearedDate }),
+          cache: "no-store",
+          signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60000)]) : AbortSignal.timeout(60000)
+        }
+      );
+    } catch (error) {
+      if ((error as Error).name === "AbortError") throw error;
+      throw new BankReconciliationRequestError(503, "The matched check could not be cleared in check-clearing management. The match was rolled back.");
+    }
+    const payload = await response.json().catch(() => null) as { success?: unknown; error?: unknown; message?: unknown } | null;
+    if (!response.ok || payload?.success === false) {
+      const message = payload && typeof payload.error === "string" && payload.error
+        ? payload.error
+        : payload && typeof payload.message === "string" && payload.message
+          ? payload.message
+          : "The matched check could not be cleared in check-clearing management.";
+      throw new BankReconciliationRequestError(response.status >= 500 ? 503 : response.status, message);
+    }
+  }
+}
+
+// Resolve deposit slips for GL journal numbers via the period feed's E07
+// journal_reference (shared by the cash-only clear below and the GL-seeded
+// unmatch revert in revertClearedDepositsOnRelease): fetch the period GL
+// feed (the same proxySpring feed call the refresh route handler uses),
+// map E07 deposit journals (journal_module=deposit, journal_event=E07)
+// journal_no -> journal_reference, then find this period bank's slip by
+// deposit_no/deposit_reference_no == journal_reference. Returns
+// journal_no -> slip row (fields include total_checks + cleared_by for the
+// callers' gates/revert checks); unresolved journal numbers are simply
+// absent. Throws on transport/DB failure — both callers are best-effort
+// and swallow it.
+async function resolveSlipsByJournalNos(
+  period: ReconciliationPeriod,
+  journalNos: Set<string>,
+  signal?: AbortSignal
+): Promise<Map<string, RawRow>> {
+  const slipByJournalNo = new Map<string, RawRow>();
+  if (journalNos.size === 0) return slipByJournalNo;
+  const feedResponse = await proxySpring(
+    `${LEDGER_FEED_ROOT}/periods/${period.id}/ledger/feed`,
+    { method: "GET", cache: "no-store", signal },
+    undefined,
+    60000
+  );
+  if (!feedResponse.ok) return slipByJournalNo;
+  const feed = await feedResponse.json().catch(() => null) as { rows?: unknown } | null;
+  const feedRows = Array.isArray(feed?.rows) ? feed.rows as RawRow[] : [];
+  const referenceByJournalNo = new Map<string, string>();
+  for (const row of feedRows) {
+    if (text(row.journal_module) !== "deposit" || text(row.journal_event) !== "E07") continue;
+    const journalNo = text(row.journal_no);
+    const reference = text(row.journal_reference);
+    if (journalNo && reference && !referenceByJournalNo.has(journalNo)) {
+      referenceByJournalNo.set(journalNo, reference);
+    }
+  }
+  const references = new Set<string>();
+  for (const journalNo of journalNos) {
+    const reference = referenceByJournalNo.get(journalNo);
+    if (reference) references.add(reference);
+  }
+  if (references.size === 0) return slipByJournalNo;
+  const slips = await directusItems<RawRow>("bank_deposit", {
+    fields: "id,status,deposit_no,deposit_reference_no,total_checks,cleared_by",
+    "filter[target_bank_id][_eq]": String(period.bankId),
+    limit: "-1"
+  }, { signal });
+  const slipByReference = new Map<string, RawRow>();
+  for (const slip of slips) {
+    for (const reference of [text(slip.deposit_no), text(slip.deposit_reference_no)]) {
+      if (reference && !slipByReference.has(reference)) slipByReference.set(reference, slip);
+    }
+  }
+  for (const journalNo of journalNos) {
+    const reference = referenceByJournalNo.get(journalNo);
+    const slip = reference ? slipByReference.get(reference) : undefined;
+    if (slip) slipByJournalNo.set(journalNo, slip);
+  }
+  return slipByJournalNo;
+}
+
+// Check deposit_status values that are no longer outstanding (refresh.ts
+// treats BOUNCED / "BOUNCED CHECK" / RETURNED check details as bounced;
+// CLEARED is done and CANCELLED will never clear). Anything else on a check
+// detail (FOR_CLEARING, DEPOSITED, IN_TRANSIT, empty, ...) is uncleared.
+const SETTLED_DEPOSIT_DETAIL_STATUSES = new Set(["CLEARED", "BOUNCED", "BOUNCED CHECK", "RETURNED", "CANCELLED"]);
+
+// Cash-only gate for clearCashOnlyDepositedSlips: matching the GL cash line
+// alone must only mirror-clear a DEPOSITED slip when it is cash-only in
+// substance — i.e. it has no uncleared check details (bank_deposit_details
+// payment_method 4 = CHECK with a non-settled deposit_status; a slip whose
+// header total_checks is positive but which carries no check detail rows
+// cannot be verified cash-only and is treated as having uncleared checks).
+// When uncleared check details remain, the slip may still clear only if the
+// slip's current DEPOSIT:<id>:CHK lifecycle line exists in this period AND
+// is matched; with no such line (or an unmatched one) the clear is
+// premature and skipped. Best-effort like its caller: a false return simply
+// leaves the slip DEPOSITED upstream for manual clearing there.
+async function slipMayMirrorClearFromCashMatch(
+  period: ReconciliationPeriod,
+  slipId: number,
+  slip: RawRow,
+  signal?: AbortSignal
+): Promise<boolean> {
+  const details = await directusItems<RawRow>("bank_deposit_details", {
+    "filter[bank_deposit_id][_eq]": String(slipId),
+    fields: "id,payment_method,deposit_status",
+    limit: "-1"
+  }, { signal });
+  const checkDetails = details.filter(detail => numberValue(detail.payment_method) === 4);
+  const hasUnclearedChecks = checkDetails.some(detail =>
+    !SETTLED_DEPOSIT_DETAIL_STATUSES.has(text(detail.deposit_status).toUpperCase())
+  ) || (checkDetails.length === 0 && cents(slip.total_checks) > 0);
+  if (!hasUnclearedChecks) return true;
+  const rows = await directusItems<RawRow>("bank_reconciliation_ledger_lines", {
+    "filter[period_id][_eq]": String(period.id),
+    "filter[source_key][_contains]": `DEPOSIT:${slipId}`,
+    "filter[deleted_at][_null]": "true",
+    fields: "id,source_key,origin,is_current,deleted_at",
+    limit: "-1"
+  }, { signal });
+  const chkLines = rows.filter(row =>
+    text(row.source_key) === `DEPOSIT:${slipId}:CHK` && flag(row.is_current) && row.deleted_at == null
+  );
+  if (chkLines.length === 0) return false;
+  const matched = await matchedLedgerLineIds(period.id, signal);
+  return chkLines.every(row => matched.has(numberValue(row.id)));
+}
+
+// Cash-only DEPOSITED write-back, BEST-EFFORT (manual match only). A
+// cash-only slip that was marked DEPOSITED has no DEPOSIT:<id> lifecycle
+// line here: its E07 cash posting zeroes the lifecycle cash remainder at
+// refresh (refresh.ts hasE07), so only the GL BANK_JOURNAL cash line is
+// matched. That line persists source_journal_no but not the feed's
+// journal_reference, so the slip is resolved through
+// resolveSlipsByJournalNos above. A DEPOSITED slip is mirror-cleared
+// through mirrorClearDepositedSlip (stamping deposit_reference_no with the
+// matched bank line reference, else BR-MATCH-<matchId>, so the unmatch
+// revert evidence check identifies it), but only when
+// slipMayMirrorClearFromCashMatch passes: cash matching alone must not
+// clear a slip whose check lines are still outstanding. ANY failure in
+// this lookup/clear is swallowed: the GL match in BR is already correct,
+// and failing to mirror the upstream clear must not roll it back.
+// Residual: the slip stays DEPOSITED upstream until cleared manually there.
+async function clearCashOnlyDepositedSlips(
+  period: ReconciliationPeriod,
+  created: RawRow[],
+  ledgerRows: RawRow[],
+  bankRows: RawRow[],
+  actorId: number,
+  signal?: AbortSignal
+) {
+  try {
+    const ledgerById = new Map(ledgerRows.map(row => [numberValue(row.id), row]));
+    const bankById = new Map(bankRows.map(row => [numberValue(row.id), row]));
+    const journalNos = new Set<string>();
+    const referenceByJournalNo = new Map<string, string>();
+    for (const match of created) {
+      const matchId = positiveId(match.id);
+      const bankLineIdsForMatch = Array.isArray(match.bankLineIds) ? match.bankLineIds : [];
+      const bankReference = bankLineIdsForMatch
+        .map(id => bankById.get(numberValue(id)))
+        .map(row => row ? text(row.reference) : "")
+        .find(value => value !== "") ?? "";
+      const reference = (bankReference || (matchId === null ? "" : `BR-MATCH-${matchId}`)).slice(0, 100);
+      const ledgerLineIds = Array.isArray(match.ledgerLineIds) ? match.ledgerLineIds : [];
+      for (const ledgerLineId of ledgerLineIds) {
+        const row = ledgerById.get(numberValue(ledgerLineId));
+        if (!row || text(row.origin) !== "GL" || text(row.source_type) !== "BANK_JOURNAL") continue;
+        const journalNo = text(row.source_journal_no);
+        if (journalNo) {
+          journalNos.add(journalNo);
+          if (!referenceByJournalNo.has(journalNo)) referenceByJournalNo.set(journalNo, reference);
+        }
+      }
+    }
+    if (journalNos.size === 0) return;
+    const slipByJournalNo = await resolveSlipsByJournalNos(period, journalNos, signal);
+    const clearedSlipIds = new Set<number>();
+    for (const [journalNo, slip] of slipByJournalNo) {
+      const slipId = positiveId(slip.id);
+      if (slipId === null || clearedSlipIds.has(slipId)) continue;
+      if (text(slip.status).toUpperCase() !== "DEPOSITED") continue;
+      clearedSlipIds.add(slipId);
+      // Cash-only gate: matching the GL cash line alone must not clear a slip
+      // whose check lines are still outstanding (see the gate comment above).
+      if (!(await slipMayMirrorClearFromCashMatch(period, slipId, slip, signal))) continue;
+      await mirrorClearDepositedSlip(slipId, actorId, referenceByJournalNo.get(journalNo) ?? "", signal);
+    }
+  } catch {
+    // Best-effort by design (see comment above): the match stands.
+  }
+}
+
+async function rollbackCreatedMatches(periodId: number, created: RawRow[], actorId: number, signal?: AbortSignal) {
+  if (created.length === 0) return;
+  const fresh = await getPeriod(periodId, null, signal).catch(() => null);
+  if (!fresh) return;
+  await release(fresh, created.map(match => ({ id: match.id })), actorId, signal).catch(() => undefined);
+}
+
 export async function matchPeriod(
   periodId: number,
   draft: MatchDraft,
   actorId: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  originContext?: MatchOriginContext
 ) {
   if (!draft || typeof draft !== "object") throw new BankReconciliationRequestError(400, "Select the lines to match.");
   const requestId = commandId("MATCH", periodId, draft.version, JSON.stringify(draft.bankLineIds), JSON.stringify(draft.ledgerLineIds), draft.classification, draft.offsetAccountId);
@@ -305,6 +825,17 @@ export async function matchPeriod(
       classification,
       offset
     }], actorId, signal);
+    try {
+      await clearCompletedDeposits(period, created, ledgerRows, bankRows, actorId, signal);
+      await clearCompletedChecks(created, ledgerRows, bankRows, originContext, signal);
+      // Best-effort and never throws: a failed cash-only lookup/clear must
+      // not roll back an otherwise correct match (see its comment above).
+      await clearCashOnlyDepositedSlips(period, created, ledgerRows, bankRows, actorId, signal);
+    } catch (error) {
+      await rollbackCreatedMatches(periodId, created, actorId, signal);
+      if (error instanceof BankReconciliationRequestError) throw error;
+      throw new BankReconciliationRequestError(503, "The match was rolled back because its deposit or check could not be cleared.");
+    }
     await directusCreate("bank_reconciliation_audit_events", {
       period_id: periodId,
       bank_id: period.bankId,
@@ -355,6 +886,11 @@ export async function autoMatchPeriod(
       actorId,
       signal
     );
+    // No lifecycle clear write-back here (unlike manual matchPeriod above:
+    // deposits, checks or cash-only slips): auto-match pairs lines on
+    // amount/reference alone and its groups stay bulk-undoable, so an
+    // irreversible upstream clear must only ever fire from a deliberate
+    // manual match.
     const report = {
       groups: created.length,
       passes: found.counts,
@@ -474,6 +1010,147 @@ async function history(period: ReconciliationPeriod, match: MatchRow, signal?: A
   };
 }
 
+// Deposit unmatch mirror-revert, BEST-EFFORT, called by release() after the
+// BR unmatch itself has committed. For slips this BR cleared — identified by
+// bank_deposit.cleared_by == acting actor AND deposit_reference_no equal to
+// a matched bank line's reference in the released match (or starting with
+// "BR-MATCH-<matchId>", the fallback reference clearCompletedDeposits
+// sends), with status still CLEARED — the Directus mirror is reverted:
+// header back to DEPOSITED with cleared_at/cleared_by nulled under a
+// status+actor CAS, and CLEARED detail lines back to the values
+// bank-management-v2 markDepositSlipDeposited writes (cash DEPOSITED,
+// checks FOR_CLEARING per payment_method 4 = CHECK). The DEPOSITED mirror
+// clear above now stamps deposit_reference_no with the derived clear
+// reference (the matched bank line reference, else BR-MATCH-<matchId>), so
+// the reference-evidence check above identifies mirror-cleared slips; the
+// empty-reference case is retained for grandfathered already-mirrored slips
+// (cleared before that stamp existed: their reference is not backfilled, so
+// a slip created with its own reference — e.g. BRQA-P2WRITEBACK-1 — never
+// matches the evidence check and its revert is skipped; acceptable and
+// documented). Slips are ALSO seeded from the
+// released matches' GL BANK_JOURNAL lines (the cash-only clear path above
+// has no lifecycle line to seed from): each such line's source_journal_no
+// is resolved through resolveSlipsByJournalNos (feed E07
+// journal_reference -> this period bank's slip) and attributed to the
+// match(es) the GL line belonged to, then held to the same CLEARED +
+// cleared_by == actor + reference-evidence checks and reverted through
+// mirrorRevertClearedDepositedSlip. Only slips whose lifecycle or GL lines
+// are in a match being released are considered, and release() always
+// releases whole matches. Failures are swallowed per slip (and a failed
+// GL seeding leaves the lifecycle seeding untouched): reverting must never
+// block the unmatch. Residuals: a slip can stay CLEARED upstream while its
+// BR lines are unmatched again (refresh then suppresses its lifecycle
+// lines until it is cleared/reverted manually), and a Spring-cleared slip
+// is reverted in Directus only while its GL clearing posting stands (no
+// unclear endpoint exists). Checks are deliberately NOT reverted here: a
+// check cleared by clearCompletedChecks stays CLEARED upstream.
+async function revertClearedDepositsOnRelease(
+  period: ReconciliationPeriod,
+  matches: MatchRow[],
+  memberships: { bank: MembershipRow[]; ledger: MembershipRow[] },
+  actorId: number,
+  signal?: AbortSignal
+) {
+  try {
+    const fetchByIds = async (collection: string, ids: number[], fields: string): Promise<RawRow[]> => {
+      const rows: RawRow[] = [];
+      for (let offset = 0; offset < ids.length; offset += 500) {
+        rows.push(...await directusItems<RawRow>(collection, {
+          "filter[id][_in]": ids.slice(offset, offset + 500).join(","),
+          fields,
+          limit: "-1"
+        }, { signal }));
+      }
+      return rows;
+    };
+    const ledgerLineIds = [...new Set(memberships.ledger.map(row => positiveId(row.line_id)).filter((value): value is number => value !== null))];
+    if (ledgerLineIds.length === 0) return;
+    const ledgerRows = await fetchByIds("bank_reconciliation_ledger_lines", ledgerLineIds, "id,source_key,origin,source_type,source_journal_no");
+    const ledgerById = new Map(ledgerRows.map(row => [numberValue(row.id), row]));
+    const slipMatchIds = new Map<number, Set<number>>();
+    for (const membership of memberships.ledger) {
+      const row = ledgerById.get(numberValue(membership.line_id));
+      if (!row || text(row.origin) !== "LIFECYCLE") continue;
+      const slipId = depositSlipId(text(row.source_key));
+      const matchId = positiveId(membership.match_id);
+      if (slipId === null || matchId === null) continue;
+      if (!slipMatchIds.has(slipId)) slipMatchIds.set(slipId, new Set());
+      slipMatchIds.get(slipId)?.add(matchId);
+    }
+    // GL seeding (see comment above): resolve slips from the released GL
+    // BANK_JOURNAL lines the same way the cash-only clear does. Best-effort:
+    // a failed lookup must not lose the lifecycle-seeded reverts below.
+    const resolvedSlips = new Map<number, RawRow>();
+    try {
+      const journalMatchIds = new Map<string, Set<number>>();
+      for (const membership of memberships.ledger) {
+        const row = ledgerById.get(numberValue(membership.line_id));
+        if (!row || text(row.origin) !== "GL" || text(row.source_type) !== "BANK_JOURNAL") continue;
+        const journalNo = text(row.source_journal_no);
+        const matchId = positiveId(membership.match_id);
+        if (!journalNo || matchId === null) continue;
+        if (!journalMatchIds.has(journalNo)) journalMatchIds.set(journalNo, new Set());
+        journalMatchIds.get(journalNo)?.add(matchId);
+      }
+      if (journalMatchIds.size > 0) {
+        const slipByJournalNo = await resolveSlipsByJournalNos(period, new Set(journalMatchIds.keys()), signal);
+        for (const [journalNo, slip] of slipByJournalNo) {
+          const slipId = positiveId(slip.id);
+          if (slipId === null) continue;
+          resolvedSlips.set(slipId, slip);
+          if (!slipMatchIds.has(slipId)) slipMatchIds.set(slipId, new Set());
+          for (const matchId of journalMatchIds.get(journalNo) ?? []) {
+            slipMatchIds.get(slipId)?.add(matchId);
+          }
+        }
+      }
+    } catch {
+      // Best-effort GL seeding (see comment above): lifecycle slips still revert.
+    }
+    if (slipMatchIds.size === 0) return;
+    const bankLineIds = [...new Set(memberships.bank.map(row => positiveId(row.line_id)).filter((value): value is number => value !== null))];
+    const bankRows = bankLineIds.length > 0
+      ? await fetchByIds("bank_reconciliation_bank_lines", bankLineIds, "id,reference")
+      : [];
+    const bankById = new Map(bankRows.map(row => [numberValue(row.id), row]));
+    const referencesByMatch = new Map<number, Set<string>>();
+    for (const membership of memberships.bank) {
+      const matchId = positiveId(membership.match_id);
+      const row = bankById.get(numberValue(membership.line_id));
+      const reference = row ? text(row.reference) : "";
+      if (matchId === null || !reference) continue;
+      if (!referencesByMatch.has(matchId)) referencesByMatch.set(matchId, new Set());
+      referencesByMatch.get(matchId)?.add(reference);
+    }
+    const releasedMatchIds = new Set(matches.map(match => positiveId(match.id)).filter((value): value is number => value !== null));
+    for (const [slipId, matchIds] of slipMatchIds) {
+      try {
+        const slip = resolvedSlips.get(slipId) ?? await directusItem<RawRow>("bank_deposit", slipId, {
+          fields: "id,status,cleared_by,deposit_reference_no",
+          signal
+        });
+        if (!slip || text(slip.status).toUpperCase() !== "CLEARED") continue;
+        const clearedByRaw = slip.cleared_by;
+        const clearedBy = clearedByRaw && typeof clearedByRaw === "object" && !Array.isArray(clearedByRaw)
+          ? positiveId((clearedByRaw as RawRow).id ?? (clearedByRaw as RawRow).user_id)
+          : positiveId(clearedByRaw);
+        if (clearedBy !== actorId) continue;
+        const reference = text(slip.deposit_reference_no);
+        const identified = reference === "" || [...matchIds].some(matchId =>
+          releasedMatchIds.has(matchId)
+          && (referencesByMatch.get(matchId)?.has(reference) || reference.startsWith(`BR-MATCH-${matchId}`))
+        );
+        if (!identified) continue;
+        await mirrorRevertClearedDepositedSlip(slipId, actorId, signal);
+      } catch {
+        // Best-effort per slip (see comment above): the unmatch stands.
+      }
+    }
+  } catch {
+    // Best-effort by design: reverting must never block the unmatch.
+  }
+}
+
 async function release(
   period: ReconciliationPeriod,
   matches: MatchRow[],
@@ -568,6 +1245,10 @@ async function release(
     ).catch(() => undefined);
     throw error;
   }
+  // The BR unmatch committed above; now mirror-revert deposit slips this BR
+  // cleared (best-effort — failures are swallowed inside and must not block
+  // the unmatch). Checks cleared by a manual match stay CLEARED upstream.
+  await revertClearedDepositsOnRelease(period, matches, memberships, actorId, signal).catch(() => undefined);
 }
 
 export async function unmatchPeriod(

@@ -137,6 +137,16 @@ export async function loadClosedPeriod(
   const closedPeriod = { ...(saved as Record<string, unknown>) };
   closedPeriod.version = Number(period.version ?? closedPeriod.version ?? 0);
   closedPeriod.status = "CLOSED";
+  const savedBank = closedPeriod.bank;
+  if (savedBank && typeof savedBank === "object" && !Array.isArray(savedBank)) {
+    const bankCopy = { ...(savedBank as Record<string, unknown>) };
+    const legacyNumber = bankCopy.maskedAccountNumber;
+    if ((typeof bankCopy.accountNumber !== "string" || !bankCopy.accountNumber) && typeof legacyNumber === "string" && legacyNumber) {
+      bankCopy.accountNumber = legacyNumber;
+    }
+    delete bankCopy.maskedAccountNumber;
+    closedPeriod.bank = bankCopy;
+  }
 
   const historical = closureId !== null
     && (text(period.status) !== "CLOSED" || chosen !== positiveId(period.current_closure_id));

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { ReconciliationPeriod } from "../setup-types";
+import type { BankConfiguration, ReconciliationPeriod } from "../setup-types";
 import { withCommandLease } from "./commands";
 import { getBankConfiguration } from "./configuration";
 import { directusCreate, directusDelete, directusItem, directusItems, directusUpdate } from "./directus";
@@ -13,7 +13,8 @@ import {
   money,
   numberValue,
   positiveId,
-  text
+  text,
+  timingTreatment
 } from "./state";
 import { manilaNow } from "./time";
 
@@ -30,7 +31,7 @@ interface FeedRow {
   source_key: string;
   source_type: string;
   source_id: string;
-  source_line_id: string;
+  source_line_id: string | null;
   source_leg: string;
   transaction_date: string;
   reference: string;
@@ -46,6 +47,7 @@ interface FeedRow {
   reverses_je_no: string | null;
   cents: number;
   voidReview: number;
+  origin: string;
 }
 
 interface Snapshot {
@@ -59,6 +61,8 @@ interface Copies {
   existing: Map<string, RawRow>;
   attach: Map<string, RawRow>;
   rows: RawRow[];
+  deactivateIds: number[];
+  carriedUpdates: Array<{ id: number; amountCents: number }>;
 }
 
 const LEDGER_FIELDS = [
@@ -105,7 +109,7 @@ function normalizeRow(row: RawRow): FeedRow {
     source_key: String(row.source_key ?? ""),
     source_type: String(row.source_type ?? ""),
     source_id: String(row.source_id ?? ""),
-    source_line_id: String(row.source_line_id ?? ""),
+    source_line_id: row.source_line_id == null ? null : String(row.source_line_id),
     source_leg: String(row.source_leg ?? ""),
     transaction_date: manilaDate(row.transaction_date),
     reference: String(row.reference ?? ""),
@@ -120,7 +124,8 @@ function normalizeRow(row: RawRow): FeedRow {
     journal_reference: row.journal_reference == null ? null : String(row.journal_reference),
     reverses_je_no: row.reverses_je_no == null ? null : String(row.reverses_je_no),
     cents: debit - credit,
-    voidReview: 0
+    voidReview: 0,
+    origin: "GL"
   };
 }
 
@@ -263,9 +268,434 @@ function sameCashMovement(existing: RawRow, source: FeedRow): boolean {
     && cents(existing.amount) === source.cents;
 }
 
+function movementKey(date: string, reference: string, centsValue: number): string | null {
+  const key = referenceKey(reference);
+  return key ? `${date}|${key}|${money(centsValue / 100)}` : null;
+}
+
+function relationIdValue(value: unknown): unknown {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const row = value as RawRow;
+    return row.id ?? row.bank_id ?? row.disbursement_id ?? value;
+  }
+  return value;
+}
+
+function shiftDay(date: string, days: number): string {
+  const shifted = new Date(`${date}T00:00:00Z`);
+  shifted.setUTCDate(shifted.getUTCDate() + days);
+  return shifted.toISOString().slice(0, 10);
+}
+
+interface GlIndex {
+  movements: Set<string>;
+  depositJournals: Set<string>;
+  clearedChecks: Set<string>;
+  receivedCleared: Set<string>;
+  receivedClearedByRef: Map<string, number[]>;
+}
+
+function glIndex(rows: FeedRow[]): GlIndex {
+  const movements = new Set<string>();
+  const depositJournals = new Set<string>();
+  const clearedChecks = new Set<string>();
+  const receivedCleared = new Set<string>();
+  const receivedClearedByRef = new Map<string, number[]>();
+  for (const row of rows) {
+    for (const reference of [row.reference, row.journal_reference ?? ""]) {
+      const key = movementKey(row.transaction_date, reference, row.cents);
+      if (key) movements.add(key);
+    }
+    if (depositEvent(row, "E07")) {
+      const reference = referenceKey(text(row.journal_reference));
+      if (reference) depositJournals.add(reference);
+    }
+    if (row.journal_module === "checks" && row.journal_event === "E10") {
+      for (const reference of [row.journal_reference ?? "", row.reference]) {
+        const key = referenceKey(reference);
+        if (key) clearedChecks.add(`${key}|${row.cents}`);
+      }
+    }
+    if (row.journal_module === "checks" && row.journal_event === "E13" && row.cents > 0) {
+      const keys = new Set(
+        [row.journal_reference ?? "", row.reference].map(reference => referenceKey(reference)).filter(Boolean)
+      );
+      for (const key of keys) {
+        receivedCleared.add(`${key}|${row.cents}`);
+        if (!receivedClearedByRef.has(key)) receivedClearedByRef.set(key, []);
+        receivedClearedByRef.get(key)?.push(row.cents);
+      }
+    }
+  }
+  return { movements, depositJournals, clearedChecks, receivedCleared, receivedClearedByRef };
+}
+
+async function fetchRowsByIds(collection: string, ids: number[], fields: string, signal?: AbortSignal): Promise<RawRow[]> {
+  const rows: RawRow[] = [];
+  for (let offset = 0; offset < ids.length; offset += 500) {
+    rows.push(...await directusItems<RawRow>(collection, {
+      "filter[id][_in]": ids.slice(offset, offset + 500).join(","),
+      fields,
+      limit: "-1"
+    }, { signal }));
+  }
+  return rows;
+}
+
+interface DepositDetailInfo {
+  amountCents: number | null;
+  isCheck: boolean;
+  bounced: boolean;
+  checkNo: string;
+}
+
+async function fetchDepositDetails(slipIds: number[], signal?: AbortSignal): Promise<Map<number, DepositDetailInfo[]>> {
+  const bySlip = new Map<number, DepositDetailInfo[]>();
+  for (let offset = 0; offset < slipIds.length; offset += 500) {
+    const chunk = slipIds.slice(offset, offset + 500);
+    const details = await directusItems<RawRow>("bank_deposit_details", {
+      "filter[bank_deposit_id][_in]": chunk.join(","),
+      fields: "bank_deposit_id,amount,payment_method,check_no,deposit_status",
+      limit: "-1"
+    }, { signal });
+    for (const detail of details) {
+      const slipId = positiveId(detail.bank_deposit_id);
+      if (!slipId) continue;
+      const checkNo = text(detail.check_no);
+      const method = numberValue(detail.payment_method);
+      const status = text(detail.deposit_status).toUpperCase();
+      if (!bySlip.has(slipId)) bySlip.set(slipId, []);
+      bySlip.get(slipId)?.push({
+        amountCents: detail.amount == null ? null : Math.abs(cents(detail.amount)),
+        isCheck: method === 4 || (method !== 1 && checkNo !== ""),
+        bounced: status === "BOUNCED" || status === "BOUNCED CHECK" || status === "RETURNED",
+        checkNo
+      });
+    }
+  }
+  return bySlip;
+}
+
+function depositStatusEligible(status: string): boolean {
+  return status !== "" && status !== "PREPARED" && status !== "CANCELLED" && status !== "BOUNCED";
+}
+
+interface DepositRemainders {
+  cashCents: number;
+  checksCents: number;
+  date: string;
+  depositNo: string;
+  depositReference: string;
+}
+
+function cloneReceivedCleared(index: GlIndex): Map<string, number[]> {
+  return new Map([...index.receivedClearedByRef].map(([key, values]) => [key, [...values]]));
+}
+
+function depositRemainders(
+  slip: RawRow,
+  details: DepositDetailInfo[],
+  index: GlIndex,
+  clearedRemaining: Map<string, number[]> = cloneReceivedCleared(index)
+): DepositRemainders | null {
+  const status = text(slip.status).toUpperCase();
+  if (!depositStatusEligible(status)) return null;
+  const date = manilaDate(slip.deposit_date);
+  if (!date) return null;
+  const depositNo = text(slip.deposit_no);
+  const depositReference = text(slip.deposit_reference_no);
+  const references = [depositNo, depositReference].filter(Boolean);
+  const cashHeader = cents(slip.total_cash);
+  const checksHeader = cents(slip.total_checks);
+  const grandHeader = cashHeader + checksHeader;
+  const nonBounced = details.filter(detail => !detail.bounced);
+  const usable = details.length > 0 && nonBounced.every(detail => detail.amountCents !== null);
+  const detailSum = (check: boolean) => nonBounced
+    .filter(detail => detail.isCheck === check)
+    .reduce((sum, detail) => sum + (detail.amountCents ?? 0), 0);
+  let cashBase: number;
+  let checksBase: number;
+  if (status === "PARTIALLY_BOUNCED") {
+    if (!usable) return null;
+    cashBase = detailSum(false);
+    checksBase = detailSum(true);
+  } else if (usable) {
+    cashBase = cashHeader;
+    checksBase = details.some(detail => detail.isCheck) ? detailSum(true) : checksHeader;
+  } else {
+    cashBase = cashHeader;
+    checksBase = checksHeader;
+  }
+  if (usable) {
+    for (const detail of nonBounced.filter(detail => detail.isCheck)) {
+      const key = referenceKey(detail.checkNo);
+      if (!key || detail.amountCents === null) continue;
+      const remaining = clearedRemaining.get(key);
+      const at = remaining?.indexOf(detail.amountCents) ?? -1;
+      if (remaining && at >= 0) {
+        remaining.splice(at, 1);
+        checksBase -= detail.amountCents;
+      }
+    }
+  } else if (checksBase > 0) {
+    const refs = new Set(details.map(detail => referenceKey(detail.checkNo)).filter(Boolean));
+    for (const ref of refs) {
+      const remaining = clearedRemaining.get(ref);
+      if (!remaining) continue;
+      for (const clearedCents of remaining) checksBase -= clearedCents;
+      remaining.length = 0;
+    }
+  }
+  checksBase = Math.max(0, checksBase);
+  const wholePosted = grandHeader > 0 && references.some(reference => {
+    const key = movementKey(date, reference, grandHeader);
+    return key !== null && index.movements.has(key);
+  });
+  if (wholePosted) return { cashCents: 0, checksCents: 0, date, depositNo, depositReference };
+  const hasE07 = references.some(reference => index.depositJournals.has(referenceKey(reference)));
+  let cashCents = hasE07 ? 0 : cashBase;
+  if (cashCents > 0 && references.some(reference => {
+    const key = movementKey(date, reference, cashCents);
+    return key !== null && index.movements.has(key);
+  })) cashCents = 0;
+  return { cashCents, checksCents: checksBase, date, depositNo, depositReference };
+}
+
+function releasedCheckCents(payment: RawRow, eligible: boolean, index: GlIndex): number {
+  if (!eligible) return 0;
+  const checkNo = text(payment.check_no);
+  if (!checkNo) return 0;
+  const amountCents = cents(payment.amount);
+  if (amountCents <= 0) return 0;
+  if (index.clearedChecks.has(`${referenceKey(checkNo)}|${-amountCents}`)) return 0;
+  const releasedDate = manilaDate(payment.released_date);
+  if (releasedDate) {
+    const key = movementKey(releasedDate, checkNo, -amountCents);
+    if (key && index.movements.has(key)) return 0;
+  }
+  const paymentDate = manilaDate(payment.date);
+  if (paymentDate) {
+    const key = movementKey(paymentDate, checkNo, -amountCents);
+    if (key && index.movements.has(key)) return 0;
+  }
+  return amountCents;
+}
+
+async function eligibleDisbursementIds(disbursementIds: number[], signal?: AbortSignal): Promise<Set<number>> {
+  const eligible = new Set<number>();
+  const headers = await fetchRowsByIds("disbursement", disbursementIds, "id,status", signal);
+  for (const header of headers) {
+    const id = positiveId(header.id);
+    const status = text(header.status).toUpperCase();
+    if (id && (status === "RELEASED" || status === "PARTIALLY RELEASED" || status === "POSTED")) {
+      eligible.add(id);
+    }
+  }
+  return eligible;
+}
+
+async function preparedDepositRefs(
+  period: ReconciliationPeriod,
+  end: string,
+  signal?: AbortSignal
+): Promise<Set<string>> {
+  const slips = await directusItems<RawRow>("bank_deposit", {
+    fields: "id,status,deposit_date,deposit_no,deposit_reference_no",
+    "filter[target_bank_id][_eq]": String(period.bankId),
+    "filter[deposit_date][_lte]": end,
+    limit: "-1"
+  }, { signal });
+  const refs = new Set<string>();
+  for (const slip of slips) {
+    if (text(slip.status).toUpperCase() !== "PREPARED") continue;
+    const date = manilaDate(slip.deposit_date);
+    if (!date || date > end) continue;
+    for (const reference of [text(slip.deposit_no), text(slip.deposit_reference_no)]) {
+      const key = referenceKey(reference);
+      if (key) refs.add(key);
+    }
+  }
+  return refs;
+}
+
+function excludePreparedDepositRows(rows: FeedRow[], preparedRefs: Set<string>): FeedRow[] {
+  if (preparedRefs.size === 0) return rows;
+  const excludedJournals = new Set<string>();
+  for (const row of rows) {
+    if (depositEvent(row, "E07") && preparedRefs.has(referenceKey(text(row.journal_reference)))) {
+      const journal = text(row.journal_no);
+      if (journal) excludedJournals.add(journal);
+    }
+  }
+  return rows.filter(row => {
+    const reference = referenceKey(text(row.journal_reference));
+    const event = text(row.journal_event);
+    if (event === "E07" && row.journal_module === "deposit" && reference && preparedRefs.has(reference)) return false;
+    // Cancel/reversal postings for an excluded prepared deposit must not resurrect
+    // the amount once its E07 original is omitted from the snapshot.
+    if ((event === "E08" || event === "E14")
+      && ((reference && preparedRefs.has(reference)) || excludedJournals.has(text(row.reverses_je_no)))) return false;
+    return true;
+  });
+}
+
+async function carriedSourceKeys(periodId: number, signal?: AbortSignal): Promise<Set<string>> {
+  const rows = await directusItems<RawRow>("bank_reconciliation_ledger_lines", {
+    "filter[period_id][_eq]": String(periodId),
+    fields: "source_key,carried_from_period_id,is_current,deleted_at",
+    limit: "-1"
+  }, { signal });
+  const keys = new Set<string>();
+  for (const row of rows) {
+    if (row.carried_from_period_id == null || !flag(row.is_current) || row.deleted_at != null) continue;
+    const key = sourceKey(row.source_key);
+    if (key) keys.add(key);
+  }
+  return keys;
+}
+
+async function lifecycleFeedRows(
+  period: ReconciliationPeriod,
+  bank: BankConfiguration,
+  start: string,
+  end: string,
+  glRows: FeedRow[],
+  carriedKeys: Set<string>,
+  signal?: AbortSignal
+): Promise<FeedRow[]> {
+  const index = glIndex(glRows);
+  const rows: FeedRow[] = [];
+
+  const slips = await directusItems<RawRow>("bank_deposit", {
+    fields: "id,deposit_no,deposit_date,target_bank_id,total_cash,total_checks,status,deposit_reference_no",
+    "filter[target_bank_id][_eq]": String(period.bankId),
+    "filter[deposit_date][_lte]": end,
+    limit: "-1"
+  }, { signal });
+  // Prior-period candidates (deposit_date before the window start) stay eligible
+  // while their remainder is still open at periodEnd; they merge into the snapshot
+  // below start so buildSnapshot counts them in the opening balance exactly once.
+  slips.sort((left, right) => {
+    const leftDate = manilaDate(left.deposit_date);
+    const rightDate = manilaDate(right.deposit_date);
+    if (leftDate !== rightDate) return leftDate < rightDate ? -1 : 1;
+    return (positiveId(left.id) ?? 0) - (positiveId(right.id) ?? 0);
+  });
+  const candidateSlipIds = slips
+    .filter(slip => depositStatusEligible(text(slip.status).toUpperCase()))
+    .map(slip => positiveId(slip.id))
+    .filter((value): value is number => value !== null);
+  const detailsBySlip = await fetchDepositDetails(candidateSlipIds, signal);
+  const clearedRemaining = cloneReceivedCleared(index);
+  for (const slip of slips) {
+    const slipId = positiveId(slip.id);
+    if (!slipId) continue;
+    const remainders = depositRemainders(slip, detailsBySlip.get(slipId) ?? [], index, clearedRemaining);
+    if (!remainders || remainders.date > end) continue;
+    const depositRow = (sourceKeyValue: string, amountCents: number, reference: string, description: string): FeedRow => ({
+      source_key: sourceKeyValue,
+      source_type: "BANK_DEPOSIT",
+      source_id: String(slipId),
+      source_line_id: null,
+      source_leg: "",
+      transaction_date: remainders.date,
+      reference,
+      description,
+      coa_id: Number(bank.glCoaId),
+      debit: centsMoney(amountCents),
+      credit: "0.00",
+      adjusting_entry_id: null,
+      journal_no: null,
+      journal_module: null,
+      journal_event: null,
+      journal_reference: null,
+      reverses_je_no: null,
+      cents: amountCents,
+      voidReview: 0,
+      origin: "LIFECYCLE"
+    });
+    // Carried keys take precedence only inside the window (prevents double
+    // materialization); prior-period carried candidates (date < start) flow in
+    // so the opening balance includes them exactly once.
+    const carriedInWindow = remainders.date >= start;
+    if (remainders.cashCents > 0) {
+      const reference = remainders.depositReference || remainders.depositNo;
+      if (!reference) continue;
+      if (!(carriedInWindow && carriedKeys.has(`DEPOSIT:${slipId}`))) rows.push(depositRow(
+        `DEPOSIT:${slipId}`,
+        remainders.cashCents,
+        reference,
+        remainders.depositNo ? `Bank deposit ${remainders.depositNo}` : "Bank deposit"
+      ));
+    }
+    if (remainders.checksCents > 0) {
+      const reference = remainders.depositNo || remainders.depositReference;
+      if (!reference) continue;
+      if (!(carriedInWindow && carriedKeys.has(`DEPOSIT:${slipId}:CHK`))) rows.push(depositRow(
+        `DEPOSIT:${slipId}:CHK`,
+        remainders.checksCents,
+        reference,
+        remainders.depositNo ? `Bank deposit ${remainders.depositNo} checks` : "Bank deposit checks"
+      ));
+    }
+  }
+
+  const payments = await directusItems<RawRow>("disbursement_payments", {
+    fields: "id,disbursement_id,bank_id,check_no,date,amount,remarks,released_date",
+    "filter[bank_id][_eq]": String(period.bankId),
+    "filter[released_date][_lte]": `${shiftDay(end, 2)}T23:59:59`,
+    limit: "-1"
+  }, { signal });
+  const disbursementIds = [...new Set(
+    payments.map(payment => positiveId(relationIdValue(payment.disbursement_id))).filter((value): value is number => value !== null)
+  )];
+  const eligibleDisbursements = await eligibleDisbursementIds(disbursementIds, signal);
+  for (const payment of payments) {
+    const paymentId = positiveId(payment.id);
+    const disbursementId = positiveId(relationIdValue(payment.disbursement_id));
+    if (!paymentId || !disbursementId) continue;
+    const checkNo = text(payment.check_no);
+    if (!checkNo) continue;
+    const amountCents = releasedCheckCents(payment, eligibleDisbursements.has(disbursementId), index);
+    if (amountCents <= 0) continue;
+    const releasedDate = manilaDate(payment.released_date);
+    if (!releasedDate || releasedDate > end) continue;
+    if (releasedDate >= start && carriedKeys.has(`CHECK:${paymentId}`)) continue;
+    rows.push({
+      source_key: `CHECK:${paymentId}`,
+      source_type: "DISBURSEMENT_PAYMENT",
+      source_id: String(paymentId),
+      source_line_id: null,
+      source_leg: "",
+      transaction_date: releasedDate,
+      reference: checkNo,
+      description: text(payment.remarks) || `Disbursement check ${checkNo}`,
+      coa_id: Number(bank.glCoaId),
+      debit: "0.00",
+      credit: centsMoney(amountCents),
+      adjusting_entry_id: null,
+      journal_no: null,
+      journal_module: null,
+      journal_event: null,
+      journal_reference: null,
+      reverses_je_no: null,
+      cents: -amountCents,
+      voidReview: 0,
+      origin: "LIFECYCLE"
+    });
+  }
+
+  rows.sort((left, right) => left.transaction_date < right.transaction_date ? -1
+    : left.transaction_date > right.transaction_date ? 1
+      : left.source_key < right.source_key ? -1
+        : left.source_key > right.source_key ? 1 : 0);
+  return rows;
+}
+
 async function reconcileCopies(
   period: ReconciliationPeriod,
   snapshot: Snapshot,
+  glRows: FeedRow[],
   signal?: AbortSignal
 ): Promise<Copies> {
   const [rows, matches] = await Promise.all([
@@ -306,12 +736,16 @@ async function reconcileCopies(
     const key = sourceKey(row.source_key);
     if (key) {
       bySource.set(key, row);
+      const carriedLifecycle = row.carried_from_period_id != null && text(row.origin) === "LIFECYCLE";
       if (row.carried_from_period_id != null && flag(row.is_current) && row.deleted_at == null) {
-        const original = history.get(key);
-        if (!original || !sameCashMovement(row, original) || incoming.has(key)) {
-          throw new BankReconciliationRequestError(400, "A carried GL source changed or disappeared after its closed snapshot. Review the source correction before refreshing.", { ledger: "A carried GL source changed or disappeared after its closed snapshot. Review the source correction before refreshing." });
+        if (!carriedLifecycle) {
+          const original = history.get(key);
+          if (!original || !sameCashMovement(row, original) || incoming.has(key)) {
+            throw new BankReconciliationRequestError(400, "A carried GL source changed or disappeared after its closed snapshot. Review the source correction before refreshing.", { ledger: "A carried GL source changed or disappeared after its closed snapshot. Review the source correction before refreshing." });
+          }
         }
-      } else {
+        // Carried LIFECYCLE lines are revalidated below against their sources.
+      } else if (!carriedLifecycle) {
         const label = labelByLine.get(numberValue(row.id));
         if (label) {
           const source = incoming.get(key);
@@ -323,6 +757,92 @@ async function reconcileCopies(
       if (candidate) {
         if (!candidates.has(candidate)) candidates.set(candidate, []);
         candidates.get(candidate)?.push(row);
+      }
+    }
+  }
+  const deactivateIds: number[] = [];
+  const carriedUpdates: Array<{ id: number; amountCents: number }> = [];
+  const carriedLifecycleRows = rows.filter(row =>
+    row.carried_from_period_id != null
+    && flag(row.is_current)
+    && row.deleted_at == null
+    && text(row.origin) === "LIFECYCLE"
+    && sourceKey(row.source_key) !== ""
+  );
+  if (carriedLifecycleRows.length > 0) {
+    const index = glIndex(glRows);
+    interface CarriedRef { row: RawRow; kind: "CASH" | "CHECKS" | "PAYMENT" | null; sourceId: number | null }
+    const refs: CarriedRef[] = carriedLifecycleRows.map(row => {
+      const match = /^(DEPOSIT|CHECK):(\d+)(:CHK)?$/.exec(sourceKey(row.source_key));
+      if (!match) return { row, kind: null, sourceId: null };
+      const sourceId = positiveId(match[2]);
+      return {
+        row,
+        kind: match[1] === "CHECK" ? "PAYMENT" : match[3] ? "CHECKS" : "CASH",
+        sourceId
+      };
+    });
+    const slipIds = [...new Set(refs.filter(ref => ref.kind === "CASH" || ref.kind === "CHECKS").map(ref => ref.sourceId).filter((value): value is number => value !== null))];
+    const paymentIds = [...new Set(refs.filter(ref => ref.kind === "PAYMENT").map(ref => ref.sourceId).filter((value): value is number => value !== null))];
+    const [slipRows, paymentRows, detailsBySlip] = await Promise.all([
+      fetchRowsByIds("bank_deposit", slipIds, "id,deposit_no,deposit_date,target_bank_id,total_cash,total_checks,status,deposit_reference_no", signal),
+      fetchRowsByIds("disbursement_payments", paymentIds, "id,disbursement_id,bank_id,check_no,date,amount,remarks,released_date", signal),
+      fetchDepositDetails(slipIds, signal)
+    ]);
+    const slipsById = new Map(slipRows.map(slip => [positiveId(slip.id), slip] as const));
+    const paymentsById = new Map(paymentRows.map(payment => [positiveId(payment.id), payment] as const));
+    const carriedDisbursementIds = [...new Set(
+      paymentRows.map(payment => positiveId(relationIdValue(payment.disbursement_id))).filter((value): value is number => value !== null)
+    )];
+    const eligibleCarried = await eligibleDisbursementIds(carriedDisbursementIds, signal);
+    const carriedClearedRemaining = cloneReceivedCleared(index);
+    const remaindersBySlip = new Map<number, DepositRemainders | null>();
+    for (const ref of refs) {
+      const row = ref.row;
+      const lineCents = cents(row.amount);
+      const lineDate = dateOnly(row.transaction_date);
+      let magnitudeCents: number | null = null;
+      let signedCents: number | null = null;
+      let dateMatches = false;
+      if (ref.sourceId !== null && (ref.kind === "CASH" || ref.kind === "CHECKS")) {
+        const slip = slipsById.get(ref.sourceId);
+        if (slip && positiveId(relationIdValue(slip.target_bank_id)) === period.bankId) {
+          if (!remaindersBySlip.has(ref.sourceId)) {
+            remaindersBySlip.set(ref.sourceId, depositRemainders(slip, detailsBySlip.get(ref.sourceId) ?? [], index, carriedClearedRemaining));
+          }
+          const remainders = remaindersBySlip.get(ref.sourceId) ?? null;
+          const remainderCents = ref.kind === "CASH" ? remainders?.cashCents : remainders?.checksCents;
+          if (remainders != null && remainderCents != null) {
+            magnitudeCents = remainderCents;
+            signedCents = remainderCents;
+            dateMatches = lineDate === remainders.date;
+          }
+        }
+      } else if (ref.sourceId !== null && ref.kind === "PAYMENT") {
+        const payment = paymentsById.get(ref.sourceId);
+        if (payment && positiveId(relationIdValue(payment.bank_id)) === period.bankId) {
+          const disbursementId = positiveId(relationIdValue(payment.disbursement_id));
+          const remainderCents = disbursementId === null ? 0 : releasedCheckCents(payment, eligibleCarried.has(disbursementId), index);
+          magnitudeCents = remainderCents;
+          signedCents = -remainderCents;
+          dateMatches = lineDate === manilaDate(payment.released_date);
+        }
+      }
+      const label = labelByLine.get(numberValue(row.id));
+      if (magnitudeCents !== null && signedCents !== null && magnitudeCents > 0 && dateMatches) {
+        if (magnitudeCents === Math.abs(lineCents)) {
+          // Still eligible at the carried amount: keep untouched.
+        } else if (label) {
+          affected.add(label);
+        } else {
+          const id = numberValue(row.id);
+          if (id > 0) carriedUpdates.push({ id, amountCents: signedCents });
+        }
+      } else if (label) {
+        affected.add(label);
+      } else {
+        const id = numberValue(row.id);
+        if (id > 0) deactivateIds.push(id);
       }
     }
   }
@@ -351,7 +871,7 @@ async function reconcileCopies(
   if (affected.size > 0) {
     throw new BankReconciliationRequestError(400, `Refresh stopped: matched ledger sources would change or disappear in ${[...affected].sort().join(", ")}. Unmatch affected groups before refreshing. Posted groups must be reversed first.`, { ledger: `Refresh stopped: matched ledger sources would change or disappear in ${[...affected].sort().join(", ")}. Unmatch affected groups before refreshing. Posted groups must be reversed first.` });
   }
-  return { existing: bySource, attach, rows };
+  return { existing: bySource, attach, rows, deactivateIds, carriedUpdates };
 }
 
 export function previewRefresh(feed: LedgerFeed) {
@@ -434,9 +954,12 @@ export async function refreshLedger(
     if (!start || !end || !coaId) throw new BankReconciliationRequestError(503, "The GL feed response is invalid.");
     if (coaId !== bank.glCoaId) throw new BankReconciliationRequestError(409, "The GL feed changed. Reload the period.");
     const rows = Array.isArray(feed.rows) ? feed.rows as RawRow[] : [];
-    const normalized = rows.map(normalizeRow);
-    const snapshot = buildSnapshot(normalized, start);
-    const copies = await reconcileCopies(period, snapshot, signal);
+    const preparedRefs = await preparedDepositRefs(period, end, signal);
+    const normalized = excludePreparedDepositRows(rows.map(normalizeRow), preparedRefs);
+    const carriedKeys = await carriedSourceKeys(periodId, signal);
+    const lifecycleRows = await lifecycleFeedRows(period, bank, start, end, normalized, carriedKeys, signal);
+    const snapshot = buildSnapshot([...normalized, ...lifecycleRows], start);
+    const copies = await reconcileCopies(period, snapshot, normalized, signal);
     const periodBefore = await directusItem<RawRow>("bank_reconciliation_periods", periodId, {
       fields: PERIOD_FIELDS,
       signal
@@ -444,16 +967,26 @@ export async function refreshLedger(
     if (!periodBefore) throw new BankReconciliationRequestError(404, "Period not found.");
 
     const createdIds: number[] = [];
-    const changedIds = copies.rows
-      .filter(row => row.source_key != null && row.carried_from_period_id == null)
-      .map(row => numberValue(row.id))
-      .filter(id => id > 0);
+    const changedIds = [...new Set([
+      ...copies.rows
+        .filter(row => row.source_key != null && row.carried_from_period_id == null)
+        .map(row => numberValue(row.id)),
+      ...copies.deactivateIds
+    ].filter(id => id > 0))];
     try {
       if (changedIds.length > 0) {
         await directusUpdate(
           "bank_reconciliation_ledger_lines",
           { id: { _in: changedIds.join(",") }, period_id: { _eq: periodId } },
           { is_current: 0 },
+          { signal }
+        );
+      }
+      for (const update of copies.carriedUpdates) {
+        await directusUpdate(
+          "bank_reconciliation_ledger_lines",
+          { id: { _eq: update.id }, period_id: { _eq: periodId } },
+          { amount: centsMoney(update.amountCents) },
           { signal }
         );
       }
@@ -509,6 +1042,7 @@ export async function refreshLedger(
           normalized_reference: referenceKey(row.reference),
           source_journal_no: row.journal_no,
           source_void_review: row.voidReview,
+          ...(row.origin === "LIFECYCLE" ? { origin: "LIFECYCLE", ledger_treatment: timingTreatment(row.cents) } : {}),
           deleted_at: null,
           deleted_by: null
         };
@@ -523,7 +1057,7 @@ export async function refreshLedger(
           const created = await directusCreate<RawRow>("bank_reconciliation_ledger_lines", {
             ...payload,
             period_id: periodId,
-            origin: "GL",
+            origin: row.origin,
             created_by: actorId,
             created_at: now
           }, { signal });
@@ -561,6 +1095,8 @@ export async function refreshLedger(
         before_data: null,
         after_data: {
           rows: snapshot.current.length,
+          lifecycleRows: lifecycleRows.length,
+          preparedDepositRefs: preparedRefs.size,
           changedSources: changed,
           restoredSources: restored,
           balance: centsMoney(snapshot.closing),

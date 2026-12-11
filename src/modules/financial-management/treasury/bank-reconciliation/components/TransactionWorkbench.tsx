@@ -20,7 +20,7 @@ import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ReconciliationPeriod } from "../setup-types";
-import { IMPORT_LAYOUTS, LINE_STATUS_LABELS, type ImportReport, type TransactionData, type TransactionFilter, type TransactionLine, type TransactionResult, type TransactionSide } from "../transaction-types";
+import { IMPORT_LAYOUTS, LINE_STATUS_LABELS, type ImportReport, type LifecycleInfo, type TransactionData, type TransactionFilter, type TransactionLine, type TransactionResult, type TransactionSide } from "../transaction-types";
 import { deleteTransaction, downloadTransactionTemplate, getTransactions, importTransactions } from "../providers/bankReconciliationTransactionsApi";
 import { refreshSetupLedger } from "../providers/bankReconciliationSetupApi";
 import { autoMatchTransactions, matchTransactions, setAdjustmentQueue, unmatchTransactions, undoTransactionMatches } from "../providers/bankReconciliationTransactionsApi";
@@ -61,7 +61,7 @@ function ImportResult({ report }: { report: ImportReport }) {
 type PaneProps = {
   side: TransactionSide; data?: TransactionData["bank"]; period: ReconciliationPeriod | null; query: string; busy: boolean;
   selected: TransactionLine[]; onToggle: (line: TransactionLine) => void;
-  readStatus: ReadStatus;
+  readStatus: ReadStatus; lifecycleInfo?: LifecycleInfo;
   drafts: Drafts; onSubmit: (side: TransactionSide) => Promise<void>;
   onPage: (page: number) => void; command: (operation: (p: ReconciliationPeriod) => Promise<TransactionResult>) => Promise<TransactionResult>;
   onRefresh: () => void;
@@ -78,15 +78,21 @@ function LineStatus({ line, query }: { line: TransactionLine; query: string }) {
 
 function LineMeta({ line, period, side, query }: { line: TransactionLine; period: ReconciliationPeriod | null; side: TransactionSide; query: string }) {
   const bank = side === "BANK";
+  const lifecycle = line.origin === "LIFECYCLE";
+  const originLabel = line.carriedFromPeriodId
+    ? "Carried forward"
+    : lifecycle
+      ? line.sourceKey?.startsWith("CHECK:") ? "Synced from check lifecycle" : line.sourceKey?.startsWith("DEPOSIT:") ? "Synced from deposit lifecycle" : "Synced from lifecycle"
+      : line.sourceKey ? "This period's GL" : line.treatment === "BOOK_ERROR" ? "Book correction" : line.origin === "IMPORT" ? "Excel import" : "Manual entry";
   return <div className="mt-1 space-y-1 text-xs text-muted-foreground">
     {line.offsetAccount ? <p className="truncate">
       {bank && line.matchId == null && line.treatment === "RECORD_IN_BOOKS" && line.needsAccount && "Saved offset (needs replacement) · "}
       <Highlight value={line.offsetAccount} query={query} />
     </p> : null}
     {!bank ? <div className="flex flex-wrap items-center gap-2">
-      <span>{line.carriedFromPeriodId ? "Carried forward" : line.sourceKey ? "This period's GL" : line.treatment === "BOOK_ERROR" ? "Book correction" : line.origin === "IMPORT" ? "Excel import" : "Manual entry"}</span>
+      <span>{originLabel}</span>
       {line.sourceJournal?.journalNumber ? <span>{line.sourceJournal.journalNumber}</span> : null}
-      {period && line.sourceKey ? <LedgerJournalDialog key={period.lifecycle?.closureId || "open"} period={period} line={line} /> : null}
+      {period && line.sourceKey && !lifecycle ? <LedgerJournalDialog key={period.lifecycle?.closureId || "open"} period={period} line={line} /> : null}
     </div> : null}
     {line.sourceVoidReview ? <p className="text-amber-700 dark:text-amber-400">Review void across period dates.</p> : null}
   </div>;
@@ -122,7 +128,7 @@ function LineActions({ line, side, expanded, onToggleExpanded, canDelete, locked
   </div>;
 }
 
-function Pane({ side, data, period, query, busy, readStatus, onPage, command, selected, onToggle, drafts, onSubmit, onRefresh }: PaneProps) {
+function Pane({ side, data, period, query, busy, readStatus, lifecycleInfo, onPage, command, selected, onToggle, drafts, onSubmit, onRefresh }: PaneProps) {
   const bank = side === "BANK", title = bank ? "Bank statement" : "Books: Cash in Bank ledger", prefix = bank ? "Bank" : "Ledger";
   const fileInput = useRef<HTMLInputElement>(null), upload = useRef<{ file: File; requestId: string } | null>(null);
   const entry = drafts.entries[side], adding = entry.open, draft = entry.fields;
@@ -193,6 +199,13 @@ function Pane({ side, data, period, query, busy, readStatus, onPage, command, se
   const ledgerTreatment = draft.treatment ?? null;
   const bookErrorDraft = !bank && ledgerTreatment === "BOOK_ERROR";
   const pageCount = data ? Math.max(1, Math.ceil(data.filtered / data.pageSize)) : 1;
+  const infoTotals = !bank && readStatus === "ready" && lifecycleInfo ? [
+    ...(Number(lifecycleInfo.undepositedPreparedTotal) > 0 ? [`undeposited prepared deposits ${transactionMoney(lifecycleInfo.undepositedPreparedTotal, period?.currency || "PHP")}`] : []),
+    ...(Number(lifecycleInfo.unreleasedChecksTotal) > 0 ? [`unreleased checks ${transactionMoney(lifecycleInfo.unreleasedChecksTotal, period?.currency || "PHP")}`] : [])
+  ] : [];
+  const agingChips = !bank && readStatus === "ready" ? (lifecycleInfo?.outstandingCheckAging ?? []).filter(bucket => bucket.count > 0) : [];
+  const undepositedItems = !bank && readStatus === "ready" ? (lifecycleInfo?.undepositedItems ?? []) : [];
+  const unreleasedItems = !bank && readStatus === "ready" ? (lifecycleInfo?.unreleasedItems ?? []) : [];
 
   const actions = <div className="flex flex-wrap gap-2">
     <Button type="button" size="sm" variant="outline" disabled={draftLocked} onClick={() => drafts.openEntry(side, !adding)}><Plus className="mr-1 h-4 w-4" />{adding ? "Close entry" : "Add line"}</Button>
@@ -208,6 +221,7 @@ function Pane({ side, data, period, query, busy, readStatus, onPage, command, se
     description={data ? `Showing ${data.filtered} of ${data.total} lines · ${transactionMoney(data.net, period?.currency || "PHP")} net` : undefined}
     actions={actions}
     bodyClassName="p-0"
+    className="min-w-0"
   >
     <div className="space-y-3 px-4 py-3">
       {entryDirty(entry) && <div className="flex flex-wrap items-center justify-between gap-2 text-xs"><p>{prefix} entry not added{!adding ? " · Reopen Add line to continue editing" : ""}.</p><Button type="button" size="sm" variant="ghost" disabled={draftLocked} aria-label={`Discard ${prefix.toLowerCase()} entry draft`} onClick={() => drafts.discardEntry(side)}>Discard draft</Button></div>}
@@ -215,6 +229,10 @@ function Pane({ side, data, period, query, busy, readStatus, onPage, command, se
       {!bank ? <>
         <div className="flex flex-wrap items-center gap-3"><Button type="button" size="sm" variant="outline" disabled={locked || Boolean(period?.ledgerBlockers.length)} onClick={() => { void refreshLedger(); }}><RefreshCw className="mr-1 h-4 w-4" />Refresh ledger</Button>{period?.ledgerAsOf && <span className="text-xs text-muted-foreground">Last refreshed: {exportTime(period.ledgerAsOf)}</span>}</div>
         {readStatus === "ready" && checked && checked.fallbackLines > 0 && <p className="text-xs text-amber-700 dark:text-amber-400">Review {checked.fallbackLines} manual or imported lines without a confirmed GL match. They are excluded from the completeness check.</p>}
+        {infoTotals.length > 0 ? <p className="text-xs text-muted-foreground">Info only, not in balances: {infoTotals.join(" · ")}</p> : null}
+        {agingChips.length > 0 ? <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground"><span>Outstanding checks by age:</span>{agingChips.map(bucket => <span key={bucket.label} className="rounded-full border border-border px-2 py-0.5 tabular-nums">{bucket.label}: {bucket.count}</span>)}</div> : null}
+        {undepositedItems.length > 0 ? <ul className="space-y-0.5 text-xs text-muted-foreground" aria-label="Undeposited prepared deposits">{undepositedItems.map((item, index) => <li key={`${item.depositNo}-${item.depositDate}-${index}`}>{item.depositNo || "Deposit"} · {displayDate(item.depositDate)} · <span className="tabular-nums">{transactionMoney(item.cashAmount, period?.currency || "PHP")}</span></li>)}</ul> : null}
+        {unreleasedItems.length > 0 ? <ul className="space-y-0.5 text-xs text-muted-foreground" aria-label="Unreleased checks">{unreleasedItems.map((item, index) => <li key={`${item.checkNo}-${item.checkDate}-${index}`}>{item.checkNo || "Check"}{item.disbursementDocNo ? ` · ${item.disbursementDocNo}` : ""} · {displayDate(item.checkDate)} · <span className="tabular-nums">{transactionMoney(item.amount, period?.currency || "PHP")}</span></li>)}</ul> : null}
       </> : null}
     </div>
     {adding && <form className="mx-4 mb-3 grid gap-3 rounded-xl bg-muted/30 p-3 sm:grid-cols-2" onSubmit={e => { e.preventDefault(); void submit(); }}>
@@ -411,9 +429,9 @@ export function TransactionWorkbench({ period, run, busy, setBusy, drafts, onRea
       {error ? <ErrorAlert title="Reconciliation update failed" message={error} /> : null}
     </SectionCard>
 
-    <div className="grid gap-4 xl:grid-cols-2">
+    <div className="grid gap-4 2xl:grid-cols-2">
       <Pane key={`bank-${period?.id || 0}`} side="BANK" data={current?.bank} period={period} query={query} busy={busy} readStatus={readStatus} onPage={setBankPage} command={command} selected={selection.BANK} onToggle={line => toggle("BANK", line)} drafts={drafts} onSubmit={submit} onRefresh={refreshTransactions} />
-      <Pane key={`ledger-${period?.id || 0}`} side="LEDGER" data={current?.ledger} period={period} query={query} busy={busy} readStatus={readStatus} onPage={setLedgerPage} command={command} selected={selection.LEDGER} onToggle={line => toggle("LEDGER", line)} drafts={drafts} onSubmit={submit} onRefresh={refreshTransactions} />
+      <Pane key={`ledger-${period?.id || 0}`} side="LEDGER" data={current?.ledger} period={period} query={query} busy={busy} readStatus={readStatus} lifecycleInfo={current?.lifecycleInfo} onPage={setLedgerPage} command={command} selected={selection.LEDGER} onToggle={line => toggle("LEDGER", line)} drafts={drafts} onSubmit={submit} onRefresh={refreshTransactions} />
     </div>
     {period && selection.BANK.length + selection.LEDGER.length > 0 ? <MatchSelection key={`${selection.BANK.map(line => line.id).join(",")}|${selection.LEDGER.map(line => line.id).join(",")}`} selected={selection} period={period} busy={busy || !current} hidden={!current} onClear={() => setSelection({ BANK: [], LEDGER: [] })} onMatch={(kind, account) => { void perform(p => matchTransactions(p, selection.BANK.map(line => line.id), selection.LEDGER.map(line => line.id), kind, account)); }} /> : null}
   </section>;

@@ -12,7 +12,7 @@ export interface PeriodHistoryRow {
   revision: number | null;
   bankName: string | null;
   branch: string | null;
-  maskedAccountNumber: string | null;
+  accountNumber: string | null;
   companyName: string | null;
 }
 
@@ -92,9 +92,9 @@ function coalesceText(...values: unknown[]): string | null {
   return null;
 }
 
-function maskedAccount(accountNumber: unknown): string | null {
-  const raw = accountNumber === null || accountNumber === undefined ? "" : String(accountNumber);
-  return raw ? `•••• ${raw.slice(-4)}` : null;
+function fullAccountNumber(accountNumber: unknown): string | null {
+  const raw = accountNumber === null || accountNumber === undefined ? "" : String(accountNumber).trim();
+  return raw || null;
 }
 
 function integerParam(value: string | null | undefined, fallback: number): number {
@@ -188,7 +188,7 @@ export async function getPeriodHistory(
       revision: closure ? numberValue(closure.revision) : null,
       bankName: coalesceText(savedBank?.bankName, liveBank?.bank_name),
       branch: coalesceText(savedBank?.branch, liveBank?.branch),
-      maskedAccountNumber: coalesceText(savedBank?.maskedAccountNumber, maskedAccount(liveBank?.account_number)),
+      accountNumber: coalesceText(savedBank?.accountNumber, fullAccountNumber(liveBank?.account_number), savedBank?.maskedAccountNumber),
       companyName: coalesceText(snapshotEntity(snapshot)?.name, liveCompany?.company_name)
     });
   }
@@ -212,7 +212,7 @@ export async function getPeriodHistory(
       revision: numberValue(closure.revision),
       bankName: coalesceText(savedBank?.bankName),
       branch: coalesceText(savedBank?.branch),
-      maskedAccountNumber: coalesceText(savedBank?.maskedAccountNumber),
+      accountNumber: coalesceText(savedBank?.accountNumber, savedBank?.maskedAccountNumber),
       companyName: coalesceText(snapshotEntity(closure.snapshot)?.name)
     });
   }
