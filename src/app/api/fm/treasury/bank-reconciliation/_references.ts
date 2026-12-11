@@ -13,6 +13,13 @@ class ReferenceError extends Error {
 
 function text(value: unknown) { return value == null ? "" : String(value).trim(); }
 function rawText(value: unknown) { return value == null ? "" : String(value); }
+function moneyText(value: unknown): string | null {
+  if (value == null) return null;
+  const raw = String(value).trim();
+  if (!raw) return null;
+  const parsed = Number(raw.replaceAll(",", ""));
+  return Number.isFinite(parsed) ? parsed.toFixed(2) : raw;
+}
 function enabled(value: unknown) { return value === true || value === 1 || value === "1"; }
 function record(value: unknown): Row {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Row : {};
@@ -111,7 +118,7 @@ export async function referenceResponse(read: (access: BankReconciliationContext
 
 const sources = {
   companies: { collection: "company_list", key: "company_id", fields: "company_id,company_code,company_name", sort: "company_name,company_id", search: ["company_code", "company_name"] },
-  "bank-accounts": { collection: "bank_accounts", key: "bank_id", fields: "bank_id,bank_name,branch,account_number,currency,is_active,account_status,company_id", sort: "bank_name,branch,bank_id", search: ["bank_name", "branch"] },
+  "bank-accounts": { collection: "bank_accounts", key: "bank_id", fields: "bank_id,bank_name,branch,account_number,opening_balance,currency,is_active,account_status,company_id", sort: "bank_name,branch,bank_id", search: ["bank_name", "branch"] },
   accounts: { collection: "chart_of_accounts", key: "coa_id", fields: "coa_id,gl_code,account_title,status,account_type.account_name,bsis_code.bsis_code", sort: "gl_code,coa_id", search: ["gl_code", "account_title"] },
   departments: { collection: "department", key: "department_id", fields: "department_id,department_name,parent_division,is_delete", sort: "department_name,department_id", search: ["department_name"] },
 } as const;
@@ -178,7 +185,8 @@ function project(kind: BankReconciliationReferenceResource, row: Row): BankRecon
     const account = text(row.account_number);
     return {
       id: Number(row.bank_id), bankName: rawText(row.bank_name), branch: rawText(row.branch),
-      maskedAccountNumber: account ? `•••• ${account.slice(-4)}` : null,
+      accountNumber: account || null,
+      openingBalance: moneyText(row.opening_balance),
       currency: text(row.currency), status: text(row.account_status).toUpperCase(),
       isActive: enabled(row.is_active) && text(row.account_status).toUpperCase() === "ACTIVE",
       companyId: row.company_id == null ? null : Number(row.company_id),

@@ -242,7 +242,7 @@ function renderEvent(
       change(changes, "Cash in Bank account", "account", before, after, labels, "glCoaId");
       fact(facts, "Bank", after.bankName);
       fact(facts, "Branch", after.branch);
-      fact(facts, "Masked account", after.maskedAccountNumber);
+      fact(facts, "Account number", after.accountNumber ?? after.maskedAccountNumber);
       break;
     case "POSTING_DATE_CHANGED":
       change(changes, "Posting date", "text", before, after, labels, "postingDate");

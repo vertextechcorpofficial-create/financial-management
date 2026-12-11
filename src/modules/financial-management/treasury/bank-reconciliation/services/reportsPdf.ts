@@ -52,13 +52,13 @@ export async function buildReportsPdf(data: ReportsExportData) {
     const wideAging = available - agingAmount * 4 < 35;
     const agingRows: RowInput[] = [];
     for (const item of data.aging.items) {
-      agingRows.push([{ content: `${item.type}${item.stale ? " · Stale, over 6 months" : ""} | ${item.date} | Ref ${item.reference}\n${item.description}`, colSpan: 5 }]);
+      agingRows.push([{ content: `${item.type}${item.stale ? " · Stale, over 180 days" : ""} | ${item.date} | Ref ${item.reference}\n${item.description}`, colSpan: 5 }]);
       agingRows.push([item.days == null ? "Unavailable" : String(item.days), ...data.aging.buckets.map((_, index) => item.bucket === index ? money(item.amount) : "")]);
     }
     if (!agingRows.length) agingRows.push([{ content: String(tables.get("aging")!.rows[0].cells[0]), colSpan: 5 }]);
     agingRows.push(["Total", ...data.aging.totals.map(value => money(value))]);
     if (wideAging) {
-      for (const item of data.aging.items) table({ head: [[{ content: `${item.type}${item.stale ? " · Stale, over 6 months" : ""} | ${item.date} | Ref ${item.reference}`, colSpan: 3 }], ["Days", "Aging bucket", "Amount"]], body: [[item.days == null ? "Unavailable" : String(item.days), item.bucket == null ? "Unavailable" : data.aging.buckets[item.bucket], money(item.amount)], [{ content: item.description, colSpan: 3 }]], columnStyles: { 0: { cellWidth: 24 }, 1: { cellWidth: available - 24 - agingAmount }, 2: { cellWidth: agingAmount, halign: "right" } } });
+      for (const item of data.aging.items) table({ head: [[{ content: `${item.type}${item.stale ? " · Stale, over 180 days" : ""} | ${item.date} | Ref ${item.reference}`, colSpan: 3 }], ["Days", "Aging bucket", "Amount"]], body: [[item.days == null ? "Unavailable" : String(item.days), item.bucket == null ? "Unavailable" : data.aging.buckets[item.bucket], money(item.amount)], [{ content: item.description, colSpan: 3 }]], columnStyles: { 0: { cellWidth: 24 }, 1: { cellWidth: available - 24 - agingAmount }, 2: { cellWidth: agingAmount, halign: "right" } } });
       table({ head: [["Aging bucket", "Total"]], body: data.aging.buckets.map((bucket, index) => [bucket, money(data.aging.totals[index])]), columnStyles: { 0: { cellWidth: available - agingAmount }, 1: { cellWidth: agingAmount, halign: "right" } } });
     } else table({ head: [["Days", "0–30 days", "31–90 days", "91–180 days", "Over 180"]], body: agingRows, columnStyles: { 0: { cellWidth: available - agingAmount * 4 }, 1: { cellWidth: agingAmount, halign: "right" }, 2: { cellWidth: agingAmount, halign: "right" }, 3: { cellWidth: agingAmount, halign: "right" }, 4: { cellWidth: agingAmount, halign: "right" } } });
   }

@@ -8,6 +8,7 @@ interface DirectusBankRow {
   bank_name?: unknown;
   branch?: unknown;
   account_number?: unknown;
+  opening_balance?: unknown;
   currency?: unknown;
   is_active?: unknown;
   account_status?: unknown;
@@ -48,6 +49,14 @@ function rawText(value: unknown): string {
   return value === null || value === undefined ? "" : String(value);
 }
 
+function moneyText(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  const raw = String(value).trim();
+  if (!raw) return null;
+  const parsed = Number(raw.replaceAll(",", ""));
+  return Number.isFinite(parsed) ? parsed.toFixed(2) : raw;
+}
+
 function company(row: DirectusCompanyRow | null): CompanyReference | null {
   const id = positiveId(row?.company_id);
   if (!id) return null;
@@ -82,7 +91,8 @@ function bankBase(row: DirectusBankRow): Omit<BankConfiguration, "company" | "ac
     id,
     bankName: rawText(row.bank_name),
     branch: rawText(row.branch),
-    maskedAccountNumber: accountNumber ? `•••• ${accountNumber.slice(-4)}` : null,
+    accountNumber: accountNumber || null,
+    openingBalance: moneyText(row.opening_balance),
     currency: rawText(row.currency),
     status: rawText(row.account_status),
     isActive: flag(row.is_active) && rawText(row.account_status) === "ACTIVE",
@@ -94,7 +104,7 @@ function bankBase(row: DirectusBankRow): Omit<BankConfiguration, "company" | "ac
 
 async function bankConfiguration(bankId: number, signal?: AbortSignal): Promise<BankConfiguration> {
   const bank = await directusItem<DirectusBankRow>("bank_accounts", bankId, {
-    fields: "bank_id,bank_name,branch,account_number,currency,is_active,account_status,company_id,gl_coa_id,reconciliation_version",
+    fields: "bank_id,bank_name,branch,account_number,opening_balance,currency,is_active,account_status,company_id,gl_coa_id,reconciliation_version",
     signal
   });
   if (!bank) throw new BankReconciliationRequestError(404, "Bank account not found.");

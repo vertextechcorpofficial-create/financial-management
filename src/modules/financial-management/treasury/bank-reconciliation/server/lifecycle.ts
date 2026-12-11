@@ -606,7 +606,7 @@ export async function nextPeriod(
       periodId: childId,
       version: 0,
       carriedCount: carried.length,
-      message: "Next period started with blank dates and balances."
+      message: "Next period already started."
     }, actorId, signal);
   }
   const state = await lifecycleState(period, signal);
@@ -636,6 +636,7 @@ export async function nextPeriod(
       department_id: current.departmentId,
       currency: current.currency,
       previous_period_id: periodId,
+      statement_opening: current.statementEnding,
       created_by: actorId,
       created_at: now,
       updated_by: actorId,
@@ -694,7 +695,7 @@ export async function nextPeriod(
         periodId: childId,
         version: 0,
         carriedCount: lines.length,
-        message: "Next period started with blank dates and balances."
+        message: "Next period started with blank dates and ending balance. The opening balance was carried forward from the previous period."
       };
       await saveReceipt(periodId, requestId, "NEXT", requestHashValue, response, actorId, signal);
       await audit(current, actorId, "NEXT_PERIOD_STARTED", null, response, signal);

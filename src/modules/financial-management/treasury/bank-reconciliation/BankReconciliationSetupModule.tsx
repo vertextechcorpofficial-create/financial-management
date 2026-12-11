@@ -17,7 +17,7 @@ import { PeriodHistoryChoice } from "./components/PeriodHistoryChoice";
 import { PeriodLifecycle } from "./components/PeriodLifecycle";
 import { useReconcileDrafts } from "./hooks/useReconcileDrafts";
 import { ReconcileDraftDialogs } from "./components/ReconcileDraftDialogs";
-import { transactionMoney } from "./utils/transactionDisplay";
+import { formatAmountInput, transactionMoney } from "./utils/transactionDisplay";
 import { SetupSkeleton } from "./components/BankReconciliationSkeletons";
 import { PageHeader } from "./components/ui/PageHeader";
 import { StatusBadge } from "./components/ui/StatusBadge";
@@ -94,6 +94,7 @@ export default function BankReconciliationSetupModule() {
   const period = setup.period, bank = setup.bank, draft = setup.draft, closed = period?.status === "CLOSED";
   const selectedBankId = bank?.id, selectedBankName = bank?.bankName, selectedBranch = bank?.branch;
   const nextMonth = period?.lifecycle?.nextAllowedMonth;
+  const openingCarried = period?.lifecycle?.previousPeriodId != null;
   const lastDay = nextMonth ? new Date(Date.UTC(Number(nextMonth.slice(0, 4)), Number(nextMonth.slice(5, 7)), 0)).toISOString().slice(0, 10) : undefined;
   useEffect(() => {
     getBankReconciliationContext().then(context => {
@@ -151,8 +152,8 @@ export default function BankReconciliationSetupModule() {
         <label className="space-y-2 text-sm"><span className="flex flex-wrap items-baseline justify-between gap-1"><span className="font-medium">Period ended</span>{period && <span className="text-xs text-muted-foreground">{closed ? "Closed" : "Open"}</span>}</span><Input type="date" aria-label="Period ended" min={nextMonth ? `${nextMonth}-01` : undefined} max={lastDay} value={draft?.periodEnd || ""} disabled={!draft || busy || setup.loading || closed} onChange={e => drafts.changeSetup({ periodEnd: e.target.value })} /></label>
       </div>
       <div className="grid gap-4 sm:grid-cols-3">
-        <label className="space-y-2 text-sm"><span className="font-medium">Statement opening balance</span><Input aria-label="Statement opening balance" inputMode="decimal" placeholder="Optional" value={draft?.statementOpening || ""} disabled={!draft || busy || closed} onChange={e => drafts.changeSetup({ statementOpening: e.target.value })} /></label>
-        <label className="space-y-2 text-sm"><span className="font-medium">Statement ending balance</span><Input aria-label="Statement ending balance" inputMode="decimal" value={draft?.statementEnding || ""} disabled={!draft || busy || closed} onChange={e => drafts.changeSetup({ statementEnding: e.target.value })} /></label>
+        <label className="space-y-2 text-sm"><span className="font-medium">Statement opening balance</span><Input aria-label="Statement opening balance" inputMode="decimal" placeholder="Optional" value={draft?.statementOpening || ""} disabled={!draft || busy || closed || openingCarried} title={openingCarried ? "Carried from previous period ending balance" : undefined} onChange={e => drafts.changeSetup({ statementOpening: e.target.value })} onBlur={e => drafts.changeSetup({ statementOpening: formatAmountInput(e.currentTarget.value) })} />{openingCarried && draft?.statementOpening && <span className="block text-xs text-muted-foreground">Carried from previous period ending balance</span>}</label>
+        <label className="space-y-2 text-sm"><span className="font-medium">Statement ending balance</span><Input aria-label="Statement ending balance" inputMode="decimal" value={draft?.statementEnding || ""} disabled={!draft || busy || closed} onChange={e => drafts.changeSetup({ statementEnding: e.target.value })} onBlur={e => drafts.changeSetup({ statementEnding: formatAmountInput(e.currentTarget.value) })} /></label>
         <label className="space-y-2 text-sm"><span className="font-medium">Ledger balance before adjustments</span><Input aria-label="Ledger balance before adjustments" disabled value={money(period?.ledgerBalance, draft?.currency || "PHP")} /></label>
       </div>
       {period && <>
