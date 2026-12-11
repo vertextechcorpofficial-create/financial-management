@@ -17,8 +17,8 @@ async function request(path, method = "GET", body) {
 const rows = (collection, filter) => request(`items/${collection}?${new URLSearchParams({ filter: JSON.stringify(filter), limit: "-1" })}`);
 const oldSlug = "investment-donations-monthly-reconciliation";
 const prefix = `${oldSlug}-`;
-const modules = await rows("modules", { slug: { _in: [oldSlug, `${prefix}reconciliator`, `${prefix}approver`, "capital-giving-ledger"] } });
-const parent = modules.find(row => row.slug === "capital-giving-ledger");
+const modules = await rows("modules", { slug: { _in: [oldSlug, `${prefix}reconciliator`, `${prefix}approver`, "investment-donations", "capital-giving-ledger"] } });
+const parent = modules.find(row => row.slug === "investment-donations") ?? modules.find(row => row.slug === "capital-giving-ledger");
 assert.equal(parent?.id, 2603);
 const old = modules.find(row => row.slug === oldSlug || row.slug === `${prefix}reconciliator`);
 assert.equal(old?.id, 2611);

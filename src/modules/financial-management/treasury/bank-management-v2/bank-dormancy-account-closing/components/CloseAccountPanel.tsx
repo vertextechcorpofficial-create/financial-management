@@ -90,7 +90,7 @@ export function CloseAccountPanel({
                 value: String(account.bankId),
                 label: account.accountNumber,
                 description: `${account.bankName} · ${account.accountName ?? "—"}`,
-                searchText: `${account.accountNumber} ${account.accountName ?? ""} ${account.branch ?? ""}`,
+                searchText: `${account.accountNumber} ${account.bankName} ${account.accountName ?? ""} ${account.branch ?? ""}`,
               }))}
               value={bankId}
               onChange={setBankId}

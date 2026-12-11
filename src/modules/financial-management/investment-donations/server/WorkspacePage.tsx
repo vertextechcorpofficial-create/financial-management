@@ -19,6 +19,7 @@ import { annualReviewEvidence } from "../analytics";
 import { fiscalDates } from "../ledger";
 import type { Entry } from "../ledger";
 import type { ReviewEvent } from "../annual-review";
+import type { AuditEvent } from "./registers";
 import { evaluateAttention } from "../attention";
 
 const COOKIE_NAME = "vos_access_token";
@@ -56,17 +57,17 @@ export default async function InvestmentDonationsWorkspacePage({ workspace }: { 
       return null;
     }), (mayWrite || (workspace === "overview" && mayReverse)) ? postingAvailable() : false,
     annual || ["overview", "monthly-reconciliation-reconciliator", "monthly-reconciliation-approver", "period-close"].includes(workspace) ? readReconciliations() : null,
-    workspace === "charitable-giving" || workspace === "overview" || workspace === "tax-compliance" || annual ?
-      readDonationDocuments(workspace === "tax-compliance" ? "all" : false) : null,
+    workspace === "charitable-giving" || workspace === "overview" || workspace === "tax-compliance" || workspace === "period-close" || annual ?
+      readDonationDocuments(workspace === "tax-compliance" || workspace === "period-close" ? "all" : false) : null,
     annual || workspace === "overview" ? readAnnualReviews() : null,
     annual ? readAnnualReviewHistory() : null,
   ]);
   if (!ledger) return <section className="space-y-3 p-6" role="status">
-    <h1 className="text-xl font-semibold">Capital &amp; Giving Ledger unavailable</h1>
+    <h1 className="text-xl font-semibold">Investment &amp; Donations unavailable</h1>
     <p>Ledger records could not be loaded from the configured data service. Check the connection and collection read permissions.</p>
     <p className="text-sm text-muted-foreground">Viewing does not require the posting extension or additional environment settings. No sample figures are substituted and no records have been changed.</p>
   </section>;
-  const { journal, registers } = ledger;
+  const { journal, registers, masterEvents = [], auditEvents = [] } = ledger;
    const evaluatedAt = new Date().toISOString();
    const asOf = evaluatedAt.slice(0, 10);
    const attention = workspace === "overview" ? evaluateAttention(journal, registers, donationDocuments, reconciliations, annualReviews,
@@ -79,6 +80,9 @@ export default async function InvestmentDonationsWorkspacePage({ workspace }: { 
     ...(annualReviews ?? []).map((row: { fiscal_start: string }) => row.fiscal_start),
   ])).map(start => [start, annualReviewEvidence(journal, registers, start, donationDocuments, reconciliations)])) : undefined;
    const projectedRegisters = projected.registers as unknown as typeof registers;
+   const historicalMasterEvents = ["capital-stock", "portfolio-rebalancing", "charitable-giving"].includes(workspace) ? masterEvents : [];
+   const historicalAuditEvents = ["capital-stock", "portfolio-rebalancing", "charitable-giving"].includes(workspace) ? auditEvents :
+     ["tax-compliance", "period-close"].includes(workspace) ? auditEvents.filter((event: AuditEvent) => ["gift_document", "cgt_filing"].includes(event.action)) : [];
    if (workspace === "overview") {
      // Overview aggregates never need holder-level capital balances or identities.
      projectedRegisters.subs = [];
@@ -102,7 +106,7 @@ export default async function InvestmentDonationsWorkspacePage({ workspace }: { 
         <Breadcrumb><BreadcrumbList>
           <BreadcrumbItem className="hidden shrink-0 md:block"><BreadcrumbLink href="/fm">FM</BreadcrumbLink></BreadcrumbItem>
           <BreadcrumbSeparator className="hidden shrink-0 md:block" />
-          <BreadcrumbItem><BreadcrumbPage className="truncate">Capital &amp; Giving Ledger</BreadcrumbPage></BreadcrumbItem>
+          <BreadcrumbItem><BreadcrumbPage className="truncate">Investment &amp; Donations</BreadcrumbPage></BreadcrumbItem>
         </BreadcrumbList></Breadcrumb>
       </div>
       <div className="flex h-full items-center px-4"><NavUser user={currentUser} /></div>
@@ -113,9 +117,10 @@ export default async function InvestmentDonationsWorkspacePage({ workspace }: { 
         journal={projected.journal} registers={projectedRegisters} reconciliations={workspace === "overview" ? null : safeReconciliations} reconciliationRole={role} actor={access.id}
         annualEvidence={annualEvidence} annualHistory={annualHistory} attention={attention} evaluatedAt={evaluatedAt}
         recentEntries={workspace === "overview" ? recentLedgerEntries(mayReverse ? projectLedger("transactions", currentJournal, registers).journal : currentJournal, mayReverse) : undefined}
+         masterEvents={historicalMasterEvents} auditEvents={historicalAuditEvents}
        actorName={currentUser.name}
         projectionNotice={workspace === "overview" || annual ? "Financial activity is summarized on the server; transaction and personal details are restricted to their authorized workspaces." : undefined}
-         annualReviews={workspace === "overview" ? null : safeReviews} donationDocuments={workspace === "overview" || annual ? null : donationDocuments} />
+         annualReviews={workspace === "overview" ? null : safeReviews} donationDocuments={workspace === "overview" || annual ? null : workspace === "period-close" && donationDocuments ? Object.fromEntries(Object.entries(donationDocuments).map(([id, document]) => [id, { form: document.form, reference: "", status: document.status }])) : donationDocuments} />
     </main>
   </div>;
 }

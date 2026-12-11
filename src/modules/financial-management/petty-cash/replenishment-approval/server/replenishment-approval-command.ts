@@ -14,7 +14,7 @@ const operation = "REPLENISHMENT_APPROVED", workspace = "replenishment-approval"
 
 export async function approvedReplenishmentResult(receipt: z.output<typeof Receipt>, canViewJournal: boolean, signal: AbortSignal) {
   const request = await savedReplenishment(String(receipt.approvedId), signal);
-  if (!request || request.version !== receipt.version || request.state !== "POSTED") throw new Error("Completed approval could not be loaded.");
+  if (!request || request.version < receipt.version || request.state !== "POSTED") throw new Error("Completed approval could not be loaded.");
   return decidedReplenishmentReview(request, canViewJournal, signal);
 }
 
@@ -23,7 +23,7 @@ export async function approveReplenishment(id: string, body: unknown, actor: num
   const parsed = z.object({ requestId: fundRequestKey, version, reviewToken: z.string().regex(/^[a-f0-9]{64}$/),
     cashConfirmed: z.literal(true), remarks: z.string().trim().max(1000).default(""),
   }).safeParse(body);
-  if (!owner.success || !parsed.success) throw new FundCommandError(400, "VALIDATION_FAILED", "Review the request and confirm the reimbursement and counted cash.");
+  if (!owner.success || !parsed.success) throw new FundCommandError(400, "VALIDATION_FAILED", "Review the request and confirm the counted cash before posting.");
   const input = parsed.data;
   const hash = replenishmentPreviewToken({ actor, operation, workspace, payload: { id: owner.data, input } });
   const changed = () => new FundCommandError(409, "CONFLICT", "The request, documents, accounts or accounting date changed. Reload the review.");

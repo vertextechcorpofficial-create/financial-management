@@ -1,5 +1,6 @@
 import { balance, centavos, fiscalDates, type Entry, type Line } from "./ledger";
 import { activeEntries, assertFutureBalances, validPostingDate } from "./financial-engine.mjs";
+import { rateEffectiveOn, type RatePolicy } from "./rates";
 
 export type Trade = {
   type: "buy" | "sell" | "gift"; date: string; sym: string; acctType: "Taxable" | "PERA";
@@ -25,34 +26,35 @@ export function cgtBalance(entries: readonly Entry[], from: string, to: string, 
   return { gain, booked, due: centavos(Math.max(0, gain / 100) * rate / 100) };
 }
 
-export function tradingFees(gross: number, taxClass: string, policy: { brokerRate: number; brokerMin: number; vatRate: number; pseFee: number; sccpFee: number }) {
+export function tradingFees(gross: number, taxClass: string, policy: { brokerRate: number; brokerMin: number; vatRate: number; pseFee: number; sccpFee: number; rateHistory?: RatePolicy["rateHistory"] }, date?: string) {
   if (taxClass !== "listed") return { comm: 0, vat: 0, pse: 0, sccp: 0, total: 0 };
   if (![policy.brokerRate, policy.brokerMin, policy.vatRate, policy.pseFee, policy.sccpFee].every(value => Number.isFinite(value) && value >= 0)) {
     throw new Error("Invalid trading fee policy.");
   }
   const comm = centavos(Math.max(policy.brokerMin, gross * policy.brokerRate / 100));
-  const vat = centavos(comm / 100 * policy.vatRate / 100);
-  const pse = centavos(gross * policy.pseFee / 100);
-  const sccp = centavos(gross * policy.sccpFee / 100);
+  const vat = centavos(comm / 100 * (date ? rateEffectiveOn(policy, "vatRate", date) : policy.vatRate) / 100);
+  const pse = centavos(gross * (date ? rateEffectiveOn(policy, "pseFee", date) : policy.pseFee) / 100);
+  const sccp = centavos(gross * (date ? rateEffectiveOn(policy, "sccpFee", date) : policy.sccpFee) / 100);
   return { comm: comm / 100, vat: vat / 100, pse: pse / 100, sccp: sccp / 100, total: (comm + vat + pse + sccp) / 100 };
 }
 
 export function buildTrade(entries: readonly Entry[], closed: readonly string[], securities: Record<string, Security>,
   lots: readonly Lot[], trade: Trade, id: string, policy: { sttRate: number; sttRateOld: number; fyStart: number; cgtUnlisted: number;
-    brokerRate?: number; brokerMin?: number; vatRate?: number; pseFee?: number; sccpFee?: number }) {
+    brokerRate?: number; brokerMin?: number; vatRate?: number; pseFee?: number; sccpFee?: number; rateHistory?: RatePolicy["rateHistory"] }) {
   const { date, type, sym, acctType, account, qty, price, memo } = trade;
   if (!validPostingDate(date) || !["buy", "sell", "gift"].includes(type) || typeof memo !== "string") throw new Error("Enter a valid trade date and description.");
   if (closed.includes(date.slice(0, 7))) throw new Error("This month is closed.");
   const security = Object.hasOwn(securities, sym) ? securities[sym] : undefined;
   if (!security || security.inactive || security.active === false || security.sym !== sym || !["1100", "1110", "1120", "1130", "1140"].includes(security.account ?? investments[security.cls])) throw new Error("Select an active security with a valid investment account mapping.");
   if (!["listed", "fund", "govsec", "unlisted"].includes(security.taxClass)) throw new Error("Select a security with a known tax class.");
+  if (type === "gift" && security.taxClass !== "listed") throw new Error("Only listed securities may be donated through this workflow.");
   if (!["1000", "1010", "1020"].includes(account) || !["Taxable", "PERA"].includes(acctType)) throw new Error("Select an account.");
   if (security.taxClass === "unlisted" && acctType !== "Taxable") throw new Error("Select a taxable account for unlisted shares.");
   const requested = units(qty);
   if (!requested || !Number.isFinite(price) || price <= 0 || qty * price > 1e12) throw new Error("Enter a valid quantity, price, and trading cost.");
   const gross = centavos(qty * price);
   if (!gross) throw new Error("Enter a trade worth at least one centavo.");
-  const feeBreakdown = trade.feeBreakdown ?? (trade.fees === undefined ? tradingFees(gross / 100, security.taxClass, policy as Parameters<typeof tradingFees>[2]) : null);
+  const feeBreakdown = trade.feeBreakdown ?? (trade.fees === undefined ? tradingFees(gross / 100, security.taxClass, policy as Parameters<typeof tradingFees>[2], date) : null);
   if (feeBreakdown && ![feeBreakdown.comm, feeBreakdown.vat, feeBreakdown.pse, feeBreakdown.sccp].every(value => Number.isFinite(value) && value >= 0 && centavos(value) / 100 === value)) {
     throw new Error("Trading costs must be nonnegative amounts in centavos.");
   }
@@ -127,7 +129,7 @@ export function buildTrade(entries: readonly Entry[], closed: readonly string[],
       return { entry: { id, no, date, type: "donation", memo, lines, data: { ...data, consumed } },
         lots: nextLots, gift: { fairValue: gross / 100, cost: cost / 100 } };
     }
-    const rate = date < "2025-07-01" ? policy.sttRateOld : policy.sttRate;
+    const rate = rateEffectiveOn(policy, "sttRate", date);
     if (!Number.isFinite(rate) || rate < 0 || rate > 100) throw new Error("Invalid stock transaction tax policy.");
     const stt = acctType === "Taxable" && security.taxClass === "listed" ? centavos(gross / 100 * rate / 100) : 0;
     const proceeds = gross - charge - stt;
@@ -139,13 +141,14 @@ export function buildTrade(entries: readonly Entry[], closed: readonly string[],
     add("4100", Math.max(0, -gain), Math.max(0, gain));
     if (security.taxClass === "unlisted") {
       const fy = fiscalDates(date, policy.fyStart);
-      const previous = cgtBalance(entries, fy.from, date, policy.cgtUnlisted, date);
-      const cgt = Math.max(0, centavos(Math.max(0, (previous.gain + gain) / 100) * policy.cgtUnlisted / 100) - previous.booked);
+      const cgtRate = rateEffectiveOn(policy, "cgtUnlisted", date);
+      const previous = cgtBalance(entries, fy.from, date, cgtRate, date);
+      const cgt = Math.max(0, centavos(Math.max(0, (previous.gain + gain) / 100) * cgtRate / 100) - previous.booked);
       const due = new Date(`${date}T00:00:00Z`);
       due.setUTCDate(due.getUTCDate() + 30);
       add("5320", cgt, 0, id);
       add("2200", 0, cgt, id);
-      Object.assign(data, { cgtFiscalStart: fy.from, cgt: cgt / 100, taxForm: "1707", taxDue: due.toISOString().slice(0, 10), cgtRate: policy.cgtUnlisted });
+      Object.assign(data, { cgtFiscalStart: fy.from, cgt: cgt / 100, taxForm: "1707", taxDue: due.toISOString().slice(0, 10), cgtRate, rateEffectiveDate: date });
     }
     Object.assign(data, { consumed, stt: stt / 100, gain: gain / 100, method: trade.picks?.length ? "specific" : "fifo" });
   }

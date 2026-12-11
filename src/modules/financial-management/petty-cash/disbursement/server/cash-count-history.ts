@@ -13,7 +13,7 @@ const savedJson = z.union([z.string().transform(value => JSON.parse(value) as un
 const Count = z.object({
   id: directusId, doc_no: z.string(), fund_id: directusId, recorded_at: z.string(),
   snapshot_json: savedJson.pipe(z.looseObject({ fund: z.looseObject({ id: directusId }), lines: z.array(z.unknown()) })),
-  state: z.enum(["LEGACY_RECORDED", "PENDING", "APPROVED", "REJECTED"]),
+  state: z.enum(["LEGACY_RECORDED", "PENDING", "APPROVED", "REJECTED", "VOID", "POSTED"]),
   version: z.coerce.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), variance: z.coerce.number().finite(),
   approver_id: Person, decided_by: Person, decided_at: z.string().nullable(), decision_reason: z.string().nullable(),
   decision_snapshot: savedJson.pipe(z.looseObject({ role: z.string().nullish(), account: z.record(z.string(), z.unknown()).nullish() }).nullable()),

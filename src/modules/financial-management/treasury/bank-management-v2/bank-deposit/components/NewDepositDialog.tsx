@@ -81,6 +81,7 @@ export function NewDepositDialog({ open, onOpenChange, accounts, accountTotals, 
     // QA3: account number over bank name; the one-line label is the fallback for a bare record.
     label: account.accountNumber ?? account.label,
     description: account.bankName ?? undefined,
+    searchText: [account.accountNumber, account.bankName, account.label].filter(Boolean).join(" "),
   }));
 
   // What this dialog can already see is wrong, so the row is marked before the round trip.

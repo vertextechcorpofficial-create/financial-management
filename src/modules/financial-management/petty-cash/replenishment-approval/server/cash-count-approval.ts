@@ -47,15 +47,15 @@ async function journalLines(fundId: number, accounts: number[], signal: AbortSig
 
 async function availableVariance(fundId: number, signal: AbortSignal) {
   const [approved, resolutions] = await Promise.all([
-    readAllPettyCashRows("petty_cash_counts", z.object({ id: directusId, variance: Money }), {
-      fields: "id,variance", sort: "id", filter: filter({ fund_id: { _eq: fundId }, state: { _eq: "APPROVED" }, variance: { _neq: 0 } }),
+    readAllPettyCashRows("petty_cash_counts", z.object({ id: directusId, variance: Money, decision_snapshot: z.object({ deferredVariance: z.boolean().optional() }).nullable() }), {
+      fields: "id,variance,decision_snapshot", sort: "id", filter: filter({ fund_id: { _eq: fundId }, state: { _eq: "APPROVED" }, variance: { _neq: 0 } }),
     }, signal),
     readAllPettyCashRows("petty_cash_count_resolutions", z.object({ count_id: directusId }), {
       fields: "count_id", sort: "count_id", filter: filter({ fund_id: { _eq: fundId } }),
     }, signal),
   ]);
   const resolved = new Set(resolutions.map(row => row.count_id));
-  return approved.reduce((sum, row) => sum + (resolved.has(row.id) ? 0n : countCents(row.variance)), 0n);
+  return approved.reduce((sum, row) => sum + (resolved.has(row.id) || row.decision_snapshot?.deferredVariance ? 0n : countCents(row.variance)), 0n);
 }
 
 function accountChoice(ledger: z.output<typeof Account>, role: string): Choice {
@@ -86,8 +86,9 @@ export async function prepareCountDecision(id: number, classification: string | 
   const review: CountApproval = { count, classification: selected, role, account: count.review.account, cashBefore: fields.decision_snapshot?.cashBefore ?? count.snapshot.fund.expectedCash,
     cashAfter: fields.decision_snapshot?.cashAfter ?? count.snapshot.fund.expectedCash, blockers: [], canApprove: false, canReject: pending, reviewToken: "" };
   if (!pending) return { review, fundVersion: null };
-  review.cashAfter = count.snapshot.countedCash;
-  const [[fund], source, mappings, unposted, replenishments] = await Promise.all([
+  const deferVariance = !["CLOSURE", "TURNOVER"].includes(count.snapshot.type);
+  review.cashAfter = deferVariance ? review.cashBefore : count.snapshot.countedCash;
+  const [[fund], source, mappings, unposted, replenishments, outstandingPayouts, clearedCounts] = await Promise.all([
     cashCountFunds(signal, count.fundId), cashCountFinancialSource(count.fundId, signal),
     readAllPettyCashRows("petty_cash_account_mappings", Mapping, {
       fields: "role,coa_id", sort: "id", filter: filter({ settings_id: { _eq: 1 }, is_current: { _eq: 1 } }),
@@ -95,6 +96,12 @@ export async function prepareCountDecision(id: number, classification: string | 
     availableVariance(count.fundId, signal),
     readPettyCashRows("petty_cash_replenishments", z.object({ snapshot_json: z.object({ reconciliation: z.unknown().optional() }).nullish() }), {
       fields: "snapshot_json", limit: "1", filter: filter({ fund_id: { _eq: count.fundId }, state: { _eq: "PENDING" } }),
+    }, signal),
+    readPettyCashRows("petty_cash_replenishments", z.object({ id: directusId }), {
+      fields: "id", limit: "1", filter: filter({ fund_id: { _eq: count.fundId }, payout_state: { _eq: "AWAITING" } }),
+    }, signal),
+    readPettyCashRows("petty_cash_counts", z.object({ decision_snapshot: z.object({ deferredVariance: z.boolean().optional() }).nullable() }), {
+      fields: "decision_snapshot", sort: "-decided_at,-id", limit: "1", filter: filter({ fund_id: { _eq: count.fundId }, state: { _eq: "APPROVED" } }),
     }, signal),
   ]);
   const mapped = role ? [...new Set(mappings.filter(item => item.role === role).map(item => item.coa_id))] : [];
@@ -108,13 +115,27 @@ export async function prepareCountDecision(id: number, classification: string | 
   if (!fund) review.blockers.push("The fund must be Active.");
   if (fund) {
     review.cashBefore = fund.expectedCash;
-    if (![false, true].some(wrapped => fields.source_digest === cashSourceDigest(fund, source.vouchers, source.movement, wrapped)))
+    if (deferVariance) review.cashAfter = fund.expectedCash;
+    const recordedMovement = (count.snapshot as { clearanceMovementId?: number }).clearanceMovementId;
+    if (recordedMovement === undefined ? ![false, true].some(wrapped => fields.source_digest === cashSourceDigest(fund, source.vouchers, source.movement, wrapped))
+      : recordedMovement !== source.movement || count.snapshot.fund.version !== fund.version)
       review.blockers.push("The fund changed after this count. Reject it and record a fresh count.");
     if (fields.custodian_id !== fund.custodianId) review.blockers.push("The fund custodian changed. Record a fresh count.");
     const custody = await journalLines(fund.id, mappings.filter(item => custodyRoles.has(item.role)).map(item => item.coa_id), signal);
     const balance = custody.reduce((sum, line) => sum + countCents(line.debit) - countCents(line.credit), 0n);
     if (countCents(fund.expectedCash) + source.open + balance - unposted !== countCents(fund.imprest))
       review.blockers.push("Operational cash, vouchers and approved variances do not reconcile to imprest.");
+  }
+  if (outstandingPayouts.length) review.blockers.push("Confirm the previous replenishment payout before clearing a new count.");
+  if (clearedCounts[0]?.decision_snapshot?.deferredVariance) review.blockers.push("This fund already has a cleared count awaiting replenishment.");
+  const pendingVouchers = source.vouchers.filter(voucher => voucher.state === "FOR_APPROVAL" || voucher.pending_revision_id !== null);
+  if (pendingVouchers.length) {
+    const vouchers = await readAllPettyCashRows("petty_cash_vouchers", z.object({ doc_no: z.string() }), {
+      fields: "doc_no", sort: "id", filter: filter({ fund_id: { _eq: count.fundId }, _or: [
+        { state: { _eq: "FOR_APPROVAL" } }, { pending_revision_id: { _nnull: true } },
+      ] }),
+    }, signal);
+    review.blockers.push(`Resolve pending disbursements before clearing this count. ${vouchers.map(voucher => voucher.doc_no).join(", ")}`.trim());
   }
   if (replenishments.some(item => item.snapshot_json?.reconciliation == null))
     review.blockers.push("Decide the existing legacy replenishment before approving a count.");
@@ -143,7 +164,9 @@ export async function existingCountDecision(key: string, actor: number, signal: 
 
 export async function countDecisionResult(receipt: z.output<typeof Receipt>, signal: AbortSignal) {
   const { review } = await prepareCountDecision(receipt.result_json.countId, null, signal);
-  if (review.count.review?.version !== receipt.result_json.version) throw new Error("The recorded count version does not match the decision receipt.");
+  if (!review.count.review || review.count.review.version < receipt.result_json.version)
+    throw new Error("The recorded count version does not match the decision receipt.");
+  if (review.count.review.version > receipt.result_json.version) return review;
   // A later replenishment may resolve this count. The decision receipt reflects the decision itself.
   review.count.resolution = "";
   review.count.review.postingStatus = receipt.operation === "COUNT_REJECTED" ? "NOT_POSTED"

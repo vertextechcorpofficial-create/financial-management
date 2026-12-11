@@ -36,7 +36,7 @@ const classifications: Record<string, readonly string[]> = {
   EXPENSE: ["IS / COST OF SALES", "IS / COST OF SERVICE", "IS / GENERAL AND ADMINISTRATIVE EXPENSES", "IS / FINANCE COST"],
   INPUT_VAT: ["BS / CURRENT ASSETS"], EWT_PAYABLE: ["BS / CURRENT LIABILITIES"],
   PETTY_CASH_FUND: ["BS / CURRENT ASSETS"], FUNDING_CASH: ["BS / CURRENT ASSETS"],
-  DUE_FROM_CUSTODIAN: ["BS / CURRENT ASSETS"], DUE_TO_CUSTODIAN: ["BS / CURRENT LIABILITIES"],
+  DUE_FROM_CUSTODIAN: ["BS / CURRENT ASSETS"], DUE_TO_CUSTODIAN: ["BS / CURRENT LIABILITIES"], REPLENISHMENT_CLEARING: ["BS / CURRENT LIABILITIES"],
   CASH_OVER_SHORT: ["IS / GENERAL AND ADMINISTRATIVE EXPENSES", "IS / OTHER INCOME"],
 };
 const dayAfter = (day: string) => new Date(Date.parse(day) + 86_400_000).toISOString().slice(0, 10);
@@ -68,6 +68,7 @@ export function replenishmentAccountChoice(row: z.output<typeof ReplenishmentLed
   let reason: string | null = null;
   if (!/^(approved|pending)$/i.test(status)) reason = `Account must be Pending or Approved; current status: ${status}.`;
   else if (role === "EXPENSE" && fixture) reason = "Test and dummy accounts cannot be used for petty cash expenses.";
+  else if (role === "REPLENISHMENT_CLEARING" && status.toLowerCase() !== "approved") reason = "The clearing account must be Approved.";
   else if (role === "FUNDING_CASH" && fixture) reason = "Test and dummy accounts cannot be used for funding.";
   else if (["DUE_FROM_CUSTODIAN", "DUE_TO_CUSTODIAN"].includes(role) && fixture) reason = "Test and dummy accounts cannot be used for custodian balances.";
   else if (role === "PETTY_CASH_FUND" && (!suitable || fixture || !/petty cash|cash on hand|imprest/i.test(name)))

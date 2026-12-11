@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { accounts } from "../ledger.ts";
+import { statutoryRateKeys } from "../rates.ts";
 
 export class MasterDataError extends Error {}
 const invalid = message => { throw new MasterDataError(message); };
@@ -23,9 +24,9 @@ const schemas = {
   securities: z.object({ sym: id, name: text(160), cls: id,
     taxClass: z.enum(["listed", "fund", "govsec", "unlisted"]), price: money.optional(),
     priceDate: emptyDate, ...active }).strict(),
-  charities: z.object({ id: id.optional(), name: text(160), reg: text(), jurisdiction: text(100),
+  charities: z.object({ id: id.optional(), name: text(160), reg: text(), tin: z.string().trim().regex(/^\d{3}-?\d{3}-?\d{3}(?:-?\d{3})?$/).optional(), jurisdiction: text(100),
     focus: text(), isDAF: z.boolean(), donee: z.enum(["accredited", "nonaccredited", "government"]),
-    accredUntil: emptyDate, expenseRatio: percent, notes: optionalText(2000),
+    accredUntil: emptyDate, expenseRatio: percent.nullable(), notes: optionalText(2000),
     checks: z.object({ reg: emptyDate, gov: emptyDate, pay: emptyDate }).strict(), ...active }).strict(),
   holders: z.object({ id: id.optional(), name: text(160), type: z.enum(["individual", "domestic", "nonresident", "nrfc", "nra"]),
     tin: z.string().trim().regex(/^\d{3}-?\d{3}-?\d{3}(?:-?\d{3})?$/), nationality: text(100), address: text(500), ...active }).strict(),
@@ -49,12 +50,19 @@ const policyShape = {
 for (const key of ["sttRate", "sttRateOld", "divFwt", "intFwt", "cgtUnlisted", "donorRate", "deductCap", "marginalRate",
   "dstIssue", "dstIssueOld", "divWhtInd", "divWhtNr", "dstTransfer", "brokerRate", "vatRate", "pseFee", "sccpFee"]) policyShape[key] = percent;
 const policyPatch = z.object(policyShape).partial().strict();
+const rateHistoryEntry = z.object({ effectiveDate: calendarDate, rate: percent, reference: text(200),
+  approvalReference: text(200), approvedBy: optionalText(120), approvedAt: calendarDate.optional() }).strict();
+const policyImportShape = z.object({ ...policyShape,
+  rateHistory: z.record(z.enum(statutoryRateKeys), z.array(rateHistoryEntry).max(1000)).optional(),
+}).strict();
 const corpPatch = z.object({ name: text(160), secReg: text(120), secRegDate: calendarDate,
   par: z.number().positive().max(1e9), authorized: z.number().int().positive().max(1e12) }).partial().strict();
 
 export const masterCommand = z.object({ type: z.literal("master").optional(),
   entity: z.enum(["classes", "securities", "charities", "holders", "calls", "capitalIncreases", "policy", "corp", "accountMappings", "debts"]),
-  operation: z.enum(["upsert", "delete"]), id: id.optional(), revision: z.number().int().nonnegative(), value: z.unknown().optional() }).strict();
+  operation: z.enum(["upsert", "delete"]), id: id.optional(), revision: z.number().int().nonnegative(), value: z.unknown().optional(),
+  rateChange: z.object({ effectiveDate: calendarDate, reference: text(200), approvalReference: text(200) }).strict().optional(),
+}).strict();
 const parse = (schema, value) => {
   const result = schema.safeParse(value);
   if (!result.success) invalid(result.error.issues.map(issue => `${issue.path.join(".") || "value"}: ${issue.message}`).join("; ").slice(0, 700));
@@ -63,6 +71,28 @@ const parse = (schema, value) => {
 const isActive = row => row.active !== false && row.inactive !== true;
 const setActive = row => ({ ...row, active: isActive(row), inactive: !isActive(row) });
 const currentDate = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+
+const legacyRateHistory = (policy, key) => {
+  const reference = "Legacy policy value";
+  const approvalReference = "Legacy policy record";
+  const make = (effectiveDate, rate) => ({ effectiveDate, rate, reference, approvalReference });
+  if (key === "sttRate") return [make("1900-01-01", policy.sttRateOld), make("2025-07-01", policy.sttRate)];
+  if (key === "dstIssue") return [make("1900-01-01", policy.dstIssueOld), make("2025-07-01", policy.dstIssue)];
+  if (key === "sttRateOld") return [make("1900-01-01", policy.sttRateOld)];
+  if (key === "dstIssueOld") return [make("1900-01-01", policy.dstIssueOld)];
+  return [make("1900-01-01", policy[key])];
+};
+
+const appendRateHistory = (before, after, metadata, changed) => {
+  const rateHistory = structuredClone(before.rateHistory ?? {});
+  for (const key of changed) {
+    const rows = Array.isArray(rateHistory[key]) && rateHistory[key].length ? rateHistory[key] : legacyRateHistory(before, key);
+    if (rows.some(row => row.effectiveDate === metadata.effectiveDate)) invalid(`A ${key} rate is already recorded for ${metadata.effectiveDate}.`);
+    rows.push({ effectiveDate: metadata.effectiveDate, rate: after[key], reference: metadata.reference, approvalReference: metadata.approvalReference });
+    rateHistory[key] = rows.sort((a, b) => a.effectiveDate.localeCompare(b.effectiveDate));
+  }
+  return rateHistory;
+};
 
 export function settingsLocks(registers, journal) {
   const yearEnd = String((Number(registers.policy.fyStart) + 10) % 12 + 1).padStart(2, "0");
@@ -88,6 +118,12 @@ export function applyMasterCommand(registers, raw, journal = [], today = current
     if (!Object.keys(patch).length) invalid("Enter at least one setting.");
     before = next[entity];
     after = { ...before, ...patch };
+    if (entity === "policy") {
+      const changedRates = statutoryRateKeys.filter(key => Object.hasOwn(patch, key) && patch[key] !== before[key]);
+      if (changedRates.length && !command.rateChange) invalid("Statutory rate changes require a supporting reference and approval reference.");
+      if (!changedRates.length && command.rateChange) invalid("A rate-change reference can only accompany a statutory rate change.");
+      if (changedRates.length) after.rateHistory = appendRateHistory(before, after, command.rateChange, changedRates);
+    }
     if (entity === "policy" && history && after.fyStart !== before.fyStart) invalid("Fiscal year start is locked after the first year close, including reversed closes.");
     if (entity === "corp") {
       if (subs.length && after.par !== before.par) invalid("Par value is locked after the first subscription.");
@@ -175,6 +211,7 @@ export function applyMasterCommand(registers, raw, journal = [], today = current
       if (after) {
         after = setActive(after);
         if (after.donee === "accredited" && !after.accredUntil) invalid("Accredited organizations require an accreditation expiry date.");
+        if (after.donee === "accredited" && after.expenseRatio === null) invalid("Accredited organizations require a verified admin expense ratio.");
         for (const date of Object.values(after.checks)) if (date && date > today) invalid("Vetting checks cannot be future-dated.");
         if (before && before.isDAF !== after.isDAF && used) invalid("Pooled-fund status is locked after giving activity.");
       }
@@ -225,7 +262,7 @@ export function applyMasterCommand(registers, raw, journal = [], today = current
 }
 
 export function validateImportedMasterData(registers) {
-  parse(z.object(policyShape).strict(), registers.policy);
+  parse(policyImportShape, registers.policy);
   parse(corpPatch.required().passthrough(), registers.corp);
   for (const entity of ["classes", "securities", "holders", "charities"]) {
     const rows = entity === "securities" ? Object.values(registers.securities ?? {}) : registers[entity];

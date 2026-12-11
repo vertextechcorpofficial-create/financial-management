@@ -11,7 +11,8 @@ const money = z.union([z.string(), z.number().transform(String)]).pipe(z.string(
 const person = z.object({ user_fname: z.string().nullable(), user_mname: z.string().nullable(), user_lname: z.string().nullable() });
 const name = (row: z.output<typeof person> | null) => row ? [row.user_fname, row.user_mname, row.user_lname].filter(Boolean).join(" ").trim() : "";
 const ReportAmount = z.object({
-  id: directusId, state: z.enum(["PENDING", "POSTED", "REJECTED"]),
+  id: directusId, state: z.enum(["PENDING", "POSTED", "REJECTED", "VOID"]),
+  payout_state: z.enum(["NOT_REQUIRED", "AWAITING", "CONFIRMED"]).nullable(), payout_amount: money.nullable(),
   snapshot_json: z.union([z.string().transform(value => JSON.parse(value) as unknown), z.unknown()])
     .pipe(z.object({ variance: money.nullish(), reimbursement: money.nullish() })),
 });
@@ -42,11 +43,11 @@ export async function pettyCashReplenishmentReport(query: URLSearchParams, full:
     appliedFilters: { ...(fundLabel ? { Fund: fundLabel } : {}), ...labels },
     scope: "Fund and submission dates. Requested reimbursement is separate from cash actually reimbursed.", asOf: reportNow() };
   if (companyFunds?.length === 0) return { report, companyId };
-  const filter = JSON.stringify({ state: { _in: ["PENDING", "POSTED", "REJECTED"] },
+  const filter = JSON.stringify({ state: { _in: ["PENDING", "POSTED", "REJECTED", "VOID"] },
+    submitted_at: hasDates ? dateFilter : { _nnull: true },
     ...(fundId !== null ? { fund_id: { _eq: fundId } } : companyFunds ? { fund_id: { _in: companyFunds.map(fund => fund.id) } } : {}),
-    ...(hasDates ? { submitted_at: dateFilter } : {}),
   });
-  const amountFields = "id,state,snapshot_json";
+  const amountFields = "id,state,snapshot_json,payout_state,payout_amount";
   const detailFields = amountFields + ",doc_no,submitted_at,fund_id," + ["created_by", "approver_id", "decided_by"]
     .flatMap(field => Object.keys(person.shape).map(key => field + "." + key)).join(",");
   const sort = "-submitted_at,-id";
@@ -74,10 +75,13 @@ export async function pettyCashReplenishmentReport(query: URLSearchParams, full:
     for (const fund of foundFunds) fundLabels.set(fund.id, fund.doc_no);
     for (const journal of journals) if (!entries.has(journal.event_id.replenishment_id)) entries.set(journal.event_id.replenishment_id, journal.journal_id.je_no);
   }
-  const paid = (row: z.output<typeof ReportAmount>) => row.state === "POSTED" ? row.snapshot_json.reimbursement ?? null : 0n;
+  const paid = (row: z.output<typeof ReportAmount>) => {
+    if (row.state !== "POSTED" || row.payout_state === "AWAITING" || row.payout_state === "NOT_REQUIRED") return 0n;
+    return row.payout_state === "CONFIRMED" ? row.payout_amount : row.snapshot_json.reimbursement ?? null;
+  };
   const display = (amount: bigint | null | undefined) => amount == null ? null : countMoney(amount);
   report.items = rows.map(row => ({ id: row.id, document: row.doc_no, date: row.submitted_at.slice(0, 10),
-    fund: fundLabels.get(row.fund_id) ?? null, status: row.state, preparedBy: name(row.created_by), approver: name(row.decided_by ?? row.approver_id),
+    fund: fundLabels.get(row.fund_id) ?? null, status: row.payout_state === "AWAITING" ? "POSTED - AWAITING PAYOUT" : row.state, preparedBy: name(row.created_by), approver: name(row.decided_by ?? row.approver_id),
     cashPaid: countMoney(cash.get(row.id) ?? 0n), variance: display(row.snapshot_json.variance), requested: display(row.snapshot_json.reimbursement),
     reimbursed: display(paid(row)), journal: entries.get(row.id) ?? null }));
   report.total = amounts.length;

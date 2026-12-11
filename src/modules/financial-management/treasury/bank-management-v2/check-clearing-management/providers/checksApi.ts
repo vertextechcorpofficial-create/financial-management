@@ -213,3 +213,31 @@ export async function createCheckbook(payload: {
 }): Promise<{ series: CheckbookSeries }> {
   return postJson("/api/fm/treasury/bank-management-v2/check-clearing-management/checkbooks", payload);
 }
+export type PartyOption = { id: number; label: string; description: string | null };
+
+/** Supplier (payee) or customer (payor) options, narrowed by what the operator types. */
+export async function fetchParties(kind: "supplier" | "customer", query: string): Promise<PartyOption[]> {
+  const data = await unwrap<{ parties: PartyOption[] }>(
+    await fetch(
+      `/api/fm/treasury/bank-management-v2/check-clearing-management/parties?kind=${kind}${query.trim() ? `&q=${encodeURIComponent(query.trim())}` : ""}`,
+      { cache: "no-store" },
+    ),
+  );
+  return data.parties;
+}
+
+export async function createParty(payload: {
+  kind: "supplier" | "customer";
+  name: string;
+  code?: string;
+  storeName?: string;
+}): Promise<PartyOption> {
+  const data = await unwrap<{ party: PartyOption }>(
+    await fetch("/api/fm/treasury/bank-management-v2/check-clearing-management/parties", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  );
+  return data.party;
+}
