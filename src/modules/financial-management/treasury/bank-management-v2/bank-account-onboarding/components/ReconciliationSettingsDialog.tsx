@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
-import { SetupError } from "@/modules/financial-management/treasury/bank-reconciliation/providers/bankReconciliationSetupApi";
+import { SetupError } from "@/modules/financial-management/treasury/bank-reconciliation/reconcile/providers/bankReconciliationSetupApi";
 import { GL_PICKER_EMPTY, GL_PICKER_NON_CASH_BLOCKED, GL_PICKER_PLACEHOLDER, isCashAccountTitle } from "../constants";
 import { getReconciliationConfiguration, saveReconciliationConfiguration } from "../providers/onboardingApi";
 import type { BankAccountV2, GlAccountOption } from "../types";

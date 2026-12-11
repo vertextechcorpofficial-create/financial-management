@@ -1,7 +1,7 @@
 import type { ActivePostingPeriodPage } from "../active-period-types";
-import type { PostingData, PostingEntry } from "../../posting-types";
+import type { PostingData, PostingEntry } from "../posting-types";
 import { directusItems } from "../../server/directus";
-import { getPosting } from "../../server/posting";
+import { getPosting } from "./posting";
 
 type PeriodRow = { id: number; bank_id: number; company_id: number; period_end: string | null };
 type BankRow = { bank_id: number; bank_name: string | null; branch: string | null; account_number: string | null };
