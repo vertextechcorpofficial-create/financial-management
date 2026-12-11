@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { DepartmentReference } from "../../reference-types";
+import type { DepartmentReference } from "../reference-types";
 import type { PostingAction, PostingCommand, PostingData, PostingReceipt } from "../posting-types";
 import { downloadPostingExport, getPostingPeriod, getPostingReceipt, runPostingCommand, savePostingDate, savePostingDepartment } from "../providers/bankReconciliationPostingApi";
 import { SetupError } from "../providers/bankReconciliationSetupApi";

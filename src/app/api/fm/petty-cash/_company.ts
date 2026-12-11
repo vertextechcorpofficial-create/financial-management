@@ -1,3 +1,5 @@
+// Trusted shared company helper (Rule 2 exception, documented decision): stays in the Petty
+// Cash API folder — do not promote app-wide; workspace routes may import this file.
 import { pettyCashCompany } from "@/modules/financial-management/petty-cash/server/company-identity";
 
 export type PrintCompany = Record<string, string>;

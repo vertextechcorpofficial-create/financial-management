@@ -8,7 +8,7 @@ import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescript
 import { useFundRead, useFundDecision } from "../hooks/useFunds";
 import { ErrorBox, Paging } from "./OnboardingCommon";
 import { ReviewActions } from "./ReviewActions";
-import { ResponsiveListSkeleton, FormSkeleton } from "../../components/PettyCashSkeletons";
+import { ResponsiveListSkeleton, FormSkeleton } from "./PettyCashSkeletons";
 import { MasterTable } from "./MasterCommon";
 import { UpdatedAgo } from "../../components/UpdatedAgo";
 import { dateTime } from "../../utils/dateTime";

@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import type { BankReconciliationContext } from "../reference-types";
+import type { BankReconciliationContext } from "./reference-types";
 import { getBankReconciliationContext } from "./providers/bankReconciliationReferencesApi";
 import { usePostingPeriod } from "./hooks/usePostingPeriod";
 import { PostingJournalActions } from "./components/PostingJournalActions";
@@ -24,13 +24,13 @@ import { JOURNAL_TOTALS_NOTE, postingStatus } from "./services/postingExport";
 import { exportTime } from "./services/reconcileExport";
 import { HistorySkeleton, PostingSkeleton, ProofSkeleton } from "./components/BankReconciliationSkeletons";
 import { JOURNAL_STATUSES, matchesJournal, type JournalStatusFilter } from "./utils/journalFilters";
-import { PageHeader } from "../components/ui/PageHeader";
-import { SectionCard } from "../components/ui/SectionCard";
-import { MetricCard } from "../components/ui/MetricCard";
-import { StatusBadge, statusTone } from "../components/ui/StatusBadge";
-import { FilterBar, FilterField, SearchInput, ClearFiltersButton } from "../components/ui/FilterBar";
-import { EmptyState, ErrorAlert, InlineNotice } from "../components/ui/Feedback";
-import { displayDate } from "../components/ui/format";
+import { PageHeader } from "./components/ui/PageHeader";
+import { SectionCard } from "./components/ui/SectionCard";
+import { MetricCard } from "./components/ui/MetricCard";
+import { StatusBadge, statusTone } from "./components/ui/StatusBadge";
+import { FilterBar, FilterField, SearchInput, ClearFiltersButton } from "./components/ui/FilterBar";
+import { EmptyState, ErrorAlert, InlineNotice } from "./components/ui/Feedback";
+import { displayDate } from "./components/ui/format";
 
 function entryTotals(entry: PostingEntry) {
   return entry.lines.reduce((total, line) => ({

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import type { AccountReference, MemoOffsetSide } from "../../reference-types";
+import type { AccountReference, MemoOffsetSide } from "../reference-types";
 import type { ReconciliationPeriod } from "../setup-types";
 import type { LedgerTreatment, LineTreatmentCode, TransactionLine, TransactionResult, TransactionSide } from "../transaction-types";
 import { setAdjustmentQueue, setLineTreatment, setMatchOffset, unmatchTransactions } from "../providers/bankReconciliationTransactionsApi";

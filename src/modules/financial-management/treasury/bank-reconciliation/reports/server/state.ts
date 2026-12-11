@@ -1,4 +1,4 @@
-import type { AccountReference } from "../../reference-types";
+import type { AccountReference } from "../reference-types";
 import type { ReconciliationSummary } from "../transaction-types";
 import type { BankConfiguration, LedgerCheck, ReconciliationPeriod } from "../setup-types";
 

@@ -10,7 +10,7 @@ import type { Page } from "./onboarding-types";
 import { ApprovalFilterBar } from "./components/ApprovalFilterBar";
 import { MasterError, MasterTable } from "./components/MasterCommon";
 import { FundStatusBadge } from "./components/FundStatusBadge";
-import { TableSkeleton } from "../components/PettyCashSkeletons";
+import { TableSkeleton } from "./components/PettyCashSkeletons";
 import { FundChangeReview } from "./components/FundChangeReview";
 import { approvalFilterParams, approvalFiltersActive, EMPTY_APPROVAL_FILTERS, type ApprovalFilterState } from "./utils/approvalFilters";
 import { dateTime, dateOnly } from "../utils/dateTime";

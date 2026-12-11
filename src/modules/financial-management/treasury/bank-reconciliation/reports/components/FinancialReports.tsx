@@ -7,12 +7,12 @@ import { filterAging, filterJournal } from "../services/reportSelection";
 import { postingStatus, POSTING_TOTAL_NOTE } from "../services/postingExport";
 import { JOURNAL_STATUSES } from "../utils/journalFilters";
 import { transactionMoney } from "../utils/transactionDisplay";
-import { SectionCard } from "../../components/ui/SectionCard";
-import { StatusBadge, statusTone } from "../../components/ui/StatusBadge";
-import { ClearFiltersButton, FilterBar, FilterField, SearchInput } from "../../components/ui/FilterBar";
-import { EmptyState, InlineNotice } from "../../components/ui/Feedback";
-import { displayDate } from "../../components/ui/format";
-import { pageCountFor, pageSlice, TablePager } from "../../components/ui/TablePager";
+import { SectionCard } from "./ui/SectionCard";
+import { StatusBadge, statusTone } from "./ui/StatusBadge";
+import { ClearFiltersButton, FilterBar, FilterField, SearchInput } from "./ui/FilterBar";
+import { EmptyState, InlineNotice } from "./ui/Feedback";
+import { displayDate } from "./ui/format";
+import { pageCountFor, pageSlice, TablePager } from "./ui/TablePager";
 
 type Data<K extends ReportViewData["report"]> = Extract<ReportViewData, { report: K }>;
 type FilterProps = { actions: ReactNode; filters: ReportFilters; changeFilters: (filters: ReportFilters) => void };

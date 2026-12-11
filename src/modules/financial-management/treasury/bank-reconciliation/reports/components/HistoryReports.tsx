@@ -10,12 +10,12 @@ import { transactionMoney } from "../utils/transactionDisplay";
 import type { HistoryPage, ReportScope } from "../report-types";
 import type { ReactNode } from "react";
 import { HistorySkeleton } from "./BankReconciliationSkeletons";
-import { SectionCard } from "../../components/ui/SectionCard";
-import { StatusBadge } from "../../components/ui/StatusBadge";
-import { ClearFiltersButton, FilterField } from "../../components/ui/FilterBar";
-import { TablePager } from "../../components/ui/TablePager";
-import { EmptyState, ErrorAlert, InlineNotice } from "../../components/ui/Feedback";
-import { displayDate } from "../../components/ui/format";
+import { SectionCard } from "./ui/SectionCard";
+import { StatusBadge } from "./ui/StatusBadge";
+import { ClearFiltersButton, FilterField } from "./ui/FilterBar";
+import { TablePager } from "./ui/TablePager";
+import { EmptyState, ErrorAlert, InlineNotice } from "./ui/Feedback";
+import { displayDate } from "./ui/format";
 
 function Pagination({ data, loading, onPage }: { data: HistoryPage<unknown>; loading: boolean; onPage: (page: number) => void }) {
   const pages = Math.max(1, Math.ceil(data.total / data.pageSize));

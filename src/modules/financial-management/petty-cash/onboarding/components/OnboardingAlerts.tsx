@@ -8,7 +8,7 @@ import { useOnboardingRead, useOnboardingCommand } from "../hooks/useOnboarding"
 import { OnboardingError } from "../providers/onboarding.api";
 import { onboardingFieldError } from "../utils/onboardingFeedback";
 import { ErrorBox, Field } from "./OnboardingCommon";
-import { FormSkeleton } from "../../components/PettyCashSkeletons";
+import { FormSkeleton } from "./PettyCashSkeletons";
 
 export function OnboardingAlerts({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
   const read = useOnboardingRead<Settings>("settings"), [busy, setBusy] = useState(false);

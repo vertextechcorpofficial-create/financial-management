@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useFundRead } from "../hooks/useFunds";
 import { ErrorBox } from "./OnboardingCommon";
-import { VoucherReviewSkeleton } from "../../components/PettyCashSkeletons";
+import { VoucherReviewSkeleton } from "./PettyCashSkeletons";
 import { VoucherSupportingDocuments } from "./VoucherSupportingDocuments";
 import { ReviewActions } from "./ReviewActions";
 import { ReceiptTable, voucherMoney, voucherStatus } from "./VoucherReview";

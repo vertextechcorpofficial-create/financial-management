@@ -1,3 +1,5 @@
+// Trusted shared kernel (Rule 2 exception, documented decision): stays in the Petty Cash
+// feature folder — do not promote app-wide; sibling workspaces may import this file.
 import "server-only";
 
 import { z } from "zod";
