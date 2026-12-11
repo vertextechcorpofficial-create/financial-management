@@ -5,7 +5,7 @@ import { monthIndex, monthString } from "../utils/engine";
 import { usePropertyLedgerContext } from "../providers/PropertyLedgerProvider";
 
 export function MetricGrid({ metrics }: { metrics: { label: string; value: string; hint?: string }[] }) {
-  return <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4" data-testid="ledger-kpis">{metrics.map(metric => <Card key={metric.label} className="min-w-0 py-0"><CardContent className="p-4"><p className="text-xs text-muted-foreground">{metric.label}</p><p className="mt-2 text-xl font-semibold tracking-tight tabular-nums break-words">{metric.value}</p>{metric.hint && <p className="mt-1 text-xs text-muted-foreground">{metric.hint}</p>}</CardContent></Card>)}</div>;
+  return <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4" data-testid="ledger-kpis">{metrics.map((metric, metricIndex) => <Card key={`${metric.label}-${metricIndex}`} className="min-w-0 py-0"><CardContent className="p-4"><p className="text-xs text-muted-foreground">{metric.label}</p><p className="mt-2 text-xl font-semibold tracking-tight tabular-nums break-words">{metric.value}</p>{metric.hint && <p className="mt-1 text-xs text-muted-foreground">{metric.hint}</p>}</CardContent></Card>)}</div>;
 }
 export function ValuationControls({ earliest }: { earliest: string }) {
   const { month, setMonth, through, setThrough } = usePropertyLedgerContext();
