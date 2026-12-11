@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { BankConfiguration, ReconciliationPeriod } from "../setup-types";
 import { withCommandLease } from "./commands";
 import { getBankConfiguration } from "./configuration";
-import { directusCreate, directusDelete, directusItem, directusItems, directusUpdate } from "./directus";
+import { BankReconciliationDirectusError, directusCreate, directusDelete, directusItem, directusItems, directusUpdate } from "./directus";
 import { BankReconciliationRequestError } from "./errors";
 import { getPeriod } from "./periods";
 import {
@@ -65,13 +65,23 @@ interface Copies {
   carriedUpdates: Array<{ id: number; amountCents: number }>;
 }
 
+// DEPLOY ORDER (live): apply migration
+// V20261212_01__bank_reconciliation_ledger_journal_reference + expose the
+// journal_reference field in Directus BEFORE deploying code that selects or
+// writes it. Directus rejects item queries naming an unexposed field (403),
+// so reads retry once without it (see reconcileCopies); refresh writes fail
+// closed (with restore) until the field exists.
 const LEDGER_FIELDS = [
   "id", "period_id", "source_key", "source_type", "source_id", "source_line_id", "source_leg",
   "transaction_date", "reference", "description", "amount", "source_fingerprint", "is_current",
   "carried_from_period_id", "origin", "normalized_reference", "import_batch_id", "excel_row",
   "created_by", "created_at", "deleted_by", "deleted_at", "carried_from_line_id", "ledger_treatment",
-  "offset_account_id", "source_journal_no", "source_void_review", "queued_for_posting"
+  "offset_account_id", "source_journal_no", "journal_reference", "source_void_review", "queued_for_posting"
 ].join(",");
+const LEDGER_FIELDS_WITHOUT_JOURNAL_REFERENCE = LEDGER_FIELDS
+  .split(",")
+  .filter(field => field !== "journal_reference")
+  .join(",");
 
 const PERIOD_FIELDS = [
   "id", "version", "ledger_before_adjustments", "ledger_feed_opening", "ledger_feed_expected_lines",
@@ -698,13 +708,30 @@ async function reconcileCopies(
   glRows: FeedRow[],
   signal?: AbortSignal
 ): Promise<Copies> {
+  // Pre-migration fallback (see LEDGER_FIELDS deploy-order note): retry once
+  // without journal_reference when Directus rejects it as unexposed (403).
+  const fetchLedgerLines = async (): Promise<RawRow[]> => {
+    try {
+      return await directusItems<RawRow>("bank_reconciliation_ledger_lines", {
+        "filter[period_id][_eq]": String(period.id),
+        fields: LEDGER_FIELDS,
+        sort: "id",
+        limit: "-1"
+      }, { signal });
+    } catch (error) {
+      if (error instanceof BankReconciliationDirectusError && error.status === 403) {
+        return directusItems<RawRow>("bank_reconciliation_ledger_lines", {
+          "filter[period_id][_eq]": String(period.id),
+          fields: LEDGER_FIELDS_WITHOUT_JOURNAL_REFERENCE,
+          sort: "id",
+          limit: "-1"
+        }, { signal });
+      }
+      throw error;
+    }
+  };
   const [rows, matches] = await Promise.all([
-    directusItems<RawRow>("bank_reconciliation_ledger_lines", {
-      "filter[period_id][_eq]": String(period.id),
-      fields: LEDGER_FIELDS,
-      sort: "id",
-      limit: "-1"
-    }, { signal }),
+    fetchLedgerLines(),
     directusItems<RawRow>("bank_reconciliation_matches", {
       "filter[period_id][_eq]": String(period.id),
       "filter[unmatched_at][_null]": "true",
@@ -1027,6 +1054,9 @@ export async function refreshLedger(
           }, { signal });
           target = copy;
         }
+        // journal_reference: feed value for GL lines, null for LIFECYCLE rows
+        // (lifecycleFeedRows sets it null). Requires the migration + Directus
+        // field deployed first (see LEDGER_FIELDS deploy-order note).
         const payload: RawRow = {
           source_key: row.source_key,
           source_type: row.source_type,
@@ -1041,6 +1071,7 @@ export async function refreshLedger(
           is_current: 1,
           normalized_reference: referenceKey(row.reference),
           source_journal_no: row.journal_no,
+          journal_reference: row.journal_reference,
           source_void_review: row.voidReview,
           ...(row.origin === "LIFECYCLE" ? { origin: "LIFECYCLE", ledger_treatment: timingTreatment(row.cents) } : {}),
           deleted_at: null,

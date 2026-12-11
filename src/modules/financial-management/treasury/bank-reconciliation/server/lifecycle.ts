@@ -678,6 +678,9 @@ export async function nextPeriod(
           created_by: actorId,
           created_at: now,
           source_journal_no: row.source_journal_no,
+          // Persisted feed reference (null for LIFECYCLE lines and for
+          // pre-migration snapshots that predate the field).
+          journal_reference: row.journal_reference ?? null,
           source_void_review: flag(row.source_void_review) ? 1 : 0,
           ledger_treatment: ledgerTreatment(row)
         })), { signal });
