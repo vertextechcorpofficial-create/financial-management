@@ -10,9 +10,9 @@ export function replenishmentPdf(p: ReplenishmentPreview, r: ReplenishmentReques
   const counted = !r && p.reconciliation && (!p.reconciliation.countId || !p.reconciliation.current) ? "No approved cash count" : printMoney(p.countedCash);
   let y = heading(doc, p.company, "Petty Cash Replenishment Request", reference);
   const excluded = excludedAdjustments(p.reconciliation), excludedLabel = excluded.length ? exclusionLabel(excluded) : "";
-  const summary: string[][] = [["Imprest amount", printMoney(p.fund.imprest)], ["Total cash paid on vouchers", printMoney(sum(p.vouchers.map(v => v.netCash)))], [p.reconciliation ? "Operational cash before replenishment" : "Expected cash", printMoney(p.fund.expectedCash)], ["Actual cash counted", counted], ["Cash over / (short)", `${printMoney(p.variance)}${excluded.length ? ` (${excludedLabel})` : ""}`]];
+  const summary: string[][] = [["Imprest amount", printMoney(p.fund.imprest)], ["Total cash paid on vouchers", printMoney(sum(p.vouchers.map(v => v.netCash)))], ["Operational cash before replenishment", printMoney(p.fund.expectedCash)], ["Actual cash counted", counted], ["Cash over / (short)", `${printMoney(p.variance)}${excluded.length ? ` (${excludedLabel})` : ""}`]];
   const included = includedAdjustments(p.reconciliation);
-  if (included.length || excluded.length) summary.push(["Variance included in payout", printMoney(varianceTotal(included))]);
+  summary.push(["Variance included in payout", printMoney(varianceTotal(included))]);
   summary.push([p.reimbursement.startsWith("-") ? "Cash to return to bank" : "Amount to replenish", printMoney(p.reimbursement.startsWith("-") ? p.reimbursement.slice(1) : p.reimbursement)]);
   y = table(doc, y, { body: summary, columnStyles: { 0: { fontStyle: "bold" } } });
   y = table(doc, y, { head: [["Voucher", "Date", "Payee", "Receipts", "Gross", "Cash paid"]], body: p.vouchers.length ? p.vouchers.map(v => [v.docNo, v.date, v.payee, v.receipts.join(", "), printMoney(v.gross), printMoney(v.netCash)]) : [["No open vouchers", "", "", "", "", ""]], columnStyles: { 4: { halign: "right" }, 5: { halign: "right" } } });

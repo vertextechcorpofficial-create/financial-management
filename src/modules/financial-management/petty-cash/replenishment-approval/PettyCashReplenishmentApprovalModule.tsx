@@ -1,5 +1,5 @@
 "use client";
-import { useDeferredValue, useState } from "react";
+import { useDeferredValue, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,6 +33,21 @@ export default function PettyCashReplenishmentApprovalModule() {
   if (from) { pendingQuery.set("dateFrom", from); historyQuery.set("dateFrom", from); }
   if (to) { pendingQuery.set("dateTo", to); historyQuery.set("dateTo", to); }
   const pending = useFundRead<Page<ReplenishmentApprovalRow>>(`replenishment-approval/requests?${pendingQuery}`, 250), history = useFundRead<Page<ApprovalDecision>>(`replenishment-approval/history?${historyQuery}`, 250);
+  const { refresh: refreshPending } = pending;
+  const { refresh: refreshHistory } = history;
+  useEffect(() => {
+    function refreshOnFocus() {
+      if (document.visibilityState !== "visible") return;
+      refreshPending();
+      refreshHistory();
+    }
+    window.addEventListener("focus", refreshOnFocus);
+    document.addEventListener("visibilitychange", refreshOnFocus);
+    return () => {
+      window.removeEventListener("focus", refreshOnFocus);
+      document.removeEventListener("visibilitychange", refreshOnFocus);
+    };
+  }, [refreshPending, refreshHistory]);
   const filters = Boolean(search.trim() || from || to);
   function update(change: () => void) { change(); setPendingPage(1); setHistoryPage(1); }
   function refreshDecisions() {

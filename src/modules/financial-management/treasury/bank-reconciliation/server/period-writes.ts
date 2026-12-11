@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ReconciliationPeriod } from "../setup-types";
+import { actorDepartmentId } from "./actor-department";
 import { createCommand, finishCommand, findCommand, withCommandLease } from "./commands";
 import { BankReconciliationDirectusError, directusCreate, directusDelete, directusItem, directusItems, directusUpdate } from "./directus";
 import { BankReconciliationRequestError } from "./errors";
@@ -221,6 +222,7 @@ export async function createPeriod(
   const statementOpening = setupAmount(draft.statementOpening, "statementOpening");
   const statementEnding = setupAmount(draft.statementEnding, "statementEnding");
   const periodEnd = setupDate(draft.periodEnd);
+  const departmentId = await actorDepartmentId(actorId, signal);
 
   const [openPeriods, closedPeriods] = await Promise.all([
     directusItems<{ id?: unknown }>("bank_reconciliation_periods", {
@@ -258,6 +260,7 @@ export async function createPeriod(
       created = await directusCreate<Record<string, unknown>>("bank_reconciliation_periods", {
         bank_id: bankId,
         company_id: companyId,
+        department_id: departmentId,
         currency,
         period_end: periodEnd,
         statement_opening: statementOpening,
@@ -303,6 +306,7 @@ export async function createPeriod(
       after_data: {
         bank: bankId,
         company: companyId,
+        departmentId,
         currency,
         end: periodEnd,
         opening: statementOpening,

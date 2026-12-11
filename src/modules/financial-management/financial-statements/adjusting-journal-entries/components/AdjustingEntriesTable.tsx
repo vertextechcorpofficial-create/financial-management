@@ -27,11 +27,17 @@ export function isEntryPoster(entry: AdjustingEntry, userId?: number) {
   return userId != null && entry.entryOrigin === "MANUAL";
 }
 
-export function actionsForPresentation(entry: AdjustingEntry, userId: number | undefined, creationView: boolean) {
-  if (creationView && entry.status === "Submitted") return [];
+export function isEntryCreator(entry: AdjustingEntry, userId?: number) {
+  return userId != null && entry.creatorId === userId;
+}
+
+export function actionsForPresentation(entry: AdjustingEntry, userId: number | undefined, creationView: boolean): AjeAction[] {
+  if (creationView && entry.status === "Submitted") {
+    return isEntryCreator(entry, userId) && availableActions(entry).includes("withdraw") ? ["withdraw" as AjeAction] : [];
+  }
   return (userId == null ? [] : availableActions(entry)).filter(action => creationView
-    ? ["submit", "withdraw", "revise", "cancel"].includes(action)
-    : ["post", "retry", "reject", "reject-final"].includes(action));
+    ? (["submit", "withdraw", "revise", "cancel"] as AjeAction[]).includes(action)
+    : (["post", "retry", "reject", "reject-final"] as AjeAction[]).includes(action));
 }
 
 export const actionLabels: Record<AjeAction, string> = { submit: "Submit", "reject-final": "Reject", reject: "Return for revision", withdraw: "Withdraw", revise: "Revise", cancel: "Cancel entry", post: "Post", retry: "Retry posting" };

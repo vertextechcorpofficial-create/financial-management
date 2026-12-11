@@ -172,7 +172,7 @@ export async function getReports(
     throw new BankReconciliationRequestError(400, "Choose a valid report.", { report: "Choose a valid report." });
   }
   if (report === "journal") {
-    const posting = await getPosting(periodId, closureId, signal);
+    const posting = await getPosting(periodId, closureId, signal, false, actorId);
     return {
       period: posting.period,
       entity: posting.entity,
@@ -204,7 +204,7 @@ export async function getReports(
     result.aging = aging(reconcile.period as ReconciliationPeriod, ledger);
   }
   if (report === null) {
-    const posting = await getPosting(periodId, closureId, signal);
+    const posting = await getPosting(periodId, closureId, signal, false, actorId);
     result.journal = {
       entries: posting.entries,
       totals: posting.totals,
