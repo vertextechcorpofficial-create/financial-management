@@ -12,6 +12,7 @@ import { decidedReplenishmentReview, readyReplenishmentAttachment, replenishment
 import { rejectReplenishment } from "../../../../../../modules/financial-management/petty-cash/replenishment-approval/server/replenishment-rejection";
 import { FundCommandError } from "../../../../../../modules/financial-management/petty-cash/replenishment-approval/server/fund-commands";
 import { reviewPendingReplenishment } from "../../../../../../modules/financial-management/petty-cash/replenishment-approval/server/replenishment-review";
+import { approvalDecisionHistory } from "../../../../../../modules/financial-management/petty-cash/replenishment-approval/server/approval-decision-history";
 import { ReportFilterError } from "../../../../../../modules/financial-management/petty-cash/replenishment-approval/server/report-filters";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -31,9 +32,12 @@ async function forward(request: NextRequest, { params }: Context) {
     return fileError("Unknown count approval resource or action.", 404);
   }
   const record = p[0] === "requests" && id(p[1] || "");
-  if (method === "GET" && p.length === 1 && p[0] === "requests") {
+  if (method === "GET" && p.length === 1 && (p[0] === "requests" || p[0] === "history")) {
     return withDirectusPettyCashAccess(request, "replenishment-approval", async ({ canViewJournal }) => {
-      try { return await replenishmentApprovalQueue(request.nextUrl.searchParams, canViewJournal, request.signal); }
+      try {
+        const read = p[0] === "history" ? approvalDecisionHistory : replenishmentApprovalQueue;
+        return await read(request.nextUrl.searchParams, canViewJournal, request.signal);
+      }
       catch (failure) {
         if (!(failure instanceof ReportFilterError)) throw failure;
         return fileError(failure.message, 400);

@@ -71,10 +71,15 @@ async function materialize(rows: z.output<typeof SavedRequest>[], signal: AbortS
 }
 
 export async function savedReplenishment(id: string, signal: AbortSignal): Promise<ReplenishmentRequest | null> {
+  return (await savedReplenishments([id], signal))[0] ?? null;
+}
+
+export async function savedReplenishments(ids: (string | number)[], signal: AbortSignal): Promise<ReplenishmentRequest[]> {
+  if (!ids.length) return [];
   const rows = await readPettyCashRows("petty_cash_replenishments", SavedRequest, {
-    fields: savedFields, filter: JSON.stringify({ id: { _eq: id } }), limit: "1",
+    fields: savedFields, filter: JSON.stringify({ id: { _in: ids } }), limit: String(ids.length),
   }, signal);
-  return (await materialize(rows, signal))[0] ?? null;
+  return materialize(rows, signal);
 }
 
 export async function replenishmentHistory(query: URLSearchParams, signal: AbortSignal): Promise<Page<ReplenishmentRequest>> {
@@ -92,7 +97,7 @@ export async function replenishmentApprovalQueue(query: URLSearchParams, canView
   return { ...page, items: await approvalRows(page.items, canViewJournal, signal) };
 }
 
-async function approvalRows(requests: ReplenishmentRequest[], canViewJournal: boolean, signal: AbortSignal): Promise<ReplenishmentApprovalRow[]> {
+export async function approvalRows(requests: ReplenishmentRequest[], canViewJournal: boolean, signal: AbortSignal): Promise<ReplenishmentApprovalRow[]> {
   const links = requests.length ? await readAllPettyCashRows("petty_cash_journal_links", ReviewJournalLink, {
     fields: "journal_role,accounting_date,event_id.replenishment_id,event_id.event_kind,journal_id.id,journal_id.je_no", sort: "id",
     filter: JSON.stringify({ journal_role: { _in: ["ORIGINAL", "COUNT_VARIANCE", "CORRECTION"] }, event_id: {

@@ -19,10 +19,17 @@ import { cashCountStatus as countStatus } from "../master-types";
 const APPROVAL_HEADERS = ["Count / recorded", "Fund / custodian", "Counted by / witness", "Expected cash", "Physical cash", "Over / (short)", "Approval / posting", ""];
 import type { Page } from "../onboarding-types";
 
-export function CashCountApprovalQueue() {
+export function CashCountApprovalQueue({ onDecided, decisionRevision }: { onDecided: () => void; decisionRevision: number }) {
   const [queue, setQueue] = useState("pending"), [search, setSearch] = useState(""), [page, setPage] = useState(1), [selected, setSelected] = useState<number | null>(null);
   const read = useFundRead<Page<CashCount>>(`replenishment-approval/counts?${new URLSearchParams({ queue, search, page: String(page), pageSize: "25" })}`, 250);
   const refresh = read.refresh;
+  const lastRevision = useRef(decisionRevision);
+  useEffect(() => {
+    if (lastRevision.current !== decisionRevision) {
+      lastRevision.current = decisionRevision;
+      refresh();
+    }
+  }, [decisionRevision, refresh]);
   useEffect(() => {
     if (queue !== "pending") return;
     const refreshOnFocus = () => { if (document.visibilityState === "visible") refresh(); };
@@ -36,11 +43,11 @@ export function CashCountApprovalQueue() {
     <div className="flex flex-wrap items-end gap-3"><div className="min-w-0 flex-1 space-y-2"><label htmlFor="count-approval-search" className="text-sm font-medium">Search cash counts</label><Input id="count-approval-search" maxLength={200} placeholder="Count number, fund number or fund name" value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} /></div><div className="space-y-2"><label htmlFor="count-approval-queue" className="text-sm font-medium">Count queue</label><select id="count-approval-queue" className="block h-9 rounded-md border bg-background px-3 text-sm" value={queue} onChange={event => { setQueue(event.target.value); setPage(1); }}><option value="pending">Pending approval</option><option value="history">Decision history</option></select></div></div>
     <ErrorBox error={read.error || null} retry={read.refresh} title="Could not load cash counts" />{read.loading && <ResponsiveListSkeleton label="Loading cash count approvals" rows={3} columns={APPROVAL_HEADERS.length} />}
     {read.data && <>{read.data.items.length ? <MasterTable label="Cash Count approvals" headers={APPROVAL_HEADERS}>{read.data.items.map(count => <tr key={count.id}><td className="whitespace-nowrap">{count.docNo}<small className="block text-muted-foreground">{dateTime(count.recordedAt)}</small></td><td>{count.snapshot.fund.docNo} - {count.snapshot.fund.name}<small className="block text-muted-foreground">{count.snapshot.fund.custodian}</small></td><td>{count.snapshot.counter}<small className="block text-muted-foreground">Witness: {count.snapshot.witness}</small></td><td className="whitespace-nowrap">{voucherMoney(count.snapshot.fund.expectedCash)}</td><td className="whitespace-nowrap">{voucherMoney(count.snapshot.countedCash)}</td><td className="whitespace-nowrap">{voucherMoney(count.snapshot.variance)}</td><td>{countStatus(count)}<small className="block text-muted-foreground">{count.review?.decidedBy || count.review?.approver}{count.resolution ? ` - ${count.resolution}` : ""}</small></td><td><Button variant="outline" size="sm" onClick={() => setSelected(count.id)}>{queue === "pending" ? "Review count" : "View count"}</Button></td></tr>)}</MasterTable> : <p className="text-sm text-muted-foreground">No cash counts match this queue.</p>}<Paging page={page} pageSize={25} total={read.data.total} onChange={setPage} /></>}
-    {selected !== null && <CountReview id={selected} onClose={() => setSelected(null)} onChanged={result => { setSelected(null); read.refresh(); toast.success(`${result.count.docNo} ${result.count.review?.state === "APPROVED" ? (["CLOSURE", "TURNOVER"].includes(result.count.snapshot.type) ? "approved. Available cash updated." : "cleared. Any variance is held until final replenishment approval.") : "rejected. Available cash is unchanged."}`); }} />}
+    {selected !== null && <CountReview id={selected} onClose={() => setSelected(null)} onChanged={result => { setSelected(null); read.refresh(); onDecided(); toast.success(`${result.count.docNo} ${result.count.review?.state === "APPROVED" ? (["CLOSURE", "TURNOVER"].includes(result.count.snapshot.type) ? "approved. Available cash updated." : "cleared. Any variance is held until final replenishment approval.") : "rejected. Available cash is unchanged."}`); }} />}
   </section>;
 }
 
-function CountReview({ id, onClose, onChanged }: { id: number; onClose: () => void; onChanged: (result: CountApproval) => void }) {
+export function CountReview({ id, onClose, onChanged }: { id: number; onClose: () => void; onChanged: (result: CountApproval) => void }) {
   const [classification, setClassification] = useState("CUSTODIAN"), [reason, setReason] = useState(""), [confirming, setConfirming] = useState(false);
   const read = useFundRead<CountApproval>(`replenishment-approval/counts/${id}?${new URLSearchParams({ classification })}`), command = useFundDecision<CountApproval>();
   const p = read.data, pending = p?.count.review?.state === "PENDING", locked = command.busy || command.uncertain;
