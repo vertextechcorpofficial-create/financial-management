@@ -8,7 +8,7 @@ export function LedgerTable<T>({ rows, columns, label, footer }: { rows: T[]; co
   const [sorting, setSorting] = useState<SortingState>([]);
   // TanStack intentionally exposes mutable table functions; do not React-Compiler memoize this call.
   // eslint-disable-next-line react-hooks/incompatible-library
-  const table = useReactTable({ data: rows, columns, state: { sorting }, onSortingChange: setSorting, getCoreRowModel: getCoreRowModel(), getSortedRowModel: getSortedRowModel(), getPaginationRowModel: getPaginationRowModel(), initialState: { pagination: { pageSize: 20 } } });
+  const table = useReactTable({ data: rows, columns, getRowId: (_row, index) => String(index), state: { sorting }, onSortingChange: setSorting, getCoreRowModel: getCoreRowModel(), getSortedRowModel: getSortedRowModel(), getPaginationRowModel: getPaginationRowModel(), initialState: { pagination: { pageSize: 20 } } });
   // Derive the displayed index so filtering cannot strand the user on an empty page.
   const pages = Math.max(1, table.getPageCount());
   return <div className="space-y-3">

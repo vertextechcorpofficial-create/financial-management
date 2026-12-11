@@ -9,7 +9,6 @@ async function read<T>(path: string, signal?: AbortSignal): Promise<T> {
   return body as T;
 }
 export const getPostingPeriod = (id: number, signal?: AbortSignal, closureId?: number) => read<PostingData>(`periods/${id}/posting${closureId ? `?closureId=${closureId}` : ""}`, signal);
-export const getBankPostingPeriod = (id: number, signal?: AbortSignal) => read<{ periodId: number | null }>(`banks/${id}/posting-period`, signal);
 export const savePostingDate = (period: PostingData["period"], postingDate: string | null) => setupRequest<PostingData>(`periods/${period.id}/posting-date`, "PUT", { version: period.version, postingDate });
 export const savePostingDepartment = (period: PostingData["period"], departmentId: number | null) => setupRequest<PostingData>(`periods/${period.id}/posting-department`, "PUT", { version: period.version, departmentId });
 export const runPostingCommand = (periodId: number, action: PostingAction, command: PostingCommand) => setupRequest<PostingReceipt>(`periods/${periodId}/posting/${action}`, "POST", command);

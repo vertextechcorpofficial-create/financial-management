@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ReconciliationPeriod } from "../setup-types";
 import type { AccountReference } from "../reference-types";
+import { actorDepartmentId } from "./actor-department";
 import { directusItem, directusItems } from "./directus";
 import { BankReconciliationRequestError } from "./errors";
 import { getPeriod } from "./periods";
@@ -224,7 +225,8 @@ function draft(
   explanation: string,
   row: RawRow,
   period: ReconciliationPeriod,
-  postingDate: string | null
+  postingDate: string | null,
+  effectiveDepartmentId: number | null
 ): PostingEntry {
   const result = source(type, id, label, sourceDate) as PostingEntry;
   const cash = period.bank.account;
@@ -240,9 +242,9 @@ function draft(
   } else if (type === "LEDGER_LINE" && !memoOffsetMatches(row, signedCents / 100)) {
     issues.push(`Choose an offset account with a ${memoOffsetSide(signedCents / 100).toLowerCase()} normal balance in Reconcile.`);
   }
-  const departmentId = period.departmentId ?? null;
+  const departmentId = effectiveDepartmentId;
   if (departmentId === null && [cash, offset].some(account => text(account?.classification).toUpperCase().startsWith("IS"))) {
-    issues.push("Select a posting department for revenue and expense lines.");
+    issues.push("No posting department is configured for this period.");
   }
   Object.assign(result, {
     status: issues.length === 0 ? "READY" : "NEEDS_ACCOUNT",
@@ -313,7 +315,8 @@ export async function getPosting(
   periodId: number,
   closureId: number | null = null,
   signal?: AbortSignal,
-  includeReserved = false
+  includeReserved = false,
+  actorId: number | null = null
 ): Promise<RawRow> {
   const raw = await directusItem<RawRow>("bank_reconciliation_periods", periodId, {
     fields: "id,status,current_closure_id,period_end,posting_date,department_id,cash_coa_id,company_id,currency",
@@ -325,6 +328,7 @@ export async function getPosting(
   }
 
   const period = await getPeriod(periodId, null, signal);
+  const effectiveDepartmentId = period.departmentId ?? await actorDepartmentId(actorId, signal);
   const periodEnd = period.periodEnd;
   const dates = dateState(periodEnd, dateOnly(raw.posting_date));
   const bankRows = await loadTransactionRows(period, "BANK", true, signal);
@@ -356,7 +360,8 @@ export async function getPosting(
         `${ref ? `${ref} · ` : ""}${text(row.description)}`,
         row,
         period,
-        dates.effective
+        dates.effective,
+        effectiveDepartmentId
       ));
     }
   }
@@ -375,7 +380,7 @@ export async function getPosting(
     const label = `Ledger book error ${ref || `#${lineId}`}`;
     sources.set(`LEDGER_LINE:${lineId}`, source("LEDGER_LINE", lineId, label, sourceDate));
     if (queued(row) && !flag(row.workbench_posted)) {
-      entries.push(draft("LEDGER_LINE", lineId, label, sourceDate, cents(row.amount), text(row.description), row, period, dates.effective));
+      entries.push(draft("LEDGER_LINE", lineId, label, sourceDate, cents(row.amount), text(row.description), row, period, dates.effective, effectiveDepartmentId));
     }
   }
   for (const [matchId, row] of groups) {
@@ -386,7 +391,7 @@ export async function getPosting(
     if (text(row.match_kind) === "BOOK_ERROR" && !flag(row.workbench_posted) && cents(row.match_difference) !== 0) {
       const ref = books.length > 0 ? text(books[0].reference) : "";
       const explanation = `Correct ${ref || text(row.match_label)}: recorded ${money(totalCents(books) / 100)}, cleared ${money(totalCents(bankMembers.get(matchId) ?? []) / 100)}`;
-      entries.push(draft("MATCH", matchId, label, sourceDate, cents(row.match_difference), explanation, row, period, dates.effective));
+      entries.push(draft("MATCH", matchId, label, sourceDate, cents(row.match_difference), explanation, row, period, dates.effective, effectiveDepartmentId));
     }
   }
 
@@ -682,7 +687,7 @@ export async function getPosting(
     fields: "company_id,company_code,company_name",
     signal
   });
-  const department = period.departmentId === null ? null : await directusItem<RawRow>("department", period.departmentId, {
+  const department = effectiveDepartmentId === null ? null : await directusItem<RawRow>("department", effectiveDepartmentId, {
     fields: "department_id,department_name,parent_division",
     signal
   });

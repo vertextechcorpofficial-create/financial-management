@@ -12,6 +12,15 @@ export function transactionMoney(value: string, currency: string) {
   const parts = new Intl.NumberFormat("en-PH", { style: "currency", currency: /^[A-Z]{3}$/.test(currency) ? currency : "PHP", minimumFractionDigits: 2, maximumFractionDigits: 2 }).formatToParts(BigInt(whole || "0"));
   return (negative ? "-" : "") + parts.map(part => part.type === "fraction" ? fraction.padEnd(2, "0") : part.value).join("");
 }
+export function formatAmountInput(value: string): string {
+  if (!value.trim()) return "";
+  const cleaned = value.trim().replaceAll(",", "");
+  if (!/^-?\d{1,16}(\.\d{1,2})?$/.test(cleaned)) return value;
+  const negative = cleaned.startsWith("-"), [whole, fraction = ""] = cleaned.replace(/^-/, "").split(".");
+  const isZero = BigInt(whole || "0") === 0n && BigInt(fraction.padEnd(2, "0")) === 0n;
+  const parts = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).formatToParts(BigInt(whole || "0"));
+  return (negative && !isZero ? "-" : "") + parts.map(part => part.type === "fraction" ? fraction.padEnd(2, "0") : part.value).join("");
+}
 export function highlightedText(value: string, query: string) {
   const flags = new Array<boolean>(value.length).fill(false), lower = value.toLowerCase();
   for (const token of query.toLowerCase().trim().split(/\s+/).filter(Boolean)) {

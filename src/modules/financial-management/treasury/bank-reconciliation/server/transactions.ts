@@ -1,11 +1,13 @@
 import type { ReconciliationPeriod } from "../setup-types";
 import type {
+  AgingBucketCount,
+  LifecycleInfo,
   TransactionData,
   TransactionLine,
   TransactionPane,
   TransactionSide
 } from "../transaction-types";
-import { directusItem, directusItems } from "./directus";
+import { BankReconciliationDirectusError, directusItem, directusItems } from "./directus";
 import { BankReconciliationRequestError } from "./errors";
 import { getPeriod } from "./periods";
 import {
@@ -96,12 +98,22 @@ const BANK_FIELDS = [
   "queued_for_posting", "treatment", "offset_account_id"
 ].join(",");
 
+// DEPLOY ORDER (live): apply migration
+// V20261212_01__bank_reconciliation_ledger_journal_reference + expose the
+// journal_reference field in Directus BEFORE reaching code that selects it.
+// Directus rejects item queries naming an unexposed field (403), so the read
+// below falls back to the pre-migration field list (rows then lack
+// journal_reference, and the cash-only clear uses its feed fallback).
 const LEDGER_FIELDS = [
   "id", "period_id", "source_key", "source_type", "source_id", "source_line_id", "source_leg",
-  "source_journal_no", "source_void_review", "transaction_date", "reference", "description",
+  "source_journal_no", "journal_reference", "source_void_review", "transaction_date", "reference", "description",
   "amount", "origin", "is_current", "carried_from_period_id", "carried_from_line_id",
   "ledger_treatment", "offset_account_id", "queued_for_posting"
 ].join(",");
+const LEDGER_FIELDS_WITHOUT_JOURNAL_REFERENCE = LEDGER_FIELDS
+  .split(",")
+  .filter(field => field !== "journal_reference")
+  .join(",");
 
 const MATCH_FIELDS = "id,label,difference,difference_kind,offset_account_id";
 const JOURNAL_FIELDS = "id,kind,lifecycle,gl_status,source_type,source_id";
@@ -150,12 +162,8 @@ function sourceMatches(
   return false;
 }
 
-function minusMonths(date: string, months: number): string {
-  const [year, month, day] = date.split("-").map(Number);
-  const target = new Date(Date.UTC(year, month - 1 - months, 1));
-  const last = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
-  target.setUTCDate(Math.min(day, last));
-  return target.toISOString().slice(0, 10);
+function daysBefore(date: string, periodEnd: string): number {
+  return Math.round((Date.parse(`${periodEnd}T00:00:00Z`) - Date.parse(`${date}T00:00:00Z`)) / 86_400_000);
 }
 
 export function transactionLine(row: RawRow, side: TransactionSide, period: ReconciliationPeriod): TransactionLine {
@@ -171,9 +179,9 @@ export function transactionLine(row: RawRow, side: TransactionSide, period: Reco
   const stale = ledgerSide
     && !matched
     && treatment === "OUTSTANDING_CHECK"
-    && state !== "UNMATCHED"
     && period.periodEnd !== null
-    && date < minusMonths(period.periodEnd, 6);
+    && date !== ""
+    && daysBefore(date, period.periodEnd) > 180;
   const detail = treatment === "RECORD_IN_BOOKS"
     ? `${value > 0 ? "Credit memo" : "Debit memo"} · record in books`
     : treatment === "BOOK_ERROR"
@@ -202,7 +210,8 @@ export function transactionLine(row: RawRow, side: TransactionSide, period: Reco
   );
   if (accountNeeded) status += " - Needs account";
   if (reserved) status += " - Awaiting GL confirmation";
-  if (stale) status += " · Stale, over 6 months";
+  if (ledgerSide && flag(row.source_void_review)) status += " - Void - reversal posted";
+  if (stale) status += " · Stale, over 180 days";
   if (posted) status += " · Posted";
   if (row.carried_from_period_id != null) {
     status += ` · Carried from period #${row.carried_from_period_id}, line #${row.carried_from_line_id}`;
@@ -290,6 +299,138 @@ function pane(
   };
 }
 
+const AGING_LABELS = ["0\u201330 days", "31\u201390 days", "91\u2013180 days", "Over 180"];
+
+function outstandingCheckAging(ledger: TransactionLine[], periodEnd: string | null): AgingBucketCount[] {
+  const counts = [0, 0, 0, 0];
+  if (periodEnd) {
+    for (const line of ledger) {
+      if (line.matchId !== null || line.treatment !== "OUTSTANDING_CHECK" || !line.date) continue;
+      const days = Math.max(0, daysBefore(line.date, periodEnd));
+      counts[days <= 30 ? 0 : days <= 90 ? 1 : days <= 180 ? 2 : 3] += 1;
+    }
+  }
+  return AGING_LABELS.map((label, index) => ({ label, count: counts[index] }));
+}
+
+function relationId(value: unknown): number | null {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const row = value as Record<string, unknown>;
+    return positiveId(row.id ?? row.bank_id ?? row.disbursement_id);
+  }
+  return positiveId(value);
+}
+
+function infoCents(value: unknown): number {
+  return Math.round(amount(value) * 100);
+}
+
+const LIFECYCLE_INFO_ITEM_CAP = 50;
+
+async function loadLifecycleInfoTotals(
+  period: ReconciliationPeriod,
+  signal?: AbortSignal
+): Promise<Pick<LifecycleInfo, "undepositedPreparedTotal" | "unreleasedChecksTotal" | "undepositedItems" | "unreleasedItems">> {
+  const end = period.periodEnd;
+  if (!end) return { undepositedPreparedTotal: "0.00", unreleasedChecksTotal: "0.00", undepositedItems: [], unreleasedItems: [] };
+  const [prepared, payments] = await Promise.all([
+    directusItems<RawRow>("bank_deposit", {
+      fields: "id,status,deposit_date,deposit_no,total_cash",
+      "filter[target_bank_id][_eq]": String(period.bankId),
+      "filter[deposit_date][_lte]": end,
+      limit: "-1"
+    }, { signal }),
+    directusItems<RawRow>("disbursement_payments", {
+      fields: "id,disbursement_id,check_no,date,amount,released_date",
+      "filter[bank_id][_eq]": String(period.bankId),
+      "filter[date][_lte]": end,
+      limit: "-1"
+    }, { signal })
+  ]);
+  // Cash portion only (total_cash): prepared slips' E07 cash postings are excluded
+  // from the book balance on refresh, so only the cash part explains that exclusion.
+  // Totals cover every qualifying row; the per-item lists behind them are
+  // capped at LIFECYCLE_INFO_ITEM_CAP (zero-amount rows contribute nothing to
+  // the totals and are left out of the items).
+  const undeposited: Array<{ depositNo: string; cents: number; depositDate: string }> = [];
+  for (const slip of prepared) {
+    const date = dateOnly(slip.deposit_date);
+    if (text(slip.status).toUpperCase() !== "PREPARED" || !date || date > end) continue;
+    undeposited.push({ depositNo: text(slip.deposit_no), cents: Math.max(0, infoCents(slip.total_cash)), depositDate: date });
+  }
+  const undepositedCents = undeposited.reduce((sum, item) => sum + item.cents, 0);
+  const undepositedItems = undeposited
+    .filter(item => item.cents > 0)
+    .sort((left, right) => left.depositDate !== right.depositDate
+      ? (left.depositDate < right.depositDate ? -1 : 1)
+      : left.depositNo < right.depositNo ? -1 : left.depositNo > right.depositNo ? 1 : 0)
+    .slice(0, LIFECYCLE_INFO_ITEM_CAP)
+    .map(item => ({
+      depositNo: item.depositNo,
+      cashAmount: (item.cents / 100).toFixed(2),
+      depositDate: item.depositDate
+    }));
+  const disbursementIds = [...new Set(
+    payments.map(payment => relationId(payment.disbursement_id)).filter((value): value is number => value !== null)
+  )];
+  const headers: RawRow[] = [];
+  for (let offset = 0; offset < disbursementIds.length; offset += 500) {
+    headers.push(...await directusItems<RawRow>("disbursement", {
+      "filter[id][_in]": disbursementIds.slice(offset, offset + 500).join(","),
+      fields: "id,status,doc_no",
+      limit: "-1"
+    }, { signal }));
+  }
+  const known = new Set(headers.map(header => positiveId(header.id)).filter((value): value is number => value !== null));
+  const deleted = new Set(
+    headers
+      .filter(header => text(header.status).toUpperCase() === "DELETED")
+      .map(header => positiveId(header.id))
+      .filter((value): value is number => value !== null)
+  );
+  const docNoById = new Map(
+    headers
+      .map(header => [positiveId(header.id), text(header.doc_no)] as const)
+      .filter((entry): entry is readonly [number, string] => entry[0] !== null)
+  );
+  // Unreleased: check date on/before periodEnd, not released on/before periodEnd
+  // (no released_date or a later one), header exists and is not Deleted.
+  const unreleased: Array<{ checkNo: string; cents: number; checkDate: string; disbursementDocNo: string }> = [];
+  for (const payment of payments) {
+    const disbursementId = relationId(payment.disbursement_id);
+    const checkDate = dateOnly(payment.date);
+    const releasedDate = dateOnly(payment.released_date);
+    if (!disbursementId || !known.has(disbursementId) || deleted.has(disbursementId)) continue;
+    if (!checkDate || checkDate > end) continue;
+    if (releasedDate && releasedDate <= end) continue;
+    unreleased.push({
+      checkNo: text(payment.check_no),
+      cents: Math.max(0, infoCents(payment.amount)),
+      checkDate,
+      disbursementDocNo: docNoById.get(disbursementId) ?? ""
+    });
+  }
+  const unreleasedCents = unreleased.reduce((sum, item) => sum + item.cents, 0);
+  const unreleasedItems = unreleased
+    .filter(item => item.cents > 0)
+    .sort((left, right) => left.checkDate !== right.checkDate
+      ? (left.checkDate < right.checkDate ? -1 : 1)
+      : left.checkNo < right.checkNo ? -1 : left.checkNo > right.checkNo ? 1 : 0)
+    .slice(0, LIFECYCLE_INFO_ITEM_CAP)
+    .map(item => ({
+      checkNo: item.checkNo,
+      amount: (item.cents / 100).toFixed(2),
+      checkDate: item.checkDate,
+      disbursementDocNo: item.disbursementDocNo
+    }));
+  return {
+    undepositedPreparedTotal: (undepositedCents / 100).toFixed(2),
+    unreleasedChecksTotal: (unreleasedCents / 100).toFixed(2),
+    undepositedItems,
+    unreleasedItems
+  };
+}
+
 function panes(
   period: ReconciliationPeriod,
   bank: TransactionLine[],
@@ -299,7 +440,8 @@ function panes(
   bankPage: number,
   ledgerPage: number,
   pageSize: number,
-  proof: unknown
+  proof: unknown,
+  infoTotals?: Pick<LifecycleInfo, "undepositedPreparedTotal" | "unreleasedChecksTotal" | "undepositedItems" | "unreleasedItems">
 ): TransactionData {
   const lines = [...bank, ...ledger];
   const matched = lines.filter(line => line.matchId !== null).length;
@@ -310,7 +452,15 @@ function panes(
     counts: { all: lines.length, matched, toReview: lines.length - matched },
     statusCounts: stateCounts(lines),
     canUndoMatches: lines.some(line => line.canUnmatch),
-    reconciliation: proof as TransactionData["reconciliation"]
+    reconciliation: proof as TransactionData["reconciliation"],
+    lifecycleInfo: {
+      undepositedPreparedTotal: infoTotals?.undepositedPreparedTotal ?? "0.00",
+      unreleasedChecksTotal: infoTotals?.unreleasedChecksTotal ?? "0.00",
+      outstandingCheckAging: outstandingCheckAging(ledger, period.periodEnd),
+      // Frozen closure snapshots have no per-item detail: default to empty.
+      undepositedItems: infoTotals?.undepositedItems ?? [],
+      unreleasedItems: infoTotals?.unreleasedItems ?? []
+    }
   };
 }
 
@@ -354,13 +504,33 @@ export async function loadTransactionRows(
 ): Promise<RawRow[]> {
   const id = period.id;
   const ledgerSide = side === "LEDGER";
-  const [rawLines, matches] = await Promise.all([
-    directusItems<RawRow>(ledgerSide ? "bank_reconciliation_ledger_lines" : "bank_reconciliation_bank_lines", {
+  // Pre-migration fallback (see LEDGER_FIELDS deploy-order note): an
+  // unexposed journal_reference field makes Directus reject the query with
+  // 403; retry once without it so reads keep working until the field lands.
+  const fetchLedgerLines = async (): Promise<RawRow[]> => {
+    const params = {
       "filter[period_id][_eq]": String(id),
       "filter[deleted_at][_null]": "true",
-      fields: ledgerSide ? LEDGER_FIELDS : BANK_FIELDS,
       limit: "-1"
-    }, { signal }),
+    };
+    try {
+      return await directusItems<RawRow>("bank_reconciliation_ledger_lines", { ...params, fields: LEDGER_FIELDS }, { signal });
+    } catch (error) {
+      if (error instanceof BankReconciliationDirectusError && error.status === 403) {
+        return directusItems<RawRow>("bank_reconciliation_ledger_lines", { ...params, fields: LEDGER_FIELDS_WITHOUT_JOURNAL_REFERENCE }, { signal });
+      }
+      throw error;
+    }
+  };
+  const [rawLines, matches] = await Promise.all([
+    ledgerSide
+      ? fetchLedgerLines()
+      : directusItems<RawRow>("bank_reconciliation_bank_lines", {
+        "filter[period_id][_eq]": String(id),
+        "filter[deleted_at][_null]": "true",
+        fields: BANK_FIELDS,
+        limit: "-1"
+      }, { signal }),
     directusItems<MatchRow>("bank_reconciliation_matches", {
       "filter[period_id][_eq]": String(id),
       "filter[unmatched_at][_null]": "true",
@@ -626,5 +796,6 @@ export async function getTransactions(
   const ledgerRows = await loadTransactionRows(period, "LEDGER", period.ledgerBalance !== null, signal);
   const bank = bankRows.map(row => transactionLine(row, "BANK", period));
   const ledger = ledgerRows.map(row => transactionLine(row, "LEDGER", period));
-  return panes(period, bank, ledger, filter, search, bankPage, ledgerPage, pageSize, reconciliationSummary(period, bankRows, ledgerRows));
+  const infoTotals = await loadLifecycleInfoTotals(period, signal);
+  return panes(period, bank, ledger, filter, search, bankPage, ledgerPage, pageSize, reconciliationSummary(period, bankRows, ledgerRows), infoTotals);
 }

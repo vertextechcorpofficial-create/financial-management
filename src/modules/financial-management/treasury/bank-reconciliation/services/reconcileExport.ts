@@ -10,7 +10,7 @@ export function exportTime(value: string | null) {
 }
 export function exportMetadata(data: Pick<ReconcileExportData, "period" | "entity" | "generatedAt" | "generatedBy">) {
   const { period: p } = data;
-  return [data.entity?.name || "Entity not set", [p.bank.bankName, p.bank.branch, p.bank.maskedAccountNumber].filter(Boolean).join(" | "), `Currency ${p.currency} | Period ended ${p.periodEnd || "Not set"} | ${p.status === "CLOSED" ? "Closed" : "Open"}`, `Generated ${exportTime(data.generatedAt)} by ${data.generatedBy.name}`, `Ledger snapshot: ${exportTime(p.ledgerAsOf)}${p.lifecycle?.revision ? ` | Closure revision ${p.lifecycle.revision}, ${exportTime(p.lifecycle.closedAt || null)} by ${p.lifecycle.closedBy?.name || "Unknown"}` : ""}`];
+  return [data.entity?.name || "Entity not set", [p.bank.bankName, p.bank.branch, p.bank.accountNumber].filter(Boolean).join(" | "), `Currency ${p.currency} | Period ended ${p.periodEnd || "Not set"} | ${p.status === "CLOSED" ? "Closed" : "Open"}`, `Generated ${exportTime(data.generatedAt)} by ${data.generatedBy.name}`, `Ledger snapshot: ${exportTime(p.ledgerAsOf)}${p.lifecycle?.revision ? ` | Closure revision ${p.lifecycle.revision}, ${exportTime(p.lifecycle.closedAt || null)} by ${p.lifecycle.closedBy?.name || "Unknown"}` : ""}`];
 }
 export function summaryRows(data: ReconcileExportData): { label: string; value: string | null; money?: boolean }[] {
   const { period: p, reconciliation: r } = data;

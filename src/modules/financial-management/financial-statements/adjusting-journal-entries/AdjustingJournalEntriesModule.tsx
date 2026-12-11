@@ -158,7 +158,7 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
   const source = useJournalSourceRecord<AdjustingEntry>("Adjusting Entry");
   const sourceOpened = React.useRef<AdjustingEntry | null>(null);
   const openSourceReview = React.useRef(openReview);
-  openSourceReview.current = openReview;
+  React.useEffect(() => { openSourceReview.current = openReview; });
   React.useEffect(() => {
     if (source.record && sourceOpened.current !== source.record) { sourceOpened.current = source.record; openSourceReview.current(source.record); }
     if (!source.id) sourceOpened.current = null;
@@ -218,12 +218,12 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
   const summaryScopeStale = Boolean(loadedSummaryQueryKey && loadedSummaryQueryKey !== summaryQueryKey);
   const hasEntryList = initialView === "creation" || initialView === "posting" || initialView === "summary";
   const listViewActive = hasEntryList && tab === initialView;
+  const effectiveListLoading = listViewActive && (listLoading || listScopeStale);
+  const effectiveSummaryLoading = listViewActive && (summaryLoading || summaryScopeStale);
 
   React.useEffect(() => { latestSearchParams.current = searchParamText; }, [searchParamText]);
 
-  const updateListQuery = React.useCallback((updates: Record<string, string | null>) => {
-    setExportAnnouncement("");
-    setExportError("");
+  const replaceListQuery = React.useCallback((updates: Record<string, string | null>) => {
     const params = new URLSearchParams(latestSearchParams.current);
     for (const [key, value] of Object.entries(updates)) {
       if (value == null || value === "") params.delete(key);
@@ -234,6 +234,12 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
     router.replace(`${pathname}${queryString ? `?${queryString}` : ""}`, { scroll:false });
   }, [pathname, router]);
 
+  const updateListQuery = React.useCallback((updates: Record<string, string | null>) => {
+    setExportAnnouncement("");
+    setExportError("");
+    replaceListQuery(updates);
+  }, [replaceListQuery]);
+
   React.useEffect(() => {
     if (initialView !== "posting") return;
     const params = new URLSearchParams(searchParamText);
@@ -241,8 +247,8 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
     const updates: Record<string, string | null> = {};
     if (params.has("status") && params.get("status") !== canonicalStatus) updates.status = canonicalStatus;
     if (params.has("queue") && params.get("queue") !== postingQueue) updates.queue = postingQueue;
-    if (Object.keys(updates).length) updateListQuery(updates);
-  }, [initialView,searchParamText,status,postingQueue,updateListQuery]);
+    if (Object.keys(updates).length) replaceListQuery(updates);
+  }, [initialView,searchParamText,status,postingQueue,replaceListQuery]);
 
   const updateFilters = React.useCallback((updates: Record<string, string | null>) => {
     updateListQuery({ ...updates, page:"0" });
@@ -262,8 +268,6 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
     }, 250);
   }, [cancelPendingSearchCommit,updateFilters]);
 
-  React.useEffect(() => { setSearchDraft(search); }, [search]);
-
   React.useEffect(() => {
     const syncSearchFromLocation = () => {
       cancelPendingSearchCommit();
@@ -278,7 +282,6 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
   React.useEffect(() => {
     if (initialView !== "creation" && initialView !== "posting") return;
     let active = true;
-    setAccessLoading(true);
     api.access().then(value => {
       if (active) { setAccess(value); setAccessError(""); setAccessUpdatedAt(Date.now()); }
     }).catch(e => {
@@ -290,7 +293,6 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
   React.useEffect(() => {
     if (initialView === "audit") return;
     let active = true;
-    setAccountsLoading(true);
     api.accounts().then(value => {
       if (active) { setAccounts(value); setAccountsError(""); setAccountsUpdatedAt(Date.now()); }
     }).catch(e => { if (active) setAccountsError(e instanceof Error ? e.message : "Unable to load chart-of-account options"); })
@@ -301,7 +303,6 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
   React.useEffect(() => {
     if (initialView === "audit") return;
     let active = true;
-    setDepartmentsLoading(true);
     fetchDepartmentOptions().then(value => {
       if (active) { setDepartments(value); setDepartmentsError(""); setDepartmentsUpdatedAt(Date.now()); }
     }).catch(e => { if (active) setDepartmentsError(e instanceof Error ? e.message : "Unable to load department options"); })
@@ -312,7 +313,6 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
   React.useEffect(() => {
     if (initialView === "audit") return;
     let active = true;
-    setDivisionsLoading(true);
     fetchDivisionOptions().then(value => {
       if (active) { setDivisions(value); setDivisionsError(""); setDivisionsUpdatedAt(Date.now()); }
     }).catch(e => { if (active) setDivisionsError(e instanceof Error ? e.message : "Unable to load division options"); })
@@ -323,7 +323,6 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
   React.useEffect(() => {
     if (initialView !== "creation" && initialView !== "posting") return;
     let active = true;
-    setPeriodLoading(true);
     api.period().then(value => {
       if (active) { setPeriod(value); setPeriodError(""); setPeriodUpdatedAt(Date.now()); }
     }).catch(e => { if (active) setPeriodError(e instanceof Error ? e.message : "Unable to load the accounting period cutoff"); })
@@ -332,13 +331,9 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
   }, [initialView,periodRevision]);
 
   React.useEffect(() => {
-    if (!listViewActive) {
-      setListLoading(false);
-      return;
-    }
+    if (!listViewActive) return;
     const controller = new AbortController();
     const requestExportScope = exportScopeKey(listQuery);
-    setListLoading(true);
     void api.list(listQuery, controller.signal)
       .then(list => {
         if (controller.signal.aborted) return;
@@ -356,12 +351,8 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
   }, [listViewActive,listQuery,listQueryKey,listRevision]);
 
   React.useEffect(() => {
-    if (!listViewActive) {
-      setSummaryLoading(false);
-      return;
-    }
+    if (!listViewActive) return;
     const controller = new AbortController();
-    setSummaryLoading(true);
     void api.summary(summaryQuery, controller.signal)
       .then(counts => {
         if (controller.signal.aborted) return;
@@ -386,11 +377,11 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
   }
 
   function retryLookup(resource: "access" | "accounts" | "departments" | "divisions" | "period") {
-    if (resource === "access") setAccessRevision(value => value + 1);
-    else if (resource === "accounts") setAccountsRevision(value => value + 1);
-    else if (resource === "departments") setDepartmentsRevision(value => value + 1);
-    else if (resource === "divisions") setDivisionsRevision(value => value + 1);
-    else setPeriodRevision(value => value + 1);
+    if (resource === "access") { setAccessLoading(true); setAccessRevision(value => value + 1); }
+    else if (resource === "accounts") { setAccountsLoading(true); setAccountsRevision(value => value + 1); }
+    else if (resource === "departments") { setDepartmentsLoading(true); setDepartmentsRevision(value => value + 1); }
+    else if (resource === "divisions") { setDivisionsLoading(true); setDivisionsRevision(value => value + 1); }
+    else { setPeriodLoading(true); setPeriodRevision(value => value + 1); }
   }
 
   function refreshEntriesAndSummary() {
@@ -499,6 +490,8 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
     if (!editorReturnTab) return;
     if (editorDirtyRef.current && !window.confirm("You have unsaved changes. Leave this adjusting entry without saving?")) return;
     editorDirtyRef.current = false;
+    setListLoading(true);
+    setSummaryLoading(true);
     setTab(editorReturnTab);
     setEditorReturnTab(null);
     setEditorEntry(null);
@@ -619,7 +612,7 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
     if (invoker?.isConnected) invoker.focus({ preventScroll:true });
     else pageHeadingRef.current?.focus({ preventScroll:true });
   }
-  const uncertainPostings = React.useRef(new Set<number>());
+  const [uncertainPostings, setUncertainPostings] = React.useState<Set<number>>(() => new Set<number>());
   const [checkingPosting, setCheckingPosting] = React.useState(false);
   async function checkPostingStatus(entry: AdjustingEntry) {
     if (checkingPosting) return;
@@ -628,15 +621,15 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
       const latest = await api.get(entry.id);
       setReviewEntry(latest); setReviewDetails(latest); setReviewDetailsUpdatedAt(Date.now());
       if (latest.status === "Posted") {
-        uncertainPostings.current.delete(entry.id); closeReview(); closeAction(); refreshEntriesAndSummary(); toast.success("Posting confirmed.");
+        setUncertainPostings(current => { const next = new Set(current); next.delete(entry.id); return next; }); closeReview(); closeAction(); refreshEntriesAndSummary(); toast.success("Posting confirmed.");
       } else if (latest.status === "Failed") {
-        uncertainPostings.current.delete(entry.id); setReviewPostingError(latest.lastPostingError || "Posting failed. Review the error before retrying.");
+        setUncertainPostings(current => { const next = new Set(current); next.delete(entry.id); return next; }); setReviewPostingError(latest.lastPostingError || "Posting failed. Review the error before retrying.");
       } else setReviewPostingError("Posting outcome not confirmed. Check posting status before attempting again.");
     } catch { setReviewPostingError("Posting outcome not confirmed. Status is unavailable; check again before attempting posting."); }
     finally { setCheckingPosting(false); }
   }
   async function executeAction(entry: AdjustingEntry, name: AjeAction, reasonOverride?: string) {
-    if (["post", "retry"].includes(name) && uncertainPostings.current.has(entry.id)) { await checkPostingStatus(entry); return; }
+    if (["post", "retry"].includes(name) && uncertainPostings.has(entry.id)) { await checkPostingStatus(entry); return; }
     if (commandLock.current) return;
     const actionReason = reasonOverride ?? reason;
     const submissionPreview = name === "submit" && reviewConfirmingSubmission && reviewEntry?.id === entry.id;
@@ -665,7 +658,7 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
     } catch (e) {
       const message = e instanceof Error ? e.message : "The action failed";
       if (name === "post" || name === "retry") {
-        uncertainPostings.current.add(entry.id);
+        setUncertainPostings(current => new Set(current).add(entry.id));
         setBusy(false);
         setReviewPostingError("Posting outcome not confirmed. Checking posting status...");
         await checkPostingStatus(entry);
@@ -732,8 +725,8 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
     ...(initialView === "creation" || initialView === "posting" ? [{ key:"period" as const,label:"Period controls",error:periodError,loading:periodLoading,updatedAt:periodUpdatedAt }] : []),
   ];
   const editorTitle = editorEntry ? (readOnly ? "View Adjusting Entry" : "Editing Adjusting Entry") : editorSeed?.entryKind === "REVERSAL" ? "New Reversal" : "New Adjusting Entry";
-  const summaryPrintDisabled = listLoading || listScopeStale || Boolean(listError) || searchDraft.trim() !== normalizedSearch;
-  const summaryExportDisabled = summaryPrintDisabled || summaryLoading || summaryScopeStale || Boolean(summaryError) || loadedExportScope !== exportScopeKey(listQuery) || exportingFormat !== null;
+  const summaryPrintDisabled = effectiveListLoading || listScopeStale || Boolean(listError) || searchDraft.trim() !== normalizedSearch;
+  const summaryExportDisabled = summaryPrintDisabled || effectiveSummaryLoading || summaryScopeStale || Boolean(summaryError) || loadedExportScope !== exportScopeKey(listQuery) || exportingFormat !== null;
   const pageHeader = <div className="flex flex-wrap items-start justify-between gap-3"><div>
     <h1 ref={pageHeadingRef} tabIndex={-1} className="text-xl font-semibold">{tab === "creation" ? "Creation" : tab === "posting" ? "Posting of Entries" : tab === "new" ? editorTitle : tab === "audit" ? "Audit Trail" : "Summary"}</h1>
     <p className="text-sm text-muted-foreground">{tab === "creation" ? "Prepare drafts, revise returned entries, and track submissions." : tab === "posting" ? "Review submitted entries, post to the General Ledger, and prepare reversals." : tab === "new" ? editorEntry ? (readOnly ? "Review this adjusting entry." : "Update this editable adjusting entry.") : "Prepare a balanced adjustment and submit it for posting." : tab === "audit" ? "Chronological journal actions, revisions, supporting files, and period controls." : "Review entry volume and posted debit and credit activity."}</p>
@@ -744,7 +737,7 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
       <Button type="button" disabled={summaryExportDisabled} onClick={() => void generateSummaryExport("csv")}>{exportingFormat === "csv" ? "Preparing CSV…" : "Export all filtered entries · CSV"}</Button>
       <Button type="button" variant="outline" disabled={summaryExportDisabled} onClick={() => void generateSummaryExport("pdf")}>{exportingFormat === "pdf" ? "Preparing PDF…" : "Print all filtered entries · PDF"}</Button>
     </>}
-    {tab === "posting" && <Button variant="outline" disabled={summaryPrintDisabled} asChild><a href={ajeReportUrl(listQuery,"pdf")} target="_blank" rel="noopener noreferrer" aria-disabled={summaryPrintDisabled} onClick={event => { if (summaryPrintDisabled) event.preventDefault(); }}>Print summary</a></Button>}
+    {tab === "posting" && (summaryPrintDisabled ? <Button type="button" variant="outline" disabled>Print summary</Button> : <Button type="button" variant="outline" asChild><a href={ajeReportUrl(listQuery,"pdf")} target="_blank" rel="noopener noreferrer">Print summary</a></Button>)}
     {(tab === "audit" || tab === "summary") && <Button variant="outline" onClick={() => tab === "audit" ? setAuditRevision(v => v + 1) : refreshEntriesAndSummary()}>Refresh</Button>}
     {tab === "summary" && (exportAnnouncement || exportError) && <span className="basis-full text-right text-xs" role={exportError ? "alert" : "status"} aria-live={exportError ? "assertive" : "polite"}>{exportError || exportAnnouncement}</span>}
     {tab === "creation" && <Button type="button" disabled={!access || accessLoading || Boolean(accessError)} onClick={() => { setEditorEntry(null); setEditorSeed(null); setReadOnly(false); setEditorReturnTab("creation"); setEditorKey(key => key + 1); setTab("new"); }}>Create adjusting entry</Button>}
@@ -757,8 +750,8 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
 
     {listViewActive && tab !== "creation" && listScopeStale && <p role="status" className="rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-sm text-amber-900">Filters changed. Showing the previous journal results while the requested results load. Actions and exports are disabled until the current results arrive.</p>}
     {listViewActive && summaryScopeStale && <p role="status" className="rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-sm text-amber-900">The filters changed. Summary counts below are from the previous report scope while updated counts load.</p>}
-    {listViewActive && listError && <AjeRetryAlert message={listError} retrying={listLoading} retryLabel="Retry journals" onRetry={retryList} />}
-    {listViewActive && summaryError && <AjeRetryAlert message={summaryError} retrying={summaryLoading} retryLabel="Retry counts" onRetry={retrySummary} />}
+    {listViewActive && listError && <AjeRetryAlert message={listError} retrying={effectiveListLoading} retryLabel="Retry journals" onRetry={retryList} />}
+    {listViewActive && summaryError && <AjeRetryAlert message={summaryError} retrying={effectiveSummaryLoading} retryLabel="Retry counts" onRetry={retrySummary} />}
     {tab === "new" && <>
       {editorReturnTab && <div className="flex justify-start"><Button type="button" variant="outline" onClick={returnToEntryList}>{editorReturnTab === "creation" ? "Back to Creation" : editorReturnTab === "posting" ? "Back to postings" : "Back to summary"}</Button></div>}
       {(!access || !catalogsReady) ? (accessLoading || accountsLoading || departmentsLoading || divisionsLoading ? <AjeEntryEditorSkeleton /> : <p role="status" className="text-sm text-muted-foreground">The entry form is unavailable until its required lookup data loads.</p>) : <React.Suspense fallback={<AjeEntryEditorSkeleton />}><AjeEntryEditor key={editorKey} initialEntry={editorEntry} seed={editorSeed} readOnly={readOnly} hideTitle={tab === "new"} dirtyRef={editorDirtyRef} access={access} accounts={catalogs.accounts} departments={catalogs.departments} divisions={catalogs.divisions} onSaved={handleEditorSaved} onAction={requestAction} /></React.Suspense>}
@@ -766,7 +759,7 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
     {tab === "audit" && <React.Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Loading audit trail…</p>}><AjeAuditTrail revision={auditRevision} /></React.Suspense>}
     {(tab === "creation" || tab === "posting" || tab === "summary") && <>
       {tab === "summary" && summaryError && summaryUpdatedAt === null && <p role="status" className="rounded-md border bg-muted/20 p-4 text-sm text-muted-foreground">Summary counts are unavailable until they load successfully.</p>}
-      {tab === "summary" && !(summaryError && summaryUpdatedAt === null) && <AdjustingEntriesSummaryCards summary={summary} loading={summaryLoading} showPostedAmounts onInvestigatePosted={focusUnbalancedPosted} onShowUnbalancedDrafts={focusDrafts} />}
+      {tab === "summary" && !(summaryError && summaryUpdatedAt === null) && <AdjustingEntriesSummaryCards summary={summary} loading={effectiveSummaryLoading} showPostedAmounts onInvestigatePosted={focusUnbalancedPosted} onShowUnbalancedDrafts={focusDrafts} />}
       <AdjustingEntriesFilters search={searchDraft} startDate={startDate} endDate={endDate} status={selectedStatus} filterDivisionId={division} filterDepartmentId={department} statusOptions={statusOptions}
         filterDivisionOptions={[{ value:"all",label:"All divisions" },...(catalogs?.divisions || []).map(d => ({ value:String(d.id),label:d.name }))]}
         filterDepartmentOptions={[{ value:"all",label:"All departments" },...(catalogs?.departments || []).filter(d => division === "all" || !d.parentDivision || String(d.parentDivision) === division).map(d => ({ value:String(d.id),label:d.name }))]}
@@ -777,11 +770,11 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
       </AdjustingEntriesFilters>
       {unbalancedOnly && <div className="flex flex-wrap items-center gap-2 text-sm" aria-label="Applied filters"><span className="text-muted-foreground">Applied filter:</span><Button type="button" variant="outline" size="sm" onClick={() => updateFilters({ unbalancedOnly:null })} aria-label="Remove unbalanced entries filter">Unbalanced entries <span aria-hidden="true" className="ml-1">×</span></Button></div>}
       {tab === "creation" && <div aria-label="Journal register status" className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span role="status" aria-live="polite">{listLoading || listScopeStale && !listError ? <>Updating results...<span className="sr-only"> Previous results remain visible. Workflow actions are unavailable until current results arrive.</span></> : listError ? listUpdatedAt ? "Previous results - refresh failed" : "Journal results unavailable" : "Journal results current"}</span>
+        <span role="status" aria-live="polite">{effectiveListLoading || listScopeStale && !listError ? <>Updating results...<span className="sr-only"> Previous results remain visible. Workflow actions are unavailable until current results arrive.</span></> : listError ? listUpdatedAt ? "Previous results - refresh failed" : "Journal results unavailable" : "Journal results current"}</span>
         {listUpdatedAt !== null && <span>Last updated <time dateTime={new Date(listUpdatedAt).toISOString()}>{new Date(listUpdatedAt).toLocaleString("en-PH", { timeZone: "Asia/Manila" })} PHT</time></span>}
       </div>}
-      <AdjustingEntriesTable entries={entries} presentation={tab === "summary" ? "summary" : tab === "creation" ? "creation" : "posting"} loading={listLoading || busy} actionsDisabled={listScopeStale || Boolean(listError) || Boolean(accessError)} emptyMessage={tab === "creation" && !listError ? "No entries match this Creation scope." : listError && entries.length === 0 ? "Journal results are unavailable. Retry the journal request above." : listScopeStale && entries.length === 0 ? "Previous filter results were empty. Waiting for the current results." : initialView === "posting" && postingQueue === "ready-for-me-to-post" ? "No submitted or retryable entries are ready for you to post." : undefined} userId={access?.userId} readOnly={tab === "summary" || !access || accessLoading || Boolean(accessError)} onView={(entry,edit,trigger) => { if ((initialView === "creation" || initialView === "posting" || initialView === "summary") && !edit) void openReview(entry,"view",trigger); else void view(entry,edit); }} onAction={requestAction} onReverse={entry => void previewReversal(entry)} />
-      <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><div className="flex items-center gap-2"><label htmlFor="aje-register-page-size">Rows per page</label><select id="aje-register-page-size" disabled={listLoading} value={pageSize} onChange={event => updateListQuery({ pageSize:event.target.value,page:"0" })} className="h-9 rounded-md border bg-background px-2 text-sm">{[10,20,50,100].map(size => <option key={size} value={size}>{size}</option>)}</select></div><span>{totalElements > 0 ? `Showing ${page * pageSize + 1}–${Math.min((page + 1) * pageSize, totalElements)} of ${totalElements} entries · Page ${page + 1} of ${Math.max(totalPages, 1)}` : "0 entries"}</span><div className="flex gap-2"><Button variant="outline" size="icon-sm" aria-label="Go to first page" disabled={page === 0 || listLoading} onClick={() => updateListQuery({ page:"0" })}><ChevronsLeft className="h-4 w-4" /></Button><Button variant="outline" size="sm" disabled={page === 0 || listLoading} onClick={() => updateListQuery({ page:String(page - 1) })}>Previous</Button><Button variant="outline" size="sm" disabled={listLoading || page + 1 >= totalPages} onClick={() => updateListQuery({ page:String(page + 1) })}>Next</Button><Button variant="outline" size="icon-sm" aria-label="Go to last page" disabled={listLoading || page + 1 >= totalPages} onClick={() => updateListQuery({ page:String(Math.max(0, totalPages - 1)) })}><ChevronsRight className="h-4 w-4" /></Button></div></div>
+      <AdjustingEntriesTable entries={entries} presentation={tab === "summary" ? "summary" : tab === "creation" ? "creation" : "posting"} loading={effectiveListLoading || busy} actionsDisabled={listScopeStale || Boolean(listError) || Boolean(accessError)} emptyMessage={tab === "creation" && !listError ? "No entries match this Creation scope." : listError && entries.length === 0 ? "Journal results are unavailable. Retry the journal request above." : listScopeStale && entries.length === 0 ? "Previous filter results were empty. Waiting for the current results." : initialView === "posting" && postingQueue === "ready-for-me-to-post" ? "No submitted or retryable entries are ready for you to post." : undefined} userId={access?.userId} readOnly={tab === "summary" || !access || accessLoading || Boolean(accessError)} onView={(entry,edit,trigger) => { if ((initialView === "creation" || initialView === "posting" || initialView === "summary") && !edit) void openReview(entry,"view",trigger); else void view(entry,edit); }} onAction={requestAction} onReverse={entry => void previewReversal(entry)} />
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><div className="flex items-center gap-2"><label htmlFor="aje-register-page-size">Rows per page</label><select id="aje-register-page-size" disabled={effectiveListLoading} value={pageSize} onChange={event => updateListQuery({ pageSize:event.target.value,page:"0" })} className="h-9 rounded-md border bg-background px-2 text-sm">{[10,20,50,100].map(size => <option key={size} value={size}>{size}</option>)}</select></div><span>{totalElements > 0 ? `Showing ${page * pageSize + 1}–${Math.min((page + 1) * pageSize, totalElements)} of ${totalElements} entries · Page ${page + 1} of ${Math.max(totalPages, 1)}` : "0 entries"}</span><div className="flex gap-2"><Button variant="outline" size="icon-sm" aria-label="Go to first page" disabled={page === 0 || effectiveListLoading} onClick={() => updateListQuery({ page:"0" })}><ChevronsLeft className="h-4 w-4" /></Button><Button variant="outline" size="sm" disabled={page === 0 || effectiveListLoading} onClick={() => updateListQuery({ page:String(page - 1) })}>Previous</Button><Button variant="outline" size="sm" disabled={effectiveListLoading || page + 1 >= totalPages} onClick={() => updateListQuery({ page:String(page + 1) })}>Next</Button><Button variant="outline" size="icon-sm" aria-label="Go to last page" disabled={effectiveListLoading || page + 1 >= totalPages} onClick={() => updateListQuery({ page:String(Math.max(0, totalPages - 1)) })}><ChevronsRight className="h-4 w-4" /></Button></div></div>
     </>}
     {periodOpen && period && <AjePeriodDialog period={period} onClose={() => setPeriodOpen(false)} onSaved={value => { setPeriod(value); setPeriodUpdatedAt(Date.now()); setPeriodError(""); }} />}
     <AlertDialog open={action !== null} onOpenChange={open => { if (!open && !busy) closeAction(); }}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{action ? `${actionLabelForEntry(action.entry, action.action)} ${action.entry.jeNo}?` : "Confirm action"}</AlertDialogTitle><AlertDialogDescription>{action?.action === "reject-final" ? "This finally rejects the entry. It cannot be edited, resubmitted, or posted. A reason is required." : action?.action === "reject" ? "This returns the entry for correction and resubmission. A reason is required." : action?.action === "withdraw" ? "Withdrawal returns this entry to Draft so you can edit and resubmit it." : action?.action === "cancel" && action.entry.canCancelAfterReversalConflict ? "This cancels the failed full reversal and preserves the AJE and its audit history. It will not be permanently deleted." : action?.action === "post" || action?.action === "retry" ? "This commits the submitted entry to the General Ledger. Posted entries are read-only." : "This action updates the journal workflow and records an audit event."}</AlertDialogDescription></AlertDialogHeader>
@@ -805,6 +798,6 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
         <p role="status" className="py-8 text-center text-sm text-muted-foreground">Loading review dialog…</p>
         <DialogFooter><Button type="button" variant="outline" onClick={closeReview}>Close</Button></DialogFooter>
       </DialogContent>
-    </Dialog>}><AjeReviewDialog open journalNumber={reviewEntry.jeNo || null} entry={reviewDetails} attachments={reviewAttachments} loading={reviewLoading} error={reviewError} attachmentsLoading={reviewAttachmentsLoading} attachmentsError={reviewAttachmentsError} detailsUpdatedAt={reviewDetailsUpdatedAt} attachmentsUpdatedAt={reviewAttachmentsUpdatedAt} auditEvents={reviewAuditEvents} auditLoading={reviewAuditLoading} auditError={reviewAuditError} auditUpdatedAt={reviewAuditUpdatedAt} canReview={tab === "posting" && Boolean(access)} userId={access?.userId} confirmingPosting={reviewConfirmingPosting} postingBusy={busy} postingUncertain={Boolean(reviewDetails && uncertainPostings.current.has(reviewDetails.id))} checkingPosting={checkingPosting} onCheckPosting={() => { if (reviewDetails) void checkPostingStatus(reviewDetails); }} postingError={reviewPostingError} confirmingSubmission={reviewConfirmingSubmission} submissionBusy={busy} submissionError={reviewSubmissionError} submissionNotes={reviewSubmissionNotes} onSubmissionNotesChange={setReviewSubmissionNotes} onCancelSubmission={cancelReviewSubmission} onConfirmSubmission={(entry,notes) => void executeAction(entry,"submit",notes)} onAction={requestAction} onRequestPosting={requestReviewPosting} onCancelPosting={cancelReviewPosting} onConfirmPosting={entry => void executeAction(entry,entry.status === "Failed" ? "retry" : "post")} onRetryDetails={retryReviewDetails} onRetryAttachments={retryReviewAttachments} onRetryAudit={() => { if (reviewEntry) void refreshReviewAudit(reviewEntry.id); }} onClose={closeReview} onCloseAutoFocus={restoreReviewFocus} /></React.Suspense>}
+    </Dialog>}><AjeReviewDialog open journalNumber={reviewEntry.jeNo || null} entry={reviewDetails} attachments={reviewAttachments} loading={reviewLoading} error={reviewError} attachmentsLoading={reviewAttachmentsLoading} attachmentsError={reviewAttachmentsError} detailsUpdatedAt={reviewDetailsUpdatedAt} attachmentsUpdatedAt={reviewAttachmentsUpdatedAt} auditEvents={reviewAuditEvents} auditLoading={reviewAuditLoading} auditError={reviewAuditError} auditUpdatedAt={reviewAuditUpdatedAt} canReview={tab === "posting" && Boolean(access)} userId={access?.userId} confirmingPosting={reviewConfirmingPosting} postingBusy={busy} postingUncertain={Boolean(reviewDetails && uncertainPostings.has(reviewDetails.id))} checkingPosting={checkingPosting} onCheckPosting={() => { if (reviewDetails) void checkPostingStatus(reviewDetails); }} postingError={reviewPostingError} confirmingSubmission={reviewConfirmingSubmission} submissionBusy={busy} submissionError={reviewSubmissionError} submissionNotes={reviewSubmissionNotes} onSubmissionNotesChange={setReviewSubmissionNotes} onCancelSubmission={cancelReviewSubmission} onConfirmSubmission={(entry,notes) => void executeAction(entry,"submit",notes)} onAction={requestAction} onRequestPosting={requestReviewPosting} onCancelPosting={cancelReviewPosting} onConfirmPosting={entry => void executeAction(entry,entry.status === "Failed" ? "retry" : "post")} onRetryDetails={retryReviewDetails} onRetryAttachments={retryReviewAttachments} onRetryAudit={() => { if (reviewEntry) void refreshReviewAudit(reviewEntry.id); }} onClose={closeReview} onCloseAutoFocus={restoreReviewFocus} /></React.Suspense>}
   </div>;
 }

@@ -1,6 +1,6 @@
 import { setupRequest } from "./bankReconciliationSetupApi";
 
-export type PeriodHistory = { id: number; bankId: number; periodEnd: string | null; status: "OPEN" | "CLOSED"; version: number; closureId: number | null; revision: number | null; bankName: string; branch: string; maskedAccountNumber: string; companyName: string | null };
+export type PeriodHistory = { id: number; bankId: number; periodEnd: string | null; status: "OPEN" | "CLOSED"; version: number; closureId: number | null; revision: number | null; bankName: string; branch: string; accountNumber: string; companyName: string | null };
 export type LifecycleAction = "close" | "reopen" | "next-period";
 export type LifecycleCommand = { requestId: string; version: number; reason?: string };
 export type LifecycleReceipt = { state: "CLOSED" | "OPEN" | "REVIEW_REQUIRED"; periodId: number; version: number; closureId?: number; revision?: number; carriedCount?: number; blockers?: string[]; message: string };

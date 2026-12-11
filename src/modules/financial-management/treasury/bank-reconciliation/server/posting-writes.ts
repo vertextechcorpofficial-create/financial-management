@@ -100,7 +100,7 @@ export async function savePostingDate(
       throw error;
     }
   }
-  return getPosting(periodId, null, signal);
+  return getPosting(periodId, null, signal, false, actorId);
 }
 
 export async function savePostingDepartment(
@@ -164,7 +164,7 @@ export async function savePostingDepartment(
       throw error;
     }
   }
-  return getPosting(periodId, null, signal);
+  return getPosting(periodId, null, signal, false, actorId);
 }
 
 export async function getPostingRequest(

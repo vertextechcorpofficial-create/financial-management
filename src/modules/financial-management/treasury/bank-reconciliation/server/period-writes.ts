@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ReconciliationPeriod } from "../setup-types";
+import { actorDepartmentId } from "./actor-department";
 import { createCommand, finishCommand, findCommand, withCommandLease } from "./commands";
 import { BankReconciliationDirectusError, directusCreate, directusDelete, directusItem, directusItems, directusUpdate } from "./directus";
 import { BankReconciliationRequestError } from "./errors";
@@ -96,6 +97,20 @@ function setupAmount(value: unknown, field: "statementOpening" | "statementEndin
   }
   if (raw.replace(/[-.]/g, "").replace(/^0+/, "").length > 18) throw fieldError(field, "Amount is too large.");
   return raw;
+}
+
+function normalizedAmount(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  const raw = String(value).trim().replaceAll(",", "");
+  if (!raw) return null;
+  if (!/^-?\d+(\.\d{1,2})?$/.test(raw)) return raw;
+  const negative = raw.startsWith("-");
+  const [whole, fraction = ""] = raw.replace(/^-/, "").split(".");
+  const cents = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"));
+  const signed = negative ? -cents : cents;
+  const sign = signed < 0n ? "-" : "";
+  const magnitude = signed < 0n ? -signed : signed;
+  return `${sign}${magnitude / 100n}.${String(magnitude % 100n).padStart(2, "0")}`;
 }
 
 function setupDate(value: unknown): string | null {
@@ -207,6 +222,7 @@ export async function createPeriod(
   const statementOpening = setupAmount(draft.statementOpening, "statementOpening");
   const statementEnding = setupAmount(draft.statementEnding, "statementEnding");
   const periodEnd = setupDate(draft.periodEnd);
+  const departmentId = await actorDepartmentId(actorId, signal);
 
   const [openPeriods, closedPeriods] = await Promise.all([
     directusItems<{ id?: unknown }>("bank_reconciliation_periods", {
@@ -244,6 +260,7 @@ export async function createPeriod(
       created = await directusCreate<Record<string, unknown>>("bank_reconciliation_periods", {
         bank_id: bankId,
         company_id: companyId,
+        department_id: departmentId,
         currency,
         period_end: periodEnd,
         statement_opening: statementOpening,
@@ -289,6 +306,7 @@ export async function createPeriod(
       after_data: {
         bank: bankId,
         company: companyId,
+        departmentId,
         currency,
         end: periodEnd,
         opening: statementOpening,
@@ -373,17 +391,25 @@ export async function savePeriod(
     const statementEnding = setupAmount(draft.statementEnding, "statementEnding");
     const periodEnd = setupDate(draft.periodEnd);
     const previousId = positiveId(current.previous_period_id);
-    if (previousId !== null && periodEnd !== null) {
-      const previous = await directusItem<{ period_end?: unknown }>("bank_reconciliation_periods", previousId, {
-        fields: "id,period_end",
+    if (previousId !== null) {
+      const previous = await directusItem<{ period_end?: unknown; statement_ending?: unknown }>("bank_reconciliation_periods", previousId, {
+        fields: "id,period_end,statement_ending",
         signal
       });
-      const previousEnd = dateOnly(previous?.period_end);
-      if (previousEnd) {
-        const range = nextMonthRange(previousEnd);
-        if (periodEnd < range.first || periodEnd > range.last) {
-          throw fieldError("periodEnd", `Choose a date in the following month: ${range.first.slice(0, 7)}.`);
+      if (periodEnd !== null) {
+        const previousEnd = dateOnly(previous?.period_end);
+        if (previousEnd) {
+          const range = nextMonthRange(previousEnd);
+          if (periodEnd < range.first || periodEnd > range.last) {
+            throw fieldError("periodEnd", `Choose a date in the following month: ${range.first.slice(0, 7)}.`);
+          }
         }
+      }
+      const previousEnding = normalizedAmount(previous?.statement_ending);
+      if (normalizedAmount(statementOpening) !== previousEnding) {
+        throw fieldError("statementOpening", previousEnding === null
+          ? "Statement opening balance must be empty because the previous period has no ending balance."
+          : `Statement opening balance must equal the previous period ending balance (${previousEnding}).`);
       }
     }
 

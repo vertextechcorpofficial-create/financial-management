@@ -183,7 +183,9 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ ope
         return getPosting(
           Number(periodPostingMatch[1]),
           closureParam === null ? null : Number(closureParam),
-          request.signal
+          request.signal,
+          false,
+          access.actor.id
         );
       }
       if (periodReportsMatch) {
@@ -473,7 +475,13 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ ope
       }
       if (matchCreateMatch) {
         requireWorkspace(access, "reconcile");
-        return matchPeriod(Number(matchCreateMatch[1]), body as Record<string, unknown>, access.actor.id, request.signal);
+        // Forward origin + session cookie so manual-match CHECK write-back
+        // can call the check-clearing action endpoint over HTTP (silo: no
+        // direct service import from BR server code).
+        return matchPeriod(Number(matchCreateMatch[1]), body as Record<string, unknown>, access.actor.id, request.signal, {
+          origin: request.nextUrl.origin,
+          cookie: request.headers.get("cookie") ?? ""
+        });
       }
       if (matchesUndoMatch) {
         requireWorkspace(access, "reconcile");
@@ -481,7 +489,13 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ ope
       }
       if (matchesAutoMatch) {
         requireWorkspace(access, "reconcile");
-        return autoMatchPeriod(Number(matchesAutoMatch[1]), body as Record<string, unknown>, access.actor.id, request.signal);
+        // Forward origin + session cookie so auto-match pass-1 CHECK
+        // write-back can call the check-clearing action endpoint over HTTP
+        // (same silo constraint as manual match above).
+        return autoMatchPeriod(Number(matchesAutoMatch[1]), body as Record<string, unknown>, access.actor.id, request.signal, {
+          origin: request.nextUrl.origin,
+          cookie: request.headers.get("cookie") ?? ""
+        });
       }
       if (matchDeleteMatch) {
         requireWorkspace(access, "reconcile");

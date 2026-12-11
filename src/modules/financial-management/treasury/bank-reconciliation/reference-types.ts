@@ -11,7 +11,8 @@ export type BankAccountReference = {
   id: number;
   bankName: string;
   branch: string;
-  maskedAccountNumber: string | null;
+  accountNumber: string | null;
+  openingBalance: string | null;
   currency: string;
   status: string;
   isActive: boolean;

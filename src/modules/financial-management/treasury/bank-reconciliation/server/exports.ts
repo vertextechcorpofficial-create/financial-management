@@ -186,7 +186,7 @@ export async function getPostingExportData(
   signal?: AbortSignal
 ): Promise<RawRow> {
   validateFormat(format);
-  const posting = await getPosting(periodId, closureId, signal) as RawRow;
+  const posting = await getPosting(periodId, closureId, signal, false, actorId) as RawRow;
   const period = posting.period as ReconciliationPeriod;
   validateVersions(period, version, bankVersion);
   return {

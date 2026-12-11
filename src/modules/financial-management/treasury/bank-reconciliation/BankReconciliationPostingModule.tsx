@@ -4,17 +4,19 @@ import { Fragment, useEffect, useState } from "react";
 import { Banknote, BookOpen, Clock, FileDown, FileSpreadsheet, Landmark, RefreshCw, Scale, Send } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import type { BankAccountReference, BankReconciliationContext, DepartmentReference } from "./reference-types";
+import type { BankReconciliationContext } from "./reference-types";
 import { getBankReconciliationContext } from "./providers/bankReconciliationReferencesApi";
 import { usePostingPeriod } from "./hooks/usePostingPeriod";
 import { PostingJournalActions } from "./components/PostingJournalActions";
 import { BatchPostingContext } from "./components/BatchPostingContext";
 import type { PostingEntry } from "./posting-types";
-import { ReferenceChoice } from "./components/ReferenceChoice";
+import { BankAccountLabel } from "./components/BankAccountLabel";
+import { ActivePeriodList } from "./posting/ActivePeriodList";
 import { transactionMoney } from "./utils/transactionDisplay";
 import { PeriodHistoryChoice } from "./components/PeriodHistoryChoice";
 import { PeriodLifecycle } from "./components/PeriodLifecycle";
@@ -24,7 +26,7 @@ import { HistorySkeleton, PostingSkeleton, ProofSkeleton } from "./components/Ba
 import { JOURNAL_STATUSES, matchesJournal, type JournalStatusFilter } from "./utils/journalFilters";
 import { PageHeader } from "./components/ui/PageHeader";
 import { SectionCard } from "./components/ui/SectionCard";
-import { MetricCard, MetricGrid } from "./components/ui/MetricCard";
+import { MetricCard } from "./components/ui/MetricCard";
 import { StatusBadge, statusTone } from "./components/ui/StatusBadge";
 import { FilterBar, FilterField, SearchInput, ClearFiltersButton } from "./components/ui/FilterBar";
 import { EmptyState, ErrorAlert, InlineNotice } from "./components/ui/Feedback";
@@ -40,6 +42,8 @@ function entryTotals(entry: PostingEntry) {
 export default function BankReconciliationPostingModule() {
   const [context, setContext] = useState<BankReconciliationContext | null>(null), [accessError, setAccessError] = useState("");
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
+  const [switchOpen, setSwitchOpen] = useState(false);
+  const [switchingPeriod, setSwitchingPeriod] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     getBankReconciliationContext(controller.signal).then(value => {
@@ -60,10 +64,18 @@ export default function BankReconciliationPostingModule() {
   const visible = new Set(journal?.entries.filter(entry => matchesJournal(entry, filters.search, filters.status)).map(entry => entry.key));
   const visibleEntries = journal?.entries.filter(entry => visible.has(entry.key)) || [];
   const period = data?.period, postingBusy = loading || saving || posting.savingDepartment || posting.operating || posting.exporting !== null, busy = postingBusy || lifecycleBusy;
-  const controlsBusy = saving || posting.savingDepartment || posting.operating || posting.exporting !== null || lifecycleBusy || Boolean(posting.pendingRequest);
+  const controlsBusy = postingBusy || lifecycleBusy || Boolean(posting.pendingRequest);
   const money = (value: string | null | undefined) => value == null ? loading ? "Loading…" : "Unavailable" : transactionMoney(value, period?.currency || posting.bank?.currency || "PHP");
   if (accessError) return <ErrorAlert title="Posting unavailable" message={accessError} />;
   if (!context) return <PostingSkeleton label="Loading Posting" />;
+  if (!journal && loading) return <PostingSkeleton label="Loading Posting" />;
+  if (!journal) return <section aria-label="Bank reconciliation Posting" className="mx-auto w-full min-w-0 max-w-[1600px] space-y-6">
+    <PageHeader icon={Send} title="Posting" actions={<PeriodHistoryChoice disabled={controlsBusy} onSelect={posting.selectPeriod} />} />
+    {posting.loadError && <ErrorAlert title="Could not load Posting" message={posting.loadError} onRetry={posting.canRefresh ? posting.retry : undefined} retryLabel="Retry loading Posting" />}
+    <SectionCard title="Active reconciliations" description="Select a reconciliation to review and post its adjusting entries.">
+      <ActivePeriodList disabled={controlsBusy} onSelect={id => posting.selectPeriod(id, undefined, true)} />
+    </SectionCard>
+  </section>;
   const cards = [
     { key: "ledgerBefore", label: "Ledger before adjustments", icon: BookOpen, tone: "info" as const },
     { key: "postedCashEffect", label: "Confirmed net cash effect", icon: Banknote, tone: "info" as const },
@@ -120,7 +132,7 @@ export default function BankReconciliationPostingModule() {
     </div>;
   }
 
-  return <section aria-label="Bank reconciliation Posting" className="mx-auto w-full max-w-[1600px] space-y-6" aria-busy={busy} onPointerDownCapture={e => {
+  return <section aria-label="Bank reconciliation Posting" className="@container mx-auto w-full min-w-0 max-w-[1600px] space-y-6" aria-busy={busy} onPointerDownCapture={e => {
     // Keep a date-action click intact: its handler saves the date before acting.
     if (e.button === 0 && e.target instanceof Element && e.target.closest("button[data-posting-date-action]") && document.activeElement?.id === "posting-date") e.preventDefault();
   }}>
@@ -129,6 +141,26 @@ export default function BankReconciliationPostingModule() {
       title="Posting"
       description="Review the adjusting entries, post them to the GL, and close the reconciled period. Accounts are chosen in Reconcile and are read-only here."
       actions={<>
+        <Dialog open={switchOpen} onOpenChange={open => { if (!switchingPeriod) setSwitchOpen(open); }}>
+          <DialogTrigger asChild>
+            <Button type="button" variant="outline" disabled={controlsBusy}>Switch Bank / Period</Button>
+          </DialogTrigger>
+          <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
+            <DialogHeader>
+              <DialogTitle>Active reconciliations</DialogTitle>
+              <DialogDescription>Select the bank account and reconciliation period to open in Posting.</DialogDescription>
+            </DialogHeader>
+            {switchOpen && <ActivePeriodList disabled={controlsBusy} onSelect={async id => {
+              setSwitchingPeriod(true);
+              try {
+                await posting.selectPeriod(id, undefined, true);
+                setSwitchOpen(false);
+              } finally {
+                setSwitchingPeriod(false);
+              }
+            }} />}
+          </DialogContent>
+        </Dialog>
         <Button type="button" variant="outline" size="icon" aria-label="Refresh data" title="Refresh data" disabled={!posting.canRefresh || busy} onClick={posting.refresh}><RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /></Button>
         <Button type="button" variant="outline" disabled={dateActionsDisabled} onClick={() => { void posting.exportFile("xlsx"); }}><FileSpreadsheet className="mr-1 h-4 w-4" />{posting.exporting === "xlsx" ? "Generating Excel…" : "Export to Excel"}</Button>
         <Button type="button" variant="outline" disabled={dateActionsDisabled} onClick={() => { void posting.exportFile("pdf"); }}><FileDown className="mr-1 h-4 w-4" />{posting.exporting === "pdf" ? "Generating PDF…" : "Download PDF"}</Button>
@@ -137,19 +169,27 @@ export default function BankReconciliationPostingModule() {
 
     <div className="flex flex-wrap items-center justify-between gap-3">
       <PeriodHistoryChoice period={period} disabled={controlsBusy} onSelect={posting.selectPeriod} />
-      <p className="text-xs text-muted-foreground">Summary balances, journal totals, and exports cover the whole period.</p>
+      <p className="min-w-0 max-w-full text-xs text-muted-foreground [overflow-wrap:anywhere]">Summary balances, journal totals, and exports cover the whole period.</p>
     </div>
 
     {journal ? <PeriodLifecycle key={journal.period.id} period={journal.period} workspace="posting" eligibility={data?.closureEligibility} disabled={postingBusy || Boolean(posting.pendingRequest)} readUnavailable={!data} onBusy={setLifecycleBusy} onDone={posting.selectPeriod} before={posting.prepareLifecycle} /> : null}
 
-    <SectionCard title="Posting period" description="Account and period currently under review." bodyClassName="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <ReferenceChoice label="Bank account" labelClassName="text-[11px] uppercase tracking-wide text-muted-foreground" resource="bank-accounts" selected={posting.bank} disabled={controlsBusy} onSelect={item => { void posting.selectBank(item as BankAccountReference); }} />
+    <SectionCard title="Posting period" description="Account and period currently under review." bodyClassName="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="min-w-0">
+        <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Bank account</p>
+        <div className="mt-2 text-sm"><BankAccountLabel bank={journal.period.bank} /></div>
+      </div>
       <div className="min-w-0"><p className="text-[11px] uppercase tracking-wide text-muted-foreground">Entity</p><p className="mt-2 break-words text-sm">{data?.entity?.name || (loading ? "Loading…" : posting.loadError ? "Unavailable" : "Entity not set")}</p></div>
       <div><p className="text-[11px] uppercase tracking-wide text-muted-foreground">Period ended</p><p className="mt-2 text-sm">{period?.periodEnd ? displayDate(period.periodEnd) : loading ? "Loading…" : posting.loadError ? "Unavailable" : "Not set"}</p></div>
+      <div><p className="text-[11px] uppercase tracking-wide text-muted-foreground">Beginning balance</p><p className="mt-2 text-sm tabular-nums">{period?.statementOpening != null ? money(period.statementOpening) : loading ? "Loading…" : posting.loadError ? "Unavailable" : "Not set"}</p></div>
       <div><p className="text-[11px] uppercase tracking-wide text-muted-foreground">Currency / status</p><div className="mt-2 flex flex-wrap items-center gap-2 text-sm"><span>{period?.currency || posting.bank?.currency || (loading ? "Loading…" : "Unavailable")}</span>{period ? <StatusBadge status={period.status} label={period.status === "CLOSED" ? "Closed" : "Open"} tone={period.status === "CLOSED" ? "neutral" : "info"} /> : null}</div></div>
     </SectionCard>
 
-    {!data && loading ? <ProofSkeleton label="Loading Posting summary" count={5} /> : <MetricGrid columns={5}>{cards.map(card => <MetricCard key={card.key} label={card.label} value={money(data?.summary[card.key])} icon={card.icon} tone={card.tone} sub={card.key === "stillToPost" ? (Number(data?.summary.stillToPost || 0) === 0 ? "All adjustments posted" : "Queue and post the remaining adjustments") : undefined} />)}</MetricGrid>}
+    {!data && loading ? <ProofSkeleton label="Loading Posting summary" count={5} /> : <section aria-label="Posting summary" className="grid min-w-0 gap-4 @xs:grid-cols-2 @2xl:grid-cols-3 @5xl:grid-cols-5">
+      {cards.map(card => <MetricCard key={card.key} label={card.label} value={money(data?.summary[card.key])} icon={card.icon} tone={card.tone}
+        className="min-w-0 [&_p]:overflow-visible [&_p]:whitespace-normal [&_p]:[overflow-wrap:anywhere]"
+        sub={card.key === "stillToPost" && data?.summary.stillToPost != null ? (Number(data.summary.stillToPost) === 0 ? "All adjustments posted" : "Queue and post the remaining adjustments") : undefined} />)}
+    </section>}
 
     {posting.loadError ? <ErrorAlert title="Could not load Posting" message={posting.loadError} onRetry={posting.canRefresh ? posting.retry : undefined} retryLabel="Retry loading Posting" /> : null}
     {posting.error ? <ErrorAlert title="Posting action failed" message={posting.error} /> : null}
@@ -157,14 +197,13 @@ export default function BankReconciliationPostingModule() {
     {posting.message ? <InlineNotice tone="info">{posting.message}</InlineNotice> : null}
     {period ? <>{period.ledgerBlockers.length > 0 ? <InlineNotice tone="warning" title="Ledger blockers">{period.ledgerBlockers.map(issue => <p key={issue}>{issue}</p>)}</InlineNotice> : null}{period.setupWarning ? <InlineNotice tone="warning" title="Setup warning">{period.setupWarning}</InlineNotice> : null}</> : null}
 
-    <SectionCard title="Posting details" description="The posting date applies to every entry in this period. Changes save when you leave the field." bodyClassName="grid gap-4 sm:grid-cols-2">
+    <SectionCard title="Posting details" description="The posting date applies to every entry in this period. Changes save when you leave the field." bodyClassName="grid gap-4">
       <div className="space-y-1.5">
         <Label htmlFor="posting-date" className="text-sm font-medium">Posting date</Label>
         <Input id="posting-date" type="date" aria-label="Posting date" aria-describedby="posting-date-feedback" value={posting.date} min={data?.postingDate.min || undefined} max={data?.postingDate.max || undefined} disabled={!period?.periodEnd || period.status === "CLOSED" || actionsDisabled} aria-invalid={data ? posting.dateInvalid : undefined} onChange={e => posting.changeDate(e.target.value, e.target.validity.badInput)} onInput={e => { if (!e.currentTarget.value) posting.changeDate("", e.currentTarget.validity.badInput); }} onBlur={() => { void posting.saveDate(); }} />
         {data && !saving && posting.dateError ? <p id="posting-date-feedback" role="alert" className="text-xs text-destructive">{posting.dateError}</p> : <p id="posting-date-feedback" aria-live="polite" className="text-xs text-muted-foreground">{saving ? "Saving posting date…" : "Defaults to period end. Changes save when you leave the field."}</p>}
         {posting.canRetryDate ? <Button type="button" size="sm" variant="outline" disabled={actionsDisabled} onClick={() => { void posting.saveDate(); }}>Retry saving date</Button> : null}
       </div>
-      <ReferenceChoice label="Posting department" resource="departments" selected={posting.department} disabled={!period || period.status === "CLOSED" || actionsDisabled} onSelect={item => { void posting.saveDepartment(item as DepartmentReference); }} onClear={posting.department ? () => { void posting.saveDepartment(null); } : undefined} />
     </SectionCard>
 
     <SectionCard
@@ -190,7 +229,7 @@ export default function BankReconciliationPostingModule() {
       {data ? <p role="status" className="text-sm text-muted-foreground">{visibleEntries.length} of {data.entries.length} journal entries{filtered ? ` · Filters: ${filters.search.trim() ? `“${filters.search.trim()}”` : ""}${filters.search.trim() && filters.status !== "ALL" ? ", " : ""}${filters.status !== "ALL" ? JOURNAL_STATUSES.find(status => status.value === filters.status)?.label : ""}` : " · All statuses"}</p> : null}
       {period?.status === "CLOSED" ? <InlineNotice tone="info">This period is closed. Entries and posting date are read-only.</InlineNotice> : null}
       {!journal && loading ? <HistorySkeleton label="Loading adjusting entries" columns={7} rows={4} /> : null}
-      {journal && journal.entries.length === 0 && !loading ? <EmptyState title={posting.loadError ? "Posting data unavailable" : posting.loadStatus === "empty" ? "No saved reconciliation for this bank" : !posting.bank ? "Select a bank account" : "No adjusting entries queued"} description={posting.loadError ? "Retry loading Posting above." : posting.loadStatus === "empty" ? "Prepare one in Reconcile first." : !posting.bank ? "Choose the bank account whose reconciliation you want to review." : "Queue applicable adjustments in Reconcile to review them here."} /> : null}
+      {journal.entries.length === 0 && !loading ? <EmptyState title={posting.loadError ? "Posting data unavailable" : "No adjusting entries queued"} description={posting.loadError ? "Retry loading Posting above." : "Queue applicable adjustments in Reconcile to review them here."} /> : null}
       {journal && journal.entries.length > 0 && data ? <>
         <div className="hidden overflow-x-auto lg:block">
           <Table>
