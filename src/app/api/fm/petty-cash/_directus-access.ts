@@ -1,3 +1,5 @@
+// Trusted shared access helper (Rule 2 exception, documented decision): stays in the Petty
+// Cash API folder — do not promote app-wide; workspace routes may import this file.
 import "server-only";
 
 import { NextRequest, NextResponse } from "next/server";

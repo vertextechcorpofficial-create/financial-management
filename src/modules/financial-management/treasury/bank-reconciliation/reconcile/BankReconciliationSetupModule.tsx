@@ -12,16 +12,16 @@ import { ReferenceChoice } from "./components/ReferenceChoice";
 import { CreateReferenceDialog } from "./components/CreateReferenceDialog";
 import { TransactionWorkbench } from "./components/TransactionWorkbench";
 import { ReconcileExports } from "./components/ReconcileExports";
-import type { BankBranchReference, CompanyReference } from "../reference-types";
+import type { BankBranchReference, CompanyReference } from "./reference-types";
 import { PeriodHistoryChoice } from "./components/PeriodHistoryChoice";
 import { PeriodLifecycle } from "./components/PeriodLifecycle";
 import { useReconcileDrafts } from "./hooks/useReconcileDrafts";
 import { ReconcileDraftDialogs } from "./components/ReconcileDraftDialogs";
 import { formatAmountInput, transactionMoney } from "./utils/transactionDisplay";
 import { SetupSkeleton } from "./components/BankReconciliationSkeletons";
-import { PageHeader } from "../components/ui/PageHeader";
-import { StatusBadge } from "../components/ui/StatusBadge";
-import { InlineNotice } from "../components/ui/Feedback";
+import { PageHeader } from "./components/ui/PageHeader";
+import { StatusBadge } from "./components/ui/StatusBadge";
+import { InlineNotice } from "./components/ui/Feedback";
 
 function BankBranchChoice({ selected, companyId, disabled, onSelect }: { selected: BankBranchReference | null; companyId?: number; disabled?: boolean; onSelect: (group: BankBranchReference) => void }) {
   const cache = useRef(new Map<number, { items: BankBranchReference[]; expiresAt: number }>());

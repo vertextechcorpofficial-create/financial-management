@@ -8,7 +8,7 @@ import { useFundDecision, useFundRead } from "../hooks/useFunds";
 import { OnboardingError } from "../providers/onboarding.api";
 import { ErrorBox, Field, OnboardingFeedback } from "./OnboardingCommon";
 import { ReviewActions } from "./ReviewActions";
-import { VoucherReviewSkeleton } from "../../components/PettyCashSkeletons";
+import { VoucherReviewSkeleton } from "./PettyCashSkeletons";
 import { VoucherSupportingDocuments } from "./VoucherSupportingDocuments";
 import { onboardingFieldError } from "../utils/onboardingFeedback";
 import { voucherCents, voucherMoney } from "../utils/voucherMoney";

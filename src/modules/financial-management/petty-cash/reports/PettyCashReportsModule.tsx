@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useFundRead, useFundDecision } from "./hooks/useFunds";
 import { MasterChoice, MasterError } from "./components/MasterCommon";
 import { Field, NativeSelect, OnboardingFeedback } from "./components/OnboardingCommon";
-import { AuditDetailSkeleton, ChartSkeleton, DetailsSkeleton, ResponsiveListSkeleton, StatsSkeleton } from "../components/PettyCashSkeletons";
+import { AuditDetailSkeleton, ChartSkeleton, DetailsSkeleton, ResponsiveListSkeleton, StatsSkeleton } from "./components/PettyCashSkeletons";
 import { CashCountAuditDetails } from "./components/CashCountAuditDetails";
 import { ReportCsv } from "./components/ReportCsv";
 import { PettyCashPageHeader } from "../components/PettyCashPageHeader";

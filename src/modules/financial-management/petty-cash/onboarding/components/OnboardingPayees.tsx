@@ -8,7 +8,7 @@ import type { Choice, Page, Profile } from "../onboarding-types";
 import { useOnboardingCommand, useOnboardingRead } from "../hooks/useOnboarding";
 import { OnboardingChoice } from "./OnboardingChoice";
 import { ErrorBox, Field, NativeSelect, OnboardingFeedback, Paging } from "./OnboardingCommon";
-import { TableSkeleton } from "../../components/PettyCashSkeletons";
+import { TableSkeleton } from "./PettyCashSkeletons";
 import { onboardingFieldError, onboardingFieldErrors } from "../utils/onboardingFeedback";
 import { payeeFilterParams } from "../utils/payeeFilters";
 

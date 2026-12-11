@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ReconciliationPeriod } from "../setup-types";
-import type { AccountReference } from "../../reference-types";
+import type { AccountReference } from "../reference-types";
 import { actorDepartmentId } from "./actor-department";
 import { directusItem, directusItems } from "../../server/directus";
 import { BankReconciliationRequestError } from "../../server/errors";

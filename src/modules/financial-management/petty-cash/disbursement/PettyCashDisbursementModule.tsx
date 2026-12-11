@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useVoucherRead } from "./hooks/useVouchers";
 import { ErrorBox, Paging } from "./components/OnboardingCommon";
-import { FormSkeleton, ResponsiveListSkeleton, StatsSkeleton } from "../components/PettyCashSkeletons";
+import { FormSkeleton, ResponsiveListSkeleton, StatsSkeleton } from "./components/PettyCashSkeletons";
 import { VoucherEditor } from "./components/VoucherEditor";
 import { FundSelect } from "./components/FundSelect";
 import { UpdatedAgo } from "../components/UpdatedAgo";

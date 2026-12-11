@@ -12,7 +12,7 @@ export async function replenishmentApi<T>(path: string, init?: RequestInit): Pro
   return body as T;
 }
 export async function recoverReplenishmentRequest(key: string): Promise<{ state: string; result: { record?: unknown } } | null> {
-  const response = await fetch(`/api/fm/petty-cash/requests/${key}`, { cache: "no-store" });
+  const response = await fetch(`/api/fm/petty-cash/replenishment/requests/${key}`, { cache: "no-store" });
   if (response.status === 401) redirectToLogin();
   if (response.status === 404) return null;
   if (!response.ok) throw new Error("Unable to confirm the previous request. Retry the same action before making another change.");

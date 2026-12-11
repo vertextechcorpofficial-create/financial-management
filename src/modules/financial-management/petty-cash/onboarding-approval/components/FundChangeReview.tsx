@@ -7,7 +7,7 @@ import { DecisionConfirm } from "./DecisionConfirm";
 import { ReviewActions } from "./ReviewActions";
 import { MasterError, MasterTable, CountLabel } from "./MasterCommon";
 import { Field, OnboardingFeedback } from "./OnboardingCommon";
-import { ReviewSkeleton } from "../../components/PettyCashSkeletons";
+import { ReviewSkeleton } from "./PettyCashSkeletons";
 import { useFundRead, useFundDecision } from "../hooks/useFunds";
 import { OnboardingError } from "../providers/onboarding.api";
 import type { Choice } from "../onboarding-types";

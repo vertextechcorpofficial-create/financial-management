@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ErrorBox, OnboardingFeedback } from "./components/OnboardingCommon";
-import { FormSkeleton, PreviewSkeleton, ResponsiveListSkeleton, StatsSkeleton, TableSkeleton } from "../components/PettyCashSkeletons";
+import { FormSkeleton, PreviewSkeleton, ResponsiveListSkeleton, StatsSkeleton, TableSkeleton } from "./components/PettyCashSkeletons";
 import { UpdatedAgo } from "../components/UpdatedAgo";
 import { PettyCashPageHeader } from "../components/PettyCashPageHeader";
 import { FundSelect } from "./components/FundSelect";

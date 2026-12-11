@@ -1,4 +1,4 @@
-import type { BankReconciliationWorkspaceKey } from "./workspaces";
+import type { BankReconciliationWorkspaceKey } from "../workspaces";
 
 export type BankReconciliationContext = {
   actor: { id: number; name: string; email: string };
