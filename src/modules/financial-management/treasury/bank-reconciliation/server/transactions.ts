@@ -7,7 +7,7 @@ import type {
   TransactionPane,
   TransactionSide
 } from "../transaction-types";
-import { directusItem, directusItems } from "./directus";
+import { BankReconciliationDirectusError, directusItem, directusItems } from "./directus";
 import { BankReconciliationRequestError } from "./errors";
 import { getPeriod } from "./periods";
 import {
@@ -98,12 +98,22 @@ const BANK_FIELDS = [
   "queued_for_posting", "treatment", "offset_account_id"
 ].join(",");
 
+// DEPLOY ORDER (live): apply migration
+// V20261212_01__bank_reconciliation_ledger_journal_reference + expose the
+// journal_reference field in Directus BEFORE reaching code that selects it.
+// Directus rejects item queries naming an unexposed field (403), so the read
+// below falls back to the pre-migration field list (rows then lack
+// journal_reference, and the cash-only clear uses its feed fallback).
 const LEDGER_FIELDS = [
   "id", "period_id", "source_key", "source_type", "source_id", "source_line_id", "source_leg",
-  "source_journal_no", "source_void_review", "transaction_date", "reference", "description",
+  "source_journal_no", "journal_reference", "source_void_review", "transaction_date", "reference", "description",
   "amount", "origin", "is_current", "carried_from_period_id", "carried_from_line_id",
   "ledger_treatment", "offset_account_id", "queued_for_posting"
 ].join(",");
+const LEDGER_FIELDS_WITHOUT_JOURNAL_REFERENCE = LEDGER_FIELDS
+  .split(",")
+  .filter(field => field !== "journal_reference")
+  .join(",");
 
 const MATCH_FIELDS = "id,label,difference,difference_kind,offset_account_id";
 const JOURNAL_FIELDS = "id,kind,lifecycle,gl_status,source_type,source_id";
@@ -494,13 +504,33 @@ export async function loadTransactionRows(
 ): Promise<RawRow[]> {
   const id = period.id;
   const ledgerSide = side === "LEDGER";
-  const [rawLines, matches] = await Promise.all([
-    directusItems<RawRow>(ledgerSide ? "bank_reconciliation_ledger_lines" : "bank_reconciliation_bank_lines", {
+  // Pre-migration fallback (see LEDGER_FIELDS deploy-order note): an
+  // unexposed journal_reference field makes Directus reject the query with
+  // 403; retry once without it so reads keep working until the field lands.
+  const fetchLedgerLines = async (): Promise<RawRow[]> => {
+    const params = {
       "filter[period_id][_eq]": String(id),
       "filter[deleted_at][_null]": "true",
-      fields: ledgerSide ? LEDGER_FIELDS : BANK_FIELDS,
       limit: "-1"
-    }, { signal }),
+    };
+    try {
+      return await directusItems<RawRow>("bank_reconciliation_ledger_lines", { ...params, fields: LEDGER_FIELDS }, { signal });
+    } catch (error) {
+      if (error instanceof BankReconciliationDirectusError && error.status === 403) {
+        return directusItems<RawRow>("bank_reconciliation_ledger_lines", { ...params, fields: LEDGER_FIELDS_WITHOUT_JOURNAL_REFERENCE }, { signal });
+      }
+      throw error;
+    }
+  };
+  const [rawLines, matches] = await Promise.all([
+    ledgerSide
+      ? fetchLedgerLines()
+      : directusItems<RawRow>("bank_reconciliation_bank_lines", {
+        "filter[period_id][_eq]": String(id),
+        "filter[deleted_at][_null]": "true",
+        fields: BANK_FIELDS,
+        limit: "-1"
+      }, { signal }),
     directusItems<MatchRow>("bank_reconciliation_matches", {
       "filter[period_id][_eq]": String(id),
       "filter[unmatched_at][_null]": "true",
