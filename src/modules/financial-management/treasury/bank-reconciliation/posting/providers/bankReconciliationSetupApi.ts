@@ -1,5 +1,5 @@
 import type { BankConfiguration, LedgerJournalDetails, LedgerPage, MasterOptions, PeriodDraft, ReconciliationPeriod } from "../setup-types";
-import type { AccountReference, CompanyReference } from "../../reference-types";
+import type { AccountReference, CompanyReference } from "../reference-types";
 
 const BASE = "/api/fm/treasury/bank-reconciliation";
 export class SetupError extends Error {

@@ -10,9 +10,9 @@ import type { ReconciliationPeriod } from "../setup-types";
 import { bankReconciliationRequestId } from "../utils/request-id";
 import { toast } from "sonner";
 import { exportTime } from "../services/reconcileExport";
-import { SectionCard } from "../../components/ui/SectionCard";
-import { StatusBadge } from "../../components/ui/StatusBadge";
-import { InlineNotice } from "../../components/ui/Feedback";
+import { SectionCard } from "./ui/SectionCard";
+import { StatusBadge } from "./ui/StatusBadge";
+import { InlineNotice } from "./ui/Feedback";
 
 type Pending = { action: LifecycleAction; command: LifecycleCommand };
 export function PeriodLifecycle({ period, workspace, eligibility, disabled, readUnavailable = false, onBusy, onDone, before }: { period: ReconciliationPeriod; workspace: "reconcile" | "posting"; eligibility?: { canClose: boolean; blockers: string[] }; disabled: boolean; readUnavailable?: boolean; onBusy: (value: boolean) => void; onDone: (id: number) => Promise<void>; before?: () => Promise<ReconciliationPeriod | null> }) {

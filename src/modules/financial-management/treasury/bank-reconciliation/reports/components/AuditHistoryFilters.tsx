@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { useAuditHistory } from "../hooks/useAuditHistory";
-import { ClearFiltersButton, FilterBar, FilterField, SearchInput } from "../../components/ui/FilterBar";
+import { ClearFiltersButton, FilterBar, FilterField, SearchInput } from "./ui/FilterBar";
 
 export function AuditHistoryFilters({ report }: { report: ReturnType<typeof useAuditHistory> }) {
   const [open, setOpen] = useState(false), { filters, options } = report;

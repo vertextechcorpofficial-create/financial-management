@@ -7,7 +7,7 @@ import { useFundRead } from "./hooks/useFunds";
 import { UpdatedAgo } from "../components/UpdatedAgo";
 import { PettyCashPageHeader } from "../components/PettyCashPageHeader";
 import { ErrorBox } from "./components/OnboardingCommon";
-import { ResponsiveListSkeleton } from "../components/PettyCashSkeletons";
+import { ResponsiveListSkeleton } from "./components/PettyCashSkeletons";
 import { ReplenishmentApprovalReview, APPROVAL_API } from "./components/ReplenishmentApprovalReview";
 import { CashCountApprovalQueue, CountReview } from "./components/CashCountApprovalQueue";
 import { ReplenishmentStatus } from "./components/ReplenishmentStatus";

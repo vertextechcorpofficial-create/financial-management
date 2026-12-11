@@ -1,5 +1,5 @@
 import type { PostingEntry } from "../posting-types";
-import type { CompanyReference } from "../../reference-types";
+import type { CompanyReference } from "../reference-types";
 import type { ReconciliationPeriod } from "../setup-types";
 import { BankAccountLabel } from "./BankAccountLabel";
 import { batchCashEffect, batchStatusCounts, formatBatchCashEffect, readyEntries } from "../utils/batchPosting";

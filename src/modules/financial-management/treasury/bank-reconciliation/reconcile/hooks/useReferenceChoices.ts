@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { searchBankReconciliationReferences } from "../providers/bankReconciliationReferencesApi";
-import type { BankReconciliationReferenceQuery, BankReconciliationReferenceResource, BankReconciliationReferences } from "../../reference-types";
+import type { BankReconciliationReferenceQuery, BankReconciliationReferenceResource, BankReconciliationReferences } from "../reference-types";
 
 export function useReferenceChoices<K extends BankReconciliationReferenceResource>(resource: K, { companyId, bankName, branch, normalSide, bankMemo, excludeAccountId }: Pick<BankReconciliationReferenceQuery, "companyId" | "bankName" | "branch" | "normalSide" | "bankMemo" | "excludeAccountId"> = {}) {
   const [open, setOpen] = useState(false), [search, setSearch] = useState("");
