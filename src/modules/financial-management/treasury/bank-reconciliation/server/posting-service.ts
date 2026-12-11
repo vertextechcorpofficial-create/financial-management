@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { proxySpring } from "@/app/api/fm/financial-statements/adjusting-journal-entries/_spring";
 import type { ReconciliationPeriod } from "../setup-types";
+import { actorDepartmentId } from "./actor-department";
 import { directusCreate, directusItem, directusItems, directusUpdate } from "./directus";
 import { BankReconciliationRequestError } from "./errors";
 import { getPeriod } from "./periods";
@@ -186,7 +187,7 @@ async function journalRow(periodId: number, journalId: number, signal?: AbortSig
   return row;
 }
 
-async function receipt(periodId: number, requestId: string, signal?: AbortSignal): Promise<PostingReceipt> {
+async function receipt(periodId: number, requestId: string, signal?: AbortSignal, actorId: number | null = null): Promise<PostingReceipt> {
   const row = await requestRow(periodId, requestId, signal);
   if (!row) throw new BankReconciliationRequestError(404, "Posting request not found.");
   return {
@@ -194,7 +195,7 @@ async function receipt(periodId: number, requestId: string, signal?: AbortSignal
     state: text(row.state),
     journalIds: journalIds(row),
     error: row.last_error == null ? null : text(row.last_error),
-    data: await getPosting(periodId, null, signal)
+    data: await getPosting(periodId, null, signal, false, actorId)
   };
 }
 
@@ -311,8 +312,8 @@ async function reserveJournal(
   return id;
 }
 
-async function currentEntry(periodId: number, key: string, signal?: AbortSignal): Promise<RawRow> {
-  const posting = await getPosting(periodId, null, signal, true);
+async function currentEntry(periodId: number, key: string, signal?: AbortSignal, actorId: number | null = null): Promise<RawRow> {
+  const posting = await getPosting(periodId, null, signal, true, actorId);
   const entries = Array.isArray(posting.entries) ? posting.entries as RawRow[] : [];
   const entry = entries.find(item => text(item.key) === key);
   if (!entry) throw new BankReconciliationRequestError(409, "The source is no longer an unposted adjustment. Refresh data.");
@@ -364,7 +365,7 @@ async function linkedAdjustingId(periodId: number, journalId: number, signal?: A
   return positiveId(rows[0]?.adjusting_entry_id);
 }
 
-async function validateAttempt(period: ReconciliationPeriod, row: JournalRow, signal?: AbortSignal) {
+async function validateAttempt(period: ReconciliationPeriod, row: JournalRow, signal?: AbortSignal, actorId: number | null = null) {
   if (text(row.lifecycle) !== "ACTIVE") {
     throw new BankReconciliationRequestError(409, "This journal attempt has been withdrawn or superseded.");
   }
@@ -383,14 +384,14 @@ async function validateAttempt(period: ReconciliationPeriod, row: JournalRow, si
     return;
   }
   const key = `${text(row.source_type)}:${numberValue(row.source_id)}`;
-  const fresh = await currentEntry(period.id, key, signal);
+  const fresh = await currentEntry(period.id, key, signal, actorId);
   await validateAccounts(fresh, false, signal);
   if (text(row.source_hash) !== text(fresh.sourceHash)) {
     throw new BankReconciliationRequestError(409, "The source or posting date changed. Withdraw the old attempt before preparing another journal.");
   }
 }
 
-async function reversalEntry(period: ReconciliationPeriod, original: JournalRow, signal?: AbortSignal): Promise<RawRow> {
+async function reversalEntry(period: ReconciliationPeriod, original: JournalRow, signal?: AbortSignal, actorId: number | null = null): Promise<RawRow> {
   if (text(original.kind) !== "ADJUSTMENT" || text(original.lifecycle) !== "ACTIVE" || text(original.gl_status) !== "POSTED") {
     throw new BankReconciliationRequestError(409, "Only an active confirmed posting can be reversed.");
   }
@@ -404,7 +405,7 @@ async function reversalEntry(period: ReconciliationPeriod, original: JournalRow,
     limit: "1"
   }, { signal });
   if (existing[0]) throw new BankReconciliationRequestError(409, "A reversal attempt already exists. Retry or withdraw that attempt first.");
-  const posting = await getPosting(period.id, null, signal);
+  const posting = await getPosting(period.id, null, signal, false, actorId);
   const dates = posting.postingDate && typeof posting.postingDate === "object" ? posting.postingDate as RawRow : {};
   if (dates.valid !== true) throw new BankReconciliationRequestError(409, "Choose a valid posting date first.");
   const adjusting = await directusItem<RawRow>("adjusting_entries", adjustingId, {
@@ -494,7 +495,7 @@ async function prepare(
       throw new BankReconciliationRequestError(400, "Select one or more distinct Ready entries.", { sourceKeys: "Select one or more distinct Ready entries." });
     }
     for (const key of keys) {
-      const entry = await currentEntry(periodId, key, signal);
+      const entry = await currentEntry(periodId, key, signal, actorId);
       await validateAccounts(entry, false, signal);
       const reserved = await directusItems<RawRow>("bank_reconciliation_journals", {
         "filter[period_id][_eq]": String(periodId),
@@ -525,7 +526,7 @@ async function prepare(
     if (journalId === null) throw new BankReconciliationRequestError(400, "Select a workbench journal.", { journalId: "Select a workbench journal." });
     const row = await journalRow(periodId, journalId, signal);
     if (action === "REVERSE") {
-      const entry = await reversalEntry(period, row, signal);
+      const entry = await reversalEntry(period, row, signal, actorId);
       ids.push(await reserveJournal(period, entry, "REVERSAL", journalId, requestId, actorId, signal));
     } else if (action === "RETRY") {
       if (text(row.lifecycle) !== "ACTIVE" || text(row.gl_status) === "POSTED") {
@@ -546,7 +547,7 @@ async function prepare(
           throw new BankReconciliationRequestError(409, "Verify or withdraw the exported journal before attempting direct posting.");
         }
       }
-      if (text(row.gl_status) !== "EXPORTED") await validateAttempt(period, row, signal);
+      if (text(row.gl_status) !== "EXPORTED") await validateAttempt(period, row, signal, actorId);
       await directusUpdate("bank_reconciliation_journals", { id: { _eq: journalId } }, {
         operation_request: requestId,
         gl_status: text(row.gl_status) === "EXPORTED" ? "EXPORTED" : "PENDING",
@@ -656,9 +657,12 @@ async function postJournal(period: ReconciliationPeriod, row: JournalRow, actorI
   const lines = entryLines(saved.lines);
   const kind = text(row.kind) === "REVERSAL" ? "REVERSAL" : "ADJUSTMENT";
   const isReversal = kind === "REVERSAL";
-  const fallbackDepartment = isReversal ? null : (positiveId(saved.departmentId) ?? period.departmentId);
+  let fallbackDepartment = isReversal ? null : (positiveId(saved.departmentId) ?? period.departmentId);
+  if (!isReversal && fallbackDepartment === null) {
+    fallbackDepartment = await actorDepartmentId(actorId, signal);
+  }
   if (lines.some(line => requiresDepartment(line) && lineDepartment(line, fallbackDepartment) === null)) {
-    throw new BankReconciliationRequestError(409, "Select a posting department for revenue and expense lines.");
+    throw new BankReconciliationRequestError(409, "No posting department is configured for this period.");
   }
   const reference = importReference(row);
   const originalId = isReversal ? positiveId(row.reverses_id) : null;
@@ -763,7 +767,7 @@ async function postPending(periodId: number, requestId: string, actorId: number,
       throw new BankReconciliationRequestError(409, "Another command now owns this attempt. Refresh its status.");
     }
     if (text(row.gl_status) === "POSTED") continue;
-    await validateAttempt(period, row, signal);
+    await validateAttempt(period, row, signal, actorId);
     await postJournal(period, row, actorId, signal);
   }
   await directusUpdate("bank_reconciliation_posting_requests", { id: { _eq: numberValue(request.id) } }, {
@@ -833,5 +837,5 @@ export async function executePosting(
       throw error;
     }
   }
-  return receipt(periodId, requestId, signal);
+  return receipt(periodId, requestId, signal, actorId);
 }

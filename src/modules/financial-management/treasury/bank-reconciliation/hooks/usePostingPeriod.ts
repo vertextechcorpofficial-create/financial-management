@@ -1,34 +1,38 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { BankAccountReference, DepartmentReference } from "../reference-types";
+import type { DepartmentReference } from "../reference-types";
 import type { PostingAction, PostingCommand, PostingData, PostingReceipt } from "../posting-types";
-import { downloadPostingExport, getBankPostingPeriod, getPostingPeriod, getPostingReceipt, runPostingCommand, savePostingDate, savePostingDepartment } from "../providers/bankReconciliationPostingApi";
+import { downloadPostingExport, getPostingPeriod, getPostingReceipt, runPostingCommand, savePostingDate, savePostingDepartment } from "../providers/bankReconciliationPostingApi";
 import { SetupError } from "../providers/bankReconciliationSetupApi";
 import { bankReconciliationRequestId } from "../utils/request-id";
-import { getPeriodHistory } from "../providers/bankReconciliationLifecycleApi";
+import { ActivePeriodClosedError } from "../posting/active-period-error";
 import { postingDateError } from "../utils/postingDate";
 import { toast } from "sonner";
 
 type PendingRequest = { periodId: number; action: PostingAction; command: PostingCommand };
-type ReadTarget = { kind: "period"; id: number; closureId?: number } | { kind: "bank"; bank: BankAccountReference };
-type ReadState = { status: "idle" | "loading" | "ready" | "empty" | "error"; error: string; target: ReadTarget | null };
-type DateInput = { value: string; badInput: boolean; failure?: { message: string; retryable: boolean; invalid: boolean } };
+type ReadTarget = { id: number; closureId?: number };
+type ReadState = { status: "idle" | "loading" | "ready" | "error"; error: string; target: ReadTarget | null };
+type DateInput = { value: string; badInput: boolean; edited?: boolean; failure?: { message: string; retryable: boolean; invalid: boolean } };
 
-function periodUrl(id: number | null, closureId?: number) {
-  const url = new URL(window.location.href); if (id == null) url.searchParams.delete("periodId"); else url.searchParams.set("periodId", String(id));
-  if (closureId) url.searchParams.set("closureId", String(closureId)); else url.searchParams.delete("closureId"); window.history.replaceState(null, "", url);
+function periodUrl(id: number, closureId?: number) {
+  const url = new URL(window.location.href);
+  url.searchParams.set("periodId", String(id));
+  if (closureId) url.searchParams.set("closureId", String(closureId));
+  else url.searchParams.delete("closureId");
+  window.history.replaceState(null, "", url);
 }
 export function usePostingPeriod(enabled: boolean) {
-  const [data, setData] = useState<PostingData | null>(null), [bank, setBank] = useState<BankAccountReference | null>(null);
+  const [data, setData] = useState<PostingData | null>(null);
   const [department, setDepartment] = useState<DepartmentReference | null>(null);
   const [dateInput, setDateInput] = useState<DateInput>({ value: "", badInput: false });
   const [saving, setSaving] = useState(false), [savingDepartment, setSavingDepartment] = useState(false), [error, setError] = useState(""), [message, setMessage] = useState("");
   const [readState, setReadState] = useState<ReadState>({ status: "idle", error: "", target: null });
+  const [initialized, setInitialized] = useState(false);
   const read = useRef(readState), alive = useRef(false), pathname = useRef("");
   const [operating, setOperating] = useState(false), [pendingRequest, setPendingRequest] = useState<PendingRequest | null>(null);
   const [exporting, setExporting] = useState<"xlsx" | "pdf" | null>(null);
-  const operation = useRef(false);
+  const operation = useRef(false), switching = useRef(false);
   const current = useRef<PostingData | null>(null), input = useRef(dateInput), dirty = useRef(false), conflict = useRef(false), generation = useRef(0), request = useRef<AbortController | null>(null), pending = useRef<Promise<boolean> | null>(null);
   const updateDate = useCallback((value: DateInput) => { input.current = value; setDateInput(value); }, []);
   const invalidate = useCallback(() => { const token = ++generation.current; request.current?.abort(); return token; }, []);
@@ -36,18 +40,18 @@ export function usePostingPeriod(enabled: boolean) {
   const markRead = useCallback((status: ReadState["status"], error = "", target = read.current.target) => { const value = { status, error, target }; read.current = value; setReadState(value); }, []);
   const accept = useCallback((result: PostingData, preserveDate = false, clearError = true) => {
     const retain = preserveDate && dirty.current && current.current?.period.id === result.period.id && current.current.period.lifecycle?.closureId === result.period.lifecycle?.closureId;
-    current.current = result; setData(result); setBank(result.period.bank); setDepartment(result.department ?? null);
+    current.current = result; setData(result); setDepartment(result.department ?? null);
     if (!retain) { updateDate({ value: result.postingDate.effective || "", badInput: false }); dirty.current = false; conflict.current = false; }
     if (clearError) setError("");
-    markRead("ready", "", { kind: "period", id: result.period.id, closureId: result.period.lifecycle?.closureId });
+    markRead("ready", "", { id: result.period.id, closureId: result.period.lifecycle?.closureId });
     periodUrl(result.period.id, result.period.lifecycle?.closureId);
   }, [markRead, updateDate]);
   const load = useCallback(async (id: number, passive = false, closureId?: number, preserveDate = false) => {
     if (!alive.current || window.location.pathname !== pathname.current) return;
-    if (passive && (dirty.current || pending.current || conflict.current || operation.current)) return;
+    if (switching.current || (passive && (dirty.current || pending.current || conflict.current || operation.current))) return;
     const token = invalidate(); const controller = new AbortController(); request.current = controller;
-    if (current.current && (current.current.period.id !== id || current.current.period.lifecycle?.closureId !== closureId)) { current.current = null; setData(null); setBank(null); updateDate({ value: "", badInput: false }); dirty.current = false; conflict.current = false; }
-    markRead("loading", "", { kind: "period", id, closureId }); setMessage("");
+    if (current.current && (current.current.period.id !== id || current.current.period.lifecycle?.closureId !== closureId)) { current.current = null; setData(null); updateDate({ value: "", badInput: false }); dirty.current = false; conflict.current = false; }
+    markRead("loading", "", { id, closureId }); setMessage("");
     try { const result = await getPostingPeriod(id, controller.signal, closureId); if (owns(token)) accept(result, preserveDate || passive, !passive && !preserveDate); }
     catch (e) { if (!controller.signal.aborted && owns(token)) markRead("error", e instanceof Error ? e.message : "Unable to load Posting."); }
   }, [accept, invalidate, markRead, owns, updateDate]);
@@ -70,7 +74,7 @@ export function usePostingPeriod(enabled: boolean) {
     }).finally(() => { pending.current = null; if (owns(token)) setSaving(false); });
     pending.current = operation; return operation;
   }, [accept, invalidate, owns, updateDate]);
-  const changeDate = useCallback((value: string, badInput = false) => { if (pending.current || operation.current) return; updateDate({ value, badInput }); dirty.current = true; setMessage(""); setError(""); }, [updateDate]);
+  const changeDate = useCallback((value: string, badInput = false) => { if (pending.current || operation.current) return; updateDate({ value, badInput, edited: true, failure: conflict.current ? input.current.failure : undefined }); dirty.current = true; setMessage(""); setError(""); }, [updateDate]);
   const saveDepartment = useCallback(async (selected: DepartmentReference | null) => {
     if (pending.current || operation.current || savingDepartment) return;
     const model = current.current;
@@ -93,37 +97,16 @@ export function usePostingPeriod(enabled: boolean) {
       if (owns(token)) setSavingDepartment(false);
     }
   }, [accept, invalidate, owns, savingDepartment]);
-  const selectBank = useCallback(async (selected: BankAccountReference) => {
-    if (operation.current) return;
-    const previous = generation.current;
-    if (pending.current) await pending.current;
-    if (!owns(previous)) return;
-    const token = invalidate(); const controller = new AbortController(); request.current = controller;
-    current.current = null; setData(null); setBank(selected); updateDate({ value: "", badInput: false }); dirty.current = false; conflict.current = false; setError(""); setMessage(""); markRead("loading", "", { kind: "bank", bank: selected }); periodUrl(null);
-    try {
-      const result = await getBankPostingPeriod(selected.id, controller.signal);
-      if (!owns(token)) return;
-      if (result.periodId == null) {
-        const history = await getPeriodHistory("", 1, selected.id);
-        if (!owns(token)) return;
-        if (history.items.length) await load(history.items[0].id, false, history.items[0].closureId || undefined);
-        else { setMessage("No saved reconciliation exists for this bank."); markRead("empty"); }
-      }
-      else await load(result.periodId);
-    } catch (e) { if (!controller.signal.aborted && owns(token)) markRead("error", e instanceof Error ? e.message : "Unable to load the bank's period."); }
-  }, [invalidate, load, markRead, owns, updateDate]);
   const retry = useCallback(() => {
     if (read.current.status === "loading" || operation.current || pending.current) return;
     const target = read.current.target;
-    if (target?.kind === "period") void load(target.id, false, target.closureId, true);
-    else if (target?.kind === "bank") void selectBank(target.bank);
-  }, [load, selectBank]);
+    if (target) void load(target.id, false, target.closureId, true);
+  }, [load]);
   const refresh = useCallback(() => {
     if (read.current.status === "loading" || operation.current || pending.current) return;
     const target = read.current.target;
-    if (target?.kind === "period") void load(target.id, false, target.closureId);
-    else if (target?.kind === "bank") void selectBank(target.bank);
-  }, [load, selectBank]);
+    if (target) void load(target.id, false, target.closureId);
+  }, [load]);
   const remember = useCallback((value: PendingRequest | null) => { setPendingRequest(value); }, []);
   const complete = useCallback(async (request: PendingRequest, receipt: PostingReceipt) => {
     accept(receipt.data, request.action === "withdraw");
@@ -166,14 +149,43 @@ export function usePostingPeriod(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
     alive.current = true; pathname.current = window.location.pathname;
-    const id = new URL(window.location.href).searchParams.get("periodId");
-    const revision = new URL(window.location.href).searchParams.get("closureId");
-    if (id || revision) { if (id && /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id)) && (!revision || /^[1-9]\d*$/.test(revision) && Number.isSafeInteger(Number(revision)))) void load(Number(id), false, revision ? Number(revision) : undefined); else markRead("error", "Select a valid reconciliation period and closure revision.", null); }
-    const focus = () => { const target = read.current.target; if (document.visibilityState === "visible" && read.current.status === "ready" && target?.kind === "period") void load(target.id, true, target.closureId); };
+    let canceled = false;
+    queueMicrotask(() => {
+      if (canceled) return;
+      const params = new URL(window.location.href).searchParams;
+      const id = params.get("periodId");
+      const revision = params.get("closureId");
+      const validId = (value: string) => /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
+      if (id || revision) {
+        if (id && validId(id) && (!revision || validId(revision))) void load(Number(id), false, revision ? Number(revision) : undefined);
+        else markRead("error", "Select a valid reconciliation period and closure revision.", null);
+      }
+      setInitialized(true);
+    });
+    const focus = () => { const target = read.current.target; if (document.visibilityState === "visible" && read.current.status === "ready" && target) void load(target.id, true, target.closureId); };
     window.addEventListener("focus", focus); document.addEventListener("visibilitychange", focus);
-    return () => { alive.current = false; invalidate(); window.removeEventListener("focus", focus); document.removeEventListener("visibilitychange", focus); };
+    return () => { canceled = true; alive.current = false; invalidate(); window.removeEventListener("focus", focus); document.removeEventListener("visibilitychange", focus); };
   }, [enabled, invalidate, load, markRead]);
-  const selectPeriod = useCallback(async (id: number, closureId?: number) => { await saveDate(); if (dirty.current || operation.current) throw new Error("Save the posting date before switching periods."); await load(id, false, closureId); }, [load, saveDate]);
+  const selectPeriod = useCallback(async (id: number, closureId?: number, activeOnly = false) => {
+    if (switching.current || operation.current || pendingRequest) throw new Error("Resolve the pending posting operation before switching periods.");
+    if (read.current.status === "loading") throw new Error("Wait for Posting to finish loading before switching periods.");
+    switching.current = true;
+    try {
+      if ((dirty.current || pending.current) && !await saveDate()) {
+        throw new Error("Save the posting date before switching periods.");
+      }
+      const token = invalidate();
+      const controller = new AbortController();
+      request.current = controller;
+      const result = await getPostingPeriod(id, controller.signal, closureId);
+      if (!owns(token)) return;
+      if (activeOnly && result.period.status !== "OPEN") throw new ActivePeriodClosedError();
+      accept(result);
+      setMessage("");
+    } finally {
+      switching.current = false;
+    }
+  }, [accept, invalidate, owns, pendingRequest, saveDate]);
   const prepareLifecycle = useCallback(async () => { if (read.current.status !== "ready") throw new Error("Load the current Posting data first."); if (!await saveDate() || dirty.current || operation.current || pendingRequest) throw new Error("Resolve the pending posting operation or posting date first."); return current.current?.period || null; }, [pendingRequest, saveDate]);
   const exportFile = useCallback(async (format: "xlsx" | "pdf") => {
     if (operation.current || pending.current || pendingRequest || read.current.status !== "ready") return;
@@ -183,9 +195,9 @@ export function usePostingPeriod(enabled: boolean) {
     catch (e) { const message = e instanceof Error ? e.message : "Unable to export Posting."; setError(message); toast.error("Posting export failed", { id: "bank-rec-posting-error", description: message, duration: 6000 }); }
     finally { operation.current = false; setExporting(null); }
   }, [invalidate, pendingRequest, saveDate]);
-  const retainedData = readState.target?.kind === "period" && data?.period.id === readState.target.id && data?.period.lifecycle?.closureId === readState.target.closureId ? data : null;
+  const retainedData = readState.target && data?.period.id === readState.target.id && data?.period.lifecycle?.closureId === readState.target.closureId ? data : null;
   const validation = data ? postingDateError(dateInput.value, data.postingDate, dateInput.badInput) : "";
-  const dateError = validation ? !dirty.current && !data?.postingDate.valid && data?.postingDate.message || validation : conflict.current ? "The period changed. Refresh data before saving the posting date." : dateInput.failure?.message || "";
-  const dateBlocked = data?.period.status !== "CLOSED" && Boolean(validation || dateInput.failure || conflict.current);
-  return { data: readState.status === "ready" ? data : null, retainedData, bank, department, date: dateInput.value, dateError, dateInvalid: Boolean(validation || dateInput.failure?.invalid), dateBlocked, canRetryDate: Boolean(dateInput.failure?.retryable) && !validation && !conflict.current, loading: readState.status === "loading", loadStatus: readState.status, loadError: readState.error, canRefresh: readState.target !== null, retry, saving, savingDepartment, operating, pendingRequest, exporting, exportFile, error, message, changeDate, saveDate, saveDepartment, selectBank, selectPeriod, prepareLifecycle, refresh, run, recover };
+  const dateError = validation ? !dateInput.edited && !data?.postingDate.valid && data?.postingDate.message || validation : dateInput.failure?.message || "";
+  const dateBlocked = data?.period.status !== "CLOSED" && Boolean(validation || dateInput.failure);
+  return { data: readState.status === "ready" ? data : null, retainedData, bank: data?.period.bank ?? null, department, date: dateInput.value, dateError, dateInvalid: Boolean(validation || dateInput.failure?.invalid), dateBlocked, canRetryDate: Boolean(dateInput.failure?.retryable) && !validation, loading: !initialized || readState.status === "loading", loadError: readState.error, canRefresh: readState.target !== null, retry, saving, savingDepartment, operating, pendingRequest, exporting, exportFile, error, message, changeDate, saveDate, saveDepartment, selectPeriod, prepareLifecycle, refresh, run, recover };
 }

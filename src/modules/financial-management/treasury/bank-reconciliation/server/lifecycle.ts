@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ReconciliationPeriod } from "../setup-types";
 import type { TransactionLine } from "../transaction-types";
+import { actorDepartmentId } from "./actor-department";
 import { withCommandLease } from "./commands";
 import { directusCreate, directusCreateMany, directusDelete, directusItem, directusItems, directusUpdate } from "./directus";
 import { BankReconciliationRequestError } from "./errors";
@@ -414,7 +415,7 @@ export async function closePeriod(
 
   const before = period;
   const refreshed = await refreshLedger(periodId, command.version, feed, actorId, signal);
-  const posting = await getPosting(periodId, null, signal);
+  const posting = await getPosting(periodId, null, signal, false, actorId);
   const eligibility = objectValue(posting.closureEligibility);
   const blockers = Array.isArray(eligibility?.blockers) ? (eligibility?.blockers as unknown[]).map(value => text(value)) : [];
   const changed = before.ledgerSignature !== refreshed.ledgerSignature
@@ -450,7 +451,7 @@ export async function closePeriod(
       throw new BankReconciliationRequestError(409, "The period changed. Reload it before continuing.");
     }
     const reconcile = await buildReconcileModel(current, actorId, actorName, signal);
-    const livePosting = await getPosting(periodId, null, signal);
+    const livePosting = await getPosting(periodId, null, signal, false, actorId);
     const savedPeriod: ReconciliationPeriod = { ...current, status: "CLOSED", version: current.version + 1 };
     reconcile.period = savedPeriod;
     livePosting.period = savedPeriod;
@@ -630,10 +631,11 @@ export async function nextPeriod(
       throw new BankReconciliationRequestError(409, "The period changed. Reload it before continuing.");
     }
     const now = manilaNow();
+    const departmentId = current.departmentId ?? await actorDepartmentId(actorId, signal);
     const child = await directusCreate<RawRow>("bank_reconciliation_periods", {
       bank_id: current.bankId,
       company_id: current.companyId,
-      department_id: current.departmentId,
+      department_id: departmentId,
       currency: current.currency,
       previous_period_id: periodId,
       statement_opening: current.statementEnding,
@@ -698,7 +700,7 @@ export async function nextPeriod(
         message: "Next period started with blank dates and ending balance. The opening balance was carried forward from the previous period."
       };
       await saveReceipt(periodId, requestId, "NEXT", requestHashValue, response, actorId, signal);
-      await audit(current, actorId, "NEXT_PERIOD_STARTED", null, response, signal);
+      await audit(current, actorId, "NEXT_PERIOD_STARTED", null, { ...response, departmentId }, signal);
       await audit({ ...current, id: childId }, actorId, "CARRIED_FORWARD", null, {
         previousPeriodId: periodId,
         lines: carried

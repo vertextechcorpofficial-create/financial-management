@@ -183,7 +183,9 @@ async function forward(request: NextRequest, { params }: { params: Promise<{ ope
         return getPosting(
           Number(periodPostingMatch[1]),
           closureParam === null ? null : Number(closureParam),
-          request.signal
+          request.signal,
+          false,
+          access.actor.id
         );
       }
       if (periodReportsMatch) {

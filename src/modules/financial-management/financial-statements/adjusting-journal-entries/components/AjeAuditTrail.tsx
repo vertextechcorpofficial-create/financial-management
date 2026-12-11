@@ -95,6 +95,11 @@ function actionBadgeClass(action: string) {
   }
 }
 
+async function fetchEntryWithTimestamp(id: number) {
+  const result = await api.get(id);
+  return { result, fetchedAt: Date.now() };
+}
+
 export function AjeAuditTrail({ entryId, revision }: { entryId?: number | null; revision: number }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -122,8 +127,6 @@ export function AjeAuditTrail({ entryId, revision }: { entryId?: number | null; 
   const auditQueryKey = JSON.stringify({ entryId:entryId || null,filters,page,pageSize });
   const auditScopeStale = Boolean(data && loadedQueryKey !== auditQueryKey);
 
-  React.useEffect(() => { setSearchDraft(filters.search); }, [filters.search]);
-
   function updateAuditQuery(updates: Record<string, string | null>) {
     const params = new URLSearchParams(window.location.search);
     for (const [key, value] of Object.entries(updates)) {
@@ -136,7 +139,6 @@ export function AjeAuditTrail({ entryId, revision }: { entryId?: number | null; 
 
   React.useEffect(() => {
     let active = true;
-    setUsersLoading(true);
     api.auditUsers().then(rows => {
       if (active) { setUsers(rows); setUsersError(""); }
     }).catch(e => { if (active) setUsersError(e instanceof Error ? e.message : "Unable to load audit user options"); })
@@ -166,9 +168,7 @@ export function AjeAuditTrail({ entryId, revision }: { entryId?: number | null; 
 
   React.useEffect(() => {
     let active = true;
-    setAttachmentLookup(current => ({ ...current, loading:true }));
     if (attachmentEntryIds.length === 0) {
-      setAttachmentLookup(current => ({ ...current, failedEntryIds:new Set(), loadedEntryIds:new Set(), loading:false, error:"", updatedAt:Date.now() }));
       return () => { active = false; };
     }
     void api.attachmentsForEntries(attachmentEntryIds).then(attachments => {
@@ -187,6 +187,7 @@ export function AjeAuditTrail({ entryId, revision }: { entryId?: number | null; 
   }, [attachmentEntryIds, attachmentRequestKey, attachmentRetryRevision]);
 
   function change(field: AuditFilterKey, value: string) {
+    if (field === "search") setSearchDraft(value);
     const updates: Record<string, string | null> = { [field]:value || null, page:"0" };
     if (field === "fromDate" && value && filters.toDate && value > filters.toDate) updates.toDate = null;
     if (field === "toDate" && value && filters.fromDate && value < filters.fromDate) updates.fromDate = null;
@@ -198,6 +199,7 @@ export function AjeAuditTrail({ entryId, revision }: { entryId?: number | null; 
   }
 
   function clearFilters() {
+    setSearchDraft("");
     updateAuditQuery({ search:null, userId:null, action:null, status:null, fromDate:null, toDate:null, page:"0", size:"20" });
   }
 
@@ -213,8 +215,8 @@ export function AjeAuditTrail({ entryId, revision }: { entryId?: number | null; 
     const request = ++requestId.current;
     setEntryLoading(true);
     try {
-      const result = await api.get(entryId);
-      if (request === requestId.current) { setSelectedEntry(result); setEntryUpdatedAt(Date.now()); setEntryError(""); }
+      const { result, fetchedAt } = await fetchEntryWithTimestamp(entryId);
+      if (request === requestId.current) { setSelectedEntry(result); setEntryUpdatedAt(fetchedAt); setEntryError(""); }
     } catch (e) {
       if (request === requestId.current) setEntryError(e instanceof Error ? e.message : "Unable to load journal details");
     } finally {
@@ -269,12 +271,15 @@ export function AjeAuditTrail({ entryId, revision }: { entryId?: number | null; 
   const lastResult = Math.min((page + 1) * pageSize, data?.totalElements || 0);
   const canClear = activeFilters.length > 0 || page > 0 || pageSize !== 20;
   const auditExportDisabled = loading || auditScopeStale || Boolean(error);
+  const attachmentLookupLoading = attachmentLookup.loading
+    || attachmentEntryIds.some(id => !attachmentLookup.loadedEntryIds.has(id) && !attachmentLookup.failedEntryIds.has(id));
   function retryDocuments() {
+    setAttachmentLookup(current => ({ ...current, loading: true }));
     setAttachmentRetryRevision(value => value + 1);
   }
 
   return <div className="space-y-4">
-    {usersError && <AjeRetryAlert message={`Audit user options: ${usersError}`} retrying={usersLoading} retryLabel="Retry user options" onRetry={() => setUsersRetryRevision(value => value + 1)} />}
+    {usersError && <AjeRetryAlert message={`Audit user options: ${usersError}`} retrying={usersLoading} retryLabel="Retry user options" onRetry={() => { setUsersLoading(true); setUsersRetryRevision(value => value + 1); }} />}
     <div className="space-y-3 rounded-md border bg-background p-3" aria-label="Audit filters">
       <div className="flex flex-wrap items-end gap-3">
         <div className="min-w-56 flex-1 space-y-1"><Label htmlFor="audit-search">Search</Label><Input id="audit-search" value={searchDraft} onChange={e => { setSearchDraft(e.target.value); change("search",e.target.value); }} placeholder="Journal, reference, reason, or user" /></div>
@@ -285,8 +290,8 @@ export function AjeAuditTrail({ entryId, revision }: { entryId?: number | null; 
           <Button type="button" size="sm" variant={selectedPreset === "all" ? "default" : "outline"} onClick={() => applyPreset("all")}>All dates</Button>
         </div>
         <div className="ml-auto flex gap-2">
-          <Button type="button" variant="outline" size="sm" disabled={auditExportDisabled} asChild><a href={ajeAuditReportUrl({ ...filters, entryId }, "csv")} aria-disabled={auditExportDisabled} onClick={event => { if (auditExportDisabled) event.preventDefault(); }}>Export CSV</a></Button>
-          <Button type="button" variant="outline" size="sm" disabled={auditExportDisabled} asChild><a href={ajeAuditReportUrl({ ...filters, entryId }, "html")} target="_blank" rel="noreferrer" aria-disabled={auditExportDisabled} onClick={event => { if (auditExportDisabled) event.preventDefault(); }}>Print audit trail</a></Button>
+          {auditExportDisabled ? <Button type="button" variant="outline" size="sm" disabled>Export CSV</Button> : <Button type="button" variant="outline" size="sm" asChild><a href={ajeAuditReportUrl({ ...filters, entryId }, "csv")}>Export CSV</a></Button>}
+          {auditExportDisabled ? <Button type="button" variant="outline" size="sm" disabled>Print audit trail</Button> : <Button type="button" variant="outline" size="sm" asChild><a href={ajeAuditReportUrl({ ...filters, entryId }, "html")} target="_blank" rel="noreferrer">Print audit trail</a></Button>}
         </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -329,7 +334,7 @@ export function AjeAuditTrail({ entryId, revision }: { entryId?: number | null; 
 
     {groups.length > 0 && <section aria-labelledby="audit-activity-heading" aria-busy={loading} className={loading || auditScopeStale ? "pointer-events-none space-y-2 opacity-60 transition-opacity" : "space-y-2"}>
       <div className="flex flex-wrap items-center justify-between gap-2"><h2 id="audit-activity-heading" className="text-base font-semibold">Activity</h2><span className="text-xs text-muted-foreground">{data?.totalElements ?? 0} events</span></div>
-      {attachmentLookup.error && <AjeRetryAlert message={`Supporting-document metadata: ${attachmentLookup.error}`} retrying={attachmentLookup.loading} retryLabel="Retry documents" onRetry={retryDocuments} />}
+      {attachmentLookup.error && <AjeRetryAlert message={`Supporting-document metadata: ${attachmentLookup.error}`} retrying={attachmentLookupLoading} retryLabel="Retry documents" onRetry={retryDocuments} />}
       <div className="space-y-3">
           {groups.map(([date, events, count]) => <section key={date} aria-label={`Audit events ${date}`} className="space-y-2">
             <h3 className="sticky top-0 z-[1] flex items-center justify-between gap-2 rounded-md bg-background/95 py-1 text-sm font-semibold text-muted-foreground backdrop-blur"><span>{date === "unknown" ? "Date unavailable" : auditDay(date)}</span><span className="text-xs font-normal">{count} {count === 1 ? "event" : "events"}</span></h3>

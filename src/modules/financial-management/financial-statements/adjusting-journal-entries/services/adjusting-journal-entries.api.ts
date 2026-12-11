@@ -6,7 +6,6 @@ import type {
   AdjustingEntryQuery,
   AdjustingEntrySourceJournal,
   AdjustingEntrySourceJournalSummary,
-  AdjustingEntrySourceTotals,
   AdjustingEntrySummary,
   AdjustingEntrySummaryQuery,
   DepartmentLookup,
@@ -17,12 +16,6 @@ import type {
 const BASE = "/api/fm/financial-statements/adjusting-journal-entries";
 
 type JsonRecord = Record<string, unknown>;
-
-type CoaRow = {
-  coa_id?: unknown;
-  gl_code?: unknown;
-  account_title?: unknown;
-};
 
 type DivisionRow = {
   division_id?: unknown;
@@ -204,30 +197,6 @@ export const adjustingJournalEntriesApi = {
     return parseResponse<AdjustingEntrySourceJournalSummary[]>(res, "Failed to search source journal entries");
   },
 
-  async sourceTotals(jeNos: string[]): Promise<AdjustingEntrySourceTotals[]> {
-    const uniqueJeNos = [...new Set(jeNos.map((jeNo) => jeNo.trim()).filter(Boolean))];
-    if (uniqueJeNos.length === 0) return [];
-
-    const res = await fetchWithAuthRetry(`${BASE}/source-totals`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(uniqueJeNos),
-    });
-    return parseResponse<AdjustingEntrySourceTotals[]>(res, "Failed to load source journal entry totals");
-  },
-
-  async postedTotals(jeNos: string[]): Promise<AdjustingEntrySourceTotals[]> {
-    const uniqueJeNos = [...new Set(jeNos.map((jeNo) => jeNo.trim()).filter(Boolean))];
-    if (uniqueJeNos.length === 0) return [];
-
-    const res = await fetchWithAuthRetry(`${BASE}/posted-totals`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(uniqueJeNos),
-    });
-    return parseResponse<AdjustingEntrySourceTotals[]>(res, "Failed to load posted adjusting entry totals");
-  },
-
   async create(payload: AdjustingEntryPayload): Promise<AdjustingEntry> {
     const res = await fetchWithAuthRetry(BASE, {
       method: "POST",
@@ -246,13 +215,12 @@ export const adjustingJournalEntriesApi = {
     return parseResponse<AdjustingEntry>(res, "Failed to update adjusting journal entry");
   },
 
-  async post(id: number): Promise<AdjustingEntry> {
-    const res = await fetchWithAuthRetry(`${BASE}/${id}/post`, { method: "POST" });
-    return parseResponse<AdjustingEntry>(res, "Failed to post adjusting journal entry");
-  },
-
-  async delete(id: number): Promise<void> {
-    const res = await fetchWithAuthRetry(`${BASE}/${id}`, { method: "DELETE" });
+  async delete(id: number, version: number, reason: string): Promise<void> {
+    const res = await fetchWithAuthRetry(`${BASE}/${id}`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ version, reason }),
+    });
     if (!res.ok) {
       await parseResponse<unknown>(res, "Failed to delete adjusting journal entry");
     }
@@ -318,26 +286,6 @@ export function ajeAuditReportUrl(filters: { search:string; userId:string; actio
     params.set(key, String(value));
   }
   return `${BASE}/audit/report?${params}`;
-}
-
-export async function fetchCoaOptions() {
-  const res = await fetch("/api/fm/chart-of-accounts?resource=chart_of_accounts&page=1&pageSize=100", {
-    cache: "no-store",
-  });
-  const json = await parseResponse<{ data?: CoaRow[] }>(res, "Failed to load chart of accounts");
-
-  return (json.data ?? [])
-    .map((row) => {
-      const id = asNumber(row.coa_id);
-      if (!id) return null;
-      const code = asString(row.gl_code);
-      const title = asString(row.account_title);
-      return {
-        value: String(id),
-        label: [code, title].filter(Boolean).join(" - ") || `COA #${id}`,
-      };
-    })
-    .filter((row): row is { value: string; label: string } => row !== null);
 }
 
 export async function fetchDivisionOptions(): Promise<DivisionLookup[]> {
