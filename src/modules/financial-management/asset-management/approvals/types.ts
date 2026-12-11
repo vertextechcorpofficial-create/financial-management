@@ -26,6 +26,7 @@ export interface ApprovalsKPIs {
 }
 
 export interface ApprovalsData {
+  currentUserId?: number | null;
   kpis: ApprovalsKPIs;
   waitingApprovals: ApprovalEventItem[];
   recentlyDecided: ApprovalEventItem[];

@@ -65,6 +65,11 @@ export async function saveReplenishmentDraft(fund: string, input: unknown, actor
     if (!currentFund) throw new FundCommandError(404, "NOT_FOUND", "Fund not found.");
     if (currentFund.status !== "ACTIVE") throw new FundCommandError(409, "CONFLICT", "Select an Active fund.");
     if ((currentDraft?.version ?? 0) !== command.version) throw new FundCommandError(409, "CONFLICT", "The draft changed. Reload it.");
+    // Directus can omit the trigger's SQLSTATE message from its error response.
+    // Recheck the current count through the same preview used by the editor.
+    const preview = await previewPettyCashReplenishment(fund, null, signal).catch(() => null);
+    if (preview && (!preview.reconciliation?.countId || !preview.reconciliation.current))
+      throw new FundCommandError(409, "CONFLICT", "Record and clear a fresh cash count before saving a replenishment draft.");
     throw failure;
   }
 }

@@ -80,16 +80,16 @@ export function AjeEntryEditor({ initialEntry, seed, readOnly, hideTitle = false
   const [selectedSource, setSelectedSource] = React.useState<AdjustingEntrySourceJournal | null>(null);
   const [sourceLoadError, setSourceLoadError] = React.useState("");
   const [sourceBusy, setSourceBusy] = React.useState(false);
-  const [postedAdjustmentHistory, setPostedAdjustmentHistory] = React.useState<AdjustingEntryPostedAdjustmentHistory | null>(null);
-  const [postedAdjustmentHistoryLoading, setPostedAdjustmentHistoryLoading] = React.useState(false);
-  const [postedAdjustmentHistoryError, setPostedAdjustmentHistoryError] = React.useState("");
+  const [postedHistoryState, setPostedHistoryState] = React.useState<{ key: string; history: AdjustingEntryPostedAdjustmentHistory | null; error: string }>({ key: "", history: null, error: "" });
   const [attachments, setAttachments] = React.useState<AjeAttachment[]>([]);
   const [attachmentsLoading, setAttachmentsLoading] = React.useState(Boolean(initialEntry?.id));
   const [attachmentsError, setAttachmentsError] = React.useState("");
   const [attachmentsUpdatedAt, setAttachmentsUpdatedAt] = React.useState<number | null>(null);
   const [attachmentsRevision, setAttachmentsRevision] = React.useState(0);
   const [selectedFiles, setSelectedFiles] = React.useState<File[]>([]);
-  const selectedFilePreviewUrls = React.useRef(new Map<File, string>());
+  const [selectedFilePreviewUrls, setSelectedFilePreviewUrls] = React.useState<Map<File, string>>(() => new Map());
+  const selectedFilePreviewUrlsRef = React.useRef(selectedFilePreviewUrls);
+  React.useEffect(() => { selectedFilePreviewUrlsRef.current = selectedFilePreviewUrls; }, [selectedFilePreviewUrls]);
   const [preview, setPreview] = React.useState<AjeReversalPreview | null>(null);
   const inFlight = React.useRef(false);
   const frozen = readOnly || Boolean(entry && (!["Draft", "For Revision"].includes(entry.status) || entry.entryOrigin !== "MANUAL"));
@@ -99,6 +99,10 @@ export function AjeEntryEditor({ initialEntry, seed, readOnly, hideTitle = false
   const totals = form.details.reduce((sum, row) => ({ debit: sum.debit + (cents(row.debit) || 0), credit: sum.credit + (cents(row.credit) || 0) }), { debit: 0, credit: 0 });
   const balanced = totals.debit > 0 && totals.debit === totals.credit;
   const hasAmounts = totals.debit > 0 || totals.credit > 0;
+  const postedHistoryKey = `${form.sourceJeNo}|${reversal}|${entry?.id ?? ""}|${entry?.status ?? ""}`;
+  const postedAdjustmentHistory = postedHistoryState.key === postedHistoryKey ? postedHistoryState.history : null;
+  const postedAdjustmentHistoryLoading = Boolean(form.sourceJeNo && !reversal && postedHistoryState.key !== postedHistoryKey);
+  const postedAdjustmentHistoryError = postedHistoryState.key === postedHistoryKey ? postedHistoryState.error : "";
   const currentPostedAdjustmentHistory = postedAdjustmentHistory?.sourceJeNo === form.sourceJeNo ? postedAdjustmentHistory : null;
   const sourceCapacityAvailable = currentPostedAdjustmentHistory !== null
     && [currentPostedAdjustmentHistory.sourceTotalDebit, currentPostedAdjustmentHistory.netConsumedDebit, currentPostedAdjustmentHistory.remainingEligibleDebit].every(value => typeof value === "number" && Number.isFinite(value));
@@ -211,7 +215,6 @@ export function AjeEntryEditor({ initialEntry, seed, readOnly, hideTitle = false
   React.useEffect(() => {
     if (!entry?.id) return;
     let active = true;
-    setAttachmentsLoading(true);
     api.attachments(entry.id).then(data => {
       if (active) { setAttachments(data); setAttachmentsError(""); setAttachmentsUpdatedAt(Date.now()); }
     }).catch(e => { if (active) setAttachmentsError(e instanceof Error ? e.message : "Unable to load supporting documents"); })
@@ -219,8 +222,8 @@ export function AjeEntryEditor({ initialEntry, seed, readOnly, hideTitle = false
     return () => { active = false; };
   }, [entry?.id,attachmentsRevision]);
   React.useEffect(() => () => {
-    for (const url of selectedFilePreviewUrls.current.values()) URL.revokeObjectURL(url);
-    selectedFilePreviewUrls.current.clear();
+    for (const url of selectedFilePreviewUrlsRef.current.values()) URL.revokeObjectURL(url);
+    selectedFilePreviewUrlsRef.current.clear();
   }, []);
   React.useEffect(() => {
     if (!form.originalEntryId) return;
@@ -237,21 +240,13 @@ export function AjeEntryEditor({ initialEntry, seed, readOnly, hideTitle = false
     return () => { active = false; };
   }, [form.sourceJeNo, selectedSource?.jeNo]);
   React.useEffect(() => {
-    if (!form.sourceJeNo || reversal) {
-      setPostedAdjustmentHistory(null);
-      setPostedAdjustmentHistoryLoading(false);
-      setPostedAdjustmentHistoryError("");
-      return;
-    }
+    if (!form.sourceJeNo || reversal) return;
     let active = true;
-    setPostedAdjustmentHistory(null);
-    setPostedAdjustmentHistoryLoading(true);
-    setPostedAdjustmentHistoryError("");
+    const key = `${form.sourceJeNo}|${reversal}|${entry?.id ?? ""}|${entry?.status ?? ""}`;
     const excludeId = entry?.status === "Posted" ? null : entry?.id ?? null;
     api.postedAdjustmentHistory(form.sourceJeNo, excludeId)
-      .then(history => { if (active) setPostedAdjustmentHistory(history); })
-      .catch(e => { if (active) setPostedAdjustmentHistoryError(e instanceof Error ? e.message : "Unable to load remaining source amount"); })
-      .finally(() => { if (active) setPostedAdjustmentHistoryLoading(false); });
+      .then(history => { if (active) setPostedHistoryState({ key, history, error: "" }); })
+      .catch(e => { if (active) setPostedHistoryState({ key, history: null, error: e instanceof Error ? e.message : "Unable to load remaining source amount" }); });
     return () => { active = false; };
   }, [form.sourceJeNo, reversal, entry?.id, entry?.status]);
 
@@ -272,6 +267,12 @@ export function AjeEntryEditor({ initialEntry, seed, readOnly, hideTitle = false
       const duplicate = { ...source, key: generateUuid(), originalDetailId: null };
       return { ...current, details: [...current.details.slice(0, index + 1), duplicate, ...current.details.slice(index + 1)] };
     });
+  }
+  function removeLine(row: Line) {
+    if (form.details.length <= 1) return;
+    const hasContent = Boolean(row.coaId || row.departmentId || row.description.trim() || row.debit.trim() || row.credit.trim());
+    if (hasContent && !window.confirm("Remove this line? Its account and amounts will be discarded.")) return;
+    setForm(current => ({ ...current, details: current.details.filter(d => d.key !== row.key) }));
   }
   function addLineAndFocus() {
     if (frozen || reversal || busy) return;
@@ -435,16 +436,19 @@ export function AjeEntryEditor({ initialEntry, seed, readOnly, hideTitle = false
     const invalid = files.find(file => file.size <= 0 || file.size > 10 * 1024 * 1024 || !/\.(png|jpe?g|webp|gif|bmp|tiff?|pdf|docx?|xlsx?|csv|txt)$/i.test(file.name));
     if (invalid) { setError(`${invalid.name}: choose an accepted file up to 10 MB.`); return; }
     for (const file of files) {
-      if (isPreviewableAjeImage(file.type, file.name, true) && !selectedFilePreviewUrls.current.has(file)) {
-        selectedFilePreviewUrls.current.set(file, URL.createObjectURL(file));
+      if (isPreviewableAjeImage(file.type, file.name, true) && !selectedFilePreviewUrlsRef.current.has(file)) {
+        const url = URL.createObjectURL(file);
+        selectedFilePreviewUrlsRef.current.set(file, url);
+        setSelectedFilePreviewUrls(current => new Map(current).set(file, url));
       }
     }
     setSelectedFiles(current => [...current, ...files]); setError("");
   }
   function revokeSelectedFilePreview(file: File) {
-    const url = selectedFilePreviewUrls.current.get(file);
+    const url = selectedFilePreviewUrlsRef.current.get(file);
     if (url) URL.revokeObjectURL(url);
-    selectedFilePreviewUrls.current.delete(file);
+    selectedFilePreviewUrlsRef.current.delete(file);
+    setSelectedFilePreviewUrls(current => { const next = new Map(current); next.delete(file); return next; });
   }
   function removeSelectedFile(file: File) {
     revokeSelectedFilePreview(file);
@@ -461,7 +465,7 @@ export function AjeEntryEditor({ initialEntry, seed, readOnly, hideTitle = false
 
   return <div className="space-y-5 rounded-lg border bg-background p-4 sm:p-6">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div>{(!hideTitle || entry?.jeNo || reversal) && <h2 className="text-lg font-semibold">{entry?.jeNo || (reversal ? "New Reversal" : "New Adjusting Entry")}</h2>}<div className="flex flex-wrap items-center gap-2"><p className="text-sm text-muted-foreground">{entry?.status || (reversal ? "For Revision (not saved)" : "Draft (not saved)")}{entry?.entryOrigin === "SYSTEM" ? " · Managed by its originating module" : ""}</p>{hasUnsavedChanges && <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-amber-800">Unsaved changes</Badge>}</div></div>
+      <div>{(!hideTitle || entry?.jeNo || reversal) && <h2 className="text-lg font-semibold">{entry?.jeNo || (reversal ? "New Reversal" : "New Adjusting Entry")}</h2>}<div className="flex flex-wrap items-center gap-2"><p className="text-sm text-muted-foreground">{entry?.status || (reversal ? "Reversal draft (not saved)" : "Draft (not saved)")}{entry?.entryOrigin === "SYSTEM" ? " · Managed by its originating module" : ""}</p>{hasUnsavedChanges && <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-amber-800">Unsaved changes</Badge>}</div></div>
       <div id="aje-balance-indicator" tabIndex={-1} aria-describedby={balanceError ? "aje-balance-error" : undefined} className={`text-sm font-medium ${balanced ? "text-emerald-700" : balanceError ? "text-destructive" : "text-muted-foreground"}`} aria-live="polite">{balanced ? "Balanced" : hasAmounts ? <>Unbalanced · Difference {money((totals.debit - totals.credit) / 100)}</> : "No amounts entered yet · Add a debit and a credit line."}{balanceError && <p id="aje-balance-error" className="mt-1 text-xs">{balanceError}</p>}</div>
     </div>
     {error && <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{error}</div>}
@@ -525,7 +529,7 @@ export function AjeEntryEditor({ initialEntry, seed, readOnly, hideTitle = false
         {form.details.map((row, index) => {
           const issue = showValidation ? lineError(row, validationMode === "submit") : ""; const accountIssue = issue === "Select an account." || issue.startsWith("This account and department are already used"); const departmentIssue = issue === "Department is required for this account."; const amountIssue = Boolean(issue && !accountIssue && !departmentIssue); const errorId = `aje-line-${row.key}-mobile-error`; const remaining = preview?.lines.find(d => d.originalDetailId === row.originalDetailId)?.remainingAmount;
           return <article key={row.key} className="space-y-3 rounded-md border p-3">
-            <div className="flex items-center justify-between"><h4 className="font-medium">Line {index + 1}</h4><div className="flex items-center">{!frozen && !reversal && <Button type="button" size="icon" variant="ghost" aria-label={`Duplicate line ${index + 1}`} disabled={busy} onClick={() => duplicateLine(row.key)}><Copy className="size-4" /></Button>}{!frozen && !isFull && <Button type="button" size="icon" variant="ghost" aria-label={`Remove line ${index + 1}`} disabled={busy} onClick={() => setForm({ ...form, details: form.details.filter(d => d.key !== row.key) })}><Trash2 className="size-4" /></Button>}</div></div>
+            <div className="flex items-center justify-between"><h4 className="font-medium">Line {index + 1}</h4><div className="flex items-center">{!frozen && !reversal && <Button type="button" size="icon" variant="ghost" aria-label={`Duplicate line ${index + 1}`} disabled={busy} onClick={() => duplicateLine(row.key)}><Copy className="size-4" /></Button>}{!frozen && !isFull && <Button type="button" size="icon" variant="ghost" aria-label={`Remove line ${index + 1}`} disabled={busy || form.details.length <= 1} onClick={() => removeLine(row)}><Trash2 className="size-4" /></Button>}</div></div>
             <div className="space-y-1"><Label>Account *</Label><AjeSearchableSelect options={accountOptionsForLine(row)} value={row.coaId} onValueChange={v => updateLine(row.key, "coaId", v)} disabled={frozen || busy || reversal} placeholder="Select account" ariaLabel={`Line ${index + 1} account`} ariaInvalid={accountIssue} ariaDescribedBy={accountIssue ? errorId : undefined} className={accountIssue ? "border-destructive" : ""} /></div>
             <div className="space-y-1"><Label>Department{accountById.get(row.coaId)?.departmentRequired ? " *" : ""}</Label><AjeSearchableSelect options={departmentOptions} value={row.departmentId || "none"} onValueChange={v => updateLine(row.key, "departmentId", v === "none" ? "" : v)} disabled={frozen || busy || reversal} placeholder="None" ariaLabel={`Line ${index + 1} department`} ariaInvalid={departmentIssue} ariaDescribedBy={departmentIssue ? errorId : undefined} className={departmentIssue ? "border-destructive" : ""} /></div>
             <div className="space-y-1"><Label htmlFor={`aje-line-desc-mobile-${index}`}>Line description</Label><Input id={`aje-line-desc-mobile-${index}`} aria-label={`Line ${index + 1} description`} value={row.description} maxLength={1000} disabled={frozen || busy} onChange={e => updateLine(row.key, "description", e.target.value)} /></div>
@@ -544,7 +548,7 @@ export function AjeEntryEditor({ initialEntry, seed, readOnly, hideTitle = false
               <td className="min-w-44 p-2 align-top"><Input aria-label={`Line ${index + 1} description`} value={row.description} maxLength={1000} disabled={frozen || busy} onChange={e => updateLine(row.key, "description", e.target.value)} /></td>
               <td className="w-36 p-2 align-top"><CurrencyInput aria-label={`Line ${index + 1} debit`} aria-invalid={amountIssue} aria-describedby={amountIssue ? errorId : undefined} className={`text-right font-mono ${amountIssue ? "border-destructive" : ""}`} type="number" min="0" step="0.01" value={row.debit} disabled={frozen || busy || isFull} onChange={e => updateLine(row.key, "debit", e.target.value)} onKeyDown={e => { if (e.key !== "Enter" || index !== form.details.length - 1) return; e.preventDefault(); if (row.coaId || row.departmentId || row.description.trim() || row.debit.trim() || row.credit.trim()) addLineAndFocus(); }} />{amountIssue && !row.credit.trim() && <p id={errorId} className="mt-1 text-xs text-destructive">Line {index + 1}: {issue}</p>}</td>
               <td className="w-36 p-2 align-top"><CurrencyInput aria-label={`Line ${index + 1} credit`} aria-invalid={amountIssue} aria-describedby={amountIssue ? errorId : undefined} className={`text-right font-mono ${amountIssue ? "border-destructive" : ""}`} type="number" min="0" step="0.01" value={row.credit} disabled={frozen || busy || isFull} onChange={e => updateLine(row.key, "credit", e.target.value)} onKeyDown={e => { if (e.key !== "Enter" || index !== form.details.length - 1) return; e.preventDefault(); if (row.coaId || row.departmentId || row.description.trim() || row.debit.trim() || row.credit.trim()) addLineAndFocus(); }} />{amountIssue && row.credit.trim() && <p id={errorId} className="mt-1 text-xs text-destructive">Line {index + 1}: {issue}</p>}</td>
-              <td className="p-2 align-top"><div className="flex">{!frozen && !reversal && <Button type="button" size="icon" variant="ghost" aria-label={`Duplicate line ${index + 1}`} disabled={busy} onClick={() => duplicateLine(row.key)}><Copy className="size-4" /></Button>}{!frozen && !isFull && <Button type="button" size="icon" variant="ghost" aria-label={`Remove line ${index + 1}`} disabled={busy} onClick={() => setForm({ ...form, details: form.details.filter(d => d.key !== row.key) })}><Trash2 className="size-4" /></Button>}</div></td></tr>;
+              <td className="p-2 align-top"><div className="flex">{!frozen && !reversal && <Button type="button" size="icon" variant="ghost" aria-label={`Duplicate line ${index + 1}`} disabled={busy} onClick={() => duplicateLine(row.key)}><Copy className="size-4" /></Button>}{!frozen && !isFull && <Button type="button" size="icon" variant="ghost" aria-label={`Remove line ${index + 1}`} disabled={busy || form.details.length <= 1} onClick={() => removeLine(row)}><Trash2 className="size-4" /></Button>}</div></td></tr>;
           })}
         </tbody><tfoot className="border-t bg-muted/20"><tr><td className="p-3 font-semibold" colSpan={3}>Totals</td><td className="p-3 text-right font-mono">{money(totals.debit / 100)}</td><td className="p-3 text-right font-mono">{money(totals.credit / 100)}</td><td /></tr></tfoot></table>
       </div>
@@ -552,7 +556,7 @@ export function AjeEntryEditor({ initialEntry, seed, readOnly, hideTitle = false
 
     <section className="space-y-3 rounded-md border p-3 sm:p-4" aria-labelledby="aje-documents-heading">
       <div><h3 id="aje-documents-heading" className="font-semibold">Supporting documents <span className="text-sm font-normal text-muted-foreground">(optional)</span></h3><p className="text-xs text-muted-foreground">Images, PDF, Word, Excel, CSV, or text · up to 10 MB per file. Files become read-only after submission.</p><AjeDataFreshness label="Documents" updatedAt={attachmentsUpdatedAt} loading={attachmentsLoading} stale={Boolean(attachmentsError)} /></div>
-      {attachmentsError && <AjeRetryAlert message={attachmentsError} retrying={attachmentsLoading} retryLabel="Retry documents" onRetry={() => setAttachmentsRevision(value => value + 1)} />}
+      {attachmentsError && <AjeRetryAlert message={attachmentsError} retrying={attachmentsLoading} retryLabel="Retry documents" onRetry={() => { setAttachmentsLoading(true); setAttachmentsRevision(value => value + 1); }} />}
       {attachmentsLoading && <p role="status" className="text-xs text-muted-foreground">Loading supporting documents…</p>}
       {!frozen && <Input aria-label="Supporting documents" type="file" multiple accept=".png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt" disabled={busy} onChange={e => { selectFiles(Array.from(e.target.files || [])); e.target.value = ""; }} />}
       {attachments.map(file => {
@@ -566,8 +570,8 @@ export function AjeEntryEditor({ initialEntry, seed, readOnly, hideTitle = false
           onRemove={!frozen ? () => void removeAttachment(file) : undefined} removeDisabled={busy} />;
       })}
       {selectedFiles.map((file, index) => <AjeAttachmentPreview key={`${file.name}-${index}`} fileName={file.name}
-        thumbnailUrl={isPreviewableAjeImage(file.type, file.name, true) ? selectedFilePreviewUrls.current.get(file) : undefined}
-        previewUrl={isPreviewableAjeImage(file.type, file.name, true) ? selectedFilePreviewUrls.current.get(file) : undefined}
+        thumbnailUrl={isPreviewableAjeImage(file.type, file.name, true) ? selectedFilePreviewUrls.get(file) : undefined}
+        previewUrl={isPreviewableAjeImage(file.type, file.name, true) ? selectedFilePreviewUrls.get(file) : undefined}
         statusText="Pending save" onRemove={() => removeSelectedFile(file)} removeDisabled={busy} />)}
     </section>
     {entry && <div className="grid gap-2 rounded-md bg-muted/30 p-3 text-xs text-muted-foreground sm:grid-cols-2"><p>Created: {entry.creatorName} · {formatDateTime(entry.dateCreated)}</p><p>Submitted: {entry.submittedByName || "—"} · {formatDateTime(entry.submittedAt)}</p>{(entry.approvedByName || entry.approvedAt) && <p>Historical approval: {entry.approvedByName || "—"} · {formatDateTime(entry.approvedAt)}</p>}<p>Posted: {entry.postedByName || "—"} · {formatDateTime(entry.datePosted)}</p><p>Accounting date: {formatDate(entry.transactionDate)}</p></div>}

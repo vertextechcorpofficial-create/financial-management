@@ -21,18 +21,18 @@ export default function PhysicalCountTable({ data }: PhysicalCountTableProps) {
           <table className="w-full text-xs text-left">
             <thead className="bg-muted/40 border-b font-semibold text-muted-foreground">
               <tr>
-                <th className="py-3 px-4">Transaction No.</th>
-                <th className="py-3 px-3">Count</th>
-                <th className="py-3 px-3">Date</th>
-                <th className="py-3 px-3">Scope</th>
-                <th className="py-3 px-3">Counted by</th>
-                <th className="py-3 px-2">Method</th>
-                <th className="py-3 px-3 text-right">Expected</th>
-                <th className="py-3 px-3 text-right">Found</th>
-                <th className="py-3 px-3 text-right">Missing</th>
-                <th className="py-3 px-3 text-right">Exceptions</th>
-                <th className="py-3 px-3 text-right">Accuracy</th>
-                <th className="py-3 px-4 text-center">Status</th>
+                <th className="py-3 px-4 whitespace-nowrap">Transaction No.</th>
+                <th className="py-3 px-3 whitespace-nowrap">Count</th>
+                <th className="py-3 px-3 whitespace-nowrap">Date</th>
+                <th className="py-3 px-3 whitespace-nowrap">Scope</th>
+                <th className="py-3 px-3 whitespace-nowrap">Counted by</th>
+                <th className="py-3 px-3 whitespace-nowrap">Method</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">Expected</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">Found</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">Missing</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">Exceptions</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">Accuracy</th>
+                <th className="py-3 px-4 text-center whitespace-nowrap">Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -47,33 +47,33 @@ export default function PhysicalCountTable({ data }: PhysicalCountTableProps) {
                   <td className="py-3 px-4 font-mono font-semibold text-primary whitespace-nowrap">
                     {s.transaction_no}
                   </td>
-                  <td className="py-3 px-3 font-semibold text-foreground hover:underline">
+                  <td className="py-3 px-3 font-semibold text-foreground hover:underline whitespace-nowrap">
                     {s.name}
                   </td>
                   <td className="py-3 px-3 font-mono text-muted-foreground whitespace-nowrap">
-                    <span className="flex items-center gap-1.5">
-                      <CalendarIcon className="h-3.5 w-3.5 opacity-60" />
+                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                      <CalendarIcon className="h-3.5 w-3.5 opacity-60 shrink-0" />
                       {format(new Date(s.count_date), "MMM dd, yyyy")}
                     </span>
                   </td>
-                  <td className="py-3 px-3 text-muted-foreground">
+                  <td className="py-3 px-3 text-muted-foreground min-w-[180px] max-w-[360px]">
                     {s.departments.join(", ")}
                   </td>
-                  <td className="py-3 px-3 text-muted-foreground">
+                  <td className="py-3 px-3 text-muted-foreground whitespace-nowrap">
                     {s.counted_by_name}
                   </td>
-                  <td className="py-3 px-2">
-                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-primary/10 text-primary border border-primary/20">
+                  <td className="py-3 px-3 whitespace-nowrap">
+                    <span className="inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded text-[10px] font-bold bg-primary/10 text-primary border border-primary/20">
                       {s.method_name}
                     </span>
                   </td>
-                  <td className="py-3 px-3 text-right font-mono text-muted-foreground">
+                  <td className="py-3 px-3 text-right font-mono text-muted-foreground whitespace-nowrap">
                     {s.expected_count}
                   </td>
-                  <td className="py-3 px-3 text-right font-mono text-muted-foreground">
+                  <td className="py-3 px-3 text-right font-mono text-muted-foreground whitespace-nowrap">
                     {s.found_count}
                   </td>
-                  <td className="py-3 px-3 text-right font-mono">
+                  <td className="py-3 px-3 text-right font-mono whitespace-nowrap">
                     {s.missing_count > 0 ? (
                       <span className="text-rose-600 font-semibold">
                         {s.missing_count}
@@ -82,7 +82,7 @@ export default function PhysicalCountTable({ data }: PhysicalCountTableProps) {
                       <span className="text-muted-foreground">0</span>
                     )}
                   </td>
-                  <td className="py-3 px-3 text-right font-mono">
+                  <td className="py-3 px-3 text-right font-mono whitespace-nowrap">
                     {s.misplaced_count + s.unknown_count > 0 ? (
                       <span className="text-amber-600 font-semibold">
                         {s.misplaced_count + s.unknown_count}
@@ -91,12 +91,12 @@ export default function PhysicalCountTable({ data }: PhysicalCountTableProps) {
                       <span className="text-muted-foreground">0</span>
                     )}
                   </td>
-                  <td className="py-3 px-3 text-right font-mono font-semibold">
+                  <td className="py-3 px-3 text-right font-mono font-semibold whitespace-nowrap">
                     {s.accuracy_percent}%
                   </td>
-                  <td className="py-3 px-4 text-center">
+                  <td className="py-3 px-4 text-center whitespace-nowrap">
                     <span
-                      className={`px-2.5 py-1 rounded-full text-[10px] font-semibold border ${
+                      className={`inline-flex items-center justify-center whitespace-nowrap px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
                         s.status === "In progress"
                           ? "bg-primary/10 text-primary border-primary/20"
                           : "bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800"

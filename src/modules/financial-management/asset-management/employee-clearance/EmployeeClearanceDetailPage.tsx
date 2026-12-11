@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { format } from "date-fns";
 import {
   ArrowLeft,
@@ -9,6 +10,7 @@ import {
   Loader2,
   CheckCircle2,
   Download,
+  Printer,
   UserCheck,
   PlayCircle,
   Lock,
@@ -42,6 +44,11 @@ import {
 import { SearchableSelect, type SearchableSelectOption } from "./components/SearchableSelect";
 import { DualDateInput } from "../registration/components/DualDateInput";
 
+const ClearancePdfPreviewModal = dynamic(
+  () => import("./components/ClearancePdfPreviewModal"),
+  { ssr: false }
+);
+
 const formatCurrency = (val?: number | null) => {
   if (val === null || val === undefined) return "—";
   return `₱${val.toLocaleString("en-US", {
@@ -54,6 +61,15 @@ const ACTION_OPTIONS: SearchableSelectOption[] = [
   { label: "Returned to stock", value: "RETURNED_TO_STOCK", subLabel: "Hold in department stockroom" },
   { label: "Reassigned to employee", value: "REASSIGNED", subLabel: "Transfer custody to another active staff member" },
   { label: "Not returned — lost", value: "LOST", subLabel: "Transfer to Unassigned + disposal write-off (IAS 16)" },
+];
+
+const CLEARANCE_REASON_OPTIONS: SearchableSelectOption[] = [
+  { label: "Resignation", value: "Resignation" },
+  { label: "End of Contract", value: "End of Contract" },
+  { label: "Retirement", value: "Retirement" },
+  { label: "Termination", value: "Termination" },
+  { label: "Department Transfer", value: "Department Transfer" },
+  { label: "Other", value: "Other" },
 ];
 
 interface ItemActionState {
@@ -74,11 +90,13 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [issuing, setIssuing] = useState(false);
+  const [pdfPreviewOpen, setPdfPreviewOpen] = useState(false);
 
   // Start clearance modal state (Clearance Date initialized blank for deliberate entry)
   const [startModalOpen, setStartModalOpen] = useState(false);
   const [startClearanceDate, setStartClearanceDate] = useState<Date | null>(null);
   const [startReason, setStartReason] = useState("");
+  const [startOtherDetails, setStartOtherDetails] = useState("");
   const [startingClearance, setStartingClearance] = useState(false);
 
   // State per asset item (action & holding dept initialized blank)
@@ -178,6 +196,7 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
     if (!nextOpen) {
       setStartClearanceDate(null);
       setStartReason("");
+      setStartOtherDetails("");
     }
   };
 
@@ -189,15 +208,19 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
       return;
     }
     if (!startReason.trim()) {
-      toast.error("Please enter a reason for clearance.");
+      toast.error("Please select a clearance reason.");
       return;
     }
+    const finalReason =
+      startReason === "Other" && startOtherDetails.trim()
+        ? `Other — ${startOtherDetails.trim()}`
+        : startReason.trim();
     setStartingClearance(true);
     try {
       await startClearance({
         employeeId: record.employee_id,
         lastDay: format(startClearanceDate, "yyyy-MM-dd"),
-        reason: startReason.trim(),
+        reason: finalReason,
       });
       toast.success(`Clearance started for ${record.employee_name}.`);
       handleStartModalOpenChange(false);
@@ -468,6 +491,20 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
                 <UserCheck className="h-4 w-4 mr-1.5" />
               )}
               Issue clearance
+            </Button>
+          )}
+
+          {(record.status === "In clearance" ||
+            record.status === "Cleared" ||
+            record.processed_lines.length > 0) && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setPdfPreviewOpen(true)}
+              className="text-xs h-9"
+            >
+              <Printer className="h-3.5 w-3.5 mr-1.5" />
+              Export PDF / Print Clearance
             </Button>
           )}
 
@@ -776,14 +813,32 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
               <label className="text-xs font-semibold text-foreground">
                 Reason <span className="text-destructive">*</span>
               </label>
-              <Input
-                placeholder="e.g. Resignation, End of contract, Retirement"
+              <SearchableSelect
+                options={CLEARANCE_REASON_OPTIONS}
                 value={startReason}
-                onChange={(e) => setStartReason(e.target.value)}
-                required
+                onChange={(val) => {
+                  setStartReason(val);
+                  if (val !== "Other") setStartOtherDetails("");
+                }}
+                placeholder="Select clearance reason..."
+                searchPlaceholder="Search reason..."
                 className="h-9 text-xs"
               />
             </div>
+
+            {startReason === "Other" && (
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-foreground">
+                  Specify details / remarks (optional)
+                </label>
+                <Input
+                  placeholder="Enter additional clearance details..."
+                  value={startOtherDetails}
+                  onChange={(e) => setStartOtherDetails(e.target.value)}
+                  className="h-9 text-xs"
+                />
+              </div>
+            )}
 
             <DialogFooter>
               <Button
@@ -809,6 +864,15 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* Printable Employee Clearance PDF Preview Modal */}
+      {pdfPreviewOpen && (
+        <ClearancePdfPreviewModal
+          open={pdfPreviewOpen}
+          onOpenChange={setPdfPreviewOpen}
+          record={record}
+        />
+      )}
     </div>
   );
 }

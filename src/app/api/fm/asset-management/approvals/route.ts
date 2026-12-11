@@ -1,7 +1,19 @@
 import { NextResponse } from "next/server";
 import { fetchAssets, fetchUsers } from "@/modules/financial-management/asset-management/registration/services/asset";
+import { getSessionUserId } from "@/app/api/fm/asset-management/_lib/approvalPolicy";
 import type { AssetTableData } from "@/modules/financial-management/asset-management/registration/types";
 import type { ApprovalsData, ApprovalEventItem } from "@/modules/financial-management/asset-management/approvals/types";
+
+function formatPesoAmountsInText(text: string): string {
+  return text.replace(/₱(\d+(?:\.\d+)?)/g, (_m, rawNum: string) => {
+    const num = Number(rawNum);
+    if (!Number.isFinite(num)) return `₱${rawNum}`;
+    return `₱${num.toLocaleString("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  });
+}
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
 const AUTH_HEADERS = {
@@ -48,9 +60,10 @@ interface DirectusAssetEvent {
 
 export async function GET() {
   try {
-    const [assets, users] = await Promise.all([
+    const [assets, users, currentUserId] = await Promise.all([
       fetchAssets().catch(() => []),
       fetchUsers().catch(() => []),
+      getSessionUserId(),
     ]);
 
     const assetMap = new Map<number, AssetTableData>();
@@ -190,7 +203,7 @@ export async function GET() {
                 entry_source: eventSourceMap.get(ev.event_source_id) || "Manual entry",
                 event_type: eventTypeMap.get(ev.event_type_id) || "Accounting event",
                 event_date: eventDateStr,
-                notes: ev.remarks || "",
+                notes: ev.remarks ? formatPesoAmountsInText(ev.remarks) : "",
                 impact_amount: Number(ev.impact || ev.amount || 0),
                 requested_by_name: userMap.get(ev.maker_id) || `User #${ev.maker_id}`,
                 requested_at: requestedAtStr,
@@ -218,6 +231,7 @@ export async function GET() {
     const valueWaiting = waitingApprovals.reduce((sum, item) => sum + item.impact_amount, 0);
 
     const payload: ApprovalsData = {
+      currentUserId,
       kpis: {
         waitingCount: waitingApprovals.length,
         valueWaiting,

@@ -93,7 +93,7 @@ export default function ReportsModule() {
   const yearOptions = data.availableYears.map((y) => ({ label: y, value: y }));
 
   return (
-    <div className="p-6 md:p-8 space-y-6 max-w-[1440px] mx-auto min-h-screen">
+    <div className="w-full px-4 sm:px-6 lg:px-8 py-6 space-y-6 min-h-screen">
       {/* Page Title, Subtitle & Controls */}
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
         <div>
