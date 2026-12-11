@@ -17,9 +17,9 @@ import { ledgerPath } from "../navigation";
 import { useConfirmation } from "../hooks/useConfirmation";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
-export function AssetDetails({ asset, portfolio, month, through, saving, readOnly, canRegisterBuilding, onClose, onEdit, onExport, onSave, onRemove, onSavePortfolio, onDuplicate, onOpen, onChangeMonth }: {
+export function AssetDetails({ asset, portfolio, month, through, saving, readOnly, canRegisterBuilding, onClose, onExport, onSave, onRemove, onSavePortfolio, onDuplicate, onOpen, onChangeMonth }: {
   asset: Asset; portfolio: Portfolio; month: string; through: string; saving: boolean; readOnly?: boolean; canRegisterBuilding: boolean;
-  onClose: () => void; onEdit: () => void; onExport: () => void; onOpen: (id: string) => void; onChangeMonth: (month: string) => void;
+  onClose: () => void; onExport: () => void; onOpen: (id: string) => void; onChangeMonth: (month: string) => void;
   onSave: (asset: Asset) => Promise<boolean>; onRemove: () => void;
   onSavePortfolio: (portfolio: Portfolio) => Promise<boolean>; onDuplicate: () => void;
 }) {
@@ -43,7 +43,7 @@ export function AssetDetails({ asset, portfolio, month, through, saving, readOnl
   return <><Dialog open onOpenChange={open => { if (!open && !saving) onClose(); }}><DialogContent className="max-h-[90dvh] overflow-y-auto overscroll-contain sm:max-w-5xl">
      <DialogHeader><DialogTitle>{asset.name}</DialogTitle><DialogDescription>{portfolio.entities.find(e => e.id === asset.entityId)?.name} · {asset.location || "No location recorded"} · {building ? "In service" : "Acquired"} {formatMonth(asset.acquired)}</DialogDescription></DialogHeader>
     <div className="flex flex-wrap gap-2">
-       {canEdit && <><Button variant="outline" size="sm" disabled={saving} onClick={onEdit}>Edit details</Button><Button variant="outline" size="sm" disabled={saving || locked(asset.acquired)} onClick={onDuplicate}>Duplicate</Button><Button variant="outline" size="sm" disabled={saving || locked(asset.acquired)} onClick={onRemove}>Remove registration</Button></>}
+       {canEdit && <><Button variant="outline" size="sm" disabled={saving || locked(asset.acquired)} onClick={onDuplicate}>Duplicate</Button><Button variant="outline" size="sm" disabled={saving || locked(asset.acquired)} onClick={onRemove}>Remove registration</Button></>}
       <Button variant="outline" size="sm" onClick={onExport}>Asset PDF</Button>
     </div>
     <nav className="flex flex-wrap gap-1 border-b pb-2" aria-label="Asset sections">{tabs.map(([key, title]) => <Button key={key} size="sm" variant={tab === key ? "default" : "ghost"} aria-pressed={tab === key} onClick={() => setTab(key)}>{title}</Button>)}</nav>
