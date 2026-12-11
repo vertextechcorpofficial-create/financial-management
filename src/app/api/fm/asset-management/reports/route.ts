@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server";
 import { cachedDirectusList } from "../_lib/lookupCache";
+import {
+  computeUnifiedAssetMetrics,
+  normalizePhysicalCondition,
+  type EnginePostingInput,
+} from "../_lib/depreciationEngine";
 import type {
   AssetReportsPayload,
   AssetRegisterRow,
@@ -34,8 +39,15 @@ interface DirectusAsset {
   residual_value?: number | string | null;
   life_span?: number | string | null;
   life_months?: number | string | null;
+  depreciation_method_id?: number | null;
+  total_units?: number | string | null;
+  units_per_year?: number | string | null;
   record_status_id?: number | null;
   is_active?: number | boolean | null;
+}
+
+interface DirectusSettingsRow {
+  depreciation_convention_id?: number | null;
 }
 
 interface DirectusItem {
@@ -75,10 +87,14 @@ interface DirectusEvent {
   status_id: number;
   carrying_amount_before?: number | string | null;
   impact?: number | string | null;
+  fvlcd?: number | string | null;
+  viu?: number | string | null;
   proceeds?: number | string | null;
   costs_of_disposal?: number | string | null;
   amount?: number | string | null;
   capitalize?: number | boolean | null;
+  new_remaining_months?: number | null;
+  new_residual_value?: number | string | null;
   replaced_carrying_amount?: number | string | null;
   remarks?: string | null;
 }
@@ -142,41 +158,6 @@ function toDateOnly(dtStr?: string | null): string {
   return dtStr.slice(0, 10);
 }
 
-function ymDiffInclusive(startYm: string, endYm: string): number {
-  const [sy, sm] = startYm.split("-").map(Number);
-  const [ey, em] = endYm.split("-").map(Number);
-  if (!sy || !sm || !ey || !em) return 0;
-  const diff = (ey - sy) * 12 + (em - sm) + 1;
-  return Math.max(0, diff);
-}
-
-/**
- * Mid-month convention (PFRS / PAS 16):
- * Available on or before the 15th -> depreciation starts in that month.
- * After the 15th -> starts in the next month.
- */
-function firstDepYm(dateStr?: string | null): string | null {
-  if (!dateStr || dateStr.length < 7) return null;
-  const y = parseInt(dateStr.slice(0, 4), 10);
-  const m = parseInt(dateStr.slice(5, 7), 10);
-  const d = dateStr.length >= 10 ? parseInt(dateStr.slice(8, 10), 10) : 1;
-  if (!y || !m) return null;
-  if (d <= 15) {
-    return `${y}-${String(m).padStart(2, "0")}`;
-  }
-  const nm = m === 12 ? 1 : m + 1;
-  const ny = m === 12 ? y + 1 : y;
-  return `${ny}-${String(nm).padStart(2, "0")}`;
-}
-
-function addMonths(ym: string, delta: number): string {
-  const [y, m] = ym.split("-").map(Number);
-  const total = y * 12 + (m - 1) + delta;
-  const ny = Math.floor(total / 12);
-  const nm = (total % 12) + 1;
-  return `${ny}-${String(nm).padStart(2, "0")}`;
-}
-
 async function safeFetchList<T>(path: string): Promise<T[]> {
   if (!API_BASE_URL) return [];
   try {
@@ -197,7 +178,6 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
     const now = new Date();
     const asOf = now.toISOString().slice(0, 10);
-    const asOfYm = asOf.slice(0, 7);
     const defaultYear = asOf.slice(0, 4);
     const requestedYear = searchParams.get("year") || defaultYear;
 
@@ -209,6 +189,8 @@ export async function GET(req: Request) {
       departments,
       users,
       events,
+      postings,
+      settingsRows,
       maintOrders,
       maintTypes,
       maintTreatments,
@@ -242,6 +224,12 @@ export async function GET(req: Request) {
         "/items/user?fields=user_id,user_fname,user_lname&limit=500"
       ),
       safeFetchList<DirectusEvent>("/items/asset_events?limit=1000"),
+      safeFetchList<EnginePostingInput>(
+        "/items/asset_depreciation_postings?fields=asset_id,period,depreciation,gross_after,accum_depreciation_after,accum_impairment_after,carrying_amount_after,remaining_months_after,is_posted&limit=5000"
+      ),
+      safeFetchList<DirectusSettingsRow>(
+        "/items/asset_settings?fields=depreciation_convention_id&limit=1"
+      ),
       safeFetchList<DirectusMaintOrder>("/items/maintenance_work_orders?limit=500&sort=-id"),
       cachedDirectusList<DirectusLookup>(
         API_BASE_URL || "",
@@ -285,13 +273,21 @@ export async function GET(req: Request) {
       auditActions.map((a) => [a.id, { code: a.code || String(a.id), name: a.name || a.code || "Action" }])
     );
 
-    // Group approved events by asset
+    // Group approved events & persisted depreciation postings by asset
+    const conventionId = Number(settingsRows[0]?.depreciation_convention_id ?? 1);
     const approvedEvents = events.filter((e) => e.status_id === 2);
     const eventsByAsset = new Map<number, DirectusEvent[]>();
     for (const ev of approvedEvents) {
       const list = eventsByAsset.get(ev.asset_id) || [];
       list.push(ev);
       eventsByAsset.set(ev.asset_id, list);
+    }
+
+    const postingsByAsset = new Map<number, EnginePostingInput[]>();
+    for (const p of postings) {
+      const list = postingsByAsset.get(p.asset_id) || [];
+      list.push(p);
+      postingsByAsset.set(p.asset_id, list);
     }
 
     // Collect available years from real data
@@ -307,7 +303,7 @@ export async function GET(req: Request) {
     const availableYears = Array.from(yearSet).sort((a, b) => b.localeCompare(a));
     const selectedYear = yearSet.has(requestedYear) ? requestedYear : defaultYear;
 
-    // Enrich assets with real computed accounting metrics
+    // Enrich assets with unified IAS 16 / IAS 36 / Spec §14 accounting metrics
     interface EnrichedAsset {
       id: number;
       tag: string;
@@ -323,7 +319,6 @@ export async function GET(req: Request) {
       cost: number;
       residual: number;
       lifeMonths: number;
-      monthlyDep: number;
       disposedDate: string | null;
       hfsDate: string | null;
       accumDepAsOf: number;
@@ -331,6 +326,9 @@ export async function GET(req: Request) {
       carryingAsOf: number;
       statusLabel: string;
       isInUse: boolean;
+      isVoided: boolean;
+      monthlyDepMap: Map<string, number>;
+      getMonthlyDep: (ym: string) => number;
     }
 
     const assetLookupById = new Map<number, EnrichedAsset>();
@@ -347,54 +345,30 @@ export async function GET(req: Request) {
       const assignedToName = a.employee ? userMap.get(a.employee) || "Unassigned" : "Unassigned";
       const tag = a.asset_tag || `AST-${String(a.id).padStart(4, "0")}`;
       const acquiredDate = toDateOnly(a.date_acquired);
-      const availDate = toDateOnly(a.available_for_use_date || a.date_acquired);
-      const cost = Number(a.acquisition_cost ?? a.cost_per_item ?? 0);
-      const residual = Number(a.residual_value ?? 0);
-      const lifeMonths =
-        Number(a.life_months) > 0
-          ? Number(a.life_months)
-          : Math.max(12, Number(a.life_span || 5) * 12);
-      const depreciable = Math.max(0, cost - residual);
-      const monthlyDep = lifeMonths > 0 ? depreciable / lifeMonths : 0;
-      const startYm = firstDepYm(availDate);
 
       const aEvents = eventsByAsset.get(a.id) || [];
-      const dispEvent = aEvents.find((e) => e.event_type_id === 6);
-      const hfsEvent = aEvents.find((e) => e.event_type_id === 5);
-      const disposedDate = dispEvent ? toDateOnly(dispEvent.event_date) : null;
-      const hfsDate = hfsEvent ? toDateOnly(hfsEvent.event_date) : null;
+      const aPostings = postingsByAsset.get(a.id) || [];
 
-      // Accumulated impairment as of asOf
-      let accumImpAsOf = 0;
-      for (const ev of aEvents) {
-        if (ev.event_type_id === 1 && toDateOnly(ev.event_date) <= asOf) {
-          accumImpAsOf += Number(ev.impact || 0);
-        }
-      }
-      accumImpAsOf = Math.max(0, r2(accumImpAsOf));
+      const metrics = computeUnifiedAssetMetrics({
+        asset: a,
+        approvedEvents: aEvents,
+        persistedPostings: aPostings,
+        conventionId,
+        asOfDate: asOf,
+      });
 
-      // Accumulated depreciation as of asOf (stop at disposal/hfs month if earlier)
-      let stopYm = asOfYm;
-      if (disposedDate && disposedDate.slice(0, 7) < stopYm) stopYm = disposedDate.slice(0, 7);
-      if (hfsDate && hfsDate.slice(0, 7) < stopYm) stopYm = hfsDate.slice(0, 7);
-
-      let accumDepAsOf = 0;
-      if (startYm && startYm <= stopYm && depreciable > 0) {
-        const elapsedMonths = Math.min(lifeMonths, ymDiffInclusive(startYm, stopYm));
-        accumDepAsOf = r2(Math.min(depreciable, elapsedMonths * monthlyDep));
-      }
-
-      const isDisposed = Boolean(disposedDate && disposedDate <= asOf);
-      const isHfs = !isDisposed && Boolean(hfsDate && hfsDate <= asOf);
-      const isDeactivated = a.record_status_id === 2 || a.is_active === 0;
+      const isDisposed = metrics.isDisposed;
+      const isHfs = !isDisposed && metrics.isHeldForSale;
+      const isVoided = metrics.isVoided;
+      const isDiscontinued = metrics.isDiscontinued;
 
       let statusLabel = "In use";
-      if (isDisposed) statusLabel = "Derecognised";
+      if (isVoided) statusLabel = "Deactivated";
+      else if (isDisposed) statusLabel = "Derecognised";
       else if (isHfs) statusLabel = "Held for sale";
-      else if (isDeactivated) statusLabel = "Deactivated";
+      else if (isDiscontinued) statusLabel = "Discontinued";
 
-      const isInUse = !isDisposed && !isHfs && !isDeactivated;
-      const carryingAsOf = isDisposed ? 0 : Math.max(0, r2(cost - accumDepAsOf - accumImpAsOf));
+      const isInUse = !isVoided && !isDisposed && !isHfs && !isDiscontinued;
 
       const enriched: EnrichedAsset = {
         id: a.id,
@@ -405,34 +379,34 @@ export async function GET(req: Request) {
         classification: classificationName,
         department: departmentName,
         assignedTo: assignedToName,
-        condition: a.condition || "Good",
+        condition: normalizePhysicalCondition(a.condition),
         acquiredDate: acquiredDate || "—",
-        startDepYm: startYm,
-        cost: r2(cost),
-        residual: r2(residual),
-        lifeMonths,
-        monthlyDep,
-        disposedDate,
-        hfsDate,
-        accumDepAsOf: isDisposed ? 0 : accumDepAsOf,
-        accumImpAsOf: isDisposed ? 0 : accumImpAsOf,
-        carryingAsOf,
+        startDepYm: metrics.startDepYm,
+        cost: metrics.grossCost,
+        residual: metrics.residualValue,
+        lifeMonths: metrics.lifeMonths,
+        disposedDate: metrics.disposedDate,
+        hfsDate: metrics.hfsDate,
+        accumDepAsOf: metrics.accumDep,
+        accumImpAsOf: metrics.accumImp,
+        carryingAsOf: metrics.carryingAmount,
         statusLabel,
         isInUse,
+        isVoided,
+        monthlyDepMap: metrics.monthlyDepMap,
+        getMonthlyDep: metrics.getMonthlyDep,
       };
       enrichedAssets.push(enriched);
       assetLookupById.set(a.id, enriched);
     }
 
-    // Helper: monthly depreciation of an asset in a given YYYY-MM
+    // Spec §14: Voided / deactivated assets drop out of financial schedules & reports
+    const activeReportAssets = enrichedAssets.filter((a) => !a.isVoided);
+
+    // Helper: monthly depreciation of an asset in a given YYYY-MM (0 for voided)
     function assetDepInMonth(a: EnrichedAsset, ym: string): number {
-      if (!a.startDepYm || a.monthlyDep <= 0) return 0;
-      if (ym < a.startDepYm) return 0;
-      if (a.disposedDate && ym > a.disposedDate.slice(0, 7)) return 0;
-      if (a.hfsDate && ym > a.hfsDate.slice(0, 7)) return 0;
-      const endYm = addMonths(a.startDepYm, a.lifeMonths - 1);
-      if (ym > endYm) return 0;
-      return a.monthlyDep;
+      if (a.isVoided) return 0;
+      return a.getMonthlyDep(ym);
     }
 
     // =========================================================================
@@ -471,9 +445,9 @@ export async function GET(req: Request) {
     }
 
     // =========================================================================
-    // 2. PPE MOVEMENT SCHEDULE (IAS 16.73(e)) for selectedYear
+    // 2. PPE MOVEMENT SCHEDULE (IAS 16.73(e)) for selectedYear (Excludes voided — Spec §14)
     // =========================================================================
-    const activeClasses = Array.from(new Set(enrichedAssets.map((a) => a.classification))).sort();
+    const activeClasses = Array.from(new Set(activeReportAssets.map((a) => a.classification))).sort();
     const yearStart = `${selectedYear}-01-01`;
     const yearEnd = `${selectedYear}-12-31`;
     const prevYearEndYm = `${Number(selectedYear) - 1}-12`;
@@ -511,7 +485,7 @@ export async function GET(req: Request) {
     const ppeBuckets: Record<string, ClassBucket> = {};
     for (const c of activeClasses) ppeBuckets[c] = emptyBucket();
 
-    for (const a of enrichedAssets) {
+    for (const a of activeReportAssets) {
       const b = ppeBuckets[a.classification];
       if (!b) continue;
 
@@ -527,10 +501,13 @@ export async function GET(req: Request) {
         b.add = r2(b.add + a.cost);
       }
 
-      // Opening accum dep before Jan 1 of selectedYear
-      if (a.startDepYm && a.startDepYm <= prevYearEndYm && (!a.disposedDate || a.disposedDate >= yearStart)) {
-        const preMonths = Math.min(a.lifeMonths, ymDiffInclusive(a.startDepYm, prevYearEndYm));
-        b.oa = r2(b.oa + Math.min(Math.max(0, a.cost - a.residual), preMonths * a.monthlyDep));
+      // Opening accum dep before Jan 1 of selectedYear (from unified monthly schedule)
+      if (!a.disposedDate || a.disposedDate >= yearStart) {
+        let preDep = 0;
+        for (const [ym, depAmt] of a.monthlyDepMap.entries()) {
+          if (ym <= prevYearEndYm) preDep += depAmt;
+        }
+        b.oa = r2(b.oa + preDep);
       }
 
       // Depreciation charge during selectedYear (Jan..Dec)
@@ -646,8 +623,9 @@ export async function GET(req: Request) {
       addBs(`PPE – ${c} (Cost/Valuation)`, b.add + b.rvg + b.dg + b.hg);
     }
 
-    // Disposal gains/losses & Cash from events in selectedYear
+    // Disposal gains/losses & Cash from events in selectedYear (exclude voided assets)
     for (const ev of approvedEvents) {
+      if (assetLookupById.get(ev.asset_id)?.isVoided) continue;
       const evDate = toDateOnly(ev.event_date);
       if (!evDate || evDate < yearStart || evDate > yearEnd) continue;
       if (ev.event_type_id === 6) {
@@ -710,21 +688,23 @@ export async function GET(req: Request) {
     }
 
     // =========================================================================
-    // 4. DEPRECIATION BY DEPARTMENT for selectedYear
+    // 4. DEPRECIATION BY DEPARTMENT for selectedYear (Excludes voided — Spec §14)
     // =========================================================================
-    const deptNames = Array.from(new Set(enrichedAssets.map((a) => a.department))).sort();
-    const deptDepRows: DeptDepRow[] = deptNames.map((dept) => {
-      const months = Array<number>(12).fill(0);
-      for (const a of enrichedAssets) {
-        if (a.department !== dept) continue;
-        for (let m = 0; m < 12; m++) {
-          const ym = `${selectedYear}-${String(m + 1).padStart(2, "0")}`;
-          months[m] = r2(months[m] + assetDepInMonth(a, ym));
+    const deptNames = Array.from(new Set(activeReportAssets.map((a) => a.department))).sort();
+    const deptDepRows: DeptDepRow[] = deptNames
+      .map((dept) => {
+        const months = Array<number>(12).fill(0);
+        for (const a of activeReportAssets) {
+          if (a.department !== dept) continue;
+          for (let m = 0; m < 12; m++) {
+            const ym = `${selectedYear}-${String(m + 1).padStart(2, "0")}`;
+            months[m] = r2(months[m] + assetDepInMonth(a, ym));
+          }
         }
-      }
-      const total = r2(months.reduce((s, v) => s + v, 0));
-      return { department: dept, months, total };
-    });
+        const total = r2(months.reduce((s, v) => s + v, 0));
+        return { department: dept, months, total };
+      })
+      .filter((row) => row.total > 0);
 
     const deptMonthTotals = Array<number>(12).fill(0);
     for (const row of deptDepRows) {
@@ -735,7 +715,7 @@ export async function GET(req: Request) {
     const deptGrandTotal = r2(deptMonthTotals.reduce((s, v) => s + v, 0));
 
     // =========================================================================
-    // 5. DEPRECIATION FORECAST (5 years starting from current year)
+    // 5. DEPRECIATION FORECAST (5 years starting from current year, excludes voided)
     // =========================================================================
     const y0 = parseInt(defaultYear, 10);
     const forecastYears = [0, 1, 2, 3, 4].map((offset) => String(y0 + offset));
@@ -743,7 +723,7 @@ export async function GET(req: Request) {
       const yearsMap: Record<string, number> = {};
       for (const fy of forecastYears) {
         let sum = 0;
-        for (const a of enrichedAssets) {
+        for (const a of activeReportAssets) {
           if (a.classification !== cls) continue;
           for (let m = 1; m <= 12; m++) {
             const ym = `${fy}-${String(m).padStart(2, "0")}`;

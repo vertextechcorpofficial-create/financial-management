@@ -1,14 +1,13 @@
 import { NextResponse } from "next/server";
 import {
   fetchAssetById,
-  fetchDepreciationPostings,
   fetchAssetTransfers,
   fetchAssetEvents,
-  fetchAssetJournals,
   fetchAssetAuditLog,
   fetchAssetCostLines,
   fetchAssetMaintenanceLogs,
 } from "@/modules/financial-management/asset-management/registration/services/assetDetailService";
+import { recalculateAssetLedger } from "@/modules/financial-management/asset-management/registration/services/assetCalculationEngine";
 
 export async function GET(
   req: Request,
@@ -22,21 +21,20 @@ export async function GET(
       return NextResponse.json({ error: "Invalid asset ID" }, { status: 400 });
     }
 
+    // Run calculation engine first so schedule, cost build-up, journals & event impacts are live and persisted
+    const calc = await recalculateAssetLedger(assetId, { persist: true });
+
     const [
       asset,
-      postings,
       transfers,
       events,
-      journals,
       auditLogs,
       costLines,
       maintenanceLogs,
     ] = await Promise.all([
       fetchAssetById(assetId),
-      fetchDepreciationPostings(assetId),
       fetchAssetTransfers(assetId),
       fetchAssetEvents(assetId),
-      fetchAssetJournals(assetId),
       fetchAssetAuditLog(assetId),
       fetchAssetCostLines(assetId),
       fetchAssetMaintenanceLogs(assetId),
@@ -48,10 +46,11 @@ export async function GET(
 
     return NextResponse.json({
       asset,
-      postings,
+      summary: calc?.summary || null,
+      postings: calc?.postings || [],
       transfers,
       events,
-      journals,
+      journals: calc?.journals || [],
       auditLogs,
       costLines,
       maintenanceLogs,

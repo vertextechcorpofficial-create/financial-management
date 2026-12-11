@@ -48,6 +48,7 @@ import {
 } from "@/components/ui/collapsible";
 import { SearchableSelect } from "../SearchableSelect";
 import { DualDateInput } from "../DualDateInput";
+import { CurrencyInput } from "../CurrencyInput";
 import { assetService } from "../../services/assetService";
 import {
   assetFormSchema,
@@ -261,16 +262,21 @@ export default function AddAssetModal({
     [departments]
   );
 
-  const userOptions = useMemo(
-    () => [
-      { label: "Unassigned", value: "unassigned" },
-      ...users.map((u) => ({
-        label: `${u.user_fname} ${u.user_lname}`.trim(),
-        value: String(u.user_id),
-      })),
-    ],
-    [users]
-  );
+  const selectedDepartmentId = Number(watchValues.department || 0);
+
+  const userOptions = useMemo(() => {
+    const base = [{ label: "Unassigned", value: "unassigned" }];
+    if (!selectedDepartmentId) return base;
+    return [
+      ...base,
+      ...users
+        .filter((u) => Number(u.department_id) === selectedDepartmentId)
+        .map((u) => ({
+          label: `${u.user_fname} ${u.user_lname}`.trim(),
+          value: String(u.user_id),
+        })),
+    ];
+  }, [users, selectedDepartmentId]);
 
   const conditionOptions = useMemo(() => {
     if (conditions.length > 0) {
@@ -780,7 +786,17 @@ export default function AddAssetModal({
                       <SearchableSelect
                         options={departmentOptions}
                         value={field.value ? String(field.value) : ""}
-                        onChange={(val) => field.onChange(Number(val))}
+                        onChange={(val) => {
+                          const nextDeptId = Number(val);
+                          field.onChange(nextDeptId);
+                          const currentEmpId = form.getValues("employee");
+                          if (currentEmpId) {
+                            const matchedUser = users.find((u) => u.user_id === Number(currentEmpId));
+                            if (!matchedUser || Number(matchedUser.department_id) !== nextDeptId) {
+                              form.setValue("employee", null);
+                            }
+                          }
+                        }}
                         placeholder="Select department"
                         searchPlaceholder="Search department..."
                       />
@@ -907,25 +923,12 @@ export default function AddAssetModal({
                       Acquisition Cost <span className="text-destructive">*</span>
                     </FormLabel>
                     <FormControl>
-                      <Input
-                        type="number"
-                        step="0.01"
-                        min={0}
-                        placeholder="0.00"
-                        value={
-                          field.value === undefined ||
-                          field.value === null ||
-                          Number.isNaN(field.value)
-                            ? ""
-                            : field.value
-                        }
-                        onChange={(e) =>
-                          field.onChange(
-                            e.target.value === "" ? undefined : Number(e.target.value)
-                          )
-                        }
+                      <CurrencyInput
+                        value={field.value}
+                        onChange={(val) => field.onChange(val)}
                         onBlur={field.onBlur}
                         name={field.name}
+                        placeholder="0.00"
                         className="h-10 text-sm"
                       />
                     </FormControl>
@@ -1157,26 +1160,13 @@ export default function AddAssetModal({
                       <FormItem>
                         <FormLabel className="text-xs">Residual Value</FormLabel>
                         <FormControl>
-                          <Input
-                            type="number"
-                            step="0.01"
-                            min={0}
-                            placeholder="0.00"
-                            value={
-                              field.value === undefined ||
-                              field.value === null ||
-                              field.value === 0 ||
-                              Number.isNaN(field.value)
-                                ? ""
-                                : field.value
-                            }
-                            onChange={(e) =>
-                              field.onChange(
-                                e.target.value === "" ? 0 : Number(e.target.value)
-                              )
-                            }
+                          <CurrencyInput
+                            value={field.value}
+                            onChange={(val) => field.onChange(val ?? 0)}
                             onBlur={field.onBlur}
                             name={field.name}
+                            placeholder="0.00"
+                            emptyOnZero
                             className="h-9 text-xs"
                           />
                         </FormControl>

@@ -1,6 +1,6 @@
 import React from "react";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { CurrencyInput } from "@/modules/financial-management/asset-management/registration/components/CurrencyInput";
 import { SearchableSelect } from "./SearchableSelect";
 import type { GeneralSettingsData, LookupOption } from "../types";
 
@@ -60,18 +60,16 @@ export default function GeneralSettingsCard({
           <Label htmlFor="cap-threshold" className="text-xs font-medium text-foreground">
             Capitalisation threshold
           </Label>
-          <Input
-            id="cap-threshold"
-            type="number"
-            min={0}
-            step="100"
+          <CurrencyInput
+            name="cap-threshold"
             value={settings.capitalisation_threshold}
-            onChange={(e) =>
+            onChange={(val) =>
               onUpdateField(
                 "capitalisation_threshold",
-                e.target.value === "" ? 0 : Number(e.target.value)
+                val === undefined ? 0 : Math.max(0, Number(val))
               )
             }
+            placeholder="20,000.00"
             className="h-9 text-xs font-mono bg-background"
           />
           <p className="text-[11px] text-muted-foreground">

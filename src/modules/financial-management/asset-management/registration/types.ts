@@ -159,6 +159,8 @@ export const assetTableDataSchema = z.object({
   acquisition_cost: z.number().optional(),
   total: z.number(),
   residual_value: z.number().default(0),
+  depreciation_method_id: z.number().optional(),
+  depreciation_method: z.string().optional(),
   total_units: z.number().nullable().optional(),
   units_per_year: z.number().nullable().optional(),
   projected_value: z.number().optional(),
@@ -168,6 +170,7 @@ export const assetTableDataSchema = z.object({
   life_span: z.number(),
   life_months: z.number().optional(),
   record_status: z.enum(["active", "voided", "archived"]).default("active"),
+  is_disposed: z.boolean().optional(),
   supplier_name: z.string().nullable().optional(),
   invoice_no: z.string().nullable().optional(),
   po_no: z.string().nullable().optional(),
@@ -282,7 +285,7 @@ export interface AccountingEventRow {
 }
 
 export interface JournalEntryRow {
-  id?: number;
+  id?: number | string;
   asset_id?: number;
   entry_date: string;
   description: string;

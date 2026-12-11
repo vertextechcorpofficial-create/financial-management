@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { cachedDirectusList } from "@/app/api/fm/asset-management/_lib/lookupCache";
+import { recalculateAssetLedger } from "./assetCalculationEngine";
 import {
   AssetTableData,
   Department,
@@ -359,25 +360,53 @@ function mapDepreciationMethodId(methodName?: unknown): number {
   return 1; // Straight-line (SL)
 }
 
+function mapDepreciationMethodName(methodId?: unknown): string {
+  switch (Number(methodId || 1)) {
+    case 2:
+      return "Double-declining balance";
+    case 3:
+      return "Sum-of-the-years' digits";
+    case 4:
+      return "Units of production";
+    case 5:
+      return "Non-depreciable";
+    default:
+      return "Straight-line";
+  }
+}
+
 export async function fetchAssets(): Promise<AssetTableData[]> {
   if (!API_BASE_URL) {
     throw new Error("API_BASE_URL is not configured.");
   }
 
-  const [assetsRes, itemsRes, itemTypesRes, itemClassesRes, assetClassesRes, deptsRes, usersRes, condsRes] =
-    await Promise.all([
-      fetch(`${API_BASE_URL}/items/assets_and_equipment?limit=-1&sort=-id`, {
-        headers: AUTH_HEADERS,
-        cache: "no-store",
-      }),
-      fetch(`${API_BASE_URL}/items/items?limit=-1`, { headers: AUTH_HEADERS, cache: "no-store" }),
-      fetch(`${API_BASE_URL}/items/item_type?limit=-1`, { headers: AUTH_HEADERS, cache: "no-store" }),
-      fetch(`${API_BASE_URL}/items/item_classification?limit=-1`, { headers: AUTH_HEADERS, cache: "no-store" }),
-      fetch(`${API_BASE_URL}/items/asset_classes?limit=-1`, { headers: AUTH_HEADERS, cache: "no-store" }),
-      fetch(`${API_BASE_URL}/items/department?limit=-1`, { headers: AUTH_HEADERS, cache: "no-store" }),
-      fetch(`${API_BASE_URL}/items/user?limit=-1`, { headers: AUTH_HEADERS, cache: "no-store" }),
-      fetch(`${API_BASE_URL}/items/asset_conditions?limit=-1`, { headers: AUTH_HEADERS, cache: "no-store" }),
-    ]);
+  const [
+    assetsRes,
+    itemsRes,
+    itemTypesRes,
+    itemClassesRes,
+    assetClassesRes,
+    deptsRes,
+    usersRes,
+    condsRes,
+    disposalsRes,
+  ] = await Promise.all([
+    fetch(`${API_BASE_URL}/items/assets_and_equipment?limit=-1&sort=-id`, {
+      headers: AUTH_HEADERS,
+      cache: "no-store",
+    }),
+    fetch(`${API_BASE_URL}/items/items?limit=-1`, { headers: AUTH_HEADERS, cache: "no-store" }),
+    fetch(`${API_BASE_URL}/items/item_type?limit=-1`, { headers: AUTH_HEADERS, cache: "no-store" }),
+    fetch(`${API_BASE_URL}/items/item_classification?limit=-1`, { headers: AUTH_HEADERS, cache: "no-store" }),
+    fetch(`${API_BASE_URL}/items/asset_classes?limit=-1`, { headers: AUTH_HEADERS, cache: "no-store" }),
+    fetch(`${API_BASE_URL}/items/department?limit=-1`, { headers: AUTH_HEADERS, cache: "no-store" }),
+    fetch(`${API_BASE_URL}/items/user?limit=-1`, { headers: AUTH_HEADERS, cache: "no-store" }),
+    fetch(`${API_BASE_URL}/items/asset_conditions?limit=-1`, { headers: AUTH_HEADERS, cache: "no-store" }),
+    fetch(
+      `${API_BASE_URL}/items/asset_events?filter[event_type_id][_eq]=6&filter[status_id][_eq]=2&fields=asset_id&limit=1000`,
+      { headers: AUTH_HEADERS, cache: "no-store" }
+    ),
+  ]);
 
   if (!assetsRes.ok) {
     const errJson = await assetsRes.json().catch(() => ({}));
@@ -396,6 +425,12 @@ export async function fetchAssets(): Promise<AssetTableData[]> {
   const deptsJson = deptsRes.ok ? ((await deptsRes.json()) as { data?: DirectusRecord[] }) : { data: [] };
   const usersJson = usersRes.ok ? ((await usersRes.json()) as { data?: DirectusRecord[] }) : { data: [] };
   const condsJson = condsRes.ok ? ((await condsRes.json()) as { data?: DirectusRecord[] }) : { data: [] };
+  const disposalsJson = disposalsRes.ok
+    ? ((await disposalsRes.json()) as { data?: Array<{ asset_id?: number }> })
+    : { data: [] };
+  const disposedAssetIds = new Set<number>(
+    (disposalsJson.data || []).map((e) => Number(e.asset_id)).filter((n) => n > 0)
+  );
 
   const itemMap = new Map<number, DirectusRecord>();
   (itemsJson.data || []).forEach((i) => itemMap.set(Number(i.id), i));
@@ -460,6 +495,8 @@ export async function fetchAssets(): Promise<AssetTableData[]> {
       acquisition_cost: cost,
       total: Number(row.total ?? cost),
       residual_value: Number(row.residual_value || 0),
+      depreciation_method_id: Number(row.depreciation_method_id || 1),
+      depreciation_method: mapDepreciationMethodName(row.depreciation_method_id),
       total_units: row.total_units !== null && row.total_units !== undefined ? Number(row.total_units) : null,
       units_per_year:
         row.units_per_year !== null && row.units_per_year !== undefined ? Number(row.units_per_year) : null,
@@ -472,6 +509,7 @@ export async function fetchAssets(): Promise<AssetTableData[]> {
       life_span: lifeYears,
       life_months: lifeMonths,
       record_status: mapRecordStatus(row.record_status_id, row.is_active),
+      is_disposed: disposedAssetIds.has(id),
       supplier_name: null,
       invoice_no: (row.invoice_no as string) || null,
       po_no: (row.po_no as string) || null,
@@ -808,6 +846,12 @@ export async function createAsset(body: Record<string, unknown>): Promise<AssetT
     }),
   }).catch((err) => console.warn("Initial cost line insert skipped:", err));
 
+  // Trigger automatic depreciation schedule & carrying amount calculation on save
+  await recalculateAssetLedger(newAssetId, {
+    persist: true,
+    userId: Number(body.encoder || encoderId),
+  }).catch(() => null);
+
   // Append audit log (1 = CREATED)
   await appendAuditLog({
     action_id: 1,
@@ -837,6 +881,8 @@ export async function createAsset(body: Record<string, unknown>): Promise<AssetT
     acquisition_cost: cost,
     total: cost,
     residual_value: residualValue,
+    depreciation_method_id: depMethodId,
+    depreciation_method: mapDepreciationMethodName(depMethodId),
     projected_value: cost,
     date_acquired: dateAcquired,
     available_for_use_date: availableForUse,
@@ -894,8 +940,9 @@ export async function updateAsset(body: Record<string, unknown>): Promise<AssetT
     throw new Error("Land and buildings cannot be registered in this PPE module.");
   }
 
-  if (body.rfid_code && String(body.rfid_code).trim() !== String(existing.rfid_code || "").trim()) {
-    const rfidCheck = await checkRfidUnique(String(body.rfid_code), id);
+  const trimmedRfid = body.rfid_code ? String(body.rfid_code).trim() : "";
+  if (trimmedRfid && trimmedRfid !== String(existing.rfid_code || "").trim()) {
+    const rfidCheck = await checkRfidUnique(trimmedRfid, id);
     if (!rfidCheck.unique) {
       throw new Error(`RFID Tag is already in use by ${rfidCheck.ownerName}.`);
     }
@@ -935,7 +982,7 @@ export async function updateAsset(body: Record<string, unknown>): Promise<AssetT
   const patchPayload: Record<string, unknown> = {
     item_id: itemId,
     asset_tag: body.asset_tag !== undefined ? String(body.asset_tag).trim() || existing.asset_tag : existing.asset_tag,
-    rfid_code: body.rfid_code !== undefined ? String(body.rfid_code).trim() : existing.rfid_code,
+    rfid_code: body.rfid_code !== undefined ? String(body.rfid_code || "").trim() || null : existing.rfid_code,
     barcode: body.barcode !== undefined ? String(body.barcode || "").trim() || null : existing.barcode,
     serial: body.serial !== undefined ? String(body.serial || "").trim() || null : existing.serial,
     brand: body.brand !== undefined ? String(body.brand || "").trim() || null : existing.brand,
@@ -993,6 +1040,12 @@ export async function updateAsset(body: Record<string, unknown>): Promise<AssetT
     throw new Error(extractDirectusError(patchJson, "Failed to update asset in database."));
   }
 
+  // Recalculate depreciation schedule & carrying amount after edit
+  await recalculateAssetLedger(id, {
+    persist: true,
+    userId: encoderId,
+  }).catch(() => null);
+
   // Append audit log (2 = EDITED)
   await appendAuditLog({
     action_id: 2,
@@ -1014,6 +1067,43 @@ export async function deactivateAsset(id: number, reason?: string): Promise<bool
     throw new Error("API_BASE_URL is not configured.");
   }
 
+  // Idempotency guard: reject duplicate deactivation on already deactivated / voided / archived / disposed assets
+  const [existingRes, disposalRes] = await Promise.all([
+    fetch(
+      `${API_BASE_URL}/items/assets_and_equipment/${id}?fields=id,asset_tag,record_status_id,is_active,security_tag`,
+      { headers: AUTH_HEADERS, cache: "no-store" }
+    ),
+    fetch(
+      `${API_BASE_URL}/items/asset_events?filter[asset_id][_eq]=${id}&filter[event_type_id][_eq]=6&filter[status_id][_eq]=2&fields=id&limit=1`,
+      { headers: AUTH_HEADERS, cache: "no-store" }
+    ),
+  ]);
+  if (!existingRes.ok) {
+    throw new Error("Asset not found in database.");
+  }
+  const existingJson = (await existingRes.json()) as { data?: DirectusRecord };
+  const existing = existingJson.data;
+  if (!existing) {
+    throw new Error("Asset not found in database.");
+  }
+
+  const alreadyDeactivated =
+    Number(existing.record_status_id) === 2 ||
+    Number(existing.record_status_id) === 3 ||
+    existing.is_active === 0 ||
+    existing.is_active === false;
+
+  if (alreadyDeactivated) {
+    throw new Error("Asset is already deactivated.");
+  }
+
+  if (disposalRes.ok) {
+    const disposalJson = (await disposalRes.json()) as { data?: Array<{ id?: number }> };
+    if (disposalJson.data && disposalJson.data.length > 0) {
+      throw new Error("Asset is already disposed and cannot be deactivated.");
+    }
+  }
+
   const encoderId = await getDefaultUserId();
   const patchRes = await fetch(`${API_BASE_URL}/items/assets_and_equipment/${id}`, {
     method: "PATCH",
@@ -1021,6 +1111,7 @@ export async function deactivateAsset(id: number, reason?: string): Promise<bool
     body: JSON.stringify({
       record_status_id: 2, // Voided
       is_active: 0,
+      security_tag: "Deactivated",
       deactivation_reason_id: 1, // Registered in error (default)
       deactivated_at: new Date().toISOString().slice(0, 19).replace("T", " "),
       deactivated_by: encoderId,

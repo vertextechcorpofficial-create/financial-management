@@ -2,16 +2,10 @@
 
 import React, { useState } from "react";
 import { format } from "date-fns";
-import { Calendar as CalendarIcon, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Calendar } from "@/components/ui/calendar";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import { cn } from "@/lib/utils";
+import { DualDateInput } from "../../registration/components/DualDateInput";
 
 interface StartReviewCardProps {
   onStart: (payload: { review_name: string; review_date: string }) => Promise<void>;
@@ -19,9 +13,12 @@ interface StartReviewCardProps {
 }
 
 export default function StartReviewCard({ onStart, isStarting }: StartReviewCardProps) {
-  const [reviewName, setReviewName] = useState("Year-end impairment review FY 2026");
-  const [selectedDate, setSelectedDate] = useState<Date>(new Date());
-  const [calendarOpen, setCalendarOpen] = useState(false);
+  const currentYear = new Date().getFullYear();
+  const [reviewName, setReviewName] = useState(`Year-end impairment review FY ${currentYear}`);
+  // Default to December 31 of the current fiscal year so full-year impairment events are captured
+  const [selectedDate, setSelectedDate] = useState<Date | null>(
+    () => new Date(currentYear, 11, 31)
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -39,7 +36,7 @@ export default function StartReviewCard({ onStart, isStarting }: StartReviewCard
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
           <Input
-            placeholder="e.g. Year-end impairment review FY 2026"
+            placeholder={`e.g. Year-end impairment review FY ${currentYear}`}
             value={reviewName}
             onChange={(e) => setReviewName(e.target.value)}
             className="flex-1 h-9 text-xs bg-background"
@@ -49,42 +46,19 @@ export default function StartReviewCard({ onStart, isStarting }: StartReviewCard
 
           <div className="flex items-center gap-2">
             <span className="text-xs text-muted-foreground shrink-0 font-medium">Review date</span>
-            <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
-              <PopoverTrigger asChild>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={isStarting}
-                  className={cn(
-                    "w-36 h-9 px-3 justify-between text-left font-normal text-xs bg-background hover:bg-muted/50 border",
-                    !selectedDate && "text-muted-foreground"
-                  )}
-                >
-                  <span>
-                    {selectedDate ? format(selectedDate, "MM/dd/yyyy") : "Select date"}
-                  </span>
-                  <CalendarIcon className="h-4 w-4 opacity-50 shrink-0 ml-2" />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-auto p-0 z-50 shadow-md border rounded-md" align="start">
-                <Calendar
-                  mode="single"
-                  selected={selectedDate}
-                  onSelect={(date) => {
-                    if (date) {
-                      setSelectedDate(date);
-                      setCalendarOpen(false);
-                    }
-                  }}
-                  initialFocus
-                />
-              </PopoverContent>
-            </Popover>
+            <div className="w-40">
+              <DualDateInput
+                value={selectedDate}
+                onChange={(d) => setSelectedDate(d ?? null)}
+                placeholder="mm/dd/yyyy"
+                disabled={isStarting}
+              />
+            </div>
           </div>
 
           <Button
             type="submit"
-            disabled={isStarting || !reviewName.trim()}
+            disabled={isStarting || !reviewName.trim() || !selectedDate}
             className="h-9 px-4 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium shadow-2xs shrink-0"
           >
             {isStarting ? (
@@ -99,7 +73,9 @@ export default function StartReviewCard({ onStart, isStarting }: StartReviewCard
         </div>
 
         <p className="text-[11px] text-muted-foreground">
-          Usually done at the financial year-end. December cannot be closed until a review dated in that year is signed off.
+          Recommended: date year-end reviews on December 31 (or the official December period-close
+          date) so full-year impairment events through year-end are captured. December cannot be
+          closed until a review dated in that year is signed off.
         </p>
       </form>
     </div>

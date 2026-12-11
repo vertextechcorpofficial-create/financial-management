@@ -211,7 +211,7 @@ export default function AssetSummaryModule() {
             Asset summary
           </h1>
           <p className="text-xs text-muted-foreground mt-1">
-            Each RFID-tagged unit is one record &mdash; this view consolidates them so you can see how many of each item you hold. Values as at {data.asOfDate}.
+            Each registered asset unit is one record &mdash; this view consolidates them so you can see how many of each item you hold. Values as at {data.asOfDate}.
           </p>
         </div>
 
