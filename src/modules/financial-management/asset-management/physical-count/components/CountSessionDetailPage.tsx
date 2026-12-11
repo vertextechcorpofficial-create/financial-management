@@ -130,6 +130,7 @@ export default function CountSessionDetailPage({
   }, [session, items]);
 
   const tagInputRef = useRef<HTMLInputElement | null>(null);
+  const hasInitializedModeRef = useRef(false);
   const [isRecordingRead, setIsRecordingRead] = useState(false);
 
   const loadSession = useCallback(async (silent = false) => {
@@ -137,6 +138,13 @@ export default function CountSessionDetailPage({
     try {
       const res = await fetchCountSessionDetail(sessionId);
       setSession(res.session);
+      if (!hasInitializedModeRef.current) {
+        const isManual =
+          Number(res.session.method_id) === 2 ||
+          String(res.session.method_name || "").toLowerCase() === "manual";
+        setScanMode(isManual ? "manual" : "rfid");
+        hasInitializedModeRef.current = true;
+      }
       setItems(res.items);
       setExpectedAssets(res.expectedAssets);
       setRecentReads(res.recentReads);

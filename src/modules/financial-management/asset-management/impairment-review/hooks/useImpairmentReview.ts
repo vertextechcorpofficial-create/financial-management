@@ -120,7 +120,7 @@ export function useImpairmentReview() {
         const updatedConclusionId =
           payload.conclusion_id !== undefined ? payload.conclusion_id : l.conclusion_id;
 
-        return {
+        const nextLine: ReviewLineItem = {
           ...l,
           ...payload,
           conclusion_id: updatedConclusionId,
@@ -133,13 +133,34 @@ export function useImpairmentReview() {
               ? matchedConclusion?.code || null
               : l.conclusion_code,
         };
+
+        const code = nextLine.conclusion_code || "";
+        const isEntryType = ["TEST", "REVISE_ESTIMATE", "HELD_FOR_SALE", "WRITE_OFF"].includes(code);
+        nextLine.is_concluded = Boolean(
+          nextLine.conclusion_id &&
+            (isEntryType
+              ? Boolean(nextLine.event_id)
+              : code === "CGU_NO_IMPAIRMENT"
+              ? Boolean(nextLine.cgu_name?.trim()) && Boolean(nextLine.notes?.trim())
+              : Boolean(nextLine.notes?.trim()))
+        );
+
+        return nextLine;
       });
 
-      const concludedCount = updatedLines.filter((l) => !!l.conclusion_id).length;
+      const flaggedLines = updatedLines.filter((l) => l.indicators.length > 0 || l.is_obsolete);
+      const concludedCount = flaggedLines.filter((l) => Boolean(l.is_concluded)).length;
       return {
         ...prev,
         lines: updatedLines,
-        kpis: prev.kpis ? { ...prev.kpis, concludedCount } : null,
+        kpis: prev.kpis
+          ? {
+              ...prev.kpis,
+              assetsWithIndicators: flaggedLines.length,
+              concludedCount,
+              totalCount: flaggedLines.length,
+            }
+          : null,
       };
     });
 

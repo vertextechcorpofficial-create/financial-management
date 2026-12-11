@@ -86,7 +86,9 @@ export default function AssetRegisterTab({ report }: AssetRegisterTabProps) {
   }, [report.rows]);
 
   const conditionOptions = useMemo(() => {
-    const uniq = Array.from(new Set(report.rows.map((r) => r.condition).filter(Boolean))).sort();
+    const uniq = Array.from(
+      new Set(report.rows.map((r) => r.condition).filter((v) => Boolean(v) && v !== "—"))
+    ).sort();
     return [{ label: "All conditions", value: "ALL" }, ...uniq.map((v) => ({ label: v, value: v }))];
   }, [report.rows]);
 
@@ -297,15 +299,15 @@ export default function AssetRegisterTab({ report }: AssetRegisterTabProps) {
       </div>
 
       {/* Table */}
-      <div className="bg-card border rounded-xl shadow-2xs overflow-hidden">
-        <div className="overflow-x-auto">
+      <div className="bg-card border rounded-xl shadow-2xs overflow-hidden w-full">
+        <div className="w-full overflow-x-auto">
           <table className="w-full text-xs text-left whitespace-nowrap">
             <thead className="border-b font-semibold text-muted-foreground bg-muted/40 uppercase tracking-wider text-[10px]">
               <tr>
                 {columns.map((col) => (
                   <th
                     key={col.key}
-                    className={`py-3 px-3 ${col.numeric ? "text-right" : "text-left"}`}
+                    className={`py-2.5 px-2.5 ${col.numeric ? "text-right" : "text-left"}`}
                   >
                     <button
                       type="button"
@@ -334,53 +336,55 @@ export default function AssetRegisterTab({ report }: AssetRegisterTabProps) {
                 <>
                   {filteredAndSortedRows.map((r) => (
                     <tr key={r.id} className="hover:bg-muted/20 transition-colors">
-                      <td className="py-2.5 px-3 font-mono font-medium text-foreground">
+                      <td className="py-2.5 px-2.5 font-mono font-medium text-foreground">
                         {r.assetTag}
                       </td>
-                      <td className="py-2.5 px-3 font-mono text-[11px] text-muted-foreground">
+                      <td className="py-2.5 px-2.5 font-mono text-[11px] text-muted-foreground max-w-[140px] truncate" title={r.rfid}>
                         {r.rfid}
                       </td>
-                      <td className="py-2.5 px-3 font-medium text-foreground">{r.assetName}</td>
-                      <td className="py-2.5 px-3 text-muted-foreground">{r.itemType}</td>
-                      <td className="py-2.5 px-3 text-muted-foreground">{r.classification}</td>
-                      <td className="py-2.5 px-3 text-foreground">{r.department}</td>
-                      <td className="py-2.5 px-3 text-foreground">{r.assignedTo}</td>
-                      <td className="py-2.5 px-3 text-foreground">{r.condition}</td>
-                      <td className="py-2.5 px-3 font-mono text-muted-foreground">{r.acquired}</td>
-                      <td className="py-2.5 px-3 text-right font-mono text-foreground">
+                      <td className="py-2.5 px-2.5 font-medium text-foreground max-w-[160px] truncate" title={r.assetName}>
+                        {r.assetName}
+                      </td>
+                      <td className="py-2.5 px-2.5 text-muted-foreground">{r.itemType}</td>
+                      <td className="py-2.5 px-2.5 text-muted-foreground">{r.classification}</td>
+                      <td className="py-2.5 px-2.5 text-foreground">{r.department}</td>
+                      <td className="py-2.5 px-2.5 text-foreground">{r.assignedTo}</td>
+                      <td className="py-2.5 px-2.5 text-foreground">{r.condition}</td>
+                      <td className="py-2.5 px-2.5 font-mono text-muted-foreground">{r.acquired}</td>
+                      <td className="py-2.5 px-2.5 text-right font-mono text-foreground">
                         {fmtNum(r.cost)}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono text-foreground">
+                      <td className="py-2.5 px-2.5 text-right font-mono text-foreground">
                         {fmtNum(r.accumDep)}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono text-foreground">
+                      <td className="py-2.5 px-2.5 text-right font-mono text-foreground">
                         {fmtNum(r.accumImp)}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-medium text-foreground">
+                      <td className="py-2.5 px-2.5 text-right font-mono font-medium text-foreground">
                         {fmtNum(r.projectedValue)}
                       </td>
-                      <td className="py-2.5 px-3 text-foreground">{r.status}</td>
+                      <td className="py-2.5 px-2.5 pr-4 text-foreground whitespace-nowrap">{r.status}</td>
                     </tr>
                   ))}
 
                   {/* Total (in use) footer row */}
                   <tr className="bg-muted/30 font-bold border-t-2 border-border/80">
-                    <td colSpan={9} className="py-3 px-3 text-foreground">
+                    <td colSpan={9} className="py-3 px-2.5 text-foreground">
                       Total (in use)
                     </td>
-                    <td className="py-3 px-3 text-right font-mono text-foreground">
+                    <td className="py-3 px-2.5 text-right font-mono text-foreground">
                       {fmtNum(filteredTotals.cost)}
                     </td>
-                    <td className="py-3 px-3 text-right font-mono text-foreground">
+                    <td className="py-3 px-2.5 text-right font-mono text-foreground">
                       {fmtNum(filteredTotals.accumDep)}
                     </td>
-                    <td className="py-3 px-3 text-right font-mono text-foreground">
+                    <td className="py-3 px-2.5 text-right font-mono text-foreground">
                       {fmtNum(filteredTotals.accumImp)}
                     </td>
-                    <td className="py-3 px-3 text-right font-mono text-foreground">
+                    <td className="py-3 px-2.5 text-right font-mono text-foreground">
                       {fmtNum(filteredTotals.projectedValue)}
                     </td>
-                    <td className="py-3 px-3"></td>
+                    <td className="py-3 px-2.5 pr-4"></td>
                   </tr>
                 </>
               )}

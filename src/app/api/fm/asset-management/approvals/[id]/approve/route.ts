@@ -4,6 +4,7 @@ import {
   appendAuditLog,
   fetchUsers,
 } from "@/modules/financial-management/asset-management/registration/services/asset";
+import { recalculateAssetLedger } from "@/modules/financial-management/asset-management/registration/services/assetCalculationEngine";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
 const AUTH_HEADERS = {
@@ -132,6 +133,9 @@ export async function POST(
         body: JSON.stringify(assetPatch),
       }).catch(() => {});
     }
+
+    // 4b. Recalculate depreciation schedule, carrying amount, and sub-ledgers after approval
+    await recalculateAssetLedger(ev.asset_id, { persist: true, userId: checkerId });
 
     // 5. Append audit log (action_id = 6 APPROVED)
     await appendAuditLog({
