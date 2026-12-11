@@ -179,7 +179,7 @@ export async function prepareReplenishmentApproval(request: ReplenishmentRequest
   const custody = accounting.links.filter(link => link.journal_id.status.toLowerCase() === "posted").reduce((sum, link) =>
     sum + journalLines.filter(line => line.aje_id === link.journal_id.id && custodyIds.has(line.coa_id))
       .reduce((value, line) => value + countCents(line.debit) - countCents(line.credit), 0n), 0n);
-  const pending = accounting.adjustments.reduce((sum, item) => sum + countCents(item.variance), 0n);
+  const pending = accounting.previouslyAppliedVariance;
   if (countCents(fund.expected_cash) + accounting.financial.open + custody - pending !== countCents(fund.imprest_amount)
     || countCents(fund.imprest_amount) !== imprest) blockers.push("The fund's cash, open vouchers and approved variances do not reconcile with the submitted imprest.");
   for (const voucher of p.vouchers) for (const line of lines.filter(item => item.revision_id === voucher.revisionId)) {

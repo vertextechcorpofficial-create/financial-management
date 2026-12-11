@@ -14,3 +14,6 @@ export type PettyCashAccrual = { id: number; periodEnd: string; reversalDate: st
 export type ReplenishmentJournal = { id: number; number: string; accountingDate: string };
 export type ReplenishmentApprovalRow = { request: ReplenishmentRequest; decidedBy: string; decidedAt: string; journal: ReplenishmentJournal | null; varianceJournal?: ReplenishmentJournal | null; correctionJournal?: ReplenishmentJournal | null; payoutJournal?: ReplenishmentJournal | null; assigned: boolean; canViewJournal: boolean };
 export type ReplenishmentReview = { row: ReplenishmentApprovalRow; accountingDate: string; reviewToken: string; clearingAccount?: { code: string; name: string } | null; blockers: string[]; canApprove: boolean; canReject: boolean; canAddDocuments: boolean; history: { action: string; occurredAt: string; reason: string | null; actorId: number; actorName: string }[]; receipts: { voucherId: number; documentType: string; receiptNo: string }[] };
+
+export type ApprovalDecision = { kind: "count"; count: import("./master-types").CashCount }
+  | { kind: "request"; row: ReplenishmentApprovalRow };

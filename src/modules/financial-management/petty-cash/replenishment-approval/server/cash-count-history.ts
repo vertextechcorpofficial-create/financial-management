@@ -63,7 +63,7 @@ export async function cashCountApprovalQueue(queue: "pending" | "history", searc
   const pending = queue === "pending";
   const matches = { _icontains: search };
   return readCountPage({
-    state: pending ? { _eq: "PENDING" } : { _in: ["APPROVED", "REJECTED"] },
+    state: pending ? { _eq: "PENDING" } : { _in: ["APPROVED", "REJECTED", "POSTED", "VOID"] },
     ...(fundId === null ? {} : { fund_id: { _eq: fundId } }),
     ...(search ? { _or: [{ doc_no: matches }, { fund_id: { doc_no: matches } }, { fund_id: { name: matches } }] } : {}),
   }, pending ? "recorded_at,id" : "-decided_at,-id", page, pageSize, signal);

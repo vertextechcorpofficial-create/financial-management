@@ -11,11 +11,10 @@ export function replenishmentPdf(p: ReplenishmentPreview, r: ReplenishmentReques
   let y = heading(doc, p.company, "Petty Cash Replenishment Request", reference);
   const excluded = excludedAdjustments(p.reconciliation), excludedLabel = excluded.length ? exclusionLabel(excluded) : "";
   const summary: string[][] = [["Imprest amount", printMoney(p.fund.imprest)], ["Total cash paid on vouchers", printMoney(sum(p.vouchers.map(v => v.netCash)))], [p.reconciliation ? "Operational cash before replenishment" : "Expected cash", printMoney(p.fund.expectedCash)], ["Actual cash counted", counted], ["Cash over / (short)", `${printMoney(p.variance)}${excluded.length ? ` (${excludedLabel})` : ""}`]];
-  if (excluded.length) summary.push(["Variance included in payout", printMoney(varianceTotal(includedAdjustments(p.reconciliation)))]);
+  const included = includedAdjustments(p.reconciliation);
+  if (included.length || excluded.length) summary.push(["Variance included in payout", printMoney(varianceTotal(included))]);
   summary.push([p.reimbursement.startsWith("-") ? "Cash to return to bank" : "Amount to replenish", printMoney(p.reimbursement.startsWith("-") ? p.reimbursement.slice(1) : p.reimbursement)]);
   y = table(doc, y, { body: summary, columnStyles: { 0: { fontStyle: "bold" } } });
-  y = table(doc, y, { head: [["Account", "Debit", "Credit"]], body: p.lines.map(line => [`${line.account.code} - ${line.account.name}`, printMoney(line.debit), printMoney(line.credit)]), foot: [["Total", printMoney(sum(p.lines.map(l => l.debit))), printMoney(sum(p.lines.map(l => l.credit)))]], columnStyles: { 1: { halign: "right" }, 2: { halign: "right" } } });
-  if (r?.attachments.length) y = table(doc, y, { head: [["Supporting documents", "Status"]], body: r.attachments.map(f => [f.filename, f.state]) });
   y = table(doc, y, { head: [["Voucher", "Date", "Payee", "Receipts", "Gross", "Cash paid"]], body: p.vouchers.length ? p.vouchers.map(v => [v.docNo, v.date, v.payee, v.receipts.join(", "), printMoney(v.gross), printMoney(v.netCash)]) : [["No open vouchers", "", "", "", "", ""]], columnStyles: { 4: { halign: "right" }, 5: { halign: "right" } } });
   const signer = r && !["PENDING", "DRAFT"].includes(r.state) ? r.decidedBy || r.approver || "" : "";
   return finish(doc, y, [`${r?.preparedBy || ""}\nPrepared by`, `${p.fund.custodian}\nReceived by (Custodian)`, `${signer}\n${r?.state === "REJECTED" ? "Rejected by" : "Approved by"}`], r?.docNo || "DRAFT");
