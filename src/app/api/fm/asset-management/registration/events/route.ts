@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
+import { appendAuditLog } from "@/modules/financial-management/asset-management/registration/services/asset";
 import {
-  appendAuditLog,
-  fetchGeneralSetting,
-  getDefaultUserId,
-} from "@/modules/financial-management/asset-management/registration/services/asset";
+  resolveMakerUserId,
+  shouldRequireApproval,
+} from "@/app/api/fm/asset-management/_lib/approvalPolicy";
 import { fetchAssetById } from "@/modules/financial-management/asset-management/registration/services/assetDetailService";
+import { recalculateAssetLedger } from "@/modules/financial-management/asset-management/registration/services/assetCalculationEngine";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
 const AUTH_HEADERS = {
@@ -46,6 +47,14 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Asset not found in database." }, { status: 404 });
     }
 
+    // Strict voided asset enforcement: block recording events on voided assets
+    if (asset.record_status === "voided") {
+      return NextResponse.json(
+        { error: "Cannot record accounting events on a voided asset." },
+        { status: 400 }
+      );
+    }
+
     // Check closed periods in asset_period_closes (cannot post event in a closed period)
     const eventPeriod = eventDate.slice(0, 7); // YYYY-MM
     const closesRes = await fetch(
@@ -64,7 +73,15 @@ export async function POST(req: Request) {
     }
 
     const eventTypeId = resolveEventTypeId(eventTypeStr);
-    const carryingBefore = Number(asset.projected_value ?? asset.cost_per_item ?? 0);
+    // Compute live depreciated carrying amount as of the event date (not stale acquisition cost)
+    const preCalc = await recalculateAssetLedger(assetId, {
+      persist: false,
+      asOfDate: eventDate,
+    });
+    const carryingBefore =
+      preCalc?.summary && !preCalc.summary.isVoided
+        ? preCalc.summary.carryingAmount
+        : Number(asset.projected_value ?? asset.cost_per_item ?? 0);
 
     const fvlcd = body.fvlcd !== undefined && body.fvlcd !== "" ? Number(body.fvlcd) : null;
     const viu = body.viu !== undefined && body.viu !== "" ? Number(body.viu) : null;
@@ -88,12 +105,15 @@ export async function POST(req: Request) {
     // Compute IAS 16 / IAS 36 financial impact
     let impact = 0;
     if (eventTypeId === 1) {
-      // Impairment: recoverable = max(FVLCD, VIU)
+      // Impairment (IAS 36): Loss = max(0, carryingBefore - recoverable), NEVER negative
       const recoverable = Math.max(fvlcd ?? 0, viu ?? 0);
-      impact = Number((recoverable - carryingBefore).toFixed(2));
+      impact = Number(Math.max(0, carryingBefore - recoverable).toFixed(2));
     } else if (eventTypeId === 2) {
       // Revaluation
       impact = Number(((fairValue ?? carryingBefore) - carryingBefore).toFixed(2));
+    } else if (eventTypeId === 3) {
+      // Change in estimate (IAS 8.36): strictly ₱0.00 immediate impact (prospective only)
+      impact = 0;
     } else if (eventTypeId === 4) {
       // Subsequent expenditure
       impact = Number((amount ?? 0).toFixed(2));
@@ -106,19 +126,11 @@ export async function POST(req: Request) {
       impact = Number((netProceeds - carryingBefore).toFixed(2));
     }
 
-    // Maker-checker threshold check from asset_settings
-    const [approvalEnabledStr, approvalThresholdStr, makerId] = await Promise.all([
-      fetchGeneralSetting("approval_enabled"),
-      fetchGeneralSetting("approval_threshold"),
-      getDefaultUserId(),
+    // Maker-checker policy check from asset_settings + asset_event_types
+    const [makerId, needsApproval] = await Promise.all([
+      resolveMakerUserId(),
+      shouldRequireApproval(eventTypeId, impact),
     ]);
-    const approvalEnabled = Number(approvalEnabledStr ?? 1) === 1;
-    const approvalThreshold = Number(approvalThresholdStr ?? 50000);
-
-    const needsApproval =
-      approvalEnabled &&
-      eventTypeId !== 3 && // Change in estimate doesn't require threshold approval
-      Math.abs(impact) >= approvalThreshold;
 
     const statusId = needsApproval ? 1 : 2; // 1 = PENDING, 2 = APPROVED
 
@@ -175,6 +187,11 @@ export async function POST(req: Request) {
         headers: AUTH_HEADERS,
         body: JSON.stringify(patchObj),
       }).catch(() => {});
+    }
+
+    // Trigger automatic schedule & ledger recalculation when auto-approved
+    if (statusId === 2) {
+      await recalculateAssetLedger(assetId, { persist: true, userId: makerId });
     }
 
     // Append audit log: 5 = APPROVAL_REQUESTED or 4 = EVENT_POSTED

@@ -129,12 +129,19 @@ export default function AssetSummaryTable({
                       </td>
                     </tr>
 
-                    {/* Expanded 1:1 Child RFID Units */}
+                    {/* Expanded 1:1 Child Units */}
                     {isExpanded &&
                       group.units.map((unit: AssetTableData) => {
                         const unitCost = Number(unit.cost_per_item || unit.acquisition_cost || 0);
-                        const unitVal = Number(unit.projected_value || unitCost);
-                        const unitAccum = Math.max(0, unitCost - unitVal);
+                        const unitVal =
+                          unit.projected_value !== undefined && unit.projected_value !== null
+                            ? Number(unit.projected_value)
+                            : unitCost;
+                        const unitAccum = Math.max(0, Math.round((unitCost - unitVal) * 100) / 100);
+                        const isOut =
+                          unit.record_status === "voided" ||
+                          unit.record_status === "archived" ||
+                          unit.condition === "Discontinued";
 
                         return (
                           <tr
@@ -165,11 +172,23 @@ export default function AssetSummaryTable({
                             <td className="py-2.5 px-3 text-muted-foreground text-[11px]">—</td>
                             <td className="py-2.5 px-3 text-muted-foreground text-[11px]">—</td>
                             <td className="py-2.5 px-2 text-center">
-                              <span className="px-1.5 py-0.5 rounded text-[10px] bg-emerald-100 text-emerald-800 font-medium">
-                                In use
-                              </span>
+                              {isOut ? (
+                                <span className="text-muted-foreground">—</span>
+                              ) : (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] bg-emerald-100 text-emerald-800 font-medium">
+                                  In use
+                                </span>
+                              )}
                             </td>
-                            <td className="py-2.5 px-2 text-center text-muted-foreground">—</td>
+                            <td className="py-2.5 px-2 text-center text-muted-foreground">
+                              {isOut ? (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] bg-muted text-muted-foreground font-medium">
+                                  Out
+                                </span>
+                              ) : (
+                                "—"
+                              )}
+                            </td>
                             <td className="py-2.5 px-3 text-[11px]">
                               <div className="font-medium text-foreground">{unit.department_name}</div>
                               <div className="text-muted-foreground text-[10px]">

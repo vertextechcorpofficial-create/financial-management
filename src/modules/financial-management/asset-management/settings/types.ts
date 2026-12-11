@@ -33,6 +33,41 @@ export interface GeneralSettingsData {
   approval_threshold: number;
 }
 
+export interface PolicyChangeItem {
+  field: string;
+  from: string;
+  to: string;
+}
+
+export interface PolicyRevisionSnapshot {
+  capitalisation_threshold: number;
+  depreciation_convention: string;
+  revaluation_surplus: string;
+  approval_enabled: boolean;
+  approval_threshold: number;
+  approval_entry_types: string[];
+  classes: {
+    name: string;
+    measurement_model: string;
+    depreciation_method: string;
+    useful_life_years: number;
+    residual_percent: number;
+  }[];
+}
+
+export interface PolicyRevisionEntry {
+  id: number;
+  version: number;
+  effective_date: string;
+  logged_at: string;
+  logged_at_pht: string;
+  updated_by: string;
+  role_name?: string;
+  reason?: string | null;
+  changes: PolicyChangeItem[];
+  snapshot?: PolicyRevisionSnapshot | null;
+}
+
 export interface AssetSettingsPayload {
   hasClosedPeriod: boolean;
   closedThrough: string | null;
@@ -42,9 +77,12 @@ export interface AssetSettingsPayload {
   conventions: LookupOption[];
   measurementModels: LookupOption[];
   depreciationMethods: LookupOption[];
+  policyHistory: PolicyRevisionEntry[];
 }
 
 export interface SaveAssetSettingsRequest {
+  effective_date?: string;
+  revision_reason?: string;
   settings: {
     capitalisation_threshold: number;
     depreciation_convention_id: number;

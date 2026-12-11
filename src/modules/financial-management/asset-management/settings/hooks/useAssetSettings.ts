@@ -10,6 +10,25 @@ import type {
 } from "../types";
 import { fetchAssetSettings, saveAssetSettings } from "../providers/fetchProvider";
 
+function getDefaultEffectiveDate(closedThrough?: string | null): string {
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
+    now.getDate()
+  ).padStart(2, "0")}`;
+  if (!closedThrough) return today;
+  const closed = closedThrough.slice(0, 10);
+  if (today > closed) return today;
+  // Day immediately after closedThrough so prospective effective date is valid
+  const parts = closed.split("-").map(Number);
+  if (parts.length === 3 && !parts.some((n) => Number.isNaN(n))) {
+    const next = new Date(parts[0], parts[1] - 1, parts[2] + 1);
+    return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}-${String(
+      next.getDate()
+    ).padStart(2, "0")}`;
+  }
+  return today;
+}
+
 export function useAssetSettings() {
   const [data, setData] = useState<AssetSettingsPayload | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -28,6 +47,8 @@ export function useAssetSettings() {
   const [classes, setClasses] = useState<AssetClassRow[]>([]);
   const [deletedClassIds, setDeletedClassIds] = useState<number[]>([]);
   const [eventTypes, setEventTypes] = useState<ApprovalEventTypeOption[]>([]);
+  const [effectiveDate, setEffectiveDate] = useState<string>(() => getDefaultEffectiveDate());
+  const [revisionReason, setRevisionReason] = useState<string>("");
 
   const loadData = useCallback(async () => {
     setIsLoading(true);
@@ -39,6 +60,8 @@ export function useAssetSettings() {
       setClasses(res.classes);
       setDeletedClassIds([]);
       setEventTypes(res.eventTypes);
+      setEffectiveDate(getDefaultEffectiveDate(res.closedThrough));
+      setRevisionReason("");
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to load settings");
     } finally {
@@ -103,6 +126,21 @@ export function useAssetSettings() {
   };
 
   const handleSavePolicies = async () => {
+    // Validate effective date against closed period
+    if (!effectiveDate || !/^\d{4}-\d{2}-\d{2}$/.test(effectiveDate)) {
+      toast.error("Please enter a valid Effective Date (mm/dd/yyyy).");
+      return;
+    }
+    if (data?.hasClosedPeriod && data.closedThrough) {
+      const closed = data.closedThrough.slice(0, 10);
+      if (effectiveDate <= closed) {
+        toast.error(
+          `Effective date must be after the latest closed period (${closed}). Policy updates apply prospectively.`
+        );
+        return;
+      }
+    }
+
     // Client-side validation for empty, duplicate, and Land/Building class names
     const seenNames = new Set<string>();
     for (const c of classes) {
@@ -128,6 +166,8 @@ export function useAssetSettings() {
     setIsSaving(true);
     try {
       const res = await saveAssetSettings({
+        effective_date: effectiveDate,
+        revision_reason: revisionReason.trim() || undefined,
         settings: {
           capitalisation_threshold: settings.capitalisation_threshold,
           depreciation_convention_id: settings.depreciation_convention_id,
@@ -172,6 +212,10 @@ export function useAssetSettings() {
     handleRemoveClass,
     eventTypes,
     handleToggleEventType,
+    effectiveDate,
+    setEffectiveDate,
+    revisionReason,
+    setRevisionReason,
     handleSavePolicies,
     refresh: loadData,
   };

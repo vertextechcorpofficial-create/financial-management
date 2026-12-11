@@ -47,6 +47,7 @@ import {
   MaintenanceLogRow,
 } from "../types";
 import { assetService } from "../services/assetService";
+import type { AssetCalculationSummary } from "../services/assetCalculationEngine";
 import AssetEditModal from "../components/modals/EditAssetModal";
 
 const formatPHP = (val?: number | null) => {
@@ -74,6 +75,7 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
 
   // Real Database state
   const [asset, setAsset] = useState<AssetTableData | null>(null);
+  const [summary, setSummary] = useState<AssetCalculationSummary | null>(null);
   const [postings, setPostings] = useState<DepreciationPostingRow[]>([]);
   const [transfers, setTransfers] = useState<CustodyTransferRow[]>([]);
   const [events, setEvents] = useState<AccountingEventRow[]>([]);
@@ -173,6 +175,7 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
 
       const data = await detailRes.json();
       setAsset(data.asset);
+      setSummary(data.summary || null);
       setPostings(Array.isArray(data.postings) ? data.postings : []);
       setTransfers(Array.isArray(data.transfers) ? data.transfers : []);
       setEvents(Array.isArray(data.events) ? data.events : []);
@@ -337,8 +340,21 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
   };
 
   // Handle Deactivate from Detail Page
+  const isAssetDisposed = Boolean(
+    asset &&
+      (asset.is_disposed ||
+        events.some(
+          (e) =>
+            (e.event_type || "").toLowerCase().includes("disposal") &&
+            (e.status || "").toLowerCase() === "approved"
+        ))
+  );
+  const isAssetDeactivated = Boolean(
+    asset && (asset.record_status !== "active" || isAssetDisposed)
+  );
+
   const handleConfirmDeactivate = async () => {
-    if (!asset) return;
+    if (!asset || isAssetDeactivated) return;
     setSubmittingDeactivate(true);
     try {
       await assetService.deactivateAsset(asset.id, "Deactivated from asset detail page");
@@ -378,9 +394,16 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
     );
   }
 
-  const cost = Number(asset.cost_per_item || asset.acquisition_cost || 0);
-  const carryingAmount = Number(asset.projected_value || cost);
-  const accumDepreciation = Math.max(0, cost - carryingAmount);
+  const isVoided = asset.record_status === "voided" || Boolean(summary?.isVoided);
+  const cost = summary ? summary.costValuation : Number(asset.cost_per_item || asset.acquisition_cost || 0);
+  const accumDepreciation = isVoided ? 0 : summary ? summary.accumulatedDepreciation : Math.max(0, cost - Number(asset.projected_value || cost));
+  const accumImpairment = isVoided ? 0 : summary ? summary.accumulatedImpairment : 0;
+  const carryingAmount = isVoided ? 0 : summary ? summary.carryingAmount : Number(asset.projected_value || cost);
+  const remainingMonths = isVoided
+    ? 0
+    : summary
+    ? summary.remainingMonths
+    : asset.life_months || asset.life_span * 12;
 
   return (
     <div className="p-4 sm:p-6 space-y-6 max-w-7xl mx-auto">
@@ -407,7 +430,12 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
               {asset.condition}
             </Badge>
             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-              ⚡ {asset.record_status === "active" ? "Posted" : asset.record_status}
+              ⚡{" "}
+              {isAssetDisposed
+                ? "Disposed"
+                : asset.record_status === "active"
+                ? "Posted"
+                : asset.record_status}
             </span>
           </div>
           <p className="text-xs sm:text-sm text-muted-foreground mt-1">
@@ -416,7 +444,12 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
           </p>
         </div>
 
-        {/* Header Action Buttons */}
+        {/* Header Action Buttons (completely hidden for voided assets) */}
+        {isVoided ? (
+          <Badge variant="destructive" className="text-xs font-semibold px-3 py-1">
+            Voided · Read Only
+          </Badge>
+        ) : (
         <div className="flex items-center gap-2 flex-wrap">
           <Button
             variant="outline"
@@ -459,12 +492,28 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setDeactivateOpen(true)}
-            className="text-xs h-9 px-3 text-destructive hover:text-destructive border-destructive/20"
+            onClick={() => {
+              if (!isAssetDeactivated) setDeactivateOpen(true);
+            }}
+            disabled={isAssetDeactivated}
+            title={
+              isAssetDisposed
+                ? "Asset is already disposed"
+                : isAssetDeactivated
+                ? "Asset is already deactivated"
+                : "Deactivate this asset"
+            }
+            className={
+              isAssetDeactivated
+                ? "text-xs h-9 px-3 text-muted-foreground border-border opacity-60 cursor-not-allowed"
+                : "text-xs h-9 px-3 text-destructive hover:text-destructive border-destructive/20"
+            }
           >
-            <Ban className="mr-1.5 h-3.5 w-3.5" /> Deactivate
+            <Ban className="mr-1.5 h-3.5 w-3.5" />
+            {isAssetDisposed ? "Disposed" : isAssetDeactivated ? "Deactivated" : "Deactivate"}
           </Button>
         </div>
+        )}
       </div>
 
       {/* KPI Cards Row from Database Values */}
@@ -492,7 +541,7 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
             Accum. Impairment
           </span>
           <span className="text-base font-black font-mono text-foreground mt-1 block">
-            —
+            {accumImpairment > 0 ? formatPHP(accumImpairment) : "—"}
           </span>
         </div>
 
@@ -504,6 +553,11 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
           <span className="text-base font-black font-mono text-primary-foreground mt-1 block">
             {formatPHP(carryingAmount)}
           </span>
+          {isVoided && (
+            <span className="text-[10px] text-primary-foreground/75 block mt-0.5">
+              Excluded from register totals
+            </span>
+          )}
         </div>
 
         <div className="p-3.5 rounded-xl border bg-card">
@@ -520,7 +574,14 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
             Status · Remaining Life
           </span>
           <span className="text-xs font-bold text-foreground mt-1.5 block">
-            {asset.record_status === "active" ? "In use" : asset.record_status} · {asset.life_months || asset.life_span * 12} mo
+            {isVoided
+              ? "voided"
+              : isAssetDisposed
+              ? "Disposed"
+              : asset.record_status === "active"
+              ? "In use"
+              : asset.record_status}{" "}
+            · {isAssetDisposed ? "—" : `${remainingMonths} mo`}
           </span>
         </div>
       </div>
@@ -838,7 +899,18 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
               )}
             </div>
 
-            {/* Record an Event Form Panel */}
+            {/* Record an Event Form Panel (blocked & hidden for voided assets) */}
+            {isVoided ? (
+              <div className="lg:col-span-5 border rounded-xl p-5 bg-muted/20 flex flex-col items-center justify-center text-center space-y-2">
+                <Ban className="h-6 w-6 text-destructive/70" />
+                <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">
+                  Event Recording Disabled
+                </h3>
+                <p className="text-xs text-muted-foreground max-w-xs">
+                  This asset is voided and excluded from active accounting. New events cannot be submitted or approved.
+                </p>
+              </div>
+            ) : (
             <div className="lg:col-span-5 border rounded-xl p-4 bg-card space-y-4">
               <div>
                 <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">
@@ -1042,6 +1114,7 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
                 </Button>
               </div>
             </div>
+            )}
           </div>
         </TabsContent>
 

@@ -1,7 +1,7 @@
 import React from "react";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { CurrencyInput } from "@/modules/financial-management/asset-management/registration/components/CurrencyInput";
 import type { ApprovalEventTypeOption, GeneralSettingsData } from "../types";
 
 interface ApprovalsSettingsCardProps {
@@ -48,19 +48,17 @@ export default function ApprovalsSettingsCard({
           <Label htmlFor="approval-threshold" className="text-xs font-medium text-foreground">
             Threshold (₱ impact)
           </Label>
-          <Input
-            id="approval-threshold"
-            type="number"
-            min={0}
-            step="1000"
+          <CurrencyInput
+            name="approval-threshold"
             value={settings.approval_threshold}
-            onChange={(e) =>
+            onChange={(val) =>
               onUpdateField(
                 "approval_threshold",
-                e.target.value === "" ? 0 : Number(e.target.value)
+                val === undefined ? 0 : Math.max(0, Number(val))
               )
             }
             disabled={!settings.approval_enabled}
+            placeholder="50,000.00"
             className="h-9 text-xs font-mono bg-background"
           />
           <p className="text-[11px] text-muted-foreground leading-snug">
