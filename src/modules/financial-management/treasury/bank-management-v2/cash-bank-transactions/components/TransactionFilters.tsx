@@ -68,6 +68,7 @@ export function TransactionFiltersBar({ filters, accounts, kinds, onChange, onRe
         // QA3: the account number leads, the bank name sits under it.
         label: account.accountNumber ?? account.label,
         description: account.bankName,
+        searchText: [account.accountNumber, account.bankName, account.label].filter(Boolean).join(" "),
       })),
     ];
   }, [accounts, filters.bankName]);

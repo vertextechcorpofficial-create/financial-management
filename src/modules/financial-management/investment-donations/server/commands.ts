@@ -76,6 +76,13 @@ export async function executeLedgerCommand(input: unknown): Promise<CommandResul
       if (["cgt-filing", "donation-document"].includes(request.data.operation) && prepared.payload.status === "filed-manually") {
         prepared.payload.evidenceFile = await verifyPaymentEvidence(String(prepared.payload.evidenceFileId), access.id, "filing");
       }
+      if (request.data.operation === "reconciliation" && prepared.payload.type === "draft") {
+        const statement = prepared.payload.statement as { evidenceFileId?: string } | undefined;
+        if (statement?.evidenceFileId) {
+          prepared.payload.statement = { ...statement,
+            evidenceFile: await verifyPaymentEvidence(statement.evidenceFileId, access.id, "reconciliation") };
+        }
+      }
       const registerSnapshot = current.registers as typeof current.registers & { periods?: unknown; recons?: unknown };
       if (request.data.operation === "reconciliation" && prepared.payload.type === "sign") {
         const saved = parseReconciliations(currentWithPosting.recons ?? registerSnapshot.recons ?? [])

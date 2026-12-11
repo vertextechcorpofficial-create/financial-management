@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { pettyCashFundChangeReview } from "@/modules/financial-management/petty-cash/server/fund-change-review";
-import { decidePettyCashFundChange, FundChangeDecisionValidation } from "@/modules/financial-management/petty-cash/server/fund-change-decision";
-import { FundCommandError } from "@/modules/financial-management/petty-cash/server/fund-commands";
+import { pettyCashFundChangeReview } from "../../../../../../../modules/financial-management/petty-cash/onboarding-approval/server/fund-change-review";
+import { decidePettyCashFundChange, FundChangeDecisionValidation } from "../../../../../../../modules/financial-management/petty-cash/onboarding-approval/server/fund-change-decision";
+import { FundCommandError } from "../../../../../../../modules/financial-management/petty-cash/onboarding-approval/server/fund-commands";
 import { withApprovalRead } from "../../_directus-reads";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

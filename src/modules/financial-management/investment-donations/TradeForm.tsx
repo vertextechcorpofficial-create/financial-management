@@ -19,7 +19,7 @@ const fallbackPolicy = { brokerRate: 0.25, brokerMin: 20, vatRate: 12, pseFee: 0
 
 export function DonationPreview({ date, amount, cost = amount, charity, policy, entries = [] }: {
   date: string; amount: number; cost?: number; charity?: LedgerRegisters["charities"][number];
-  policy: Pick<LedgerRegisters["policy"], "donorRate" | "donorExempt" | "itemizes" | "deductCap" | "taxableIncome">;
+  policy: Pick<LedgerRegisters["policy"], "donorRate" | "donorExempt" | "itemizes" | "deductCap" | "taxableIncome" | "rateHistory">;
   entries?: readonly Entry[];
 }) {
   if (!charity) return <p className="text-sm text-muted-foreground">Select a recipient for the tax preview.</p>;
@@ -33,7 +33,7 @@ export function DonationPreview({ date, amount, cost = amount, charity, policy, 
     <p>{preview.exempt ? "Donor's tax exempt; retain Certificate of Donation (BIR Form 2322)." :
       `Incremental donor's tax: ${peso(preview.donorTax)}. Prior taxable calendar-year gifts through this date: ${peso(prior)}. File BIR Form 1800 within 30 days.`}</p>
     {preview.expired && <p className="text-destructive">Accreditation is missing or expired on the gift date. Renew and verify the organization before posting.</p>}
-    {charity.donee === "accredited" && charity.expenseRatio > 30 && <p>Admin expenses exceed 30%; the preview does not assume donor&apos;s tax exemption.</p>}
+    {charity.donee === "accredited" && (charity.expenseRatio === null || charity.expenseRatio > 30) && <p>Admin expenses are unverified or exceed 30%; the preview does not assume donor&apos;s tax exemption.</p>}
   </div>;
 }
 
@@ -50,6 +50,7 @@ export function TradeForm({ securities, lots, defaultDate, charities, policy, en
   const [type, setType] = useState<"buy" | "sell" | "gift" | null>(initialType ?? null);
   const [date, setDate] = useState(defaultDate);
   const options = Object.values(securities).filter(security => ["listed", "fund", "govsec", "unlisted"].includes(security.taxClass) &&
+    (type !== "gift" || security.taxClass === "listed") &&
     (type === "sell" || type === "gift" ? lots.some(lot => lot.sym === security.sym && lot.openQty > 0 && lot.date <= date && (type !== "gift" || lot.acctType === "Taxable")) : !security.inactive && security.active !== false));
   const [sym, setSym] = useState(preset?.sym ?? initialSym ?? options[0]?.sym ?? "");
   const [accountType, setAccountType] = useState(initialType === "gift" ? "Taxable" : preset?.acctType ?? "Taxable");
@@ -69,7 +70,7 @@ export function TradeForm({ securities, lots, defaultDate, charities, policy, en
     quantity > 0 && Number.isFinite(quantity) && Math.round(quantity * 1e6) / 1e6 === quantity ? fillLotPicks(eligible, quantity, "oldest").picks : [];
   const selectedQty = Math.round(selected.reduce((sum, pick) => sum + pick.qty, 0) * 1e6) / 1e6;
   const gross = quantity * price;
-  const fees = manualFees ?? automaticFees(gross, security?.taxClass ?? "", settings);
+  const fees = manualFees ?? automaticFees(gross, security?.taxClass ?? "", settings, date);
   const feeTotal = totalFees(fees);
   const close = () => { setType(null); onClose?.(); };
   function fill(order: LotOrder) {
@@ -106,9 +107,9 @@ export function TradeForm({ securities, lots, defaultDate, charities, policy, en
     finally { setSaving(false); }
   }
   if (hideLauncher && !type && !result) return null;
-  return <Card>
-    <CardHeader><CardTitle>{type === "buy" ? "Record purchase" : type === "sell" ? "Record sale" : charities ? "Securities gifts" : "Securities trades"}</CardTitle></CardHeader>
-    <CardContent className="space-y-3">
+  return <Card className={hideLauncher ? "contents" : undefined}>
+    {!hideLauncher && <CardHeader><CardTitle>{type === "buy" ? "Record purchase" : type === "sell" ? "Record sale" : charities ? "Securities gifts" : "Securities trades"}</CardTitle></CardHeader>}
+    <CardContent className={hideLauncher ? "space-y-3 p-0" : "space-y-3"}>
       {!type && !hideLauncher && <div className="flex flex-wrap gap-2">
         {(charities ? ["gift"] as const : ["buy", "sell"] as const).map(value => <Button key={value} variant="outline" disabled={!options.length && !(value === "buy" && registers)}
           onClick={() => {
@@ -127,8 +128,8 @@ export function TradeForm({ securities, lots, defaultDate, charities, policy, en
           setSym(event.target.value); setPrice(securities[event.target.value]?.price ?? 0); setPicks([]); setManualFees(null);
         }}>{!options.length && <option value="">Choose a security</option>}{options.map(row => <option key={row.sym} value={row.sym}>{row.sym} · {row.name}</option>)}
           {type === "buy" && registers && <option value="__new">Add a new security...</option>}</select></label>
-        <label>Trade date<Input type="date" required value={date} onChange={event => { setDate(event.target.value); setPicks([]); }} /></label>
-        <label className="grid gap-1">Investment account<select className={selectClass} value={accountType} onChange={event => { setAccountType(event.target.value); setPicks([]); }}>
+        <label>{type === "gift" ? "Gift date" : "Trade date"}<Input type="date" required value={date} onChange={event => { setDate(event.target.value); setPicks([]); }} /></label>
+        <label className="grid gap-1">Investment account<select required className={selectClass} value={accountType} onChange={event => { setAccountType(event.target.value); setPicks([]); }}>
           <option>Taxable</option>{type !== "gift" && security?.taxClass !== "unlisted" && <option>PERA</option>}
         </select></label>
         {type === "gift" ? <>
@@ -139,7 +140,7 @@ export function TradeForm({ securities, lots, defaultDate, charities, policy, en
             })}
           </select></label>
           <label>Valuation source<Input name="valuation" required maxLength={200} placeholder="PSE close / NAVPU confirmation" /></label>
-        </> : <label className="grid gap-1">Cash account<select name="account" className={selectClass}>
+        </> : <label className="grid gap-1">Cash account<select name="account" required className={selectClass}>
           {["1000", "1010", "1020"].map(code => <option key={code} value={code}>{accounts[code]}</option>)}
         </select></label>}
         <label>Units<Input type="number" min="0.000001" step="0.000001" required value={quantity || ""} onChange={event => { setQuantity(Number(event.target.value)); setManualFees(null); }} /></label>

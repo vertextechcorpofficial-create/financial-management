@@ -18,6 +18,8 @@ import {
     getInvoiceAppliedForSettlement,
     getInvoiceRequiredBalance,
     SETTLEMENT_BALANCE_TOLERANCE,
+    SETTLEMENT_SCALE,
+    toSettlementUnits,
 } from "../utils/settlement-balance";
 
 export interface SettlementInvoiceCartTableProps {
@@ -27,7 +29,6 @@ export interface SettlementInvoiceCartTableProps {
     wallet: WalletItem[];
     credits: WalletItem[];
     combinedSources: WalletItem[];
-    cartTotalBalance: number;
     cartTotalAppliedSession: number;
     activeInvoiceId: number | null;
     setActiveInvoiceId: (id: number | null) => void;
@@ -40,7 +41,7 @@ export interface SettlementInvoiceCartTableProps {
 
 export default function SettlementInvoiceCartTable({
                                                        isPosted, cartInvoices, allocations, wallet, combinedSources,
-                                                       cartTotalBalance, cartTotalAppliedSession, activeInvoiceId, setActiveInvoiceId,
+                                                       cartTotalAppliedSession, activeInvoiceId, setActiveInvoiceId,
                                                        removeFromCart, handleInvoiceDiscrepancy, handleAutoCalculateEWT, getInvoiceApplied
                                                    }: SettlementInvoiceCartTableProps) {
     const [cartSortField, setCartSortField] = useState<keyof UnpaidInvoice | null>(null);
@@ -74,6 +75,7 @@ export default function SettlementInvoiceCartTable({
         );
     }, [sortedCartInvoices, cartSearchQuery]);
 
+    const cartOpenBalance = cartInvoices.reduce((sum, invoice) => sum + toSettlementUnits(invoice.remainingBalance), 0) / SETTLEMENT_SCALE;
     const cartBalanceTotals = getCartBalanceTotals(cartInvoices, allocations);
     const underAllocatedInvoice = findUnderAllocatedInvoice(cartInvoices, allocations);
     const overAllocatedInvoice = findOverAllocatedInvoice(cartInvoices, allocations);
@@ -219,7 +221,7 @@ export default function SettlementInvoiceCartTable({
                                                     <PopoverTrigger asChild>
                                                         <button className="text-[8.5px] font-black uppercase tracking-widest text-primary flex items-center gap-1 hover:underline outline-none group leading-none">
                                                             Open Bal:
-                                                            ₱{inv.remainingBalance.toLocaleString(undefined, {minimumFractionDigits: 3, maximumFractionDigits: 3})}
+                                                            ₱{formatSettlementAmount(inv.remainingBalance)}
                                                             <History size={10} className="text-muted-foreground group-hover:text-primary transition-colors"/>
                                                         </button>
                                                     </PopoverTrigger>
@@ -265,7 +267,7 @@ export default function SettlementInvoiceCartTable({
                     {filteredCartInvoices.length > 0 && (
                         <TableFooter className="bg-muted/90 backdrop-blur-md sticky bottom-0 z-20 outline outline-1 outline-border shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)]">
                             <TableRow>
-                                <TableCell colSpan={2} className="text-right py-2"><span className="text-[9px] font-black uppercase tracking-widest text-muted-foreground mr-4">Open Balance:</span><span className="font-mono font-black text-xs">₱{cartTotalBalance.toLocaleString(undefined, {minimumFractionDigits: 3, maximumFractionDigits: 3})}</span></TableCell>
+                                <TableCell colSpan={2} className="text-right py-2"><span className="text-[9px] font-black uppercase tracking-widest text-muted-foreground mr-4">Open Balance:</span><span className="font-mono font-black text-xs">₱{formatSettlementAmount(cartOpenBalance)}</span></TableCell>
                                 <TableCell className="text-right py-2 border-l border-border/50 pr-4"><div className="flex flex-col items-end"><span className="text-[8px] font-black uppercase tracking-widest text-emerald-600 mb-0.5 leading-none">Applied This Pouch</span><span className="font-mono font-black text-emerald-600 text-xs leading-none">₱{cartTotalAppliedSession.toLocaleString(undefined, {minimumFractionDigits: 3, maximumFractionDigits: 3})}</span></div></TableCell>
                             </TableRow>
                         </TableFooter>

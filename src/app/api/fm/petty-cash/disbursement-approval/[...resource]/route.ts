@@ -1,12 +1,12 @@
 import { NextRequest } from "next/server";
 import { withDirectusPettyCashAccess } from "../../_directus-access";
 import { readPrintCompany } from "../../_company";
-import { fileError, readPrivatePettyCashFile } from "../../disbursement/_files";
+import { fileError, readPrivatePettyCashFile } from "../_files";
 import { approvalPdf } from "../_print";
-import { voucherApprovalDecision, voucherApprovalFunds, voucherWorkflow } from "@/modules/financial-management/petty-cash/server/voucher-reads";
-import { FundCommandError } from "@/modules/financial-management/petty-cash/server/fund-commands";
-import { voucherApprovalQueue } from "@/modules/financial-management/petty-cash/server/voucher-queues";
-import { decideVoucher } from "@/modules/financial-management/petty-cash/server/voucher-decision-command";
+import { voucherApprovalDecision, voucherApprovalFunds, voucherWorkflow } from "../../../../../../modules/financial-management/petty-cash/disbursement-approval/server/voucher-reads";
+import { FundCommandError } from "../../../../../../modules/financial-management/petty-cash/disbursement-approval/server/fund-commands";
+import { voucherApprovalQueue } from "../../../../../../modules/financial-management/petty-cash/disbursement-approval/server/voucher-queues";
+import { decideVoucher } from "../../../../../../modules/financial-management/petty-cash/disbursement-approval/server/voucher-decision-command";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ resource: string[] }> };
@@ -25,8 +25,7 @@ async function forward(request: NextRequest, { params }: Context) {
   const print = record && p.length === 3 && p[2] === "print";
   const attachment = record && p.length === 4 && p[2] === "attachments" && id(p[3]);
   if (method === "GET" && (funds || queue || record && p.length === 2 || print || attachment)) {
-    return withDirectusPettyCashAccess(request, "disbursement-approval", async ({ activePersonnel }) => {
-      if (!activePersonnel) return fileError("Active personnel status is required to review vouchers.", 403);
+    return withDirectusPettyCashAccess(request, "disbursement-approval", async ({}) => {
       try {
         if (funds) return await voucherApprovalFunds(request.signal);
         if (queue) return await voucherApprovalQueue(request.nextUrl.searchParams, request.signal);
@@ -52,8 +51,7 @@ async function forward(request: NextRequest, { params }: Context) {
   }
   const validWrite = method === "POST" && p[0] === "requests" && id(p[1] || "") && p.length === 3 && ["approve", "reject"].includes(p[2]);
   if (!validWrite) return fileError("Unknown voucher approval resource or action.", 404);
-  return withDirectusPettyCashAccess(request, "disbursement-approval", async ({ context, activePersonnel }) => {
-    if (!activePersonnel) return fileError("Active personnel status is required to review vouchers.", 403);
+  return withDirectusPettyCashAccess(request, "disbursement-approval", async ({ context }) => {
     let body: unknown;
     try { body = await request.json(); } catch { return fileError("Send a valid JSON decision.", 400); }
     try { return await decideVoucher(p[1], p[2] === "approve" ? "approve" : "reject", body, context.actorId, request.signal); }

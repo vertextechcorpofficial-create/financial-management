@@ -8,16 +8,16 @@
 
 export const moneyShort = (value: number) => {
   const amount = Math.abs(value || 0);
-  const sign = value < 0 ? "ΓêÆ" : "";
-  if (amount >= 1_000_000) return `${sign}Γé▒${(amount / 1_000_000).toFixed(2)}M`;
-  if (amount >= 1_000) return `${sign}Γé▒${(amount / 1_000).toFixed(amount >= 100_000 ? 0 : 1)}k`;
-  return `${sign}Γé▒${Math.round(amount)}`;
+  const sign = value < 0 ? "\u2212" : "";
+  if (amount >= 1_000_000) return `${sign}\u20B1${(amount / 1_000_000).toFixed(2)}M`;
+  if (amount >= 1_000) return `${sign}\u20B1${(amount / 1_000).toFixed(amount >= 100_000 ? 0 : 1)}k`;
+  return `${sign}\u20B1${Math.round(amount)}`;
 };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 export const formatDate = (value: string | null | undefined) => {
-  if (!value) return "ΓÇö";
+  if (!value) return "\u2014";
   const [year, month, day] = value.slice(0, 10).split("-").map(Number);
   if (!year || !month || !day) return value;
   return `${day} ${MONTHS[month - 1]} ${year}`;

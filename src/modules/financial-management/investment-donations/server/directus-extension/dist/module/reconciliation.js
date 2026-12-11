@@ -1,4 +1,6 @@
 import { balance } from "./ledger.js";
+export const RECONCILIATION_CASH_MATERIALITY = 0.01;
+export const RECONCILIATION_UNITS_MATERIALITY = 0.000001;
 export function reconciliationApprovalError(month, entries, lots, snapshot) {
     if (!snapshot?.snap)
         return "Save a fresh draft before signing.";
@@ -10,6 +12,8 @@ export function reconciliationApprovalError(month, entries, lots, snapshot) {
         (line.difference !== 0 && !line.note?.trim()))) {
         return "Complete all statement figures and explain every difference before signing.";
     }
+    if (lines.some(line => line.material && !line.adjustment?.trim()))
+        return "Material differences require an adjustment reference before signing.";
     return null;
 }
 export function reconciliationLines(month, entries, lots, snapshot) {
@@ -55,8 +59,10 @@ export function reconciliationLines(month, entries, lots, snapshot) {
         const raw = (isCash ? snapshot?.cash : snapshot?.units)?.[key];
         const statement = raw == null || String(raw).trim() === "" || !Number.isFinite(Number(raw)) ? null : Number(raw);
         const precision = isCash ? 2 : 6;
-        return { key, isCash, current, signed, statement, note: snapshot?.notes?.[key],
-            difference: statement == null ? null : Number((statement - current).toFixed(precision)),
+        const difference = statement == null ? null : Number((statement - current).toFixed(precision));
+        const materiality = isCash ? RECONCILIATION_CASH_MATERIALITY : RECONCILIATION_UNITS_MATERIALITY;
+        return { key, isCash, current, signed, statement, note: snapshot?.notes?.[key], adjustment: snapshot?.adjustments?.[key], material: difference != null && Math.abs(difference) >= materiality,
+            difference,
             changed: Boolean(snapshot && (signed == null || Number((current - signed).toFixed(precision)) !== 0)) };
     });
 }

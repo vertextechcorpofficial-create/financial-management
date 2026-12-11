@@ -27,6 +27,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { phtDate } from "../pht";
 import { DateField } from "./DateField";
 import { OptionCombobox } from "./OptionCombobox";
+import { PartyPicker } from "./PartyPicker";
 import { fetchNextCheckNo } from "../providers/checksApi";
 import type { IssueCheckPayload, ReceiveCheckPayload, DraweeBank, NextCheckNo } from "../providers/checksApi";
 import { fetchDraweeBanks } from "../providers/checksApi";
@@ -117,7 +118,7 @@ export function NewCheckDialog({ open, onOpenChange, accounts, isSaving, onIssue
     bankAccountId: issue.bankAccountId ? "" : "Choose the account the check is drawn on.",
     checkDate: issue.checkDate ? "" : "Pick the check date.",
     amount: Number(issue.amount) > 0 ? "" : "Enter an amount greater than zero.",
-    payee: issue.payee.trim() ? "" : "Enter the payee.",
+    payee: issue.payee.trim() ? "" : "Pick the supplier that gets the check.",
   };
   const receiveErrors = {
     bankAccountId: receive.bankAccountId ? "" : "Choose the deposit account.",
@@ -125,6 +126,7 @@ export function NewCheckDialog({ open, onOpenChange, accounts, isSaving, onIssue
     checkDate: receive.checkDate ? "" : "Pick the check date.",
     amount: Number(receive.amount) > 0 ? "" : "Enter an amount greater than zero.",
     draweeBank: receive.draweeBank.trim() ? "" : "Enter the drawee bank.",
+    payor: receive.payor.trim() ? "" : "Pick the customer that issued the check.",
   };
 
   const issueBlocked = Object.values(issueErrors).some(Boolean);
@@ -167,6 +169,8 @@ export function NewCheckDialog({ open, onOpenChange, accounts, isSaving, onIssue
     value: String(account.bankId),
     label: account.accountNumber ?? account.bankName ?? account.label,
     description: account.accountNumber ? (account.bankName ?? undefined) : undefined,
+  // Typing a bank name has to find its accounts too, not only typing the number.
+  searchText: [account.accountNumber, account.bankName, account.label].filter(Boolean).join(" "),
   }));
 
   const accountSelect = (
@@ -263,18 +267,15 @@ export function NewCheckDialog({ open, onOpenChange, accounts, isSaving, onIssue
                     {touched && issueErrors.amount && <p className="text-xs text-destructive">{issueErrors.amount}</p>}
                   </div>
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="issue-payee">
-                    Payee <span className="text-destructive">*</span>
-                  </Label>
-                  <Input
-                    id="issue-payee"
-                    value={issue.payee}
-                    maxLength={120}
-                    onChange={(event) => setIssue({ ...issue, payee: event.target.value })}
-                  />
-                  {touched && issueErrors.payee && <p className="text-xs text-destructive">{issueErrors.payee}</p>}
-                </div>
+                <PartyPicker
+                  id="issue-payee"
+                  kind="supplier"
+                  label="Payee"
+                  required
+                  value={issue.payee}
+                  onChange={(name) => setIssue({ ...issue, payee: name })}
+                  error={touched ? issueErrors.payee : ""}
+                />
                 <div className="grid items-start gap-4 sm:grid-cols-2">
                   <div className="space-y-2">
                     <Label htmlFor="issue-payable">
@@ -387,15 +388,15 @@ export function NewCheckDialog({ open, onOpenChange, accounts, isSaving, onIssue
                     )}
                   </div>
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="receive-payor">Payor</Label>
-                  <Input
-                    id="receive-payor"
-                    value={receive.payor}
-                    maxLength={120}
-                    onChange={(event) => setReceive({ ...receive, payor: event.target.value })}
-                  />
-                </div>
+                <PartyPicker
+                  id="receive-payor"
+                  kind="customer"
+                  label="Payor"
+                  required
+                  value={receive.payor}
+                  onChange={(name) => setReceive({ ...receive, payor: name })}
+                  error={touched ? receiveErrors.payor : ""}
+                />
                 <div className="space-y-2">
                   <Label htmlFor="receive-remarks">Remarks</Label>
                   <Textarea

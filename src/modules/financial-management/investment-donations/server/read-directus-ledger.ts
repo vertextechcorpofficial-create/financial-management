@@ -1,24 +1,36 @@
 import type { Entry } from "../ledger";
 import { validateLines } from "../ledger";
 import { ledgerClient, ledgerRows } from "./directus-ledger.mjs";
-import { registerKeys, type LedgerRegisters } from "./registers";
+import { registerKeys, type AuditEvent, type LedgerRegisters, type MasterEvent } from "./registers";
 import { ledgerDatabase } from "./database";
 import { assertStorageReady, readStoredJournal, readStoredRegisters, withPeriodEvents } from "./storage.mjs";
 import { latestPostingSnapshot } from "./read-postings.mjs";
 
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
+const historyRows = <T extends Record<string, unknown>>(rows: T[]) => rows.map(row => ({ ...row,
+  before_state: row.before_state == null ? row.before_state : json(row.before_state),
+  after_state: row.after_state == null ? row.after_state : json(row.after_state),
+}));
+const withMappingHealth = (registers: LedgerRegisters, journal: readonly Entry[]) => {
+  const mappings = registers.accountMappings ?? [];
+  const mapped = new Set(mappings.filter(row => row.coaCode).map(row => row.account));
+  const activeAccounts = new Set(journal.flatMap(entry => entry.lines.filter(line => line.dr || line.cr).map(line => line.acct)));
+  return { ...registers, unmappedAccounts: [...activeAccounts].filter(account => !mapped.has(account)).length };
+};
 
 export async function readDirectusLedger() {
   if (process.env.CGL_MYSQL_URL) {
     // One MVCC snapshot avoids mixed headers/registers when a posting commits mid-read.
     return ledgerDatabase().transaction(async trx => {
       await assertStorageReady(trx);
-      const [journal, registers, periods, events] = await Promise.all([
+      const [journal, registers, periods, events, masterEvents, auditEvents] = await Promise.all([
         readStoredJournal(trx), readStoredRegisters((table: string) => trx(table).select("*")),
         trx("cgl_periods").select("*"), trx("cgl_period_events").select("*"),
+        trx("cgl_master_events").select("*"), trx("cgl_audit_events").select("*"),
       ]);
       for (const entry of journal) validateLines(entry.lines);
-      return { journal: journal as Entry[], registers: withPeriodEvents(registers, periods, events) as LedgerRegisters };
+      return { journal: journal as Entry[], registers: withMappingHealth(withPeriodEvents(registers, periods, events) as LedgerRegisters, journal as Entry[]),
+        masterEvents: historyRows(masterEvents as Record<string, unknown>[]) as MasterEvent[], auditEvents: historyRows(auditEvents as Record<string, unknown>[]) as AuditEvent[] };
     }, { isolationLevel: "repeatable read", readOnly: true });
   }
   // Directus is the existing read authority for this subsystem. Once the
@@ -37,16 +49,18 @@ export async function readDirectusLedger() {
     // Do not carry a prior legal entity's immutable snapshot into the current
     // source when the snapshot already exists. CGL is an independent source;
     // its corporation identity is not compared to FM's company directory.
-    return { ...authoritative };
+     return { ...authoritative, registers: withMappingHealth(authoritative.registers, authoritative.journal), masterEvents: authoritative.masterEvents ?? [], auditEvents: authoritative.auditEvents ?? [] };
   }
   const version = await ledgerRows(request, "cgl_storage_state", "id");
   if (Number(version[0]?.schema_version) !== 1) throw new Error("Normalized ledger migration is required.");
-  const [headers, lines, stored, periods, events] = await Promise.all([
+  const [headers, lines, stored, periods, events, masterEvents, auditEvents] = await Promise.all([
     ledgerRows(request, "cgl_journal_entries", "entry_number", { sealed: { _eq: 1 } }),
     ledgerRows(request, "cgl_journal_lines", "id"),
     readStoredRegisters((table: string) => ledgerRows(request, table, table === "cgl_registers" ? "name" : "id")),
     ledgerRows(request, "cgl_periods", "month_start"),
     ledgerRows(request, "cgl_period_events", "id"),
+    ledgerRows(request, "cgl_master_events", "id").catch(() => []),
+    ledgerRows(request, "cgl_audit_events", "id").catch(() => []),
   ]);
   const registers = withPeriodEvents(stored, periods, events) as LedgerRegisters;
   if (registerKeys.some(key => registers[key] == null)) throw new Error("Directus ledger has not been fully seeded.");
@@ -68,6 +82,7 @@ export async function readDirectusLedger() {
       reversedBy: reversals.get(row.id),
     };
   });
-  return { journal, registers };
+   return { journal, registers: withMappingHealth(registers, journal), masterEvents: historyRows(masterEvents as Record<string, unknown>[]) as MasterEvent[],
+    auditEvents: historyRows(auditEvents as Record<string, unknown>[]) as AuditEvent[] };
 }
 // Source-sync marker: keep the Directus ledger reader in promotion deltas.

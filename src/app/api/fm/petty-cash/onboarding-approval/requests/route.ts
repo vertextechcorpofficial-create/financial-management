@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { approvalQueue } from "@/modules/financial-management/petty-cash/server/fund-approval-reads";
+import { approvalQueue } from "../../../../../../modules/financial-management/petty-cash/onboarding-approval/server/fund-approval-reads";
 import { approvalPage, invalidApprovalRead, withApprovalRead } from "../_directus-reads";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
