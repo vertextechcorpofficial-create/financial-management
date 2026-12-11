@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { proxySpring } from "@/app/api/fm/financial-statements/adjusting-journal-entries/_spring";
+import { proxySpring } from "./_spring";
 import { BANK_RECONCILIATION_ROOT, BANK_RECONCILIATION_WORKSPACES } from "@/modules/financial-management/treasury/bank-reconciliation/workspaces";
 import type { BankReconciliationContext, BankReconciliationReferenceResource, BankReconciliationReferences, MemoOffsetSide } from "@/modules/financial-management/treasury/bank-reconciliation/reference-types";
 import { BankReconciliationRequestError } from "@/modules/financial-management/treasury/bank-reconciliation/server/errors";

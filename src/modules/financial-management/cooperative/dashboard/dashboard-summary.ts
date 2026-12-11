@@ -1,4 +1,4 @@
-import { centsAmount, transactionCents } from "@/modules/financial-management/treasury/bank-reconciliation/utils/transactionDisplay";
+import { centsAmount, transactionCents } from "@/modules/financial-management/treasury/bank-reconciliation/reconcile/utils/transactionDisplay";
 import { daysBetween } from "../shared/console-format";
 import type { CooperativeWorkspaceKey } from "../workspaces";
 import type {
