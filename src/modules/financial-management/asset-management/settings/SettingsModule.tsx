@@ -13,6 +13,19 @@ import AssetClassesCard from "./components/AssetClassesCard";
 import ApprovalsSettingsCard from "./components/ApprovalsSettingsCard";
 import PolicyHistoryCard from "./components/PolicyHistoryCard";
 
+function isoToLocalDate(iso: string): Date | null {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
+function localDateToIso(date: Date | null | undefined): string {
+  if (!date || Number.isNaN(date.getTime())) return "";
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(
+    date.getDate()
+  ).padStart(2, "0")}`;
+}
+
 export default function SettingsModule() {
   const {
     data,
@@ -95,8 +108,8 @@ export default function SettingsModule() {
               Policy Effective Date
             </Label>
             <DualDateInput
-              value={effectiveDate}
-              onChange={setEffectiveDate}
+              value={isoToLocalDate(effectiveDate)}
+              onChange={(dt) => setEffectiveDate(localDateToIso(dt))}
               placeholder="mm/dd/yyyy"
             />
           </div>
