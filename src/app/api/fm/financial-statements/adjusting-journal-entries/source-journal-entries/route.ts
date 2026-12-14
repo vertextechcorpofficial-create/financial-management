@@ -1,39 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
-import { buildSpringSourceJournalSearchPath, proxySpring } from "../_spring";
+import {
+  ajeErrorResponse,
+  requireAjeAccess,
+} from "@/modules/financial-management/financial-statements/adjusting-journal-entries/server/access";
+import { searchSourceJournals } from "@/modules/financial-management/financial-statements/adjusting-journal-entries/server/query";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
-  const searchParams = request.nextUrl.searchParams;
-  const query = searchParams.get("q")?.trim() || "";
-
-  if (query.length < 2) {
-    return NextResponse.json([]);
+  try {
+    await requireAjeAccess();
+    const searchParams = request.nextUrl.searchParams;
+    const query = searchParams.get("q")?.trim() || "";
+    if (query.length < 2) {
+      return NextResponse.json([]);
+    }
+    return NextResponse.json(await searchSourceJournals(query, searchParams.get("limit")));
+  } catch (error) {
+    return ajeErrorResponse(error);
   }
-
-  const springResponse = await proxySpring(buildSpringSourceJournalSearchPath(searchParams), {
-    method: "GET",
-  });
-
-  if (springResponse.ok) {
-    return springResponse;
-  }
-
-  if (springResponse.status === 401 || springResponse.status === 403) {
-    return springResponse;
-  }
-
-  const errorBody = await springResponse.json().catch(() => null) as Record<string, unknown> | null;
-  const detail = typeof errorBody?.message === "string"
-    ? errorBody.message
-    : `Spring search responded with HTTP ${springResponse.status}`;
-
-  return NextResponse.json(
-    {
-      message: "Failed to search source journal entries",
-      detail,
-    },
-    { status: 502 },
-  );
 }

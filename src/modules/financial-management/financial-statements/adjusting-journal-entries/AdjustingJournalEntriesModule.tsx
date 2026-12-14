@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { useJournalSourceRecord, JournalSourceFeedback } from "@/modules/financial-management/financial-statements/journal-entry/components/JournalSourceRecord";
+import { useJournalSourceRecord, JournalSourceFeedback } from "./components/JournalSourceRecord";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { ChevronsLeft, ChevronsRight } from "lucide-react";
