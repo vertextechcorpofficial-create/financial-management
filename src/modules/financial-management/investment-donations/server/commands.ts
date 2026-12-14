@@ -54,6 +54,12 @@ const knownBusinessFailureMessage = (kind: unknown, error: unknown) => {
   const raw = error instanceof Error ? error.message : String(error ?? "");
   const remaining = kind === "giving" && raw.match(/^Only ([\d.]+) units remain in the selected lot for (\d{4}-\d{2}-\d{2})\.$/);
   if (remaining) return `Only ${remaining[1]} units are available in this lot on ${remaining[2]}. Choose fewer units or another lot.`;
+  if (kind === "reconciliation" && /Invalid reconciliation values\./i.test(raw)) {
+    const keys = [...raw.matchAll(/statement\.notes\.([^:;]+): Too big/gi)].map(match => match[1]);
+    return keys.length
+      ? `Shorten the notes for ${keys.join(", ")}. Each reconciliation note must be 500 characters or fewer.`
+      : "Shorten the reconciliation notes. Each note must be 500 characters or fewer, then save the draft again.";
+  }
   if (/This month is closed/i.test(raw)) return "The selected date is in a closed month. Choose a date in an open month.";
   return undefined;
 };

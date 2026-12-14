@@ -191,7 +191,12 @@ function VarianceReason({ index, note, required }: { index: number; note: string
   const storedReason = varianceReasons.find(reason => note.startsWith(`${reason}:`)) ?? "";
   const [reason, setReason] = useState(storedReason);
   const [text, setText] = useState(storedReason ? note.slice(storedReason.length + 1).trim() : note);
-  return <div className="min-w-56 space-y-2"><label className="grid gap-1 text-xs">Reason<select required={required} className="min-h-9 w-full rounded-md border bg-background px-2" value={reason} onChange={event => setReason(event.target.value)}><option value="">Select reason</option>{varianceReasons.map(value => <option key={value}>{value}</option>)}</select></label><label className="grid gap-1 text-xs">Note ({text.length}/250)<Input value={text} maxLength={250} required={required && ["Other", "Error to correct"].includes(reason)} onChange={event => setText(event.target.value)} /></label><input type="hidden" name={`note-${index}`} value={reason ? `${reason}: ${text}` : text} /></div>;
+  const setReasonAndFitNote = (nextReason: string) => {
+    setReason(nextReason);
+    const maxText = Math.max(0, 500 - (nextReason ? nextReason.length + 2 : 0));
+    setText(current => current.slice(0, Math.min(250, maxText)));
+  };
+  return <div className="min-w-56 space-y-2"><label className="grid gap-1 text-xs">Reason<select required={required} className="min-h-9 w-full rounded-md border bg-background px-2" value={reason} onChange={event => setReasonAndFitNote(event.target.value)}><option value="">Select reason</option>{varianceReasons.map(value => <option key={value}>{value}</option>)}</select></label><label className="grid gap-1 text-xs">Note ({text.length}/250)<Input value={text} maxLength={250} required={required && ["Other", "Error to correct"].includes(reason)} onChange={event => setText(event.target.value)} /></label><input type="hidden" name={`note-${index}`} value={reason ? `${reason}: ${text}` : text} /></div>;
 }
 
 export default function InvestmentDonationsModule({ workspace, canPost, canReverse, journal, registers, reconciliations, reconciliationRole, actor, actorName = "", donationDocuments, annualReviews, annualHistory, recentEntries, projectionNotice, annualEvidence, attention, evaluatedAt, masterEvents = [], auditEvents = [] }: {
