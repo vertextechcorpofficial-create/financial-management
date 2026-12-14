@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ChevronDown, Copy, Loader2, Plus, Save, Send, Trash2 } from "lucide-react";
+import { Check, ChevronDown, ChevronsUpDown, Copy, Loader2, Plus, Save, Send, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { v4 as generateUuid } from "uuid";
 import { Badge } from "@/components/ui/badge";
@@ -10,6 +10,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { AjeSearchableSelect } from "./AjeSearchableSelect";
 import { AjeDataFreshness, AjeRetryAlert } from "./AjeDataFreshness";
@@ -69,13 +71,18 @@ export function AjeEntryEditor({ initialEntry, seed, readOnly, hideTitle = false
   const [summaryFocusRequest, setSummaryFocusRequest] = React.useState(0);
   const [checklistOpen, setChecklistOpen] = React.useState(false);
   const [sourcePickerOpen, setSourcePickerOpen] = React.useState(false);
-  const sourceSearchRef = React.useRef<HTMLInputElement>(null);
+  const [sourceComboOpen, setSourceComboOpen] = React.useState(false);
+  const sourceComboTriggerRef = React.useRef<HTMLButtonElement>(null);
   const sourcePickerTriggerRef = React.useRef<HTMLButtonElement>(null);
-  const sourceResultTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const sourceResultTriggerRef = React.useRef<HTMLElement | null>(null);
   const sourceRequestInFlight = React.useRef(false);
+  const sourceSearchSeq = React.useRef(0);
+  const sourceSearchTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const [sourceSearch, setSourceSearch] = React.useState("");
   const [sources, setSources] = React.useState<AdjustingEntrySourceJournalSummary[]>([]);
-  const [sourceSearched, setSourceSearched] = React.useState(false);
+  const [sourcePage, setSourcePage] = React.useState(0);
+  const [sourceHasMore, setSourceHasMore] = React.useState(false);
+  const [sourceLoadingMore, setSourceLoadingMore] = React.useState(false);
   const [pendingSource, setPendingSource] = React.useState<AdjustingEntrySourceJournal | null>(null);
   const [selectedSource, setSelectedSource] = React.useState<AdjustingEntrySourceJournal | null>(null);
   const [sourceLoadError, setSourceLoadError] = React.useState("");
@@ -181,8 +188,8 @@ export function AjeEntryEditor({ initialEntry, seed, readOnly, hideTitle = false
 
   React.useEffect(() => {
     if (sourcePickerOpen) {
-      sourceSearchRef.current?.scrollIntoView({ block: "center" });
-      sourceSearchRef.current?.focus({ preventScroll: true });
+      sourceComboTriggerRef.current?.scrollIntoView({ block: "center" });
+      sourceComboTriggerRef.current?.focus({ preventScroll: true });
     }
   }, [sourcePickerOpen]);
 
@@ -222,6 +229,7 @@ export function AjeEntryEditor({ initialEntry, seed, readOnly, hideTitle = false
     return () => { active = false; };
   }, [entry?.id,attachmentsRevision]);
   React.useEffect(() => () => {
+    if (sourceSearchTimer.current) clearTimeout(sourceSearchTimer.current);
     for (const url of selectedFilePreviewUrlsRef.current.values()) URL.revokeObjectURL(url);
     selectedFilePreviewUrlsRef.current.clear();
   }, []);
@@ -343,15 +351,44 @@ export function AjeEntryEditor({ initialEntry, seed, readOnly, hideTitle = false
     setForm(current => ({ ...current, details: nextDetails }));
     toast.success(`Pasted ${rows.length} journal ${rows.length === 1 ? "line" : "lines"}.`);
   }
-  async function searchSources() {
-    const query = sourceSearch.trim();
-    if (frozen || reversal || busy || sourceRequestInFlight.current || query.length < 2) return;
-    sourceRequestInFlight.current = true;
-    setSources([]); setSourceSearched(false);
+  async function runSourceSearch(query: string, page: number, append: boolean) {
+    const seq = ++sourceSearchSeq.current;
     setSourceBusy(true); setError(""); setSourceLoadError("");
-    try { setSources(await api.searchSourceJournalEntries(query)); setSourceSearched(true); }
-    catch (e) { setError(e instanceof Error ? e.message : "Unable to search original journals"); }
-    finally { sourceRequestInFlight.current = false; setSourceBusy(false); }
+    try {
+      const results = await api.searchSourceJournalEntries(query, 10, page);
+      if (seq !== sourceSearchSeq.current) return;
+      setSources(current => append ? [...current, ...results.filter(result => !current.some(existing => existing.jeNo === result.jeNo))] : results);
+      setSourceHasMore(results.length === 10);
+      setSourcePage(page);
+    } catch (e) { if (seq === sourceSearchSeq.current) setError(e instanceof Error ? e.message : "Unable to search original journals"); }
+    finally { if (seq === sourceSearchSeq.current) { setSourceBusy(false); setSourceLoadingMore(false); } }
+  }
+  function handleSourceSearchChange(value: string) {
+    sourceSearchSeq.current += 1;
+    setSourceSearch(value); setSources([]); setSourceHasMore(false); setSourcePage(0);
+    if (sourceSearchTimer.current) clearTimeout(sourceSearchTimer.current);
+    const query = value.trim();
+    if (query.length === 1) return;
+    if (query.length === 0) { void runSourceSearch("", 0, false); return; }
+    sourceSearchTimer.current = setTimeout(() => { void runSourceSearch(query, 0, false); }, 300);
+  }
+  function handleSourceComboOpenChange(open: boolean) {
+    setSourceComboOpen(open);
+    if (!open) {
+      if (sourceSearchTimer.current) clearTimeout(sourceSearchTimer.current);
+      return;
+    }
+    if (!sourceSearch.trim() && sources.length === 0 && !sourceBusy) void runSourceSearch("", 0, false);
+  }
+  function loadMoreSources() {
+    if (sourceBusy || !sourceHasMore) return;
+    setSourceLoadingMore(true);
+    void runSourceSearch(sourceSearch.trim(), sourcePage + 1, true);
+  }
+  function resetSourceSearch() {
+    if (sourceSearchTimer.current) clearTimeout(sourceSearchTimer.current);
+    sourceSearchSeq.current += 1;
+    setSources([]); setSourceSearch(""); setSourceHasMore(false); setSourcePage(0); setSourceLoadingMore(false); setSourceComboOpen(false);
   }
   function closeSourcePicker() {
     setSourcePickerOpen(false);
@@ -363,11 +400,13 @@ export function AjeEntryEditor({ initialEntry, seed, readOnly, hideTitle = false
       description: `Adjustment for ${source.jeNo}: ${source.description || ""}`,
       details: source.details.map(d => line({ ...d, departmentId: d.departmentId ?? null })) }));
     setPendingSource(null);
-    setSources([]); setSourceSearch(""); setSourceSearched(false);
+    resetSourceSearch();
     closeSourcePicker();
   }
-  async function requestSourceSelection(jeNo: string, trigger: HTMLButtonElement) {
+  async function requestSourceSelection(jeNo: string, trigger: HTMLElement | null) {
     if (frozen || reversal || busy || sourceRequestInFlight.current) return;
+    if (sourceSearchTimer.current) clearTimeout(sourceSearchTimer.current);
+    sourceSearchSeq.current += 1;
     sourceRequestInFlight.current = true;
     sourceResultTriggerRef.current = trigger;
     setSourceBusy(true); setError(""); setSourceLoadError("");
@@ -375,7 +414,7 @@ export function AjeEntryEditor({ initialEntry, seed, readOnly, hideTitle = false
       const source = await api.sourceJournalEntry(jeNo);
       if (source.jeNo === form.sourceJeNo) {
         setSelectedSource(source);
-        setSources([]); setSourceSearch(""); setSourceSearched(false);
+        resetSourceSearch();
         closeSourcePicker();
       } else if (hasSourceReplacementContent(form)) setPendingSource(source);
       else applySource(source);
@@ -383,7 +422,7 @@ export function AjeEntryEditor({ initialEntry, seed, readOnly, hideTitle = false
     finally { sourceRequestInFlight.current = false; setSourceBusy(false); }
   }
   function clearSource() {
-    setSelectedSource(null); setSourceLoadError(""); setSources([]); setSourceSearch(""); setSourceSearched(false);
+    setSelectedSource(null); setSourceLoadError(""); resetSourceSearch();
     setForm(current => ({ ...current, sourceJeNo: "" }));
     closeSourcePicker();
   }
@@ -491,11 +530,34 @@ export function AjeEntryEditor({ initialEntry, seed, readOnly, hideTitle = false
               {form.sourceJeNo && <Button type="button" variant="ghost" size="sm" disabled={busy || sourceBusy} onClick={clearSource}>Clear source</Button>}
             </div>
             <CollapsibleContent className="min-w-0 space-y-2">
-              <p id="aje-source-search-hint" className="text-xs text-muted-foreground">Enter at least 2 characters of a journal number or reference.</p>
-              <div className="flex min-w-0 flex-wrap gap-2"><Input ref={sourceSearchRef} aria-label="Search original journal" aria-describedby="aje-source-search-hint" className="min-w-0 flex-1 basis-48" value={sourceSearch} onChange={e => {setSourceSearch(e.target.value);setSources([]);setSourceSearched(false);}} onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void searchSources(); } }} placeholder="Journal number or reference" disabled={busy || sourceBusy} /><Button type="button" variant="outline" className="shrink-0" disabled={busy || sourceBusy || sourceSearch.trim().length < 2} onClick={() => void searchSources()}>{sourceBusy && <Loader2 aria-hidden="true" className="mr-2 size-4 animate-spin" />}Search</Button></div>
-              {sourceBusy && <p role="status" className="text-xs text-muted-foreground">Loading original journals…</p>}
-              {sources.length > 0 && <div className="max-h-52 overflow-auto rounded-md border" role="listbox" aria-label="Source journal results">{sources.map(source => <button type="button" key={source.jeNo} className="block w-full border-b p-2 text-left text-sm last:border-b-0 hover:bg-muted" disabled={sourceBusy} onClick={e => void requestSourceSelection(source.jeNo, e.currentTarget)}><span className="flex flex-wrap items-center gap-2"><strong>{source.jeNo}</strong>{source.status && <Badge variant="outline">{source.status}</Badge>}<span className="text-xs text-muted-foreground">{source.sourceModule || "Journal"} · {formatDate(source.transactionDate)}</span></span><span className="mt-1 block text-xs text-muted-foreground">{source.transactionRef || "No reference"}{source.description ? ` · ${source.description}` : ""}</span></button>)}</div>}
-              {sourceSearched && sources.length === 0 && <p role="status" className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">No eligible source journals matched that search. Try a journal number or reference.</p>}
+              <p id="aje-source-search-hint" className="text-xs text-muted-foreground">Browse recent journals, or type at least 2 characters of a journal number or reference to filter. Load more to see older results.</p>
+              <Popover open={sourceComboOpen} onOpenChange={handleSourceComboOpenChange}>
+                <PopoverTrigger asChild>
+                  <Button ref={sourceComboTriggerRef} type="button" variant="outline" role="combobox" aria-expanded={sourceComboOpen} aria-label="Original journal" aria-describedby="aje-source-search-hint" className="w-full justify-between" disabled={busy || sourceBusy}>
+                    <span className="truncate">{form.sourceJeNo || "Search original journal…"}</span>
+                    {sourceBusy ? <Loader2 aria-hidden="true" className="ml-2 size-4 shrink-0 animate-spin" /> : <ChevronsUpDown aria-hidden="true" className="ml-2 size-4 shrink-0 opacity-50" />}
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
+                  <Command shouldFilter={false}>
+                    <CommandInput placeholder="Journal number or reference" value={sourceSearch} onValueChange={handleSourceSearchChange} />
+                    <CommandList className="max-h-72 overscroll-contain" onWheel={event => event.stopPropagation()} onTouchMove={event => event.stopPropagation()}>
+                      <CommandEmpty>{sourceBusy && sources.length === 0 ? "Searching original journals…" : sourceSearch.trim().length === 1 ? "Enter at least 2 characters to search, or clear the search to browse recent journals." : sourceSearch.trim().length === 0 ? "No eligible source journals available." : "No eligible source journals matched that search."}</CommandEmpty>
+                      <CommandGroup>
+                        {sources.map(source => <CommandItem key={source.jeNo} value={`${source.jeNo} ${source.transactionRef || ""} ${source.description || ""}`} disabled={sourceBusy} onSelect={() => { setSourceComboOpen(false); void requestSourceSelection(source.jeNo, sourceComboTriggerRef.current); }}>
+                          <Check aria-hidden="true" className={`mr-2 size-4 shrink-0 ${form.sourceJeNo === source.jeNo ? "opacity-100" : "opacity-0"}`} />
+                          <span className="min-w-0">
+                            <span className="flex flex-wrap items-center gap-2"><strong>{source.jeNo}</strong>{source.status && <Badge variant="outline">{source.status}</Badge>}<span className="text-xs text-muted-foreground">{source.sourceModule || "Journal"} · {formatDate(source.transactionDate)}</span></span>
+                            <span className="mt-0.5 block truncate text-xs text-muted-foreground">{source.transactionRef || "No reference"}{source.description ? ` · ${source.description}` : ""}</span>
+                          </span>
+                        </CommandItem>)}
+                      </CommandGroup>
+                      {sourceHasMore && <div className="border-t p-2"><Button type="button" variant="outline" size="sm" className="w-full" disabled={sourceBusy} onClick={loadMoreSources}>{sourceLoadingMore ? <Loader2 aria-hidden="true" className="mr-2 size-4 animate-spin" /> : null}{sourceLoadingMore ? "Loading more…" : "Load more"}</Button></div>}
+                    </CommandList>
+                  </Command>
+                </PopoverContent>
+              </Popover>
+              {sourceBusy && sources.length === 0 && <p role="status" className="text-xs text-muted-foreground">Loading original journals…</p>}
             </CollapsibleContent>
           </Collapsible> : <div className="flex flex-wrap items-center gap-2">{form.sourceJeNo ? <Badge variant="outline">{form.sourceJeNo}</Badge> : <span className="text-sm text-muted-foreground">None selected</span>}</div>}
           {sourceLoadError && <p role="alert" className="text-xs text-destructive">{sourceLoadError}</p>}

@@ -866,16 +866,22 @@ export async function getSourceJournal(jeNo: string): Promise<AdjustingEntrySour
   return (await loadSourceJournal(jeNo)).dto;
 }
 
-export async function searchSourceJournals(query: string, limitRaw: string | null) {
+export async function searchSourceJournals(query: string, limitRaw: string | null, pageRaw?: string | null) {
   const q = query.trim();
-  if (q.length < 2) return [];
+  if (q.length === 1) return [];
   let limit = 10;
   if (limitRaw !== null && limitRaw !== "") {
     const parsed = Number(limitRaw);
     if (Number.isFinite(parsed)) limit = Math.trunc(parsed);
   }
   limit = Math.max(1, Math.min(25, limit));
-  return searchGlSummaries(q, limit);
+  let page = 0;
+  if (pageRaw !== null && pageRaw !== undefined && pageRaw !== "") {
+    const parsed = Number(pageRaw);
+    if (Number.isFinite(parsed)) page = Math.trunc(parsed);
+  }
+  page = Math.max(0, page);
+  return searchGlSummaries(q, limit, page * limit);
 }
 
 function normalizeJeList(input: unknown): string[] {

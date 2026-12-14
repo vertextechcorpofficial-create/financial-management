@@ -13,10 +13,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { consignmentRequestId } from "@/modules/financial-management/consignment/utils/request-id";
 import { date, dateTime, peso } from "@/modules/financial-management/cooperative/members/format";
 import { RequestCapacity } from "./RequestCapacity";
+import { EvidencePreview } from "../EvidencePreviewDialog";
+import { documentMeta } from "../document-format";
 import { RequestApiError, staffRequestApi } from "./request-api";
 import { canCancelRequest } from "./request-rules";
 import {
-  applicationTypes, requestDecisionLabels, requestStatusLabels, requestStatusTone,
+  applicationTypes, documentKinds, requestDecisionLabels, requestStatusLabels, requestStatusTone,
   type DocumentKind, type LoanRequest, type RequestStatus,
 } from "./types-requests";
 
@@ -53,7 +55,7 @@ const nextStep: Record<RequestStatus, string> = {
   AGENCY_DECLINED: "The agency did not approve the loan.",
 };
 
-export function RequestStatusSummary({ record, reason }: { record: LoanRequest; reason?: string | null }) {
+export function RequestStatusSummary({ record, reason, nextStepOverride }: { record: LoanRequest; reason?: string | null; nextStepOverride?: string }) {
   const current = requestStage[record.status] ?? -1;
   const terminal = terminalStatuses.includes(record.status);
   const latestReason = reason ?? [...record.decisionHistory].reverse()
@@ -74,7 +76,7 @@ export function RequestStatusSummary({ record, reason }: { record: LoanRequest; 
         {stage.label}
       </li>)}
     </ol>}
-    <p className="text-sm text-muted-foreground">{nextStep[record.status]}</p>
+    <p className="text-sm text-muted-foreground">{nextStepOverride ?? nextStep[record.status]}</p>
     {latestReason && (terminal || record.status === "RETURNED") && <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm">
       <p className="font-medium">{record.status === "RETURNED" ? "Return reason" : "Decision reason"}</p>
       <p className="whitespace-pre-wrap break-words">{latestReason}</p>
@@ -103,8 +105,10 @@ export function RequestDetails({ record, documentHref }: { record: LoanRequest; 
         <p className="text-sm text-muted-foreground">Assessment unavailable.</p>}
     </RequestSection>
     {record.documents.length > 0 && <RequestSection title="Documents">
-      <ul className="space-y-1 text-sm">{record.documents.map(document => <li key={document.id}>
-        <a className="break-words text-primary underline" href={documentHref(document.kind)}>{document.name}</a>
+      <ul className="divide-y text-sm">{record.documents.map(document => <li key={document.id} className="space-y-0.5 py-2 first:pt-0 last:pb-0">
+        <p className="font-medium">{documentKinds[document.kind]}</p>
+        <EvidencePreview name={document.name} url={documentHref(document.kind)}
+          kindLabel={documentKinds[document.kind]} meta={documentMeta(document.name, document.size)} />
       </li>)}</ul>
     </RequestSection>}
     <RequestDecisionHistory items={record.decisionHistory} />

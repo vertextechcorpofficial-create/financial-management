@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
@@ -374,10 +375,11 @@ export function LoanVerificationModule() {
         onChange={event => changeStatus(event.target.value as VerificationStatus)}>
         {verificationStatuses.map(item => <option value={item} key={item}>{requestStatusLabels[item]}</option>)}
       </NativeSelect>
-      <NativeSelect aria-label="Filter verification by agency" value={agency} onChange={event => changeFilter(() => setAgency(event.target.value))}>
-        <option value="">All agencies</option>
-        {agencies?.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </NativeSelect>
+      <SearchableSelect ariaLabel="Filter verification by agency" placeholder="All agencies" className="w-64"
+        value={agency}
+        options={[{ value: "", label: "All agencies" },
+          ...(agencies?.data ?? []).map(item => ({ value: String(item.id), label: item.name }))]}
+        onValueChange={value => changeFilter(() => setAgency(value))} />
       <label className="flex items-center gap-2 self-center text-sm">
         <Checkbox checked={overdue} onCheckedChange={value => changeFilter(() => setOverdue(value === true))} /> Overdue only
       </label>

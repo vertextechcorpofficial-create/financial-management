@@ -26,6 +26,8 @@ export interface SearchableSelectProps {
     placeholder?: string;
     disabled?: boolean;
     className?: string;
+    id?: string;
+    ariaLabel?: string;
 }
 
 export function SearchableSelect({
@@ -35,6 +37,8 @@ export function SearchableSelect({
     placeholder = "Select option...",
     disabled = false,
     className,
+    id,
+    ariaLabel,
 }: SearchableSelectProps) {
     const [open, setOpen] = React.useState(false);
 
@@ -47,6 +51,8 @@ export function SearchableSelect({
         <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger asChild>
                 <Button
+                    id={id}
+                    aria-label={ariaLabel}
                     variant="outline"
                     role="combobox"
                     aria-expanded={open}

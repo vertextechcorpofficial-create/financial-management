@@ -95,6 +95,7 @@ async function enrollmentSummary(agency: number | undefined): Promise<Enrollment
     _and: [{
       _or: [
         { status: { _eq: "APPROVED" }, requested_at: { _nnull: true } },
+        { status: { _eq: "APPROVED" }, enrollment: { _nnull: true } },
         { status: { _eq: "AGENCY_DECLINED" }, requested_at: { _nnull: true } },
         { status: { _in: enrollmentWorkflowStatuses }, enrollment: { _nnull: true } },
       ],
@@ -158,6 +159,7 @@ export async function listEnrollmentRecords(params: URLSearchParams) {
     _and: [
       { _or: [
         { status: { _eq: "APPROVED" }, requested_at: { _nnull: true } },
+        { status: { _eq: "APPROVED" }, enrollment: { _nnull: true } },
         { status: { _eq: "AGENCY_DECLINED" }, requested_at: { _nnull: true } },
         { status: { _in: enrollmentWorkflowStatuses }, enrollment: { _nnull: true } },
       ] },
@@ -213,15 +215,20 @@ async function readEnrollmentRecord(id: number): Promise<EnrollmentRecord> {
   const [row] = await rows(GOVERNMENT_LOAN_REQUESTS, detailRow, Object.keys(detailRow.shape).join(","), {
     id: { _eq: id }, status: { _in: enrollmentStatuses },
   }, 1);
-  if (!row || (workflowStatus.safeParse(row.status).success ? !row.enrollment : !row.requested_at)) {
-    throw new LoanRequestError(404, "Loan enrollment could not be found.");
-  }
+  if (!row) throw new LoanRequestError(404, "Loan enrollment could not be found.");
+  const staged = workflowStatus.safeParse(row.status).success;
+  const usable = row.status === "APPROVED"
+    ? Boolean(row.enrollment || row.requested_at)
+    : staged ? Boolean(row.enrollment) : Boolean(row.requested_at);
+  if (!usable) throw new LoanRequestError(404, "Loan enrollment could not be found.");
   return row;
 }
 
 export async function readStagedEnrollment(id: number) {
   const row = await readEnrollmentRecord(id);
-  if (!row.enrollment || !workflowStatus.safeParse(row.status).success) throw new LoanRequestError(404, "Loan enrollment could not be found.");
+  if (!row.enrollment || !(row.status === "APPROVED" || workflowStatus.safeParse(row.status).success)) {
+    throw new LoanRequestError(404, "Loan enrollment could not be found.");
+  }
   return { ...row, enrollment: row.enrollment };
 }
 
@@ -313,7 +320,7 @@ export async function checkLiveEnrollmentReference(row: Awaited<ReturnType<typeo
 
 type Command = ReturnType<typeof loanCommand>;
 type Receipt = Awaited<ReturnType<typeof commitRequestRevision>>;
-const resultStatus = z.object({ status: z.enum(["ENROLLED", "AGENCY_DECLINED"]) });
+const resultStatus = z.object({ status: z.enum(["APPROVED", "ENROLLED", "AGENCY_DECLINED"]) });
 function outcome(receipt: Receipt): EnrollmentOutcome {
   return { id: receipt.request_id, revision: receipt.revision, status: resultStatus.parse(receipt.after_values).status };
 }
@@ -420,14 +427,21 @@ export async function saveLoanEnrollment(body: unknown, key: string | null, acto
     : { path: "approved" as const, id, ...parseInput(approvedInput, body) };
   const command = loanCommand(key, { operation: "enroll", ...input }, actor, id);
   return runOutcome(command, async () => {
-    const current = input.path === "approved" ? await approvedRequest(input.id, input.expectedRevision) : null;
+    const expectedRevision = input.path === "approved" ? input.expectedRevision : null;
+    const current = input.path === "approved" ? await readRequest(input.id) : null;
+    if (current && (current.status !== "APPROVED" || current.revision !== expectedRevision)) {
+      throw new LoanRequestError(409, "This request is no longer approved and awaiting an agency outcome. Reload it to see its current status.");
+    }
     const selection = input.path === "existing" ? input.form : current!.form;
     const form = input.form;
+    const existing = input.path === "approved" ? await readEnrollmentRecord(input.id).catch(() => null) : null;
+    const origin = input.path === "approved" ? existing?.enrollment?.origin ?? "REQUEST"
+      : input.form.transfer ? "TRANSFER" : "EXISTING";
     if (current?.form.applicationType === "RENEWAL" && !form.priorLoanId) {
       throw new LoanRequestError(422, "Choose the prior loan for this renewal.", { priorLoanId: "Choose an active prior loan." });
     }
     const { employee, agency, reference, unusual, pending, match, review } = await validateEnrollment(form, selection,
-      input.path === "approved" ? "REQUEST" : input.form.transfer ? "TRANSFER" : "EXISTING", id);
+      origin, id);
     if (input.path === "existing" && input.previewToken && input.previewToken !== review.token) {
       throw new LoanRequestError(409, "The loan details or Payroll match changed. Review the enrollment again.");
     }
@@ -437,22 +451,44 @@ export async function saveLoanEnrollment(body: unknown, key: string | null, acto
       agencyReference: form.agencyReference, originalPrincipal: form.originalPrincipal, monthlyAmortization: form.monthlyAmortization,
       installmentCount: form.installmentCount, installmentsPaid: form.installmentsPaid, firstDeductionMonth: form.firstDeductionMonth,
       priorLoanId: form.priorLoanId, referenceConfirmed: unusual && form.referenceConfirmed,
-      origin: input.path === "approved" ? "REQUEST" : input.form.transfer ? "TRANSFER" : "EXISTING",
+      origin,
       externalReferenceCheck: pending ? "NEEDS_SOURCE" : "VERIFIED",
       encodedBy: { id: actor.actorId, name: actor.actorName }, encodedAt: now,
       ...(match.loanId ? { payrollLoanId: match.loanId, payrollWarnings: match.warnings } : {}),
     };
-    const state = enrollmentState(enrollment);
+    const state = { ...enrollmentState(enrollment), status: "APPROVED" as const };
     const initial = current ? {} : standaloneEnrollmentValues({ id: employee.user_id, name: employeeName(employee) }, agency, selection.program, actor, now);
     try {
-      return await commitRequestRevision(command, "REQUEST_ENROLLED", current, { ...initial, ...state },
-        current ? { status: "APPROVED" } : null, { status: "ENROLLED", enrollment }, now);
+      return await commitRequestRevision(command, "ENROLLMENT_SAVED", current, { ...initial, ...state },
+        current ? { status: "APPROVED" } : null, { status: "APPROVED", enrollment }, now);
     } catch (error) {
       if (error instanceof LoanRequestError && error.status === 409 && await referenceReserved(reference, id)) {
         throw duplicateReference();
       }
       throw error;
     }
+  });
+}
+
+const submitInput = z.strictObject({ expectedRevision: z.number().int().positive() });
+
+export async function submitLoanEnrollment(body: unknown, key: string | null, actor: AgencyActor, id: number) {
+  const input = parseInput(submitInput, body);
+  const command = loanCommand(key, { operation: "submit-enrollment", expectedRevision: input.expectedRevision }, actor, id);
+  return runOutcome(command, async () => {
+    const row = await readStagedEnrollment(id);
+    if (row.status !== "APPROVED" || row.revision !== input.expectedRevision) {
+      throw new LoanRequestError(409, "Reload the enrollment before submitting it.");
+    }
+    const required = requiredEnrollmentEvidence(row.enrollment, row.form.applicationType === "RENEWAL");
+    const onFile = new Set((await readRequestDocuments(id)).map(document => document.kind));
+    const missing = required.filter(kind => !onFile.has(kind));
+    if (missing.length) {
+      throw new LoanRequestError(422,
+        `Attach the required evidence before submitting: ${missing.map(kind => enrollmentEvidenceKinds[kind]).join(", ")}.`);
+    }
+    return commitRequestRevision(command, "REQUEST_ENROLLED", row, { status: "ENROLLED" },
+      { status: "APPROVED" }, { status: "ENROLLED", enrollment: row.enrollment }, new Date().toISOString());
   });
 }
 

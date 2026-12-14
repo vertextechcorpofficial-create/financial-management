@@ -19,6 +19,7 @@ import { applicationPageSizes, requestStatusLabels, type AgencyChoice, type Empl
 import { getEnrollment, listEnrollments } from "./api";
 import { EnrollmentDetails } from "./EnrollmentDetails";
 import { EnrollmentEvidenceEditor } from "./EnrollmentEvidenceEditor";
+import { EnrollmentSubmitPanel } from "./EnrollmentSubmitPanel";
 import { deductionMonthLabel } from "./rules";
 import { enrollmentSorts, type EnrollmentDetail, type EnrollmentListItem, type EnrollmentPage, type EnrollmentSort } from "./types";
 
@@ -32,7 +33,7 @@ type Loaded = { key: string; data?: EnrollmentPage; error?: string };
 
 const initialFilters: Filters = { q: "", agency: "", status: "" };
 const enrollmentStatusOptions = [
-  ["APPROVED", "Approved · awaiting agency"], ["ENROLLED", "For verification"], ["RETURNED", "Returned for correction"],
+  ["APPROVED", "Approved / draft enrollment"], ["ENROLLED", "For verification"], ["RETURNED", "Returned for correction"],
   ["VERIFIED", "Verified · awaiting activation"], ["ACTIVATING", "Activation pending"], ["ACTIVE", "Active"],
   ["AGENCY_DECLINED", "Not approved by agency"],
 ] as const;
@@ -105,6 +106,7 @@ export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { trans
   const [selected, setSelected] = useState<number | "new" | null>(transferEmployee ? "new" : null);
   const [initialTransfer, setInitialTransfer] = useState(transferEmployee);
   const [correcting, setCorrecting] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [filters, setFilters] = useState<Filters>(seed.filters);
   const [sort, setSort] = useState<EnrollmentSort>(seed.sort);
   const [direction, setDirection] = useState<Direction>(seed.direction);
@@ -119,7 +121,10 @@ export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { trans
   const [detail, setDetail] = useState<{ key: string; data?: EnrollmentDetail; error?: string }>();
   const [agencies, setAgencies] = useState<{ items: AgencyChoice[]; error?: string }>({ items: [] });
   const detailKey = selected + ":" + detailAttempt;
-  const record = detail?.key === detailKey ? detail : undefined;
+  const currentDetail = detail?.key === detailKey ? detail : undefined;
+  const retainedDetail = detail?.data && selected !== null && detail.key.startsWith(`${selected}:`) ? detail : undefined;
+  const record = currentDetail ?? retainedDetail;
+  const refreshingDetail = Boolean(retainedDetail) && !currentDetail;
   const query = new URLSearchParams({
     q: filters.q.trim(), page: String(page), sort, direction, size: String(size),
     ...(filters.status ? { status: filters.status } : {}), ...(filters.agency ? { agency: filters.agency } : {}),
@@ -213,29 +218,38 @@ export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { trans
 
   if (selected !== null) {
     const value = record?.data;
-    if (selected === "new" || value?.status === "APPROVED" || value?.status === "RETURNED" && correcting) return <div className="space-y-3">
+    if (selected === "new" || (value?.status === "APPROVED" && (!value.enrollment || editing)) || (value?.status === "RETURNED" && correcting)) return <div className="space-y-3">
       {agencyError}
       <EnrollmentEditor key={detailKey} record={value} transferEmployee={selected === "new" ? initialTransfer : undefined}
         agencies={agencies.items} openMonth={data?.openMonth ?? null} canOpenSetup={canOpenSetup}
-        onBack={correcting ? () => setCorrecting(false) : back} onReload={() => reloadDetail(count => count + 1)}
+        onBack={correcting ? () => setCorrecting(false) : editing ? () => setEditing(false) : back} onReload={() => reloadDetail(count => count + 1)}
         refreshMonth={refreshMonth} onSaved={result => {
           toast.success(correcting ? "Enrollment resubmitted for verification." :
-            result.status === "ENROLLED" ? "Enrollment saved for verification." : "Agency decline recorded.");
-          setCorrecting(false); setInitialTransfer(undefined); setSelected(result.id);
+            result.status === "AGENCY_DECLINED" ? "Agency decline recorded." :
+              "Enrollment saved. Submit it once the required evidence is on file.");
+          setCorrecting(false); setEditing(false); setInitialTransfer(undefined); setSelected(result.id);
           reloadDetail(count => count + 1); refreshMonth();
         }} />
     </div>;
     return <div className="space-y-3">
-      <Button type="button" variant="ghost" onClick={back}>Back to enrollment</Button>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="button" variant="ghost" onClick={back}>Back to enrollment</Button>
+        {refreshingDetail && <span role="status" aria-live="polite" className="text-xs text-muted-foreground">Refreshing…</span>}
+      </div>
       {record?.error && <LoadError message={record.error} retry={() => reloadDetail(value => value + 1)} />}
       {!record && <DetailSkeleton />}
       {value && <EnrollmentDetails record={value} documentHref={kind => requestDocumentUrl(value.id, kind)}>
         {Boolean(value.enrollment?.payrollWarnings?.length) && <ul className="list-disc pl-5 text-sm text-muted-foreground">
           {value.enrollment?.payrollWarnings?.map(warning => <li key={warning}>{warning}</li>)}
         </ul>}
-        {value.enrollment && <EnrollmentEvidenceEditor key={detailKey} record={value} onChanged={() => {
+        {value.enrollment && <EnrollmentEvidenceEditor key={String(selected)} record={value} onChanged={() => {
           reloadDetail(count => count + 1); refreshMonth();
         }} />}
+        {value.status === "APPROVED" && value.enrollment && <EnrollmentSubmitPanel record={value} onEdit={() => setEditing(true)}
+          onSubmitted={() => { reloadDetail(count => count + 1); refreshMonth(); }} />}
+        {value.status === "ENROLLED" && <p role="status" className="rounded-md border bg-muted/20 p-3 text-sm text-muted-foreground">
+          Submitted for verification. A verifier with Loan Approval access will verify this enrollment before Payroll deductions start.
+        </p>}
         {value.status === "RETURNED" && <Button type="button" onClick={() => setCorrecting(true)}>Correct and resubmit</Button>}
       </EnrollmentDetails>}
     </div>;
@@ -312,7 +326,7 @@ export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { trans
             <TableCell className="text-right tabular-nums">{item.enrollment ? peso(item.enrollment.monthlyAmortization) : "—"}</TableCell>
             <TableCell>{item.enrollment ? deductionMonthLabel(item.enrollment.firstDeductionMonth) : "—"}</TableCell>
             <TableCell><EvidenceCell item={item} /></TableCell>
-            <TableCell><StatusChip status={item.status} label={item.status === "APPROVED" ? "Approved · awaiting agency" : requestStatusLabels[item.status]} /></TableCell>
+            <TableCell><StatusChip status={item.status} label={item.status === "APPROVED" ? (item.evidenceSummary ? "Draft enrollment" : "Approved · awaiting agency") : requestStatusLabels[item.status]} /></TableCell>
           </TableRow>)}
           {!firstLoad && data && !data.items.length && <TableRow><TableCell colSpan={8} className="p-0">
             <EmptyState icon={SearchX} title="No enrollments match" description="Try a different search, agency, or status."

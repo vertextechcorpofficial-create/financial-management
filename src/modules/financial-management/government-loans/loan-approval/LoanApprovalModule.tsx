@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
@@ -370,11 +371,11 @@ export function LoanApprovalModule() {
       <div className="flex flex-wrap items-center gap-3">
         <Input aria-label="Search requests" placeholder="Employee or request no." className="max-w-xs" value={search} maxLength={120}
           onChange={event => changeFilter(() => setSearch(event.target.value))} />
-        <NativeSelect aria-label="Filter by agency" value={agency} disabled={!agencies?.data}
-          onChange={event => changeFilter(() => setAgency(event.target.value))}>
-          <option value="">All agencies</option>
-          {agencies?.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </NativeSelect>
+        <SearchableSelect ariaLabel="Filter by agency" placeholder="All agencies" className="w-64"
+          value={agency} disabled={!agencies?.data}
+          options={[{ value: "", label: "All agencies" },
+            ...(agencies?.data ?? []).map(item => ({ value: String(item.id), label: item.name }))]}
+          onValueChange={value => changeFilter(() => setAgency(value))} />
         <NativeSelect aria-label="Filter by filed checks" value={checks}
           onChange={event => changeFilter(() => setChecks(event.target.value as ChecksFilter))}>
           <option value="">All checks</option><option value="ready">Ready to approve</option><option value="review">Needs review</option>
