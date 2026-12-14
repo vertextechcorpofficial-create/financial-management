@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { MessageSquareWarning } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -60,6 +61,22 @@ function Filing({ saved }: { saved: (reference: string) => void }) {
     <label className="block text-sm">Evidence (optional)<Input name="attachment" type="file" accept=".pdf,.png,.jpg,.jpeg" /></label>
     <Button disabled={command.busy || !loaded.data.loans.length}>File dispute</Button>
   </form>;
+}
+
+export function PostingProblemDialog({ open, onOpenChange, onFiled }: {
+  open: boolean; onOpenChange: (open: boolean) => void; onFiled?: (reference: string) => void;
+}) {
+  return <Dialog open={open} onOpenChange={onOpenChange}>
+    <DialogContent className="flex max-h-[85dvh] flex-col sm:max-w-xl">
+      <DialogHeader>
+        <DialogTitle>Report a posting problem</DialogTitle>
+        <DialogDescription>Tell us which deduction or remittance does not match your agency record. You will find the dispute and our updates below.</DialogDescription>
+      </DialogHeader>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        {open && <Filing saved={reference => { onFiled?.(reference); onOpenChange(false); }} />}
+      </div>
+    </DialogContent>
+  </Dialog>;
 }
 
 function DisputeReview({ endpoint, reference, self, onSaved }: { endpoint: string; reference: string; self: boolean; onSaved: () => void }) {
@@ -128,12 +145,11 @@ function DisputeReview({ endpoint, reference, self, onSaved }: { endpoint: strin
   </div>;
 }
 
-export function PostingDisputesModule({ self = false, initialFiling = false }: { self?: boolean; initialFiling?: boolean }) {
+export function PostingDisputesModule({ self = false, initialSelected }: { self?: boolean; initialSelected?: string }) {
   const endpoint = self ? ownEndpoint : loansApi + "/disputes";
-  const [filing, setFiling] = useState(initialFiling);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState<string | undefined>(initialSelected);
   const [serverPage, setServerPage] = useState(1);
   const [localPage, setLocalPage] = useState(1);
   const [size, setSize] = useState(10);
@@ -160,13 +176,7 @@ export function PostingDisputesModule({ self = false, initialFiling = false }: {
           Employees report deductions that do not appear in their agency records. Use the deduction and remittance evidence to follow up and keep the employee updated.
         </p>
       </div>
-      {self && <Button size="sm" variant="outline" onClick={() => setFiling(value => !value)}>{filing ? "Close form" : "Report a posting problem"}</Button>}
     </header>
-
-    {filing && <Filing saved={reference => {
-      toast.success(`Dispute ${reference} filed.`);
-      setSelected(reference); setFiling(false); setServerPage(1); reload();
-    }} />}
 
     <div className="flex flex-wrap items-center gap-2">
       <Input className="w-full sm:max-w-xs" value={search} maxLength={120} placeholder="Employee, dispute, or loan…"
