@@ -26,9 +26,37 @@ import { executeLocalLedgerCommand, checkLocalLedgerCommandStatus } from "./loca
 import type { LedgerCommandStatus } from "../client-idempotency";
 import { verifyPaymentEvidence } from "./filing-evidence";
 import { projectCommittedWorkflows } from "./workflow-projection.mjs";
+import { LedgerValidationError } from "../validation-error";
 
 type CommandResult = { ok: false; message: string; state?: "unknown" | "failed" } | { ok: true; number?: number | null; revision?: number; id?: string; projection?: "complete" | "pending"; projectionMessage?: string };
 const failure = (message: string): { ok: false; message: string } => ({ ok: false, message });
+const prePostingFailureMessage = (kind: unknown) => {
+  switch (kind) {
+    case "giving":
+      return "Gift validation failed before posting. Nothing was saved. Check the gift details and try again.";
+    case "trade":
+      return "Trade validation failed before posting. Nothing was saved. Check the date, lots, and available units.";
+    default:
+      return "Validation failed before posting. Nothing was saved. Check the request and try again.";
+  }
+};
+const unconfirmedFailureMessage = (kind: unknown) => {
+  switch (kind) {
+    case "giving":
+      return "Gift status is unknown. Check the pending command and ledger activity before retrying. Do not create a replacement gift.";
+    case "trade":
+      return "Trade status is unknown. Check the pending command and ledger activity before retrying. Do not create a replacement trade.";
+    default:
+      return "Save status is unknown. Check the pending command and ledger activity before retrying.";
+  }
+};
+const knownBusinessFailureMessage = (kind: unknown, error: unknown) => {
+  const raw = error instanceof Error ? error.message : String(error ?? "");
+  const remaining = kind === "giving" && raw.match(/^Only ([\d.]+) units remain in the selected lot for (\d{4}-\d{2}-\d{2})\.$/);
+  if (remaining) return `Only ${remaining[1]} units are available in this lot on ${remaining[2]}. Choose fewer units or another lot.`;
+  if (/This month is closed/i.test(raw)) return "The selected date is in a closed month. Choose a date in an open month.";
+  return undefined;
+};
 const operation = z.object({ operation: z.enum(["cash", "reverse", "reconciliation", "period", "donation-document", "trade", "annual-review", "issue-certificate", "giving", "cgt-reconcile", "cgt-filing", "subscribe", "capital", "master", "prices"]), input: z.unknown(), commandId: z.string().uuid().optional(), expectedActor: z.number().int().positive().optional() }).strict();
 
 /** Next Server Actions enforce same-origin transport; actor/permissions are resolved per call. */
@@ -137,12 +165,14 @@ export async function executeLedgerCommand(input: unknown): Promise<CommandResul
       default: return failure("Unknown ledger command.");
     }
   } catch (error) {
-    const validation = error instanceof MasterDataError || error instanceof CommandValidationError || error instanceof StateEngineError;
+    const validation = !directusWriteStarted && (error instanceof MasterDataError || error instanceof CommandValidationError || error instanceof StateEngineError || error instanceof LedgerValidationError);
+    const knownMessage = knownBusinessFailureMessage(kind, error);
+    if (knownMessage && validation && !directusWriteStarted) return { ok: false, state: "failed", message: knownMessage };
     if (!validation && !process.env.CGL_MYSQL_URL && directusPostingAbsent && !directusWriteStarted) {
       console.error("Ledger command failed before posting", { operation: kind, commandId: request.success ? request.data.commandId : undefined, error });
-      return { ok: false, state: "failed", message: "The command failed before any posting was sent. No changes were committed. Refresh and retry." };
+      return { ok: false, state: "failed", message: prePostingFailureMessage(kind) };
     }
-    const message = validation ? error.message : "The command could not be confirmed. Retry the same command after checking your connection.";
+    const message = validation ? error.message : unconfirmedFailureMessage(kind);
     return { ok: false, message, ...(validation ? { state: "failed" as const } : (!process.env.CGL_MYSQL_URL || (request.success && request.data.commandId) ? { state: "unknown" as const } : {})) };
   }
 }

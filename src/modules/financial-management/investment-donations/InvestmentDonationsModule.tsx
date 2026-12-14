@@ -17,6 +17,7 @@ import { submitLedger } from "./ledger-api";
 import type { ReconciliationRecord } from "./server/reconciliation-access";
 import type { DonationDocument } from "./server/donation-documents";
 import { TradeForm, DonationPreview } from "./TradeForm";
+import { lotsAtDate } from "./trades";
 import { CapitalActions, type CapitalOperation } from "./CapitalActions";
 import { EntryLauncher, type EntryOption } from "./EntryLauncher";
 import { MasterData } from "./MasterData";
@@ -82,30 +83,6 @@ function StatusBadge({ status, tone }: { status: string; tone?: "success" | "war
     neutral: "border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300",
   };
   return <Badge variant="outline" className={colors[tone ?? "neutral"]}>{status}</Badge>;
-}
-
-function lotsAtDate(lots: LedgerRegisters["lots"], entries: readonly Entry[], date: string) {
-  const result = lots.filter(lot => lot.date <= date).map(lot => ({ ...lot, openQty: lot.qty, openCost: lot.cost }));
-  const byId = new Map(result.map(lot => [lot.id, lot]));
-  const sourceById = new Map(entries.map(entry => [entry.id, entry]));
-  for (const entry of [...entries].filter(row => row.date <= date).sort((a, b) => a.date.localeCompare(b.date) || a.no - b.no)) {
-    const reversing = entry.type === "reversal";
-    const source = reversing ? sourceById.get(String(entry.data.reverses)) : entry;
-    if (!source) continue;
-    const sign = reversing ? 1 : -1;
-    if (source.type === "buy" && typeof source.data.lotId === "string") {
-      const lot = byId.get(source.data.lotId);
-      if (lot && reversing) { lot.openQty = 0; lot.openCost = 0; }
-    }
-    if (!Array.isArray(source.data.consumed)) continue;
-    for (const item of source.data.consumed) {
-      const lot = byId.get(String(item.lotId));
-      if (!lot || !Number.isFinite(Number(item.qty))) continue;
-      lot.openQty = Math.max(0, lot.openQty + sign * Number(item.qty));
-      if (Number.isFinite(Number(item.cost))) lot.openCost = Math.max(0, (lot.openCost ?? 0) + sign * Number(item.cost));
-    }
-  }
-  return result;
 }
 
 const allocationStyles = {
@@ -1039,8 +1016,9 @@ export default function InvestmentDonationsModule({ workspace, canPost, canRever
              </CardContent></Card>
              <Card><CardHeader><CardTitle>Charitable deduction (not booked)</CardTitle></CardHeader><CardContent>
                <p className="mb-3 text-sm">{deduction.itemized ? "Itemized deduction; property gifts use acquisition cost." : "Optional standard deduction: no additional charitable deduction."}</p>
-               <Grid headers={["Measure", "Amount"]} rows={[["Fully deductible gifts", peso(deduction.full)], ["Gifts subject to cap (shares at cost)", peso(deduction.limited)],
-                 [`${policy.deductCap}% limit (${policy.deductCap}% of ${peso(policy.taxableIncome)} taxable income)`, peso(deduction.limit)], ["Allowed deduction", peso(deduction.deductible)], [`Estimated tax saving (${policy.marginalRate}%)`, peso(deduction.saving)]]} />
+                <Grid headers={["Measure", "Amount"]} rows={[["Fully deductible gifts", peso(deduction.full)], ["Gifts subject to cap (shares at cost)", peso(deduction.limited)],
+                  [`${policy.deductCap}% limit (${policy.deductCap}% of ${peso(policy.taxableIncome)} taxable income)`, peso(deduction.limit)], ["Allowed deduction", peso(deduction.deductible)], [`Estimated tax saving (${policy.marginalRate}%)`, peso(deduction.saving)]]} />
+                {deduction.excluded > 0 && <p className="text-sm text-muted-foreground">{deduction.excluded} gift{deduction.excluded === 1 ? "" : "s"} excluded because the recorded deduction basis is outside the supported currency range.</p>}
              </CardContent></Card>
             </Panel><Panel active={activeTab === 3}><Card><CardHeader><CardTitle>Investment and capital taxes</CardTitle></CardHeader><CardContent className="space-y-4">
              <Grid headers={["Tax", "Financial-year amount"]} rows={[

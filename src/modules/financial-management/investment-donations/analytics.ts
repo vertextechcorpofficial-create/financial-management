@@ -51,18 +51,23 @@ export function capitalSummary(entries: readonly Entry[], registers: LedgerRegis
 
 export function charitableDeduction(entries: readonly Entry[], registers: LedgerRegisters, from: string, to: string) {
   const policy = registers.policy as LedgerRegisters["policy"] & { itemizes?: string; taxableIncome?: number; deductCap?: number; marginalRate?: number };
-  let full = 0, limited = 0;
+  let full = 0, limited = 0, excluded = 0;
   const gifts = entries.filter(row => row.type === "donation" && !row.reversedBy && row.date >= from && row.date <= to);
   for (const gift of gifts) {
-    const basis = centavos(Number(gift.data.deductBasis ?? gift.data.amount));
+    const amount = Number(gift.data.deductBasis ?? gift.data.amount);
+    const basis = Number.isFinite(amount) ? Math.round(Math.abs(amount) * 100 + 1e-8) : NaN;
+    if (!Number.isSafeInteger(basis)) { excluded++; continue; }
     if (gift.data.fullDeduct === true || (gift.data.fullDeduct !== false && gift.data.exempt === true)) full += basis;
     else if (String(gift.data.donee ?? "none") !== "none" || gift.data.deductible === true) limited += basis;
   }
   const itemized = policy.itemizes !== "no" && policy.itemizes !== "osd";
-  const limit = centavos(Math.max(0, policy.taxableIncome ?? 0) * rateEffectiveOn(policy, "deductCap", to) / 100);
+  const limitAmount = Math.max(0, Number(policy.taxableIncome ?? 0)) * rateEffectiveOn(policy, "deductCap", to) / 100;
+  const limit = Number.isFinite(limitAmount) && Number.isSafeInteger(Math.round(limitAmount * 100 + 1e-8)) ? Math.round(limitAmount * 100 + 1e-8) : 0;
   const deductible = itemized ? full + Math.min(limited, limit) : 0;
+  const savingAmount = deductible / 100 * rateEffectiveOn(policy, "marginalRate", to) / 100;
+  const saving = Number.isFinite(savingAmount) && Number.isSafeInteger(Math.round(savingAmount * 100 + 1e-8)) ? Math.round(savingAmount * 100 + 1e-8) : 0;
   return { full: full / 100, limited: limited / 100, limit: limit / 100, deductible: deductible / 100,
-    saving: centavos(deductible / 100 * rateEffectiveOn(policy, "marginalRate", to) / 100) / 100, itemized };
+    saving: saving / 100, itemized, excluded };
 }
 
 export function giftCandidates(registers: LedgerRegisters, date: string) {

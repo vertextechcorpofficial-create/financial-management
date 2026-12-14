@@ -157,7 +157,8 @@ export function projectLedger(workspace, journal, registers) {
     copy("subs");
     out.holders = registers.holders.map(row => ({ id: row.id, name: row.name }));
   }
-  if (["charitable-giving", "tax-compliance"].includes(workspace)) copy("charities", "grants");
+  if (workspace === "portfolio-rebalancing") copy("charities");
+  else if (["charitable-giving", "tax-compliance"].includes(workspace)) copy("charities", "grants");
   else if (analytics) out.charities = registers.charities.map(row => ({ ...pick(row, ["id", "isDAF", "donee", "accredUntil", "expenseRatio", "checks"]), name: "Organization", reg: "", jurisdiction: "", focus: "", notes: "" }));
   if (reconciliation || annual || ["overview", "period-close"].includes(workspace)) {
     copy("periods");
@@ -189,7 +190,18 @@ export function projectLedger(workspace, journal, registers) {
       memo: workspace === "tax-compliance" ? `${entry.type} JE-${entry.no}` : entry.memo, data: pick(entry.data, safeDataKeys) }));
     // Unrelated activity contributes balances only, never transaction-level details.
     const summary = aggregateJournal(journal.filter(entry => !isDetailed(entry)));
-    return { journal: [...detailed, ...summary], registers: out };
+    // As-of lots need exact movement dates and reversal links, not monthly totals.
+    // Keep accounting in the summaries and expose no cross-workspace metadata.
+    const lotWorkspace = ["portfolio-rebalancing", "charitable-giving"].includes(workspace);
+    const movementIds = new Set(journal.filter(entry => entry.type === "buy" || entry.data?.consumed?.length).map(entry => entry.id));
+    const movements = lotWorkspace ? journal.filter(entry => !isDetailed(entry) &&
+      (movementIds.has(entry.id) || (entry.type === "reversal" && movementIds.has(entry.data?.reverses)))).map(entry => ({
+      id: entry.id, no: entry.no, date: entry.date, type: entry.type, memo: "Lot movement", lines: [],
+      data: { ...pick(entry.data, ["lotId", "reverses"]), ...(Array.isArray(entry.data?.consumed) ? {
+        consumed: entry.data.consumed.map(item => pick(item, ["lotId", "qty", "cost"])),
+      } : {}) },
+    })) : [];
+    return { journal: [...detailed, ...summary, ...movements], registers: out };
   }
   const quantity = reconciliation || ["overview", "period-close"].includes(workspace) ? unitSummaries(journal, registers.lots) : [];
   return { journal: [...aggregateJournal(journal, analytics ? tagMap : new Map()), ...quantity], registers: out };

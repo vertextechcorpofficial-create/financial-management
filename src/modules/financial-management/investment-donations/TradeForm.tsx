@@ -102,7 +102,11 @@ export function TradeForm({ securities, lots, defaultDate, charities, policy, en
         source: type === "gift" ? "Securities donation" : String(form.get("source") ?? ""),
         target, valuation: String(form.get("valuation") ?? "") });
       if (saved.ok) { mutationToast(true, `JE-${saved.number} posted.`); setResult(undefined); close(); router.refresh(); }
-      else { mutationError(saved.message); setResult(undefined); }
+      else {
+        mutationError(saved.message);
+        setResult({ ok: false, text: saved.message });
+        if (saved.state === "failed") router.refresh();
+      }
     } catch { mutationError("Save could not be confirmed. Refresh before retrying."); setResult(undefined); }
     finally { setSaving(false); }
   }
@@ -165,7 +169,7 @@ export function TradeForm({ securities, lots, defaultDate, charities, policy, en
               <td className="p-2"><Input aria-label={`Units from lot ${lot.seq} acquired ${lot.date}`} className="min-w-28" type="number" min="0" max={lot.openQty} step="0.000001"
                 value={picks.find(pick => pick.lotId === lot.id)?.qty ?? ""} onChange={event => changePick(lot.id, Number(event.target.value))} /></td>
             </tr>)}</tbody></table></div>
-            <p className="text-sm" aria-live="polite">Selected {selectedQty} of {quantity} units; cost basis {peso(previewLotCost(eligible, selected))}.</p>
+            <p className="text-sm" aria-live="polite">Selected {selectedQty} units; requested {quantity} units. Available {Math.round(eligible.reduce((sum, lot) => sum + lot.openQty, 0) * 1e6) / 1e6} units. Cost basis {peso(previewLotCost(eligible, selected))}.</p>
           </fieldset>}
         </>}
         {type !== "gift" && <fieldset className="space-y-2 sm:col-span-2">
