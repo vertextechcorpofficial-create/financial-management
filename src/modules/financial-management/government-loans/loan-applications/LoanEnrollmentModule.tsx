@@ -3,6 +3,7 @@
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import dynamic from "next/dynamic";
+import { RequestCancellation } from "./RequestReview";
 import { useEffect, useState } from "react";
 import { Plus, Search, SearchX } from "lucide-react";
 import { toast } from "sonner";
@@ -33,7 +34,7 @@ type Loaded = { key: string; data?: EnrollmentPage; error?: string };
 
 const initialFilters: Filters = { q: "", agency: "", status: "" };
 const enrollmentStatusOptions = [
-  ["APPROVED", "Approved / draft enrollment"], ["ENROLLED", "For verification"], ["RETURNED", "Returned for correction"],
+  ["APPROVED", "Draft enrollment"], ["ENROLLED", "For verification"], ["RETURNED", "Returned for correction"],
   ["VERIFIED", "Verified · awaiting activation"], ["ACTIVATING", "Activation pending"], ["ACTIVE", "Active"],
   ["AGENCY_DECLINED", "Not approved by agency"],
 ] as const;
@@ -100,10 +101,10 @@ function EvidenceCell({ item }: { item: EnrollmentListItem }) {
   </Badge>;
 }
 
-export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { transferEmployee?: EmployeeChoice; canOpenSetup?: boolean } = {}) {
+export function LoanEnrollmentModule({ transferEmployee, canOpenSetup, initialRequestId }: { initialRequestId?: number; transferEmployee?: EmployeeChoice; canOpenSetup?: boolean } = {}) {
   const searchParams = useSearchParams();
   const [seed] = useState(() => seedFrom(searchParams));
-  const [selected, setSelected] = useState<number | "new" | null>(transferEmployee ? "new" : null);
+  const [selected, setSelected] = useState<number | "new" | null>(initialRequestId ?? (transferEmployee ? "new" : null));
   const [initialTransfer, setInitialTransfer] = useState(transferEmployee);
   const [correcting, setCorrecting] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -234,6 +235,9 @@ export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { trans
     return <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
         <Button type="button" variant="ghost" onClick={back}>Back to enrollment</Button>
+        {value?.request.cancellation && <RequestCancellation key={detailKey} record={value.request}
+          onReload={() => reloadDetail(count => count + 1)}
+          onCancelled={() => { toast.success(value.reference + " cancelled."); back(); refreshMonth(); }} />}
         {refreshingDetail && <span role="status" aria-live="polite" className="text-xs text-muted-foreground">Refreshing…</span>}
       </div>
       {record?.error && <LoadError message={record.error} retry={() => reloadDetail(value => value + 1)} />}
@@ -260,7 +264,7 @@ export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { trans
       <div>
         <h2 className="text-lg font-semibold">Loan Enrollment</h2>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-          Once the agency approves a loan, enter the amortization and first deduction month exactly as on the agency notice. A second person verifies the enrollment before payroll deducts anything.
+          Start enrollment from an approved request in Requests. Saved drafts appear here for evidence and verification.
         </p>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -326,7 +330,7 @@ export function LoanEnrollmentModule({ transferEmployee, canOpenSetup }: { trans
             <TableCell className="text-right tabular-nums">{item.enrollment ? peso(item.enrollment.monthlyAmortization) : "—"}</TableCell>
             <TableCell>{item.enrollment ? deductionMonthLabel(item.enrollment.firstDeductionMonth) : "—"}</TableCell>
             <TableCell><EvidenceCell item={item} /></TableCell>
-            <TableCell><StatusChip status={item.status} label={item.status === "APPROVED" ? (item.evidenceSummary ? "Draft enrollment" : "Approved · awaiting agency") : requestStatusLabels[item.status]} /></TableCell>
+            <TableCell><StatusChip status={item.status} label={item.status === "APPROVED" ? "Draft enrollment" : requestStatusLabels[item.status]} /></TableCell>
           </TableRow>)}
           {!firstLoad && data && !data.items.length && <TableRow><TableCell colSpan={8} className="p-0">
             <EmptyState icon={SearchX} title="No enrollments match" description="Try a different search, agency, or status."

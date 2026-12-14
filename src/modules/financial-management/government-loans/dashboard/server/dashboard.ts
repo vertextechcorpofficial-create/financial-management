@@ -11,7 +11,9 @@ import { dayDifference, remitKey, remittanceDeadline, remittanceStatus } from ".
 import { readSavedBillingComparison } from "./agency-billing";
 import { GOVERNMENT_LOAN_AGENCIES, GOVERNMENT_LOAN_REMITTANCES, GOVERNMENT_LOAN_REQUESTS,
   GOVERNMENT_LOAN_STAFF_EVENTS, readGovernmentLoansItems, type GovernmentLoansCollection } from "./directus";
-import { readGroups } from "./enrollment-sources";
+import { exitCandidates } from "./exit-candidates";
+import { finalPayEvidence } from "./final-pay";
+import { employeeName } from "./request-assessment";
 import { readChangeInstructions, readOpenLoanMonth } from "./loan-changes";
 import { listEnrollmentRecords } from "./loan-enrollment";
 import { readMonthlyLoanSchedules } from "./loan-register";
@@ -36,7 +38,7 @@ const agencyRow = z.object({
   id: positiveId, display_name: z.string(), short_code: z.string(), is_active: flag, sends_billing: flag,
   deadline_rule: z.enum(["FIXED_DAY", "END_OF_MONTH"]), deadline_day: z.number().int().nullable(), reminder_days: z.number().int(),
 });
-const separatingEmployee = z.object({ user_id: positiveId, separation_date: z.iso.date() });
+
 const countResult = z.object({ data: z.array(z.object({ count: z.object({ id: z.coerce.number().int().nonnegative() }) })).max(1) });
 
 async function count(collection: GovernmentLoansCollection, filter: object) {
@@ -106,7 +108,7 @@ export async function readLoanDashboard(now = new Date()) {
         payment_date: { _gte: year + "-01-01", _lte: businessDate } }] }),
       priorMonth < businessDate.slice(0, 7) ? readOpeningRollforward(priorMonth) : null,
       readMonthlyLoanSchedules(month),
-      readChangeInstructions({ ...payrollMonthFilter("effective_month", "1000-01", month), action: { _in: ["REFUND", "SEPARATION"] },
+      readChangeInstructions({ action: { _in: ["REFUND", "SEPARATION"] },
         state: { _nin: ["PAID", "CANCELLED"] } }),
       count(GOVERNMENT_LOAN_REQUESTS, { status: { _eq: "REQUESTED" }, requested_at: { _nnull: true, _lt: cutoff } }),
       overdueEnrollments(now),
@@ -126,7 +128,7 @@ export async function readLoanDashboard(now = new Date()) {
   const groups = new Map<string, { agencyId: number; agency: string; code: string; program: string; count: number; amortization: bigint; remaining: bigint }>();
   const agencyById = new Map(agencies.map(agency => [agency.id, agency]));
   const loanSummaryById = new Map(loans.map(loan => [loan.row.id, { reference: loan.reference, employee: loan.employee }]));
-  const employeeNameByUser = new Map(loans.map(loan => [loan.row.employee_user_id, loan.employee]));
+
   const missedRows: { reference: string; employee: string }[] = [];
   const activeEmployees = new Set<number>();
   const pendingSeparation = new Set<number>();
@@ -157,12 +159,12 @@ export async function readLoanDashboard(now = new Date()) {
     groups.set(key, group);
   }
 
-  const separating = await readGroups<z.output<typeof separatingEmployee>, number>("user", separatingEmployee, [...activeEmployees],
-    ids => ({ user_id: { _in: ids }, separation_date: { _nnull: true } }), "user_id");
+  const exits = (await exitCandidates(loans)).filter(person => !person.record);
+  const separating = exits.filter(person => activeEmployees.has(person.user_id));
   const refunds = instructions.filter(row => row.action === "REFUND");
   const refund = refunds.length;
   for (const row of instructions) {
-    if (row.action === "SEPARATION" && (finalPayMonths.get(row.request_id) ?? "") < row.effective_month) pendingSeparation.add(row.request_id);
+    if (row.action === "SEPARATION" && row.state !== "REVERSING" && (finalPayMonths.get(row.request_id) ?? "") < row.effective_month) pendingSeparation.add(row.request_id);
   }
   const loanLine = (id: number) => {
     const loan = loanSummaryById.get(id);
@@ -179,7 +181,7 @@ export async function readLoanDashboard(now = new Date()) {
   const pendingSeparationDetail = [...pendingSeparation].flatMap(id => loanLine(id) ?? []).slice(0, 2).join("; ") +
     more(2, pendingSeparation.size);
   const separationDetail = separating.slice(0, 2).map(row =>
-    `${employeeNameByUser.get(row.user_id) ?? "Employee"} · ${dateText(row.separation_date)}`).join("; ") + more(2, separating.length);
+    `${employeeName(row)} · ${dateText(row.separation_date)}`).join("; ") + more(2, separating.length);
   const refundDetail = refunds.slice(0, 2).map(row => {
     const line = loanLine(row.request_id) ?? `Loan #${row.request_id}`;
     return line + (typeof row.details.amount === "string" ? " · ₱" + row.details.amount : "");
@@ -195,10 +197,12 @@ export async function readLoanDashboard(now = new Date()) {
     const loan = loans.find(item => item.row.id === row.request_id);
     if (loan) blockedEmployees.add(loan.row.employee_user_id);
   }
-  const onboarding = await readOnboardingAttention(blockedEmployees).catch(() => ({
-    hires: { count: 0, hasMore: false, rows: [] as { id: number; name: string; date: string | null }[] },
-    clearances: { count: 0, hasMore: false, rows: [] as { id: number; name: string; date: string | null }[] },
-  }));
+  for (const loan of loans) {
+    const result = finalPayEvidence(loan.history, loan.row.agency_statements[0]);
+    if (result && result.unpaid !== "0.00") blockedEmployees.add(loan.row.employee_user_id);
+  }
+  const onboarding = await readOnboardingAttention(exits.filter(person => !blockedEmployees.has(person.user_id))
+    .map(person => ({ id: person.user_id, name: employeeName(person), date: person.separation_date })));
   const listDetail = (rows: { name: string; date: string | null }[], total: number) => rows.slice(0, 2)
     .map(row => row.name + (row.date ? ` (${dateText(row.date)})` : "")).join("; ") + more(rows.length, total);
 

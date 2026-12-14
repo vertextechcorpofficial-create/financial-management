@@ -9,7 +9,9 @@ import { statementSources } from "./types-loans";
 import type { AgencyActor } from "./agencies";
 import { GOVERNMENT_LOAN_AGENCY_STATEMENTS, GovernmentLoansDirectusError, governmentLoansDirectus } from "./directus";
 import { readEnrollmentRows } from "./enrollment-sources";
-import { readRegisterLoan, statementAmount } from "./loan-register";
+import { assertNoIssuedClearance } from "./staff-events";
+import { nextPeriodCommand } from "./period-commands";
+import { readLoanSchedule, readRegisterLoan, statementAmount } from "./loan-register";
 import { commitRequestRevision, loanCommand, loanCommandPartKey, readCommandReceipt } from "./loan-requests";
 import { downloadLoanDocument, privateRequestFolder } from "./request-documents";
 import { LoanRequestError, parseInput, positiveId } from "./request-input";
@@ -85,8 +87,18 @@ export async function recordAgencyStatement(id: number, request: Request, actor:
   const existing = await readCommandReceipt(command);
   if (existing) return { revision: existing.revision, statementId: savedStatement.parse(existing.after_values).statementId };
 
-  const { loan, businessDate } = await readRegisterLoan(id);
-  if (!loan.active) throw new LoanRequestError(409, "Agency statements can be recorded for active loans.");
+  const { loan, businessDate, openMonth } = await readRegisterLoan(id);
+  const period = loan.status === "SEPARATED" ? await nextPeriodCommand(openMonth) : undefined;
+  if (!loan.active) {
+    if (!period || !loan.finalPay?.cutoff || loan.finalPay.unpaid === "0.00") {
+      throw new LoanRequestError(409, "Only active loans or unsettled final-pay deductions can receive a statement.");
+    }
+    const current = await readLoanSchedule(id, openMonth);
+    await assertNoIssuedClearance(current.row.employee_user_id);
+    if (input.date <= loan.finalPay.cutoff) {
+      throw new LoanRequestError(422, "The statement must be dated after the final-pay cutoff.", { date: "Choose a later date." });
+    }
+  }
   if (loan.revision !== expectedRevision) throw new LoanRequestError(409, "The loan changed. Reload it before recording a statement.");
   if (input.date > businessDate || input.date.startsWith("0000-")) {
     throw new LoanRequestError(422, "Enter a statement date on or before today.", { date: "Use a valid Manila business date." });
@@ -109,7 +121,7 @@ export async function recordAgencyStatement(id: number, request: Request, actor:
     const saved = await commitRequestRevision(command, "AGENCY_BALANCE_RECORDED", { id, revision: loan.revision, status: "ACTIVE" },
       { agency_statements: { create: [statement] } }, { status: "ACTIVE", statement: loan.agencyBalance.latest },
       { status: "ACTIVE", statementId, fileId, ...input, fileName: attachment?.name ?? null,
-        sha256: attachment?.digest ?? null, remarks: input.date + " · ₱" + input.balance + " · " + input.source }, now);
+        sha256: attachment?.digest ?? null, remarks: input.date + " · ₱" + input.balance + " · " + input.source }, now, period);
     const result = savedStatement.parse(saved.after_values);
     if (fileId && result.fileId !== fileId) await removeUnusedAttachment(fileId).catch(() => undefined);
     return { revision: saved.revision, statementId: result.statementId };

@@ -94,7 +94,6 @@ async function enrollmentSummary(agency: number | undefined): Promise<Enrollment
     ...(agency ? { agency_id: { _eq: agency } } : {}),
     _and: [{
       _or: [
-        { status: { _eq: "APPROVED" }, requested_at: { _nnull: true } },
         { status: { _eq: "APPROVED" }, enrollment: { _nnull: true } },
         { status: { _eq: "AGENCY_DECLINED" }, requested_at: { _nnull: true } },
         { status: { _in: enrollmentWorkflowStatuses }, enrollment: { _nnull: true } },
@@ -158,7 +157,6 @@ export async function listEnrollmentRecords(params: URLSearchParams) {
     ...(status ? { status: { _eq: status } } : {}), ...(agency ? { agency_id: { _eq: agency } } : {}),
     _and: [
       { _or: [
-        { status: { _eq: "APPROVED" }, requested_at: { _nnull: true } },
         { status: { _eq: "APPROVED" }, enrollment: { _nnull: true } },
         { status: { _eq: "AGENCY_DECLINED" }, requested_at: { _nnull: true } },
         { status: { _in: enrollmentWorkflowStatuses }, enrollment: { _nnull: true } },
