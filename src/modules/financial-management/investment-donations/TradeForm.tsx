@@ -169,7 +169,7 @@ export function TradeForm({ securities, lots, defaultDate, charities, policy, en
               <td className="p-2"><Input aria-label={`Units from lot ${lot.seq} acquired ${lot.date}`} className="min-w-28" type="number" min="0" max={lot.openQty} step="0.000001"
                 value={picks.find(pick => pick.lotId === lot.id)?.qty ?? ""} onChange={event => changePick(lot.id, Number(event.target.value))} /></td>
             </tr>)}</tbody></table></div>
-            <p className="text-sm" aria-live="polite">Selected {selectedQty} units; requested {quantity} units. Available {Math.round(eligible.reduce((sum, lot) => sum + lot.openQty, 0) * 1e6) / 1e6} units. Cost basis {peso(previewLotCost(eligible, selected))}.</p>
+            <p className="text-sm" aria-live="polite">Requested {quantity} units. Available {Math.round(eligible.reduce((sum, lot) => sum + lot.openQty, 0) * 1e6) / 1e6} units. Cost basis {peso(previewLotCost(eligible, selected))}.</p>
           </fieldset>}
         </>}
         {type !== "gift" && <fieldset className="space-y-2 sm:col-span-2">
