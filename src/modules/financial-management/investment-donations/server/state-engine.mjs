@@ -12,6 +12,7 @@ const CREDIT_NORMAL = new Set(["2000", "2100", "2110", "2200", "2300", "2310", "
 const CASH = new Set(["1000", "1010", "1020"]);
 const ACCOUNTS = new Set(["1000", "1010", "1020", "1100", "1110", "1120", "1130", "1140", "1200", "1210", "1220", "2000", "2100", "2110", "2200", "2300", "2310", "3000", "3010", "3020", "3100", "3150", "3800", "3900", "4000", "4010", "4100", "4110", "5000", "5100", "5200", "5300", "5310", "5320", "5330"]);
 import { postDividend, transferShares } from "./capital-register.mjs";
+import { filingDocumentsAtDate } from "../filing-cutoff.mjs";
 import { loanInterest, assertPriorLoanAccruals, buildLoanEntry } from "../loans.ts";
 import { reconciliationLines, reconciliationApprovalError } from "../reconciliation.ts";
 import { buildTrade } from "../trades.ts";
@@ -252,17 +253,12 @@ function assertMonthEndPrices(state, month, through) {
   if (missing.length) fail(`Month-end prices are missing for: ${missing.map(row => row.key.split("|")[0]).join(", ")}.`);
 }
 
-function documentFor(state, entry) {
-  return state.auditEvents.filter(event => ["gift_document", "cgt_filing"].includes(event.action) &&
-    (event.entry_id === entry.id || event.entryId === entry.id || Number(event.after_state?.journalNo) === entry.no))
-    .sort((a, b) => Number(a.id) - Number(b.id)).at(-1)?.after_state;
-}
-
 function assertBirSettlement(state, through) {
+  const documents = filingDocumentsAtDate({}, state.auditEvents, state.journal, through);
   if (balance(state.journal, "2200", undefined, through) !== 0) fail("BIR liabilities due by month-end must be fully settled.");
   const missing = state.journal.filter(entry => entry.date <= through && entry.data?.taxForm &&
     !String(entry.data.taxForm).includes("2322") && !entry.reversedBy &&
-    (!entry.data.taxDue || String(entry.data.taxDue) <= through) && documentFor(state, entry)?.status !== "filed-manually");
+    (!entry.data.taxDue || String(entry.data.taxDue) <= through) && documents[entry.id]?.status !== "filed-manually");
   if (missing.length) fail("BIR returns due by month-end must have a filed-manually document record.");
 }
 

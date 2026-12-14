@@ -88,7 +88,7 @@ export function giftCandidates(registers: LedgerRegisters, date: string) {
 
 export function periodChecklist(month: string, entries: readonly Entry[], registers: LedgerRegisters, today: string,
   signed?: { snap: Record<string, number>; cash: Record<string, number | string | null>; units: Record<string, number | string | null> },
-  documents?: Record<string, { status?: string }> | null) {
+  documents?: Record<string, { status?: string; filedOn?: string | null }> | null) {
   const end = new Date(`${month}-01T00:00:00Z`);
   if (!Number.isFinite(+end)) return [];
   end.setUTCMonth(end.getUTCMonth() + 1, 0);
@@ -111,7 +111,10 @@ export function periodChecklist(month: string, entries: readonly Entry[], regist
     { label: "Reconciliation signed and unchanged", required: true, ok: unchanged },
     { label: "Month-end accruals posted (or none needed)", required: true, ok: through < today && (Boolean(registers.periods[month]?.accruedAt) || accrued) },
     { label: "Income receivable reviewed", required: false, ok: ["1200", "1210"].every(code => Math.abs(balance(entries, code, undefined, through)) < 0.005) },
-     { label: "BIR payments and returns due by month-end settled", required: true, ok: documents != null && Math.abs(balance(entries, "2200", undefined, through)) < 0.005 && !entries.some(entry => entry.date <= through && entry.data.taxForm && !String(entry.data.taxForm).includes("2322") && !entry.reversedBy && (!entry.data.taxDue || String(entry.data.taxDue) <= through) && (documents[entry.id] ?? documents[`journal:${entry.no}`])?.status !== "filed-manually") },
+      { label: "BIR payments and returns due by month-end settled", required: true, ok: documents != null && Math.abs(balance(entries, "2200", undefined, through)) < 0.005 && !entries.some(entry => {
+        const doc = documents[entry.id] ?? documents[`journal:${entry.no}`];
+        return entry.date <= through && entry.data.taxForm && !String(entry.data.taxForm).includes("2322") && !entry.reversedBy && (!entry.data.taxDue || String(entry.data.taxDue) <= through) && (doc?.status !== "filed-manually" || Boolean(doc.filedOn && doc.filedOn > through));
+      }) },
      { label: "Month-end prices recorded for holdings", required: true, ok: positionsAtClose.every(position => {
          const [sym] = position.key.split("|");
          const security = registers.securities[sym];

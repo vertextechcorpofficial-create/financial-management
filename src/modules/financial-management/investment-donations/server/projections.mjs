@@ -202,7 +202,8 @@ export function projectLedger(workspace, journal, registers) {
         consumed: entry.data.consumed.map(item => pick(item, ["lotId", "qty", "cost"])),
       } : {}) },
     })) : [];
-    return { journal: [...detailed, ...summary, ...movements], registers: out };
+    const periodQuantity = workspace === "period-close" ? unitSummaries(journal, registers.lots) : [];
+    return { journal: [...detailed, ...summary, ...movements, ...periodQuantity], registers: out };
   }
   const quantity = reconciliation || ["overview", "period-close"].includes(workspace) ? unitSummaries(journal, registers.lots) : [];
   return { journal: [...aggregateJournal(journal, analytics ? tagMap : new Map()), ...quantity], registers: out };

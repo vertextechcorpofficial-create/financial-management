@@ -1,7 +1,7 @@
 "use client";
 // Source-sync marker: keep this module entrypoint in promotion deltas.
 
-import { Fragment, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { BarChart3, Check, Download, HeartHandshake, Landmark, LockKeyhole, RefreshCcw, ReceiptText, Save, ShieldCheck, WalletCards } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -504,13 +504,15 @@ export default function InvestmentDonationsModule({ workspace, canPost, canRever
    const periodRows = Array.from(new Set([...allMonths, ...Object.keys(asOfRegisters.periods)])).sort().reverse()
      .map(key => [key, asOfRegisters.periods[key] ?? { closedAt: null }] as const);
    const periodAccrued = Boolean(asOfRegisters.periods[month]?.accruedAt);
-   const periodInterestDue = asOfRegisters.debts.some(row => loanInterest(entries, row, `${month}-01`, policy.dayCount) > 0);
+    const periodEnd = month ? new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).toISOString().slice(0, 10) : asOf;
+    const periodInterestDue = asOfRegisters.debts.some(row => loanInterest(entries, row, periodEnd, policy.dayCount) > 0);
    const reconciledMonths = allMonths.filter(key => key < calendarMonth && monthStatus(key) === "Signed").length;
    const completedMonthTotal = allMonths.filter(key => key < calendarMonth).length;
    const priorMonthUnsigned = allMonths.some(key => key < month && monthStatus(key) !== "Signed");
    const unresolvedReasons = reconLines.filter(line => line.difference !== null && Math.abs(line.difference ?? 0) > (line.isCash ? 0.004 : 0.0000005) && !varianceReasons.some(reason => line.note?.startsWith(`${reason}:`))).length;
    const largeDifferences = reconLines.filter(line => Math.abs(line.difference ?? 0) >= (line.isCash ? 1000 : 0.000001)).length;
-   const [statementsReviewed, setStatementsReviewed] = useState(false);
+    const [statementsReviewed, setStatementsReviewed] = useState(false);
+    useEffect(() => { setDraftStatementAmounts({}); setStatementsReviewed(false); }, [month, recon?.revision, workspace]);
   const statementDate = month ? new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)) , 0)).toISOString().slice(0, 10) : asOf;
     const closeChecklist = periodChecklist(month, entries, asOfRegisters, fallbackAsOf, recon?.signed_at ? recon.payload : undefined, asOfDocuments);
    function selectMonth(key: string) {
@@ -613,7 +615,7 @@ export default function InvestmentDonationsModule({ workspace, canPost, canRever
           {canPost && entrySelection?.startsWith("capital:") && <CapitalActions key={`${entrySelection}:${rowTarget ?? ""}`} registers={asOfRegisters} defaultDate={asOf}
            entries={entries} hideLauncher initialType={entrySelection.slice(8) as CapitalOperation} initialTarget={rowTarget} onClose={closeEntry} />}
          </LedgerDialog> : null}
-          {filingEntry && <LedgerDialog open onOpenChange={open => { if (!open) setFilingEntry(null); }} title={`Record filing for JE-${filingEntry.no}`}><TaxFilingForm entry={filingEntry} defaultDate={fallbackAsOf} existing={asOfDocuments?.[filingEntry.id] ?? asOfDocuments?.[`journal:${filingEntry.no}`]} onSaved={() => setFilingEntry(null)} /></LedgerDialog>}
+          {filingEntry && <LedgerDialog open onOpenChange={open => { if (!open) setFilingEntry(null); }} title={`Record filing for JE-${filingEntry.no}`}><TaxFilingForm entry={filingEntry} defaultDate={fallbackAsOf} historicalDate={asOf} existing={donationDocuments?.[filingEntry.id] ?? donationDocuments?.[`journal:${filingEntry.no}`]} onSaved={() => setFilingEntry(null)} /></LedgerDialog>}
          {canPost && showForm && <LedgerDialog open onOpenChange={open => { if (!open) closeEntry(); }} title={`New ledger entry · ${availableActions.find(([value]) => value === action)?.[1] ?? action}`} description="Once saved, this can only be reversed, not edited.">
            <form key={`${action}:${rowTarget ?? ""}`} onSubmit={postEntry} className="grid max-w-xl gap-3 text-sm sm:grid-cols-2">
              {action !== "cashDonation" && <label className="grid gap-1">Entry type
@@ -1014,7 +1016,7 @@ export default function InvestmentDonationsModule({ workspace, canPost, canRever
                 <Download /> {label} CSV
               </Button>)}
            </div></details>
-             <Panel active={activeTab === 0 || activeTab === 1}><Card><CardHeader><CardTitle>{activeTab === 1 ? "History" : "To do"}</CardTitle></CardHeader><CardContent><TaxRegister entries={entries} documents={asOfDocuments} today={asOf} secDate={asOfRegisters.corp.secRegDate} history={activeTab === 1} canPay={canPost} canFile={canPost && approved && asOfDocuments !== null} onPay={tag => rowEntry("cash:taxpay", tag)} onFile={setFilingEntry} /></CardContent></Card></Panel><Panel active={activeTab === 2}>
+              <Panel active={activeTab === 0 || activeTab === 1}><Card><CardHeader><CardTitle>{activeTab === 1 ? "History" : "To do"}</CardTitle></CardHeader><CardContent><TaxRegister entries={entries} documents={asOfDocuments} currentDocuments={donationDocuments} today={asOf} secDate={asOfRegisters.corp.secRegDate} history={activeTab === 1} canPay={canPost} canFile={canPost && approved && asOfDocuments !== null} onPay={tag => rowEntry("cash:taxpay", tag)} onFile={setFilingEntry} /></CardContent></Card></Panel><Panel active={activeTab === 2}>
              <Card><CardHeader><CardTitle>Donor&apos;s tax: calendar year {asOf.slice(0, 4)}</CardTitle></CardHeader><CardContent>
                <Grid headers={["Date", "Journal", "Taxable gift", "Cumulative gifts", "Incremental donor's tax"]}
                    rows={donorYear(entries, asOf.slice(0, 4), policy.donorRate, policy.donorExempt).map(row =>
@@ -1068,7 +1070,7 @@ export default function InvestmentDonationsModule({ workspace, canPost, canRever
                <>Waiting for approval by Finance head</>}</p> : snapshot?.at ? <p className="text-sm">Signed by <strong>{actorLabel(snapshot.by, actor, actorName)}</strong> on {friendlyDate(snapshot.at)}</p>
                : <p className="text-sm text-muted-foreground">No signed statement snapshot for this month.</p>}
               {reconAttachment && <div className="flex flex-wrap items-center gap-2 rounded-md border p-3 text-sm"><span>Statement attachment: <strong>{reconAttachment.filename}</strong> ({Math.ceil(reconAttachment.size / 1024)} KB)</span><Button type="button" size="sm" variant="outline" disabled={downloadingReconEvidence} onClick={() => downloadReconEvidence(reconAttachment.id, reconAttachment.filename)}>{downloadingReconEvidence ? "Downloading..." : "Download attachment"}</Button></div>}
-               {month && <div className="flex flex-wrap items-center justify-between rounded-md border px-3 py-2"><span className="font-medium">{month} · statement date {statementDate}</span><StatusBadge status={month >= calendarMonth ? "Open" : reconSigned && reconChanged ? "Changed after sign-off" : reconSigned ? "Reconciled" : recon ? "Draft saved" : "Open"} tone={month >= calendarMonth ? "info" : reconSigned && reconChanged ? "danger" : reconSigned ? "success" : recon ? "warning" : "info"} /></div>}
+                {month && <div className="flex flex-wrap items-center justify-between rounded-md border px-3 py-2"><span className="font-medium">{month} · statement date {statementDate}</span><StatusBadge status={month >= calendarMonth ? "Open" : reconSigned && reconChanged ? "Changed after sign-off" : reconSigned && (reconApprovalIssue || unresolvedReasons > 0 || reconLines.some(line => Math.abs(line.difference ?? 0) > (line.isCash ? 0.004 : 0.0000005)) ) ? "Signed - review required" : reconSigned ? "Reconciled" : recon ? "Draft saved" : "Open"} tone={month >= calendarMonth ? "info" : reconSigned && reconChanged ? "danger" : reconSigned && (reconApprovalIssue || unresolvedReasons > 0 || reconLines.some(line => Math.abs(line.difference ?? 0) > (line.isCash ? 0.004 : 0.0000005))) ? "warning" : reconSigned ? "success" : recon ? "warning" : "info"} /></div>}
             <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="status">Total cash difference: {peso(reconLines.filter(line => line.isCash).reduce((sum, line) => sum + (line.difference ?? 0), 0))} · {reconLines.filter(line => !line.isCash && Math.abs(line.difference ?? 0) > 0.0000005).length} securities with unit differences · {largeDifferences} large differences · {unresolvedReasons} without a structured reason.</div>
             {(reconReview || reconSigned) && <div className="space-y-3"><h3 className="font-medium">Cash accounts and units held</h3>
               <Grid headers={["Account / Security", "Signed ledger", "Current ledger", "Change", "Statement balance", "Difference (statement − ledger)", "Explanation", "Adjustment reference"]}
