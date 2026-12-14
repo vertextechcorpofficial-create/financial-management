@@ -1,7 +1,6 @@
-import { proxySpring } from "@/app/api/fm/treasury/bank-reconciliation/_spring";
+import { getLedgerSource as getDirectusLedgerSource } from "./gl-feed";
+import { BankReconciliationDirectusError } from "../../server/directus";
 import { BankReconciliationRequestError } from "../../server/errors";
-
-const ROOT = "/api/v1/treasury/bank-reconciliation";
 
 export async function getLedgerSource(
   periodId: number,
@@ -9,20 +8,15 @@ export async function getLedgerSource(
   closureId: number | null,
   signal?: AbortSignal
 ): Promise<unknown> {
-  const query = new URLSearchParams({ lineId: String(lineId) });
-  if (closureId !== null) query.set("closureId", String(closureId));
-  const response = await proxySpring(
-    `${ROOT}/periods/${periodId}/ledger/feed/source?${query}`,
-    { cache: "no-store", signal },
-    undefined,
-    60000
-  );
-  if (!response.ok) {
-    const body = await response.json().catch(() => null) as { message?: string } | null;
-    throw new BankReconciliationRequestError(
-      response.status >= 500 ? 503 : response.status,
-      body?.message || "Unable to load the ledger source."
-    );
+  try {
+    return await getDirectusLedgerSource(periodId, lineId, closureId, signal);
+  } catch (error) {
+    if (error instanceof BankReconciliationDirectusError) {
+      throw new BankReconciliationRequestError(
+        error.status >= 500 ? 503 : error.status,
+        error.message || "Unable to load the ledger source."
+      );
+    }
+    throw error;
   }
-  return response.json();
 }

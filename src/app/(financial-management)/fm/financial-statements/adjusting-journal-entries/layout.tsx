@@ -5,6 +5,7 @@ import { AjeRouteBreadcrumb } from "@/modules/financial-management/financial-sta
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { COOKIE_NAME, decodeJwtPayload } from "@/lib/auth-utils";
+import { proxySpring } from "@/app/api/fm/financial-statements/adjusting-journal-entries/_spring";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -37,6 +38,14 @@ export default async function AdjustingEntriesLayout({ children }: { children: R
 
   if (!token) {
     redirect("/login?next=/fm/financial-statements/adjusting-journal-entries");
+  }
+
+  const access = await proxySpring("/api/financial-statements/adjusting-journal-entries/access");
+  if (access.status === 401) {
+    redirect("/login?next=/fm/financial-statements/adjusting-journal-entries");
+  }
+  if (!access.ok) {
+    redirect("/main-dashboard?error=unauthorized_access");
   }
 
   const headerUser = buildHeaderUserFromToken(token);

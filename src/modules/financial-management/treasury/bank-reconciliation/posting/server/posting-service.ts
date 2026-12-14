@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
-import { proxySpring } from "@/app/api/fm/treasury/bank-reconciliation/_spring";
 import type { ReconciliationPeriod } from "../setup-types";
 import { actorDepartmentId } from "./actor-department";
-import { directusCreate, directusItem, directusItems, directusUpdate } from "../../server/directus";
+import { directusCreate, directusCreateMany, directusItem, directusItems, directusUpdate } from "../../server/directus";
 import { BankReconciliationRequestError } from "../../server/errors";
 import { getPeriod } from "./periods";
 import { getPosting } from "./posting";
@@ -67,7 +66,6 @@ interface RequestRow {
   last_error?: unknown;
 }
 
-const AJE_ROOT = "/api/financial-statements/adjusting-journal-entries";
 const JOURNAL_FIELDS = [
   "id", "period_id", "company_id", "bank_id", "cash_coa_id", "currency", "sequence_number", "je_number",
   "kind", "source_type", "source_id", "posting_date", "snapshot", "source_hash", "gl_status", "lifecycle",
@@ -617,18 +615,592 @@ async function prepare(
   }
 }
 
-async function ajeCall(path: string, method: string, body: unknown, signal?: AbortSignal): Promise<RawRow> {
-  const response = await proxySpring(path, {
-    method,
-    body: JSON.stringify(body),
-    signal
-  }, undefined, 60000);
-  const payload = await response.json().catch(() => null) as RawRow | null;
-  if (!response.ok) {
-    const message = text(payload?.message) || "The AJE service rejected the journal.";
-    throw new BankReconciliationRequestError(response.status >= 500 ? 503 : response.status, message);
+// Directus AJE transport (replaces the former ERP_SERVER proxy calls).
+// creation_request_hash choice: SHA-256 hex of canonical JSON (sorted keys, via
+// hash()) of the create payload in the former ERP request shape
+// {transactionDate,description,reference,entryKind,reversalMode?,originalEntryId?,
+// creationRequestKey,departmentId,details}. Spring's Jackson DTO serialization
+// differs, so pre-cutover rows may carry a different hash format; replay by
+// creation_request_key never compares hashes.
+
+const AJE_HEADER_FIELDS = [
+  "id", "je_no", "transaction_date", "description", "status", "division", "department",
+  "creator", "date_posted", "source_je_no", "source_module", "source_transaction_ref",
+  "source_transaction_date", "reference", "entry_origin", "entry_kind", "reversal_mode",
+  "original_entry_id", "version", "creation_request_key", "creation_request_hash",
+  "prepared_by", "submitted_by", "submitted_at", "posted_by", "last_posting_error",
+  "last_posting_attempt_at", "last_posting_attempt_by"
+].join(",");
+const AJE_DETAIL_FIELDS = "id,aje_id,coa_id,debit,credit,department_id,line_description,original_detail_id";
+
+interface AjeDetailInput {
+  coaId: number;
+  debit: number;
+  credit: number;
+  departmentId: number | null;
+  description: string | null;
+  originalDetailId?: number;
+}
+
+interface AjeCreateInput {
+  transactionDate: string | null;
+  description: string;
+  reference: string;
+  entryKind: "ADJUSTMENT" | "REVERSAL";
+  reversalMode?: string;
+  originalEntryId?: number | null;
+  creationRequestKey: string;
+  departmentId: number | null;
+  details: AjeDetailInput[];
+}
+
+function isAbort(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}
+
+function asAjeRequestError(error: unknown, fallback: string): BankReconciliationRequestError {
+  if (error instanceof BankReconciliationRequestError) return error;
+  if (isAbort(error)) throw error;
+  const message = error instanceof Error && error.message ? error.message : fallback;
+  return new BankReconciliationRequestError(503, message);
+}
+
+function validAmount(value: unknown): boolean {
+  const parsed = Number(value ?? 0);
+  return Number.isFinite(parsed) && parsed >= 0 && Math.abs(parsed * 100 - Math.round(parsed * 100)) < 1e-6;
+}
+
+function amountCents(value: unknown): number {
+  return Math.round(Number(value ?? 0) * 100);
+}
+
+function jeNoForId(id: number): string {
+  return `AJE-${String(id).padStart(5, "0")}`;
+}
+
+async function ajeAudit(
+  entryId: number,
+  jeNo: string | null,
+  actorId: number,
+  action: string,
+  reason: string | null,
+  changes: unknown,
+  signal?: AbortSignal
+) {
+  await directusCreate("adjusting_entry_audit_events", {
+    entry_id: entryId,
+    journal_number: jeNo || null,
+    actor_user_id: actorId,
+    action,
+    occurred_at: manilaNow(),
+    reason,
+    change_details: typeof changes === "string" ? changes : JSON.stringify(changes)
+  }, { signal });
+}
+
+async function ajeHeader(id: number, signal?: AbortSignal): Promise<RawRow> {
+  let row: RawRow | null;
+  try {
+    row = await directusItem<RawRow>("adjusting_entries", id, { fields: AJE_HEADER_FIELDS, signal });
+  } catch (error) {
+    throw asAjeRequestError(error, "The AJE journal could not be read.");
   }
-  return payload ?? {};
+  if (!row) throw new BankReconciliationRequestError(404, "Adjusting entry not found.");
+  return row;
+}
+
+async function ajeDetails(id: number, signal?: AbortSignal): Promise<RawRow[]> {
+  try {
+    return await directusItems<RawRow>("adjusting_entry_details", {
+      "filter[aje_id][_eq]": String(id),
+      fields: AJE_DETAIL_FIELDS,
+      sort: "id",
+      limit: "-1"
+    }, { signal });
+  } catch (error) {
+    throw asAjeRequestError(error, "The AJE journal could not be read.");
+  }
+}
+
+function ajeDetailPayloads(id: number, headerDepartment: number | null, details: AjeDetailInput[]): Record<string, unknown>[] {
+  return details.map(detail => ({
+    aje_id: id,
+    coa_id: detail.coaId,
+    debit: money(detail.debit) ?? "0.00",
+    credit: money(detail.credit) ?? "0.00",
+    department_id: detail.departmentId ?? headerDepartment,
+    line_description: detail.description ?? null,
+    original_detail_id: detail.originalDetailId ?? null
+  }));
+}
+
+// A row left by an interrupted create may lack its je_no and/or detail lines.
+async function ensureResumedAje(
+  row: RawRow,
+  headerDepartment: number | null,
+  details: AjeDetailInput[],
+  signal?: AbortSignal
+): Promise<RawRow> {
+  const id = positiveId(row.id);
+  if (id === null) return row;
+  let jeNo = text(row.je_no);
+  try {
+    if (!jeNo) {
+      jeNo = jeNoForId(id);
+      const updated = await directusUpdate("adjusting_entries", { id: { _eq: id } }, { je_no: jeNo }, { signal });
+      if (updated.length === 0) throw new BankReconciliationRequestError(503, "The AJE journal number could not be assigned.");
+    }
+    const existing = await ajeDetails(id, signal);
+    if (existing.length === 0 && details.length > 0) {
+      await directusCreateMany("adjusting_entry_details", ajeDetailPayloads(id, headerDepartment, details), { signal });
+    }
+  } catch (error) {
+    throw asAjeRequestError(error, "The AJE journal could not be read.");
+  }
+  return { ...row, je_no: jeNo };
+}
+
+async function createAjeDirectus(input: AjeCreateInput, actorId: number, signal?: AbortSignal): Promise<RawRow> {
+  const isReversal = input.entryKind === "REVERSAL";
+  if (!text(input.reference) || input.reference.length > 255) {
+    throw new BankReconciliationRequestError(409, "Reference is required and must not exceed 255 characters.");
+  }
+  if (!input.transactionDate || !input.description.trim()) {
+    throw new BankReconciliationRequestError(409, "Accounting date and description are required.");
+  }
+  if (!input.details || input.details.length === 0) {
+    throw new BankReconciliationRequestError(409, "At least one journal line is required.");
+  }
+  for (const detail of input.details) {
+    if (!validAmount(detail.debit) || !validAmount(detail.credit)) {
+      throw new BankReconciliationRequestError(409, "Amounts must be non-negative with at most two decimal places.");
+    }
+    if (detail.description != null && detail.description.length > 1000) {
+      throw new BankReconciliationRequestError(409, "Line descriptions must not exceed 1000 characters.");
+    }
+  }
+  let original: RawRow | null = null;
+  if (isReversal) {
+    const originalId = positiveId(input.originalEntryId);
+    if (originalId === null) {
+      throw new BankReconciliationRequestError(409, "Select an original adjusting entry and reversal mode.");
+    }
+    try {
+      original = await directusItem<RawRow>("adjusting_entries", originalId, { fields: AJE_HEADER_FIELDS, signal });
+    } catch (error) {
+      throw asAjeRequestError(error, "The AJE journal could not be created.");
+    }
+    if (!original) throw new BankReconciliationRequestError(409, "The original GL posting cannot be confirmed.");
+  }
+  const payload = {
+    transactionDate: input.transactionDate,
+    description: input.description,
+    reference: input.reference,
+    entryKind: input.entryKind,
+    ...(isReversal ? { reversalMode: "FULL", originalEntryId: positiveId(input.originalEntryId) } : {}),
+    creationRequestKey: input.creationRequestKey,
+    departmentId: input.departmentId,
+    details: input.details
+  };
+  const status = isReversal ? "For Revision" : "Draft";
+  let created: RawRow;
+  try {
+    created = await directusCreate<RawRow>("adjusting_entries", {
+      // je_no is nullable and unique: insert null, then patch the final number once the id exists.
+      je_no: null,
+      transaction_date: input.transactionDate,
+      description: input.description,
+      reference: input.reference,
+      status,
+      entry_origin: "MANUAL",
+      entry_kind: input.entryKind,
+      reversal_mode: isReversal ? "FULL" : null,
+      original_entry_id: isReversal ? positiveId(input.originalEntryId) : null,
+      source_je_no: isReversal ? text(original?.je_no) || null : null,
+      source_module: isReversal ? text(original?.source_module) || "Adjusting Entry" : null,
+      source_transaction_ref: isReversal ? text(original?.source_transaction_ref) || null : null,
+      source_transaction_date: isReversal ? dateOnly(original?.source_transaction_date) : null,
+      division: isReversal ? positiveId(original?.division) : null,
+      department: input.departmentId,
+      creator: actorId,
+      prepared_by: actorId,
+      version: 0,
+      creation_request_key: input.creationRequestKey,
+      creation_request_hash: hash(payload)
+    }, { signal });
+  } catch (error) {
+    throw asAjeRequestError(error, "The AJE journal could not be created.");
+  }
+  const id = positiveId(created.id);
+  if (id === null) throw new BankReconciliationRequestError(503, "The AJE service did not return the journal.");
+  const jeNo = jeNoForId(id);
+  try {
+    const updated = await directusUpdate("adjusting_entries", { id: { _eq: id } }, { je_no: jeNo }, { signal });
+    if (updated.length === 0) throw new BankReconciliationRequestError(503, "The AJE journal number could not be assigned.");
+    await directusCreateMany("adjusting_entry_details", ajeDetailPayloads(id, input.departmentId, input.details), { signal });
+    await ajeAudit(id, jeNo, actorId, "Created", isReversal ? "Reversal created for revision" : "Draft created", [
+      { field: "Reference", before: null, after: input.reference },
+      { field: "Status", before: null, after: status },
+      { field: "Accounting date", before: null, after: input.transactionDate },
+      { field: "Description", before: null, after: input.description },
+      { field: "Entry kind", before: null, after: input.entryKind }
+    ], signal);
+  } catch (error) {
+    throw asAjeRequestError(error, "The AJE journal could not be created.");
+  }
+  return { ...created, id, je_no: jeNo, status, version: 0 };
+}
+
+async function validateAjeReversal(header: RawRow, details: RawRow[], signal?: AbortSignal) {
+  const originalId = positiveId(header.original_entry_id);
+  if (originalId === null) {
+    throw new BankReconciliationRequestError(409, "Select an original adjusting entry and reversal mode.");
+  }
+  let original: RawRow | null;
+  try {
+    original = await directusItem<RawRow>("adjusting_entries", originalId, { fields: AJE_HEADER_FIELDS, signal });
+  } catch (error) {
+    throw asAjeRequestError(error, "The AJE journal could not be read.");
+  }
+  if (!original) throw new BankReconciliationRequestError(409, "Adjusting entry not found.");
+  if (text(original.entry_kind) !== "ADJUSTMENT") {
+    throw new BankReconciliationRequestError(409, "A reversal cannot itself be reversed here.");
+  }
+  if (text(original.status) !== "Posted") {
+    throw new BankReconciliationRequestError(409, `This action is unavailable while the entry is ${text(original.status)}.`);
+  }
+  const originalDetails = await ajeDetails(originalId, signal);
+  const source = new Map<number, RawRow>();
+  for (const detail of originalDetails) {
+    const detailId = positiveId(detail.id);
+    if (detailId !== null) source.set(detailId, detail);
+  }
+  let allocations: RawRow[];
+  try {
+    allocations = await directusItems<RawRow>("adjusting_entry_reversal_allocations", {
+      "filter[original_entry_id][_eq]": String(originalId),
+      fields: "id,original_detail_id,amount",
+      limit: "-1"
+    }, { signal });
+  } catch (error) {
+    throw asAjeRequestError(error, "The AJE journal could not be read.");
+  }
+  const usedByDetail = new Map<number, number>();
+  for (const allocation of allocations) {
+    const detailId = positiveId(allocation.original_detail_id);
+    if (detailId !== null) usedByDetail.set(detailId, (usedByDetail.get(detailId) ?? 0) + amountCents(allocation.amount));
+  }
+  const full = text(header.reversal_mode) === "FULL";
+  if (full && [...usedByDetail.values()].some(value => value > 0)) {
+    throw new BankReconciliationRequestError(409, "This journal already has posted reversals. Use a partial/remaining reversal.");
+  }
+  const seen = new Set<number>();
+  for (const line of details) {
+    const originalDetailId = positiveId(line.original_detail_id);
+    const originalLine = originalDetailId === null ? undefined : source.get(originalDetailId);
+    if (!originalLine || originalDetailId === null || seen.has(originalDetailId)) {
+      throw new BankReconciliationRequestError(409, "Select each original journal line at most once.");
+    }
+    seen.add(originalDetailId);
+    if (positiveId(originalLine.coa_id) !== positiveId(line.coa_id)
+      || positiveId(originalLine.department_id) !== positiveId(line.department_id)) {
+      throw new BankReconciliationRequestError(409, "Reversal accounts and departments must match the original lines.");
+    }
+    const originalDebit = amountCents(originalLine.debit);
+    const originalCredit = amountCents(originalLine.credit);
+    const reversalDebit = amountCents(line.debit);
+    const reversalCredit = amountCents(line.credit);
+    if ((originalDebit > 0 && reversalDebit > 0) || (originalCredit > 0 && reversalCredit > 0)) {
+      throw new BankReconciliationRequestError(409, "Reversal lines must swap the original debit/credit direction.");
+    }
+    const originalAmount = originalDebit + originalCredit;
+    const reversalAmount = reversalDebit + reversalCredit;
+    if (reversalAmount > originalAmount - (usedByDetail.get(originalDetailId) ?? 0)) {
+      throw new BankReconciliationRequestError(409, "The requested reversal exceeds the remaining eligible amount.");
+    }
+    if (full && reversalAmount !== originalAmount) {
+      throw new BankReconciliationRequestError(409, "A full reversal must reverse every original amount.");
+    }
+  }
+  if (full && seen.size !== source.size) {
+    throw new BankReconciliationRequestError(409, "A full reversal must include every original line.");
+  }
+}
+
+async function validateAjeForPosting(id: number, signal?: AbortSignal): Promise<{ header: RawRow; details: RawRow[] }> {
+  const header = await ajeHeader(id, signal);
+  const details = await ajeDetails(id, signal);
+  if (!text(header.reference) || !dateOnly(header.transaction_date) || !text(header.description)) {
+    throw new BankReconciliationRequestError(409, "Complete the reference, accounting date, and description.");
+  }
+  if (details.length < 2) {
+    throw new BankReconciliationRequestError(409, "At least two journal lines are required.");
+  }
+  const coaIds = [...new Set(details.map(line => positiveId(line.coa_id)).filter((value): value is number => value !== null))];
+  const departmentIds = [...new Set(details.map(line => positiveId(line.department_id)).filter((value): value is number => value !== null))];
+  let accounts: RawRow[] = [];
+  let bsisRows: RawRow[] = [];
+  let departmentRows: RawRow[] = [];
+  try {
+    if (coaIds.length > 0) {
+      accounts = await directusItems<RawRow>("chart_of_accounts", {
+        "filter[coa_id][_in]": coaIds.join(","),
+        fields: "coa_id,status,bsis_code",
+        limit: "-1"
+      }, { signal });
+    }
+    bsisRows = await directusItems<RawRow>("bsis_types", {
+      "filter[bsis_code][_eq]": "IS",
+      fields: "id,bsis_code",
+      limit: "-1"
+    }, { signal });
+    if (departmentIds.length > 0) {
+      departmentRows = await directusItems<RawRow>("department", {
+        "filter[department_id][_in]": departmentIds.join(","),
+        fields: "department_id,parent_division",
+        limit: "-1"
+      }, { signal });
+    }
+  } catch (error) {
+    throw asAjeRequestError(error, "The AJE journal could not be validated.");
+  }
+  const accountMap = new Map(accounts.map(account => [numberValue(account.coa_id), account]));
+  const incomeStatementTypeIds = new Set(bsisRows.map(row => numberValue(row.id)));
+  const departmentMap = new Map(departmentRows.map(row => [numberValue(row.department_id), row]));
+  const headerDivision = positiveId(header.division);
+  let sumDebit = 0;
+  let sumCredit = 0;
+  const pairFirstLine = new Map<string, number>();
+  for (let index = 0; index < details.length; index += 1) {
+    const line = details[index];
+    const coaId = positiveId(line.coa_id);
+    const account = coaId === null ? undefined : accountMap.get(coaId);
+    if (!account) {
+      throw new BankReconciliationRequestError(409, "One or more selected accounts are unavailable for journal posting.");
+    }
+    if (text(account.status).trim().toLowerCase() === "inactive") {
+      throw new BankReconciliationRequestError(409, "One or more selected accounts are inactive. Select an active account before submitting or posting.");
+    }
+    if (!validAmount(line.debit) || !validAmount(line.credit)) {
+      throw new BankReconciliationRequestError(409, "Amounts must be non-negative with at most two decimal places.");
+    }
+    const debitCents = amountCents(line.debit);
+    const creditCents = amountCents(line.credit);
+    if ((debitCents > 0) === (creditCents > 0)) {
+      throw new BankReconciliationRequestError(409, "Each line requires one positive debit or credit, never both.");
+    }
+    const departmentId = positiveId(line.department_id);
+    if (incomeStatementTypeIds.has(numberValue(account.bsis_code)) && departmentId === null) {
+      throw new BankReconciliationRequestError(409, "Department is required for revenue and expense accounts.");
+    }
+    if (headerDivision !== null && departmentId !== null) {
+      const department = departmentMap.get(departmentId);
+      if (!department) {
+        throw new BankReconciliationRequestError(409, "Selected department does not exist.");
+      }
+      const parentDivision = positiveId(department.parent_division);
+      if (parentDivision !== null && parentDivision !== headerDivision) {
+        throw new BankReconciliationRequestError(409, "The selected department does not belong to the selected division.");
+      }
+    }
+    sumDebit += debitCents;
+    sumCredit += creditCents;
+    if (text(header.entry_origin) === "MANUAL" && text(header.entry_kind) !== "REVERSAL") {
+      const pair = `${coaId}:${departmentId ?? ""}`;
+      const firstLine = pairFirstLine.get(pair);
+      if (firstLine !== undefined) {
+        throw new BankReconciliationRequestError(409, `Lines ${firstLine + 1} and ${index + 1} use the same account and department. Choose a different account or department.`);
+      }
+      pairFirstLine.set(pair, index);
+    }
+  }
+  if (sumDebit <= 0 || sumDebit !== sumCredit) {
+    throw new BankReconciliationRequestError(409, "Cannot submit or post this entry. Total debits must equal total credits.");
+  }
+  let settings: RawRow | null;
+  try {
+    settings = await directusItem<RawRow>("adjusting_entry_settings", 1, { fields: "id,closed_through_date", signal });
+  } catch (error) {
+    if (isAbort(error)) throw error;
+    throw new BankReconciliationRequestError(503, "The adjusting entry cutoff could not be read.");
+  }
+  if (!settings) throw new BankReconciliationRequestError(503, "The adjusting entry cutoff could not be read.");
+  const closedThrough = dateOnly(settings.closed_through_date);
+  const transactionDate = dateOnly(header.transaction_date);
+  if (closedThrough && transactionDate && !(transactionDate > closedThrough)) {
+    throw new BankReconciliationRequestError(409, "The selected accounting date falls in a closed period. Reopen the cutoff or revise the accounting date.");
+  }
+  try {
+    const pending = await directusItems<RawRow>("adjusting_entry_attachments", {
+      "filter[entry_id][_eq]": String(id),
+      "filter[state][_eq]": "PENDING",
+      fields: "id",
+      limit: "1"
+    }, { signal });
+    if (pending.length > 0) {
+      throw new BankReconciliationRequestError(409, "Complete or remove pending supporting-document uploads before submitting.");
+    }
+  } catch (error) {
+    if (error instanceof BankReconciliationRequestError || isAbort(error)) throw error;
+    // BR journals never have attachments; if the collection is inaccessible, skip this check.
+  }
+  if (text(header.entry_kind) === "REVERSAL") {
+    await validateAjeReversal(header, details, signal);
+  }
+  return { header, details };
+}
+
+async function recordAjePostingFailure(
+  id: number,
+  attemptVersion: number,
+  actorId: number,
+  message: string,
+  jeNo: string | null,
+  signal?: AbortSignal
+) {
+  const updated = await directusUpdate("adjusting_entries", {
+    id: { _eq: id },
+    version: { _eq: attemptVersion }
+  }, {
+    status: "Failed",
+    last_posting_error: message,
+    last_posting_attempt_at: manilaNow(),
+    last_posting_attempt_by: actorId,
+    version: attemptVersion + 1
+  }, { signal });
+  if (updated.length === 1) {
+    await ajeAudit(id, jeNo, actorId, "Posting Failed", message, "[]", signal);
+  }
+}
+
+async function submitAjeDirectus(
+  id: number,
+  expectedVersion: number,
+  actorId: number,
+  reason: string | undefined,
+  signal?: AbortSignal
+): Promise<RawRow> {
+  const current = await ajeHeader(id, signal);
+  const currentStatus = text(current.status);
+  if (currentStatus !== "Draft" && currentStatus !== "For Revision") {
+    throw new BankReconciliationRequestError(409, `This action is unavailable while the entry is ${currentStatus}.`);
+  }
+  if (!Number.isFinite(expectedVersion) || numberValue(current.version) !== expectedVersion) {
+    throw new BankReconciliationRequestError(409, "This entry changed. Reload it before trying again.");
+  }
+  const { header } = await validateAjeForPosting(id, signal);
+  const version = numberValue(header.version);
+  const statusBefore = text(header.status);
+  const auditReason = statusBefore === "For Revision"
+    ? (reason && reason.trim() ? reason.trim() : null)
+    : "Submitted for posting";
+  if (statusBefore === "For Revision" && !auditReason) {
+    throw new BankReconciliationRequestError(409, "A reason is required for this action.");
+  }
+  let updated: Record<string, unknown>[];
+  try {
+    updated = await directusUpdate("adjusting_entries", {
+      id: { _eq: id },
+      version: { _eq: version }
+    }, {
+      status: "Submitted",
+      submitted_by: actorId,
+      submitted_at: manilaNow(),
+      version: version + 1
+    }, { signal });
+  } catch (error) {
+    throw asAjeRequestError(error, "The AJE journal could not be submitted.");
+  }
+  if (updated.length !== 1) {
+    throw new BankReconciliationRequestError(409, "This entry changed. Reload it before trying again.");
+  }
+  try {
+    await ajeAudit(id, text(header.je_no) || null, actorId, "Submitted", auditReason, [
+      { field: "Status", before: statusBefore, after: "Submitted" }
+    ], signal);
+  } catch (error) {
+    throw asAjeRequestError(error, "The AJE journal could not be submitted.");
+  }
+  return { ...(updated[0] ?? {}), id, version: version + 1, status: "Submitted", je_no: text(header.je_no) };
+}
+
+async function postAjeDirectus(
+  id: number,
+  expectedVersion: number,
+  actorId: number,
+  signal?: AbortSignal
+): Promise<RawRow> {
+  const current = await ajeHeader(id, signal);
+  if (text(current.status) === "Posted") return current;
+  if (!Number.isFinite(expectedVersion) || numberValue(current.version) !== expectedVersion) {
+    throw new BankReconciliationRequestError(409, "This entry changed. Reload it before trying again.");
+  }
+  const currentStatus = text(current.status);
+  if (currentStatus !== "Submitted" && currentStatus !== "Failed") {
+    throw new BankReconciliationRequestError(409, `This action is unavailable while the entry is ${currentStatus}.`);
+  }
+  const attemptVersion = numberValue(current.version);
+  let header: RawRow;
+  let details: RawRow[];
+  try {
+    const validated = await validateAjeForPosting(id, signal);
+    header = validated.header;
+    details = validated.details;
+  } catch (error) {
+    if (isAbort(error)) throw error;
+    const requestError = asAjeRequestError(error, "The AJE journal could not be posted.");
+    await recordAjePostingFailure(id, attemptVersion, actorId, requestError.message, text(current.je_no) || null, signal).catch(() => undefined);
+    throw requestError;
+  }
+  if (text(header.status) === "Posted") return header;
+  if (numberValue(header.version) !== attemptVersion) {
+    const requestError = new BankReconciliationRequestError(409, "This entry changed. Reload it before trying again.");
+    await recordAjePostingFailure(id, attemptVersion, actorId, requestError.message, text(header.je_no) || null, signal).catch(() => undefined);
+    throw requestError;
+  }
+  try {
+    const attemptAt = manilaNow();
+    const updated = await directusUpdate("adjusting_entries", {
+      id: { _eq: id },
+      version: { _eq: attemptVersion }
+    }, {
+      status: "Posted",
+      posted_by: actorId,
+      date_posted: attemptAt,
+      last_posting_error: null,
+      last_posting_attempt_at: attemptAt,
+      last_posting_attempt_by: actorId,
+      version: attemptVersion + 1
+    }, { signal });
+    if (updated.length !== 1) {
+      throw new BankReconciliationRequestError(409, "This entry changed. Reload it before trying again.");
+    }
+    if (text(header.entry_kind) === "REVERSAL") {
+      const originalId = positiveId(header.original_entry_id);
+      if (originalId === null) {
+        throw new BankReconciliationRequestError(409, "Select an original adjusting entry and reversal mode.");
+      }
+      await directusCreateMany("adjusting_entry_reversal_allocations", details.map(line => ({
+        reversal_entry_id: id,
+        original_entry_id: originalId,
+        original_detail_id: positiveId(line.original_detail_id),
+        reversal_detail_id: positiveId(line.id),
+        amount: money((amountCents(line.debit) + amountCents(line.credit)) / 100) ?? "0.00",
+        posted_by: actorId,
+        posted_at: attemptAt
+      })), { signal });
+    }
+    await ajeAudit(id, text(header.je_no) || null, actorId, "Posted", null, [
+      { field: "Status", before: text(header.status), after: "Posted" }
+    ], signal);
+    return { ...(updated[0] ?? {}), id, version: attemptVersion + 1, status: "Posted", je_no: text(header.je_no) };
+  } catch (error) {
+    if (isAbort(error)) throw error;
+    const requestError = asAjeRequestError(error, "The AJE journal could not be posted.");
+    // If the CAS already posted the row, this failure CAS no-ops on the moved version.
+    await recordAjePostingFailure(id, attemptVersion, actorId, requestError.message, text(header.je_no) || null, signal).catch(() => undefined);
+    throw requestError;
+  }
 }
 
 async function existingAje(reference: string, signal?: AbortSignal): Promise<RawRow | null> {
@@ -688,16 +1260,28 @@ async function postJournal(period: ReconciliationPeriod, row: JournalRow, actorI
     throw new BankReconciliationRequestError(409, "An ERP journal already uses this reference. Verify or reconcile it before posting.");
   }
   if (!aje) {
-    aje = await ajeCall(AJE_ROOT, "POST", {
-      transactionDate: journalDate(row),
-      description: text(saved.explanation).slice(0, 255) || `Bank reconciliation ${journalNumber(row)}`,
-      reference,
-      entryKind: kind,
-      ...(kind === "REVERSAL" ? { reversalMode: "FULL", originalEntryId: originalAdjustingId } : {}),
-      creationRequestKey,
-      departmentId: fallbackDepartment,
-      details
-    }, signal);
+    try {
+      aje = await createAjeDirectus({
+        transactionDate: journalDate(row),
+        description: text(saved.explanation).slice(0, 255) || `Bank reconciliation ${journalNumber(row)}`,
+        reference,
+        entryKind: kind,
+        ...(kind === "REVERSAL" ? { reversalMode: "FULL", originalEntryId: originalAdjustingId } : {}),
+        creationRequestKey,
+        departmentId: fallbackDepartment,
+        details
+      }, actorId, signal);
+    } catch (error) {
+      if (isAbort(error)) throw error;
+      // A simultaneous create with the same request key is replayed from the committed row.
+      const raced = await existingAje(reference, signal).catch(() => null);
+      if (!raced || text(raced.creation_request_key) !== creationRequestKey) {
+        throw asAjeRequestError(error, "The AJE journal could not be created.");
+      }
+      aje = await ensureResumedAje(raced, fallbackDepartment, details, signal);
+    }
+  } else {
+    aje = await ensureResumedAje(aje, fallbackDepartment, details, signal);
   }
   let id = positiveId(aje.id);
   if (id === null) throw new BankReconciliationRequestError(503, "The AJE service did not return the journal.");
@@ -707,15 +1291,12 @@ async function postJournal(period: ReconciliationPeriod, row: JournalRow, actorI
     throw new BankReconciliationRequestError(409, "The AJE journal was cancelled or rejected. Withdraw this attempt and prepare a new journal.");
   }
   if (status !== "Posted" && status !== "Submitted" && status !== "Failed") {
-    const submitted = await ajeCall(`${AJE_ROOT}/${id}/submit`, "POST", {
-      version,
-      ...(status === "For Revision" ? { reason: "Bank reconciliation posting" } : {})
-    }, signal);
+    const submitted = await submitAjeDirectus(id, version, actorId, status === "For Revision" ? "Bank reconciliation posting" : undefined, signal);
     version = Number(submitted.version);
     status = text(submitted.status);
   }
   if (status !== "Posted") {
-    const posted = await ajeCall(`${AJE_ROOT}/${id}/post`, "POST", { version }, signal);
+    const posted = await postAjeDirectus(id, version, actorId, signal);
     status = text(posted.status);
     id = positiveId(posted.id) ?? id;
   }
