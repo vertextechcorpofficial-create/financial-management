@@ -18,7 +18,7 @@ import { backupLedger, dataToolsEnabled, restoreLedger, sampleBackup } from "./d
 import * as actions from "./actions";
 import { combineCsvWorkpapers } from "./export-workpapers.mjs";
 import { checkRemoteLedgerCommandStatus, remoteLedgerBackup } from "./remote-client";
-import { ledgerClient } from "./directus-ledger.mjs";
+import { ledgerClient, ledgerRows } from "./directus-ledger.mjs";
 import { createPosting, getPosting, postingHash } from "./directus-postings.mjs";
 import { prepareLedgerCommand, CommandValidationError } from "./command-dispatch";
 import { applyLedgerCommand, createLedgerState, StateEngineError } from "./state-engine.mjs";
@@ -27,6 +27,7 @@ import type { LedgerCommandStatus } from "../client-idempotency";
 import { verifyPaymentEvidence } from "./filing-evidence";
 import { projectCommittedWorkflows } from "./workflow-projection.mjs";
 import { LedgerValidationError } from "../validation-error";
+import type { AuditEvent } from "./registers";
 
 type CommandResult = { ok: false; message: string; state?: "unknown" | "failed" } | { ok: true; number?: number | null; revision?: number; id?: string; projection?: "complete" | "pending"; projectionMessage?: string };
 const failure = (message: string): { ok: false; message: string } => ({ ok: false, message });
@@ -129,8 +130,22 @@ export async function executeLedgerCommand(input: unknown): Promise<CommandResul
           reconciliationLines(String(prepared.payload.month), current.journal, current.registers.lots)
             .map(line => [line.key, line.current])) };
       }
+       let auditEvents: AuditEvent[] = (currentWithPosting.auditEvents ?? []) as AuditEvent[];
+       if (!process.env.CGL_MYSQL_URL) {
+         const history = await ledgerRows(ledgerClient(), "cgl_postings", "state_revision");
+         const historical = history.flatMap(row => {
+           const snapshot = typeof row.snapshot === "string" ? JSON.parse(row.snapshot) : row.snapshot;
+           return Array.isArray(snapshot?.auditEvents) ? snapshot.auditEvents : [];
+         }) as typeof auditEvents;
+         const seen = new Set(auditEvents.map(event => `${event.id}:${event.action}:${event.entry_id ?? event.entryId ?? ""}`));
+         auditEvents = [...historical, ...auditEvents].filter(event => {
+           const key = `${event.id}:${event.action}:${event.entry_id ?? event.entryId ?? ""}`;
+           if (seen.has(key) && historical.includes(event)) return false;
+           seen.add(key); return true;
+         });
+       }
        const transition = applyLedgerCommand(createLedgerState({ journal: current.journal, registers: registerSnapshot,
-         periods: currentWithPosting.periods ?? registerSnapshot.periods, recons: currentWithPosting.recons ?? registerSnapshot.recons, auditEvents: currentWithPosting.auditEvents,
+         periods: currentWithPosting.periods ?? registerSnapshot.periods, recons: currentWithPosting.recons ?? registerSnapshot.recons, auditEvents,
          masterEvents: currentWithPosting.masterEvents, periodEvents: currentWithPosting.periodEvents, reconciliationEvents: currentWithPosting.reconciliationEvents,
          annualReviewEvents: currentWithPosting.annualReviewEvents }),
          { operation: request.data.operation, input: request.data.operation === "period" ? { ...prepared.payload, actorName: access.actorName } : prepared.payload,
