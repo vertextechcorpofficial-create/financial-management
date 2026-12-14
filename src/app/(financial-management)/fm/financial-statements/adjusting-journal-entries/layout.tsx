@@ -5,7 +5,7 @@ import { AjeRouteBreadcrumb } from "@/modules/financial-management/financial-sta
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { COOKIE_NAME, decodeJwtPayload } from "@/lib/auth-utils";
-import { proxySpring } from "@/app/api/fm/financial-statements/adjusting-journal-entries/_spring";
+import { AjeAccessError, requireAjeAccess } from "@/modules/financial-management/financial-statements/adjusting-journal-entries/server/access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,11 +40,12 @@ export default async function AdjustingEntriesLayout({ children }: { children: R
     redirect("/login?next=/fm/financial-statements/adjusting-journal-entries");
   }
 
-  const access = await proxySpring("/api/financial-statements/adjusting-journal-entries/access");
-  if (access.status === 401) {
-    redirect("/login?next=/fm/financial-statements/adjusting-journal-entries");
-  }
-  if (!access.ok) {
+  try {
+    await requireAjeAccess();
+  } catch (error) {
+    if (error instanceof AjeAccessError && error.status === 401) {
+      redirect("/login?next=/fm/financial-statements/adjusting-journal-entries");
+    }
     redirect("/main-dashboard?error=unauthorized_access");
   }
 

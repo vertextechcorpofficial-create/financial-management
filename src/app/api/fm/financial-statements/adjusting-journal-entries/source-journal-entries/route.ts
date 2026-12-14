@@ -13,10 +13,7 @@ export async function GET(request: NextRequest) {
     await requireAjeAccess();
     const searchParams = request.nextUrl.searchParams;
     const query = searchParams.get("q")?.trim() || "";
-    if (query.length < 2) {
-      return NextResponse.json([]);
-    }
-    return NextResponse.json(await searchSourceJournals(query, searchParams.get("limit")));
+    return NextResponse.json(await searchSourceJournals(query, searchParams.get("limit"), searchParams.get("page")));
   } catch (error) {
     return ajeErrorResponse(error);
   }

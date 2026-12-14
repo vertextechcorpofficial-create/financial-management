@@ -191,7 +191,7 @@ export function AdjustingJournalEntriesModule({ initialView = "posting" }: { ini
   const [searchDraft, setSearchDraft] = React.useState(search);
   const postingQueue = initialView === "posting" && !searchParams.has("status") && listFilters.queue === "ready-for-me-to-post" ? "ready-for-me-to-post" : "all";
   const statusOptions = initialView === "creation" ? ["All","Drafts and revisions","Draft","For Revision","Submitted","Cancelled","My drafts and revisions"] : initialView === "posting" ? postingStatuses : statuses;
-  const status = statusOptions.includes(listFilters.status) && listFilters.status !== "All" ? listFilters.status : initialView === "creation" && !searchParams.has("status") && listFilters.queue !== "my-drafts" ? "Draft" : "All";
+  const status = statusOptions.includes(listFilters.status) && listFilters.status !== "All" ? listFilters.status : "All";
   const selectedStatus = initialView === "creation" && listFilters.queue === "my-drafts" ? "My drafts and revisions" : initialView === "posting" && postingQueue === "ready-for-me-to-post" ? "Ready for me to post" : status;
   const workspace = initialView === "creation" || initialView === "posting" ? initialView : undefined;
   const startDate = listFilters.startDate;

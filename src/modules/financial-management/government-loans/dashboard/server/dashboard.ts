@@ -18,12 +18,13 @@ import { readMonthlyLoanSchedules } from "./loan-register";
 import { isoDateTime, referenceFor } from "./loan-requests";
 import { readOnboardingAttention } from "./onboarding-exits";
 import { buildAgencyRollforward, readOpeningRollforward, signedRollforwardAmount } from "./month-end-rollforward";
-import { readLatestReceipts, readPayrollPages, sumPayrollByAgency, type PayrollReceipt } from "./payroll-month-store";
+import { readLatestReceipts, readPayrollPages, sumExpectedByReceipt, sumPayrollByAgency, type PayrollReceipt } from "./payroll-month-store";
 import { payrollMonthFilter } from "./payroll-month-filter";
 import { nextPeriodCommand } from "./period-commands";
 import { latestRemittances, readRemittanceOverview } from "./remittance-records";
 import { flag, LoanRequestError, positiveId } from "./request-input";
 import { mapLimit } from "./concurrency";
+import { buildLoanTrend } from "./dashboard-trend";
 
 const manilaDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit" });
 const monthLabel = new Intl.DateTimeFormat("en-PH", { timeZone: "Asia/Manila", month: "short", year: "numeric" });
@@ -115,7 +116,10 @@ export async function readLoanDashboard(now = new Date()) {
       count(GOVERNMENT_LOAN_STAFF_EVENTS, { kind: { _eq: "DISPUTE" }, revision: { _eq: 1 } }),
       count(GOVERNMENT_LOAN_STAFF_EVENTS, { kind: { _eq: "DISPUTE" }, status: { _eq: "RESOLVED" } }),
     ]);
-  const withholding = await readWithholding(receipts);
+  const [withholding, expectedTotals] = await Promise.all([
+    readWithholding(receipts),
+    sumExpectedByReceipt([...receipts.values()].map(row => row.id)),
+  ]);
   const rollforward = await buildAgencyRollforward(month, businessDate, agencies, receipts, withholding, payments, opening);
   const { penalty: penalties } = remittanceLiability(null,
     payments.filter(payment => payment.payment_date <= businessDate && payment.payment_date.startsWith(year + "-")));
@@ -330,6 +334,9 @@ export async function readLoanDashboard(now = new Date()) {
   const programTotals = [...groups.values()].reduce((total, row) => ({
     count: total.count + row.count, amortization: total.amortization + row.amortization, remaining: total.remaining + row.remaining,
   }), { count: 0, amortization: 0n, remaining: 0n });
+  const trend = buildLoanTrend({
+    month, receipts, withholding, expectedTotals, payments: [...currentPayments.values()],
+  });
   return {
     month, businessDate, year, refreshedAt: now.toISOString(), activeLoans, activeEmployees: activeEmployees.size,
     monthlyAmortizations: amountFromCentavos(monthlyAmortizations),
@@ -342,5 +349,6 @@ export async function readLoanDashboard(now = new Date()) {
       .map(row => ({ ...row, amortization: amountFromCentavos(row.amortization), remaining: amountFromCentavos(row.remaining) })),
     programTotals: { count: programTotals.count, amortization: amountFromCentavos(programTotals.amortization),
       remaining: amountFromCentavos(programTotals.remaining) },
+    trend,
   };
 }

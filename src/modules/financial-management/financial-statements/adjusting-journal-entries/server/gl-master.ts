@@ -109,6 +109,18 @@ export async function fetchAllRows(
   }
 }
 
+async function fetchTopRows(
+  collection: string,
+  filter: Row | null,
+  fields: string,
+  sort: string,
+  limit: number
+): Promise<Row[]> {
+  const params = new URLSearchParams({ fields, limit: String(limit), sort });
+  if (filter) params.set("filter", JSON.stringify(filter));
+  return directusItems<Row>(collection, params);
+}
+
 export async function fetchRowsByIds(
   collection: string,
   pkField: string,
@@ -787,36 +799,58 @@ function selectable(row: Pick<GlRow, "status">): boolean {
   return status === "posted" || status === "dispatched";
 }
 
-export async function searchGlSummaries(query: string, limit: number): Promise<GlSummary[]> {
+export async function searchGlSummaries(query: string, limit: number, offset = 0): Promise<GlSummary[]> {
   const needle = query.toLowerCase();
   const stripped = query.replace(/^SI-/i, "");
   const candidates: GlRow[] = [];
 
-  const salesFilter: Row = stripped !== query
-    ? { _or: [{ invoice_no: { _icontains: query } }, { invoice_no: { _icontains: stripped } }] }
-    : { invoice_no: { _icontains: query } };
-  const salesHeaders = await fetchAllRows("sales_invoice", salesFilter, SALES_FIELDS);
-  candidates.push(...(await buildSalesRows(salesHeaders)));
+  if (query.trim() === "") {
+    // Browse (no search text): fetch only the newest headers per source that can fill this
+    // page, pre-filtered to mirror each builder's eligibility exactly.
+    const needed = offset + limit;
+    const [salesHeaders, disbHeaders, collectionHeaders, adjustmentHeaders] = await Promise.all([
+      fetchTopRows("sales_invoice", { transaction_status: { _eq: "Dispatched" } }, SALES_FIELDS, "-invoice_date,-invoice_no", needed),
+      fetchTopRows(
+        "disbursement",
+        { _and: [{ isPosted: { _eq: 1 } }, { status: { _nnull: true } }, { status: { _nin: ["Deleted", "Cancelled", "DELETED", "CANCELLED", "deleted", "cancelled"] } }] },
+        DISBURSEMENT_FIELDS,
+        "-transaction_date,-doc_no",
+        needed
+      ),
+      fetchTopRows("collection", { isPosted: { _eq: 1 }, isCancelled: { _eq: 0 } }, COLLECTION_FIELDS, "-collection_date,-docNo", needed),
+      fetchTopRows("adjusting_entries", { status: { _eq: "Posted" } }, ADJUSTMENT_FIELDS, "-transaction_date,-je_no", needed),
+    ]);
+    candidates.push(...(await buildSalesRows(salesHeaders)));
+    candidates.push(...(await buildDisbursementRows(disbHeaders)));
+    candidates.push(...(await buildCollectionRows(collectionHeaders)));
+    candidates.push(...(await buildAdjustmentRows(adjustmentHeaders)));
+  } else {
+    const salesFilter: Row = stripped !== query
+      ? { _or: [{ invoice_no: { _icontains: query } }, { invoice_no: { _icontains: stripped } }] }
+      : { invoice_no: { _icontains: query } };
+    const salesHeaders = await fetchAllRows("sales_invoice", salesFilter, SALES_FIELDS);
+    candidates.push(...(await buildSalesRows(salesHeaders)));
 
-  const disbHeaders = await fetchAllRows("disbursement", { doc_no: { _icontains: query } }, DISBURSEMENT_FIELDS);
-  candidates.push(...(await buildDisbursementRows(disbHeaders)));
+    const disbHeaders = await fetchAllRows("disbursement", { doc_no: { _icontains: query } }, DISBURSEMENT_FIELDS);
+    candidates.push(...(await buildDisbursementRows(disbHeaders)));
 
-  const collectionHeaders = await fetchAllRows("collection", { docNo: { _icontains: query } }, COLLECTION_FIELDS);
-  candidates.push(...(await buildCollectionRows(collectionHeaders)));
+    const collectionHeaders = await fetchAllRows("collection", { docNo: { _icontains: query } }, COLLECTION_FIELDS);
+    candidates.push(...(await buildCollectionRows(collectionHeaders)));
 
-  const adjustmentHeaders = await fetchAllRows(
-    "adjusting_entries",
-    {
-      status: { _eq: "Posted" },
-      _or: [
-        { je_no: { _icontains: query } },
-        { reference: { _icontains: query } },
-        { source_transaction_ref: { _icontains: query } },
-      ],
-    },
-    ADJUSTMENT_FIELDS
-  );
-  candidates.push(...(await buildAdjustmentRows(adjustmentHeaders)));
+    const adjustmentHeaders = await fetchAllRows(
+      "adjusting_entries",
+      {
+        status: { _eq: "Posted" },
+        _or: [
+          { je_no: { _icontains: query } },
+          { reference: { _icontains: query } },
+          { source_transaction_ref: { _icontains: query } },
+        ],
+      },
+      ADJUSTMENT_FIELDS
+    );
+    candidates.push(...(await buildAdjustmentRows(adjustmentHeaders)));
+  }
 
   const matched = candidates.filter(
     (row) =>
@@ -858,7 +892,7 @@ export async function searchGlSummaries(query: string, limit: number): Promise<G
       if (byDate !== 0) return byDate;
       return b.jeNo.toLowerCase().localeCompare(a.jeNo.toLowerCase()) || b.jeNo.localeCompare(a.jeNo);
     })
-    .slice(0, limit)
+    .slice(offset, offset + limit)
     .map((row) => ({
       jeGroupCounter: row.jeGroupCounter,
       jeNo: row.jeNo,
