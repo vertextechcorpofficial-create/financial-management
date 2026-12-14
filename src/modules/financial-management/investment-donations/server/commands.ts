@@ -129,11 +129,12 @@ export async function executeLedgerCommand(input: unknown): Promise<CommandResul
           reconciliationLines(String(prepared.payload.month), current.journal, current.registers.lots)
             .map(line => [line.key, line.current])) };
       }
-      const transition = applyLedgerCommand(createLedgerState({ journal: current.journal, registers: registerSnapshot,
-        periods: currentWithPosting.periods ?? registerSnapshot.periods, recons: currentWithPosting.recons ?? registerSnapshot.recons, auditEvents: currentWithPosting.auditEvents,
-        masterEvents: currentWithPosting.masterEvents, periodEvents: currentWithPosting.periodEvents, reconciliationEvents: currentWithPosting.reconciliationEvents,
-        annualReviewEvents: currentWithPosting.annualReviewEvents }),
-        { operation: request.data.operation, input: prepared.payload, actor: access.id, commandId: request.data.commandId });
+       const transition = applyLedgerCommand(createLedgerState({ journal: current.journal, registers: registerSnapshot,
+         periods: currentWithPosting.periods ?? registerSnapshot.periods, recons: currentWithPosting.recons ?? registerSnapshot.recons, auditEvents: currentWithPosting.auditEvents,
+         masterEvents: currentWithPosting.masterEvents, periodEvents: currentWithPosting.periodEvents, reconciliationEvents: currentWithPosting.reconciliationEvents,
+         annualReviewEvents: currentWithPosting.annualReviewEvents }),
+         { operation: request.data.operation, input: request.data.operation === "period" ? { ...prepared.payload, actorName: access.actorName } : prepared.payload,
+           actor: access.id, commandId: request.data.commandId });
       directusWriteStarted = true;
       const saved = await createPosting({ commandId: request.data.commandId, stateRevision: currentRevision + 1, actor: access.id,
         operation: request.data.operation, postingDate: String((request.data.input as { date?: string; month?: string })?.date ?? `${(request.data.input as { month?: string })?.month ?? new Date().toISOString().slice(0, 7)}-01`),

@@ -14,7 +14,7 @@ export type LedgerRegisters = Omit<Pick<typeof sample, typeof registerKeys[numbe
   corp: Omit<typeof sample.corp, "increases"> & { increases: CapitalIncrease[] };
   priceHist: Record<string, { date: string; price: number; src: string; source?: string }[]>;
   recons: Record<string, { cash: Record<string, string | number | null>; units: Record<string, string | number | null>; notes: Record<string, string>; by?: string; at?: string; snap: Record<string, number> }>;
-  periods: Record<string, { closedAt: string | null; accruedAt?: string; accruedBy?: string; closedBy?: string; reopenedAt?: string; reopenReason?: string | null }>;
+  periods: Record<string, { closedAt: string | null; accruedAt?: string; accruedBy?: string; closedBy?: string; closedByName?: string; reopenedAt?: string; reopenReason?: string | null }>;
   lots: (typeof sample.lots[number] & { openCost?: number })[];
   certs: (typeof sample.certs[number] & { cancelledAt?: string | null; voidedAt?: string; history?: CertificateEvent[] })[];
   transfers: (typeof sample.transfers[number] & { sourceCertId?: string; sourceCertIds?: string[]; voidedAt?: string; voidReason?: string })[];
@@ -31,6 +31,6 @@ export type LedgerRegisters = Omit<Pick<typeof sample, typeof registerKeys[numbe
   settingsLocks?: { fyStart: boolean; par: boolean };
   dataToolsEnabled?: boolean;
   canExportFullLedger?: boolean;
-  periodEvents?: { id: number; month: string; actor: number; action: string; entryId: string | null; reason: string | null; occurredAt: string }[];
+  periodEvents?: { id: number; month: string; actor: number; actorName?: string; action: string; entryId: string | null; reason: string | null; occurredAt: string }[];
   companyBinding?: { id: number; name: string; code: string; matchesCorporation: boolean };
 };

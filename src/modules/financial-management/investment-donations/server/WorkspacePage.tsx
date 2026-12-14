@@ -114,7 +114,7 @@ export default async function InvestmentDonationsWorkspacePage({ workspace }: { 
     <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
       {mayWrite && !canPost && <p className="px-6 pt-3 text-sm text-muted-foreground">Read-only: the transactional posting service is unavailable. Ledger viewing remains enabled.</p>}
        <InvestmentDonationsModule workspace={definition.key} canPost={canPost && mayWrite} canReverse={canPost && mayReverse}
-        journal={projected.journal} registers={projectedRegisters} reconciliations={workspace === "overview" ? null : safeReconciliations} reconciliationRole={role} actor={access.id}
+         journal={projected.journal} registers={projectedRegisters} reconciliations={workspace === "overview" ? null : safeReconciliations} reconciliationRole={role} actor={access.id} actorNames={access.actorNames}
         annualEvidence={annualEvidence} annualHistory={annualHistory} attention={attention} evaluatedAt={evaluatedAt}
         recentEntries={workspace === "overview" ? recentLedgerEntries(mayReverse ? projectLedger("transactions", currentJournal, registers).journal : currentJournal, mayReverse) : undefined}
          masterEvents={historicalMasterEvents} auditEvents={historicalAuditEvents}

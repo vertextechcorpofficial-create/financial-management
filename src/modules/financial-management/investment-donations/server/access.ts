@@ -7,9 +7,21 @@ import { ledgerConnectionBase } from "./connection-url.mjs";
 import { INVESTMENT_DONATIONS_PARENT, INVESTMENT_DONATIONS_WORKSPACES } from "../workspaces";
 
 const Id = z.coerce.number().int().positive();
+const tokenDisplayName = (token?: string) => {
+  try {
+    const encoded = token?.split(".")[1];
+    if (!encoded) return "";
+    const payload = JSON.parse(Buffer.from(encoded.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (encoded.length % 4)) % 4), "base64").toString("utf8")) as Record<string, unknown>;
+    const value = (...keys: string[]) => keys.map(key => payload[key]).find(item => typeof item === "string" && item.trim()) as string | undefined;
+    const first = value("Firstname", "FirstName", "firstName", "firstname", "first_name");
+    const last = value("LastName", "Lastname", "lastName", "last_name");
+    return [first, last].filter(Boolean).join(" ");
+  } catch { return ""; }
+};
 const Registry = z.object({
   id: Id, slug: z.string(), base_path: z.string(), parent_module_id: Id.nullable(),
 });
+const Actor = z.object({ user_id: Id, user_fname: z.string().nullable().optional(), user_mname: z.string().nullable().optional(), user_lname: z.string().nullable().optional(), nickname: z.string().nullable().optional() });
 
 async function rows<T extends z.ZodType>(collection: string, fields: string, filter: object, schema: T) {
   const base = process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/+$/, "");
@@ -27,7 +39,8 @@ export async function ledgerAccess() {
   const session = await proxySpring("/auth/me", undefined, undefined, 10000);
   if ([401, 403, 404].includes(session.status)) return null;
   if (!session.ok) throw new Error("Sign-in service is unavailable.");
-  const { id } = z.object({ id: Id }).parse(await session.json());
+  const identity = z.object({ id: Id, name: z.string().optional(), email: z.string().optional() }).parse(await session.json());
+  const { id } = identity;
   const userToken = refreshedAccessToken(session) ?? (await cookies()).get("vos_access_token")?.value;
   const profiles = await rows("user", "user_id,role,is_blocked,is_deleted", { user_id: { _eq: id } },
     z.object({ user_id: Id, role: z.string().nullable(), is_blocked: z.unknown(), is_deleted: z.unknown() }));
@@ -63,5 +76,10 @@ export async function ledgerAccess() {
   // fallback. A non-empty map is authoritative for deployments that provide it.
   const roles = remoteRoles && Object.keys(remoteRoles).length > 0 ?
     Object.fromEntries(workspaces.map(key => [key, remoteRoles[key] ?? "view"])) : undefined;
-  return { id, admin, workspaces, roles, rolesAuthoritative: roles !== undefined, userToken };
+  let actorNames: Record<string, string> = {};
+  try {
+    const directory = await rows("user", "user_id,user_fname,user_mname,user_lname,nickname", {}, Actor);
+    actorNames = Object.fromEntries(directory.map(user => [String(user.user_id), [user.user_fname, user.user_mname, user.user_lname].filter(Boolean).join(" ") || user.nickname || `User ${user.user_id}`]));
+  } catch { /* Actor names are supplemental; access must still work when the directory is restricted. */ }
+  return { id, actorName: identity.name ?? tokenDisplayName(userToken) ?? identity.email ?? "", actorNames, admin, workspaces, roles, rolesAuthoritative: roles !== undefined, userToken };
 }

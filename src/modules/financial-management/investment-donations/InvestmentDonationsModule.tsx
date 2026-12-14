@@ -97,8 +97,9 @@ function friendlyDate(value?: string | null) {
   return Number.isNaN(date.valueOf()) ? value : new Intl.DateTimeFormat("en-PH", { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
-function actorLabel(actor: unknown, currentActor: number, currentName: string) {
-  if (Number(actor) === currentActor && currentName) return `${currentName} (you)`;
+function actorLabel(actor: unknown, currentActor: number, currentName: string, eventName?: string, actorNames: Record<string, string> = {}) {
+  const name = eventName?.trim() || actorNames[String(actor)] || "";
+  if (name) return Number(actor) === currentActor && currentName ? `${name} (you)` : name;
   if (typeof actor === "string" && actor.trim() && !/^\d+$/.test(actor)) return actor;
   return "Finance team member";
 }
@@ -199,9 +200,9 @@ function VarianceReason({ index, note, required }: { index: number; note: string
   return <div className="min-w-56 space-y-2"><label className="grid gap-1 text-xs">Reason<select required={required} className="min-h-9 w-full rounded-md border bg-background px-2" value={reason} onChange={event => setReasonAndFitNote(event.target.value)}><option value="">Select reason</option>{varianceReasons.map(value => <option key={value}>{value}</option>)}</select></label><label className="grid gap-1 text-xs">Note ({text.length}/250)<Input value={text} maxLength={250} required={required && ["Other", "Error to correct"].includes(reason)} onChange={event => setText(event.target.value)} /></label><input type="hidden" name={`note-${index}`} value={reason ? `${reason}: ${text}` : text} /></div>;
 }
 
-export default function InvestmentDonationsModule({ workspace, canPost, canReverse, journal, registers, reconciliations, reconciliationRole, actor, actorName = "", donationDocuments, annualReviews, annualHistory, recentEntries, projectionNotice, annualEvidence, attention, evaluatedAt, masterEvents = [], auditEvents = [] }: {
+export default function InvestmentDonationsModule({ workspace, canPost, canReverse, journal, registers, reconciliations, reconciliationRole, actor, actorName = "", actorNames = {}, donationDocuments, annualReviews, annualHistory, recentEntries, projectionNotice, annualEvidence, attention, evaluatedAt, masterEvents = [], auditEvents = [] }: {
   workspace: WorkspaceKey; canPost: boolean; canReverse: boolean; journal: Entry[]; registers: LedgerRegisters;
-  reconciliations: ReconciliationRecord[] | null; reconciliationRole: "none" | "view" | "prepare" | "approve"; actor: number; actorName?: string;
+  reconciliations: ReconciliationRecord[] | null; reconciliationRole: "none" | "view" | "prepare" | "approve"; actor: number; actorName?: string; actorNames?: Record<string, string>;
   donationDocuments: Record<string, DonationDocument> | null;
   annualReviews: ReviewEvent[] | null;
   annualHistory?: ReviewEvent[] | null;
@@ -1167,13 +1168,17 @@ export default function InvestmentDonationsModule({ workspace, canPost, canRever
                    title={!canPost ? "Transactional posting service is unavailable." : reconciliationRole !== "approve" ? "Period-close approval permission is required." : undefined}><LockKeyhole aria-hidden="true" /> Close month</Button>
               </>}
                </form>
-              {!monthClosed && <p className="text-sm text-muted-foreground" role="status">{closeChecklist.filter(row => row.required && !row.ok).length} required items open.</p>}
+               {!monthClosed && <p className="text-sm text-muted-foreground" role="status">
+                 {closeChecklist.filter(row => row.required && !row.ok).length
+                   ? `Close blocked by: ${closeChecklist.filter(row => row.required && !row.ok).map(row => row.label.toLowerCase()).join("; ")}.`
+                   : "All required close checks are complete."}
+               </p>}
             {!canPost && <p className="text-sm text-muted-foreground">Period actions are locked: {reconciliationRole === "none" || reconciliationRole === "view" ? "period-close permission is required" : "the transactional posting service is unavailable"}.</p>}
             <Grid headers={["Month", "Accrual status", "Closed on", "Closed by"]}
-              rows={periodRows.map(([key, row]) => [key, row.accruedAt ? <StatusBadge status="Recorded" tone="success" /> : <StatusBadge status="Pending" tone="warning" />, row.closedAt ? friendlyDate(row.closedAt) : <StatusBadge status="Open" tone="info" />, row.closedBy ? actorLabel(row.closedBy, actor, actorName) : "—"])} />
+              rows={periodRows.map(([key, row]) => [key, row.accruedAt ? <StatusBadge status="Recorded" tone="success" /> : <StatusBadge status="Pending" tone="warning" />, row.closedAt ? friendlyDate(row.closedAt) : <StatusBadge status="Open" tone="info" />, row.closedBy ? actorLabel(row.closedBy, actor, actorName, row.closedByName, actorNames) : "—"])} />
             <h3 className="font-medium">Close and reopen history</h3>
              <Grid headers={["Month", "Action", "When", "User", "Reason"]} rows={(asOfRegisters.periodEvents ?? []).map(item =>
-               [item.month, <StatusBadge key={`${item.month}:${item.occurredAt}`} status={friendlyActions[item.action] ?? "Period updated"} tone={item.action === "close" ? "success" : item.action === "reopen" ? "warning" : "info"} />, friendlyDate(item.occurredAt), actorLabel(item.actor, actor, actorName), item.reason ?? "—"])} />
+                [item.month, <StatusBadge key={`${item.month}:${item.occurredAt}`} status={friendlyActions[item.action] ?? "Period updated"} tone={item.action === "close" ? "success" : item.action === "reopen" ? "warning" : "info"} />, friendlyDate(item.occurredAt), actorLabel(item.actor, actor, actorName, item.actorName, actorNames), item.reason ?? "—"])} />
         </CardContent></Card>}
         {isAnnualReview && <Card><CardHeader><CardTitle>Annual review evidence · {reportYear.from} to {reportYear.to}</CardTitle></CardHeader><CardContent className="space-y-4">
           <div className="flex flex-wrap items-end gap-3">

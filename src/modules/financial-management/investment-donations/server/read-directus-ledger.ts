@@ -24,6 +24,7 @@ const withAuthoritativePeriodEvents = (snapshot: { registers: LedgerRegisters; p
     id: Number(event.id ?? index + 1),
     month: String(event.month ?? event.month_start ?? "").slice(0, 7),
     actor: Number(event.actor ?? 0),
+    actorName: String(event.actorName ?? event.actor_name ?? ""),
     action: String(event.action ?? ""),
     entryId: event.entryId == null && event.entry_id == null ? null : String(event.entryId ?? event.entry_id),
     reason: event.reason == null ? null : String(event.reason),
@@ -36,8 +37,8 @@ const withAuthoritativePeriodEvents = (snapshot: { registers: LedgerRegisters; p
     const current = periods[month] ?? { closedAt: null };
     const occurredAt = event.occurredAt;
     if (event.action === "accrue") Object.assign(current, { accruedAt: occurredAt, accruedBy: String(event.actor ?? "") });
-    if (event.action === "close") Object.assign(current, { closedAt: occurredAt, closedBy: String(event.actor ?? "") });
-    if (event.action === "reopen") Object.assign(current, { closedAt: null, reopenedAt: occurredAt, reopenReason: event.reason ?? null });
+    if (event.action === "close") Object.assign(current, { closedAt: occurredAt, closedBy: String(event.actor ?? ""), closedByName: events.find(candidate => candidate.id === event.id)?.actorName ?? "" });
+    if (event.action === "reopen") Object.assign(current, { closedAt: null, closedBy: undefined, closedByName: undefined, reopenedAt: occurredAt, reopenReason: event.reason ?? null });
     periods[month] = current;
   }
   return { ...snapshot.registers, periods, periodEvents: events };

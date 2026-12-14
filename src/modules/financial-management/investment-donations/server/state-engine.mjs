@@ -229,6 +229,43 @@ function cashEntry(state, input) {
 
 function register(state, name, fallback) { return clone(state.registers[name] ?? fallback); }
 
+function monthEnd(month) {
+  const end = new Date(`${month}-01T00:00:00Z`); end.setUTCMonth(end.getUTCMonth() + 1, 0);
+  return end.toISOString().slice(0, 10);
+}
+
+function lastBusinessDay(date) {
+  const day = new Date(`${date}T00:00:00Z`);
+  while ([0, 6].includes(day.getUTCDay())) day.setUTCDate(day.getUTCDate() - 1);
+  return day.toISOString().slice(0, 10);
+}
+
+function assertMonthEndPrices(state, month, through) {
+  const positions = reconciliationLines(month, state.journal, state.registers.lots ?? [])
+    .filter(row => !row.isCash && row.current > 0);
+  const missing = positions.filter(position => {
+    const [sym] = position.key.split("|");
+    const history = state.registers.priceHist?.[sym] ?? [];
+    const dates = new Set(history.filter(row => row.date <= through).map(row => row.date));
+    return !state.registers.securities?.[sym] || !(dates.has(through) || dates.has(lastBusinessDay(through)));
+  });
+  if (missing.length) fail(`Month-end prices are missing for: ${missing.map(row => row.key.split("|")[0]).join(", ")}.`);
+}
+
+function documentFor(state, entry) {
+  return state.auditEvents.filter(event => ["gift_document", "cgt_filing"].includes(event.action) &&
+    (event.entry_id === entry.id || event.entryId === entry.id || Number(event.after_state?.journalNo) === entry.no))
+    .sort((a, b) => Number(a.id) - Number(b.id)).at(-1)?.after_state;
+}
+
+function assertBirSettlement(state, through) {
+  if (balance(state.journal, "2200", undefined, through) !== 0) fail("BIR liabilities due by month-end must be fully settled.");
+  const missing = state.journal.filter(entry => entry.date <= through && entry.data?.taxForm &&
+    !String(entry.data.taxForm).includes("2322") && !entry.reversedBy &&
+    (!entry.data.taxDue || String(entry.data.taxDue) <= through) && documentFor(state, entry)?.status !== "filed-manually");
+  if (missing.length) fail("BIR returns due by month-end must have a filed-manually document record.");
+}
+
 function tradeEntry(state, input) {
   assertPostingDate(state, input.date);
   const id = `${input.commandId}:entry`, policy = register(state, "policy", {});
@@ -250,12 +287,11 @@ function applyPeriod(state, input, actor) {
    const currentMonth = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit" }).format(new Date());
   if (input.type !== "reopen" && month >= currentMonth) fail("The month has not ended.");
   const index = state.periods.findIndex(row => String(row.month_start).slice(0, 7) === month), current = clone(state.periods[index] ?? { month_start: `${month}-01`, closed_at: null });
-  const periods = clone(state.periods), event = { id: state.periodEvents.length + 1, month, actor, commandId: input.commandId ?? null, action: input.type, entryId: null, reason: input.reason?.trim() ?? null, occurredAt: new Date().toISOString() };
+   const periods = clone(state.periods), event = { id: state.periodEvents.length + 1, month, actor, actorName: typeof input.actorName === "string" ? input.actorName.trim() : "", commandId: input.commandId ?? null, action: input.type, entryId: null, reason: input.reason?.trim() ?? null, occurredAt: new Date().toISOString() };
   let next = state;
   if (input.type !== "reopen") {
     if (current.closed_at ?? current.closedAt) fail("This month is closed.");
-    const end = new Date(`${month}-01T00:00:00Z`); end.setUTCMonth(end.getUTCMonth() + 1, 0);
-    const date = end.toISOString().slice(0, 10), debts = register(state, "debts", []), policy = register(state, "policy", {});
+    const date = monthEnd(month), debts = register(state, "debts", []), policy = register(state, "policy", {});
     assertPostingDate(state, date);
     const signed = state.recons.find(row => String(row.month_start ?? row.month).slice(0, 7) === month);
     const statement = signed?.signed_at || signed?.signedAt ? signed.payload : signed?.at ? signed : state.registers.recons?.[month]?.at ? state.registers.recons[month] : null;
@@ -281,6 +317,8 @@ function applyPeriod(state, input, actor) {
       current.accrued_at = current.accruedAt = event.occurredAt;
     } else {
       if (lines.length) fail("Post outstanding loan interest accruals first.");
+      assertMonthEndPrices(state, month, date);
+      assertBirSettlement(state, date);
       const previous = new Date(`${month}-01T00:00:00Z`); previous.setUTCMonth(previous.getUTCMonth() - 1);
       const first = state.journal.map(row => row.date.slice(0, 7)).sort()[0];
       if (first && month !== first && !closedMonths(state).has(previous.toISOString().slice(0, 7))) fail("Close the previous month first.");
@@ -314,7 +352,7 @@ function applyPeriod(state, input, actor) {
       const entry = nextEntry(state, { ...input, date: original.date }, "reversal", original.lines.map(line => ({ ...line, dr: line.cr, cr: line.dr })), { reverses: original.id, periodClose: month });
       next = appendEntry(state, entry, actor, "period"); event.entryId = entry.id;
     }
-    current.closed_at = current.closedAt = null; current.closingId = null;
+    current.closed_at = current.closedAt = null; current.closedBy = undefined; current.closedByName = undefined; current.closingId = null;
   }
   if (index < 0) periods.push(current); else periods[index] = current;
   const registers = { ...next.registers, periods: { ...next.registers.periods, [month]: clone(current) }, periodEvents: [...(next.registers.periodEvents ?? []), clone(event)] };
