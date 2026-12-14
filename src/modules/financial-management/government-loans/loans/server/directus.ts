@@ -20,7 +20,7 @@ export const GOVERNMENT_LOAN_REMITTANCE_DECISIONS = "government_loan_remittance_
 export const GOVERNMENT_LOAN_CLOSES = "government_loan_month_closes";
 export const GOVERNMENT_LOAN_SETUP_EVENTS = "government_loan_setup_events";
 
-export type GovernmentLoansCollection = "user" | "modules" | "user_access_modules" | "benefit_loans"
+export type GovernmentLoansCollection = "user" | "company_list" | "modules" | "user_access_modules" | "benefit_loans"
   | "department" | "employment_status" | "user_wage_management" | "cutoff_settings"
   | "payroll_run" | "payroll_run_employee" | "payroll_run_employee_item"
   | typeof GOVERNMENT_LOAN_AGENCIES | typeof GOVERNMENT_LOAN_AGENCY_HISTORY

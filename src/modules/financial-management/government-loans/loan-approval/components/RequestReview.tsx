@@ -44,7 +44,7 @@ const terminalStatuses: RequestStatus[] = ["REJECTED", "CANCELLED", "AGENCY_DECL
 const nextStep: Record<RequestStatus, string> = {
   DRAFT: "Complete the required request fields and submit for approval.",
   REQUESTED: "Waiting for company approval.",
-  APPROVED: "Approved. Record the agency terms and evidence in Enrollment.",
+  APPROVED: "Approved. Staff can start enrollment from Requests.",
   REJECTED: "The request was rejected. Review the decision history below.",
   CANCELLED: "The request was cancelled.",
   ENROLLED: "Waiting for enrollment verification.",

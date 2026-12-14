@@ -194,6 +194,7 @@ export type LoanRequest = RequestListItem & {
   form: RequestForm;
   documents: RequestDocument[];
   filedAssessment: Pick<RequestAssessment, "capacity" | "checks"> | null;
+  hasEnrollment?: boolean;
   decisionHistory: RequestDecision[];
 };
 export type Page<T> = { items: T[]; hasMore: boolean };

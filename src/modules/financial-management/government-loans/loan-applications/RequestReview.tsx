@@ -44,7 +44,7 @@ const terminalStatuses: RequestStatus[] = ["REJECTED", "CANCELLED", "AGENCY_DECL
 const nextStep: Record<RequestStatus, string> = {
   DRAFT: "Complete the required request fields and submit for approval.",
   REQUESTED: "Waiting for company approval.",
-  APPROVED: "Approved. Record the agency terms and evidence in Enrollment.",
+  APPROVED: "Approved. Start or continue enrollment when the agency terms are available.",
   REJECTED: "The request was rejected. Review the decision history below.",
   CANCELLED: "The request was cancelled.",
   ENROLLED: "Waiting for enrollment verification.",
@@ -126,16 +126,41 @@ export function RequestDecisionHistory({ items }: { items: LoanRequest["decision
           <p className="text-xs text-muted-foreground">
             {event.actorName} · {event.fromStatus && requestStatusLabels[event.fromStatus] + " → "}{requestStatusLabels[event.toStatus]}
           </p>
+          {event.action === "REQUEST_CANCELLED" && event.reason && event.remarks && <p className="break-words">{event.remarks}</p>}
           {(event.reason || event.remarks) && <p className="whitespace-pre-wrap break-words">{event.reason || event.remarks}</p>}
         </li>)}
       </ol> : <p className="text-sm text-muted-foreground">No decisions recorded.</p>}
     </RequestSection>;
 }
 
-export function RequestReview({ record, onBack, onCancelled, onReload, api = staffRequestApi }: {
+export function RequestReview({ record, onBack, onCancelled, onReload, onEnroll, api = staffRequestApi }: {
+  onEnroll?: (id: number) => void;
   record: LoanRequest; onBack: () => void; onCancelled: () => void; onReload: () => void;
   api?: typeof staffRequestApi;
 }) {
+  return <div className="space-y-4">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <Button type="button" variant="ghost" onClick={onBack}><ArrowLeft /> Back to requests</Button>
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+        {onEnroll && record.status === "APPROVED" && <Button type="button" onClick={() => onEnroll(record.id)}>
+          {record.hasEnrollment ? "Continue enrollment" : "Start enrollment"}
+        </Button>}
+        <RequestCancellation record={record} api={api} onCancelled={onCancelled} onReload={onReload} />
+      </div>
+    </div>
+    <RequestStatusSummary record={record} />
+    <RequestDetails record={record} documentHref={kind => api.requestDocumentUrl(record.id, kind)} />
+  </div>;
+}
+
+export function RequestCancellation({ record, onCancelled, onReload, api = staffRequestApi }: {
+  record: LoanRequest; onCancelled: () => void; onReload: () => void; api?: typeof staffRequestApi;
+}) {
+  const [stopReference, setStopReference] = useState("");
+  const [stopConfirmed, setStopConfirmed] = useState(false);
+  const [renewalConfirmed, setRenewalConfirmed] = useState(false);
+  const policy = record.cancellation;
+  const needsStop = policy?.requiresStop;
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState("");
@@ -146,8 +171,10 @@ export function RequestReview({ record, onBack, onCancelled, onReload, api = sta
     setBusy(true);
     try {
       const text = reason.trim();
-      if (attempt.current?.reason !== text) attempt.current = { reason: text, key: consignmentRequestId() };
-      await api.cancelRequest(record, text, attempt.current.key);
+      const confirmation = needsStop ? { stopReference: stopReference.trim(), stopConfirmed, renewalConfirmed } : undefined;
+      const fingerprint = JSON.stringify([text, confirmation]);
+      if (attempt.current?.reason !== fingerprint) attempt.current = { reason: fingerprint, key: consignmentRequestId() };
+      await api.cancelRequest(record, text, attempt.current.key, confirmation);
       setOpen(false);
       onCancelled();
     } catch (cause) {
@@ -160,12 +187,11 @@ export function RequestReview({ record, onBack, onCancelled, onReload, api = sta
     }
   }
 
-  return <div className="space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <Button type="button" variant="ghost" onClick={onBack}><ArrowLeft /> Back to requests</Button>
-      {canCancelRequest(record.status) && <AlertDialog open={open} onOpenChange={next => {
+  if (policy?.blocker) return <p className="text-sm text-muted-foreground">{policy.blocker}</p>;
+  if (!policy && !canCancelRequest(record.status)) return null;
+  return <AlertDialog open={open} onOpenChange={next => {
         if (busy) return;
-        if (next) setReason("");
+        if (next) { setReason(""); setStopReference(""); setStopConfirmed(false); setRenewalConfirmed(false); }
         setOpen(next);
       }}>
         <AlertDialogTrigger asChild>
@@ -174,22 +200,30 @@ export function RequestReview({ record, onBack, onCancelled, onReload, api = sta
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Cancel {record.reference}?</AlertDialogTitle>
-            <AlertDialogDescription>The request will move to Decided and can no longer be enrolled.</AlertDialogDescription>
+            <AlertDialogDescription>The cancelled request will appear under Decided &amp; enrolled. Any pending Payroll instructions will be cancelled in FM.</AlertDialogDescription>
           </AlertDialogHeader>
           <label className="block space-y-1.5 text-sm">
-            <span className="block font-medium">Reason (optional)</span>
+            <span className="block font-medium">Reason{!needsStop && " (optional)"}</span>
             <Textarea value={reason} maxLength={500} disabled={busy} onChange={event => setReason(event.target.value)} />
           </label>
+          {needsStop && <>
+            <label className="block space-y-1.5 text-sm">
+              Payroll stop confirmation reference
+              <input className="w-full rounded-md border p-2" value={stopReference} maxLength={120}
+                disabled={busy} onChange={event => setStopReference(event.target.value)} />
+            </label>
+            <label className="text-sm"><input type="checkbox" disabled={busy} checked={stopConfirmed}
+              onChange={event => setStopConfirmed(event.target.checked)} /> Payroll confirmed deductions have stopped and no payment was made.</label>
+            {policy.renewal && <label className="text-sm"><input type="checkbox" disabled={busy} checked={renewalConfirmed}
+              onChange={event => setRenewalConfirmed(event.target.checked)} /> I reconciled the prior loan with Payroll.</label>}
+          </>}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>Keep request</AlertDialogCancel>
-            <Button type="button" variant="destructive" disabled={busy} onClick={() => void cancel()}>
+            <Button type="button" variant="destructive" disabled={busy || (needsStop &&
+              (!reason.trim() || !stopReference.trim() || !stopConfirmed || (policy.renewal && !renewalConfirmed)))} onClick={() => void cancel()}>
               {busy ? "Cancelling…" : "Confirm cancellation"}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
-      </AlertDialog>}
-    </div>
-    <RequestStatusSummary record={record} />
-    <RequestDetails record={record} documentHref={kind => api.requestDocumentUrl(record.id, kind)} />
-  </div>;
+      </AlertDialog>;
 }

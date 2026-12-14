@@ -55,7 +55,10 @@ export function employeeRequestForm(form: RequestForm, employeeId: number): Requ
 }
 export const updateRequestInput = addRequestInput.extend({ expectedRevision: z.number().int().positive() });
 export const submitRequestInput = z.strictObject({ expectedRevision: z.number().int().positive() });
-export const cancelRequestInput = submitRequestInput.extend({ reason: text(500).optional() });
+export const cancelRequestInput = submitRequestInput.extend({
+  reason: text(500).optional(), stopReference: text(120).optional(),
+  stopConfirmed: z.boolean().optional(), renewalConfirmed: z.boolean().optional(),
+});
 
 export function parseInput<T>(schema: z.ZodType<T>, body: unknown) {
   const result = schema.safeParse(body);

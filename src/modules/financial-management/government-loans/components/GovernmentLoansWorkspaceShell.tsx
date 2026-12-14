@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   BadgeCheck, BarChart3, CalendarCheck2, ClipboardCheck, FilePlus2, HandCoins,
@@ -77,6 +77,8 @@ export function GovernmentLoansWorkspaceShell({ workspace, tabs, transferEmploye
   const isScaffold = !hasDashboard && !hasAgencies && !hasRequests && !hasApprovals && !hasLoans && !hasMyLoans && !hasRemittanceApproval && !hasMonthEndClose && !hasReports;
   const searchParams = useSearchParams();
 
+  const [applicationTab, setApplicationTab] = useState(transferEmployee ? "enrollment" : initialTab ?? "requests");
+  const [enrollmentId, setEnrollmentId] = useState<number>();
   useEffect(() => {
     if (!tabs.length || !searchParams.has("tab")) return;
     const params = new URLSearchParams(searchParams.toString());
@@ -114,7 +116,9 @@ export function GovernmentLoansWorkspaceShell({ workspace, tabs, transferEmploye
         <Badge variant="outline">Registration scaffold</Badge>
       </div>}
 
-      {tabs.length ? <Tabs key={initialTab} defaultValue={transferEmployee ? "enrollment" : initialTab ?? tabs[0].key} className={isScaffold ? "mt-4 gap-4" : "gap-4"}>
+      {tabs.length ? <Tabs key={initialTab} defaultValue={initialTab ?? tabs[0].key}
+        value={hasRequests ? applicationTab : undefined}
+        onValueChange={hasRequests ? tab => { setEnrollmentId(undefined); setApplicationTab(tab); } : undefined} className={isScaffold ? "mt-4 gap-4" : "gap-4"}>
         <div className="overflow-x-auto">
           <TabsList aria-label={`${workspace.title} tabs`} className="flex h-auto w-full max-w-full min-w-0 justify-start gap-1 overflow-x-auto rounded-lg bg-muted/50 p-1">
             {tabs.map(tab => <TabsTrigger key={tab.key} value={tab.key} className={tabTriggerClass}>
@@ -127,8 +131,8 @@ export function GovernmentLoansWorkspaceShell({ workspace, tabs, transferEmploye
           {hasAgencies && tab.key === "agencies" ? <AgenciesModule /> :
             hasAgencies && tab.key === "to-remit" ? <RemittancePreparationModule /> :
             hasAgencies && tab.key === "billing-reconciliation" ? <AgencyBillingModule /> :
-            hasRequests && tab.key === "requests" ? <LoanRequestsModule /> :
-            hasRequests && tab.key === "enrollment" ? <LoanEnrollmentModule transferEmployee={transferEmployee} canOpenSetup={canOpenSetup} /> :
+            hasRequests && tab.key === "requests" ? <LoanRequestsModule onEnroll={id => { setEnrollmentId(id); setApplicationTab("enrollment"); }} /> :
+            hasRequests && tab.key === "enrollment" ? <LoanEnrollmentModule initialRequestId={enrollmentId} transferEmployee={transferEmployee} canOpenSetup={canOpenSetup} /> :
             hasApprovals && tab.key === "loan-requests" ? <LoanApprovalModule /> :
             hasApprovals && tab.key === "enrollment-verification" ? <LoanVerificationModule /> :
             hasLoans && (tab.key === "register" || tab.key === "agency-balances") ? <LoanRegisterModule tab={tab.key} /> :

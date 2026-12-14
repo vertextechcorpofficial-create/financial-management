@@ -1,7 +1,7 @@
 import { emptyRequest, type AgencyChoice, type Capacity, type FieldErrors, type PayrollLoan, type RequestForm, type RequestStatus } from "./types-requests";
 
 export function canCancelRequest(status: RequestStatus) {
-  return status === "REQUESTED" || status === "APPROVED";
+  return ["REQUESTED", "APPROVED", "ENROLLED", "RETURNED", "VERIFIED", "ACTIVATING", "ACTIVE"].includes(status);
 }
 
 export const positiveMoney = (value: string) =>

@@ -2,7 +2,8 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { canCancelRequest } from "./request-rules";
+import { cancellationCheck } from "./request-cancellation";
+import { nextPeriodCommand, readOpenMonth } from "./period-commands";
 import {
   documentKinds, enrollmentEvidenceKinds, requestDecisionLabels, requestSorts, requestStatusLabels, requestViews,
   type DocumentKind, type EnrollmentEvidenceKind, type LoanDocumentKind, type LoanRequest, type RequestAssessment, type RequestDecision, type RequestForm, type RequestListItem, type RequestPage, type RequestSort, type RequestSummary,
@@ -41,7 +42,11 @@ export const requestRow = z.object({
   ),
   updated_at: z.string(), requested_at: z.string().nullable(),
 });
-export const requestDetailRow = requestRow.extend({ filed_assessment: z.custom<LoanRequest["filedAssessment"]>() });
+export const requestDetailRow = requestRow.extend({
+  filed_assessment: z.custom<LoanRequest["filedAssessment"]>(),
+  enrollment: z.object({ installmentsPaid: z.number().int().nonnegative().default(0), priorLoanId: positiveId.nullish() }).nullable(),
+  payroll_loan_id: positiveId.nullable(),
+});
 const decisionRow = z.object({
   id: positiveId, action: decisionActions, actor_name: z.string(), occurred_at: z.string(),
   before_values: z.object({ status: statuses }).nullable(),
@@ -120,11 +125,12 @@ async function readRequestDecisions(id: number, revision: number): Promise<Reque
 }
 
 export async function requestDetails(row: Stored, documents?: StoredLoanDocument[]): Promise<LoanRequest> {
-  const [storedDocuments, decisionHistory] = await Promise.all([
+  const [check, storedDocuments, decisionHistory] = await Promise.all([
+    cancellationCheck(row),
     documents ?? readRequestDocuments(row.id),
     row.status === "DRAFT" ? [] : readRequestDecisions(row.id, row.revision),
   ]);
-  return { ...listItem(row), form: row.form, documents: storedDocuments.flatMap(document => {
+  return { ...listItem(row), hasEnrollment: Boolean(row.enrollment), cancellation: check?.policy, form: row.form, documents: storedDocuments.flatMap(document => {
     const kind = documentKind.safeParse(document.kind);
     return kind.success ? [{ id: document.id, kind: kind.data, name: document.file_name, size: document.size_bytes }] : [];
   }), filedAssessment: row.filed_assessment, decisionHistory };
@@ -388,18 +394,34 @@ export async function submitLoanRequest(id: number, body: unknown, key: string |
 }
 
 export async function cancelLoanRequest(id: number, body: unknown, key: string | null, actor: AgencyActor, owner?: number) {
-  const { expectedRevision, reason: suppliedReason } = parseInput(cancelRequestInput, body);
+  const { expectedRevision, reason: suppliedReason, ...confirmation } = parseInput(cancelRequestInput, body);
   const owned = owner === undefined ? null : await readRequest(id, owner);
   const reason = suppliedReason || null;
-  const command = loanCommand(key, { action: "cancel", expectedRevision, reason }, actor, id);
+  const command = loanCommand(key, { action: "cancel", expectedRevision, reason, ...confirmation }, actor, id);
   const replay = await replayCommand(command, owner);
   if (replay) return replay;
 
   const current = owned ?? await readRequest(id);
   if (current.revision !== expectedRevision) throw staleRequest();
-  if (!canCancelRequest(current.status)) {
-    throw new LoanRequestError(409, "Only requested or approved loans can be cancelled before enrollment.");
+  const month = current.enrollment ? await readOpenMonth() : null;
+  if (!month && ["ACTIVE", "ACTIVATING"].includes(current.status)) {
+    throw new LoanRequestError(409, "Verify the open Payroll month before cancelling this loan.");
   }
-  return writeRequestRevision(command, "REQUEST_CANCELLED", current, { status: "CANCELLED" },
-    { status: current.status }, { status: "CANCELLED", reason }, undefined, owner);
+  const period = month ? await nextPeriodCommand(month) : undefined;
+  const check = await cancellationCheck(current);
+  if (!check || (owner !== undefined && current.enrollment)) {
+    throw new LoanRequestError(409, "This request cannot be cancelled.");
+  }
+  const { blocker, requiresStop, renewal } = check.policy;
+  if (blocker) throw new LoanRequestError(409, blocker);
+  if (requiresStop && (!reason || !confirmation.stopConfirmed || !confirmation.stopReference ||
+    (renewal && !confirmation.renewalConfirmed))) {
+    throw new LoanRequestError(422, "Enter a reason and confirm the Payroll stop and any prior loan arrangement.");
+  }
+  await commitRequestRevision(command, "REQUEST_CANCELLED", current,
+    { status: "CANCELLED", live_reference_key: null, payroll_loan_id: null, ...check.patch },
+    { status: current.status, handoffState: check.handoffState, payrollLoanId: current.payroll_loan_id },
+    { status: "CANCELLED", reason, ...(requiresStop ? { ...confirmation, remarks: "Payroll stop reference: " + confirmation.stopReference } : {}) },
+    undefined, period);
+  return getLoanRequest(id, owner);
 }
