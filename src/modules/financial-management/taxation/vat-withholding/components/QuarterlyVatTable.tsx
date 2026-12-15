@@ -19,7 +19,7 @@ export function QuarterlyVatTable({ figures, vat }: { figures: QuarterFigures[];
   const [selected, setSelected] = useState<number | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
 
-  const money = (value: number | undefined) => (value == null ? "not available" : formatCurrency(value));
+  const money = (value: number | null | undefined) => (value == null ? "not available" : formatCurrency(value));
 
   function openQuarter(index: number) {
     setSelected(index);
@@ -43,7 +43,11 @@ export function QuarterlyVatTable({ figures, vat }: { figures: QuarterFigures[];
     sales: figures[index]?.sales,
     vatFree: figures[index]?.vatFreeSales,
   }));
-  const vatFreeTotal = figures.reduce((total, quarter) => total + (quarter.vatFreeSales ?? 0), 0);
+  const vatFreeTotal = figures.reduce<number | null>((total, quarter) => {
+    const value = quarter.vatFreeSales;
+    if (value == null) return total;
+    return (total ?? 0) + value;
+  }, null);
 
   return (
     <>
@@ -137,9 +141,11 @@ export function QuarterlyVatTable({ figures, vat }: { figures: QuarterFigures[];
         </ul>
 
         <p className="border-t px-4 py-3 text-xs text-muted-foreground">
-          {vatFreeTotal > 0
-            ? `${formatCurrency(vatFreeTotal)} of sales in this year carry no VAT. The 2550Q wants those split into zero-rated and exempt, and this instance records no such classification, so both terms in the payable formula stay ₱0.00 and that money is shown, not deducted. Classify the invoices, then refresh.`
-            : "No sales in this year carry zero VAT, so both 2550Q zero-rated and exempt terms are ₱0.00 and neither is deducted here."}
+          {vatFreeTotal === null
+            ? "Zero-rated and VAT-exempt sales are not recorded by the ERP."
+            : vatFreeTotal > 0
+              ? `${formatCurrency(vatFreeTotal)} of sales in this year carry no VAT. The 2550Q wants those split into zero-rated and exempt, and this instance records no such classification, so both terms in the payable formula stay ₱0.00 and that money is shown, not deducted. Classify the invoices, then refresh.`
+              : "No sales in this year carry zero VAT, so both 2550Q zero-rated and exempt terms are ₱0.00 and neither is deducted here."}
         </p>
       </section>
 

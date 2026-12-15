@@ -11,6 +11,7 @@ import { VAT_RATE } from "../constants";
 import { listRows, sumFields, CompanyRequestError, groupedByDate } from "./companyClient";
 import { listItems } from "./directus";
 import { loadSttSales, loadSpringExpenses, loadSpringSales } from "./stt.client";
+import { fetchErpExpenseBreakdown, fetchErpQuarterlyFigures } from "./erpTaxation.client";
 
 /**
  * Where every tax figure comes from.
@@ -145,6 +146,9 @@ export async function loadExpenseBreakdown(
   taxYear: number,
   options: { springToken?: string | null } = {},
 ): Promise<ExpenseBreakdown | null> {
+  const erpBreakdown = await fetchErpExpenseBreakdown(company, taxYear, options.springToken);
+  if (erpBreakdown) return erpBreakdown;
+
   const directory = await loadAccountDirectory(company);
   if (!directory) return null;
 
@@ -485,12 +489,75 @@ async function resolveGroupPeers(
   return { peers: resolved, notices };
 }
 
+function erpIntercompanyMatches(figures: QuarterFigures[], peers: RegistryCompany[]): IntercompanyMatch[] {
+  const sales = new Map<string, number>();
+  const purchases = new Map<string, number>();
+  const add = (bag: Map<string, number>, rows: Record<string, number> | undefined) => {
+    for (const [code, raw] of Object.entries(rows ?? {})) {
+      const amount = Number(raw);
+      if (!code || !Number.isFinite(amount)) continue;
+      bag.set(code, (bag.get(code) ?? 0) + amount);
+    }
+  };
+  for (const quarter of figures) {
+    add(sales, quarter.icSalesByCompany);
+    add(purchases, quarter.icPurchasesByCompany);
+  }
+
+  const peerByCode = new Map(peers.map((peer) => [peer.code, peer]));
+  const matches: IntercompanyMatch[] = [];
+  for (const code of new Set([...sales.keys(), ...purchases.keys()])) {
+    const sold = Math.round((sales.get(code) ?? 0) * 100) / 100;
+    const bought = Math.round((purchases.get(code) ?? 0) * 100) / 100;
+    if (sold <= 0 && bought <= 0) continue;
+    const peer = peerByCode.get(code);
+    matches.push({
+      counterpartyCode: code,
+      counterpartyName: peer?.name ?? code,
+      direction: sold > 0 && bought > 0 ? "BOTH" : sold > 0 ? "SOLD_TO" : "BOUGHT_FROM",
+      amount: Math.round((sold + bought) * 100) / 100,
+      months: [],
+      counterpartyMirrors: "UNKNOWN",
+      counterpartyAmount: null,
+    });
+  }
+  return matches;
+}
+
 export async function loadFigures(
   company: RegistryCompany,
   taxYear: number,
   peers: RegistryCompany[],
   options: { intercompany?: boolean; vatRate?: number; springToken?: string | null } = {},
 ): Promise<FigureResult> {
+  const erp = await fetchErpQuarterlyFigures(company, taxYear, options.springToken);
+  if (erp) {
+    const notices = [...erp.notices];
+    const certificates = await loadCertificateCredits(company, taxYear);
+    if (certificates === null) {
+      notices.push("The 2307 certificate register could not be read, so line 11 shows invoice withholding only.");
+    } else {
+      const replaced = erp.figures.filter((quarter, index) => {
+        const credited = certificates.byQuarter[index];
+        if (credited <= 0) return false;
+        quarter.cwt = credited;
+        return true;
+      }).length;
+      if (replaced > 0) {
+        notices.push(
+          `Line 11 reads ${certificates.count} received 2307 certificate${certificates.count === 1 ? "" : "s"} for ${replaced} quarter${replaced === 1 ? "" : "s"}; invoice withholding is used for quarters with no certificate.`,
+        );
+      }
+    }
+    return {
+      figures: erp.figures,
+      matches: erpIntercompanyMatches(erp.figures, peers),
+      notices,
+      failed: [],
+      salesSource: erp.salesSource,
+    };
+  }
+
   const notices: string[] = [];
   const failed: string[] = [];
   const figures = [0, 1, 2, 3].map(emptyQuarter);

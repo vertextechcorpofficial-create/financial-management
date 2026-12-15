@@ -100,13 +100,14 @@ export async function loadEntitySnapshot(
   /** The signed-in user's Spring token, forwarded so the itemized views answer. */
   springToken?: string | null,
   /** Set when the user asks for a fresh pull instead of the cached one. */
-  options: { fresh?: boolean } = {},
+  options: { fresh?: boolean; manualMode?: boolean } = {},
 ): Promise<EntitySnapshot> {
-  const key = `${companyId}:${taxYear}:${authKey(springToken)}`;
+  const manualSuffix = options.manualMode ? ":manual" : "";
+  const key = `${companyId}:${taxYear}:${authKey(springToken)}${manualSuffix}`;
   const cached = snapshotCache.get(key);
   if (!options.fresh && cached && Date.now() - cached.at < SNAPSHOT_TTL_MS) return cached.data;
 
-  const snapshot = await buildEntitySnapshot(companyId, taxYear, knownCompanies, springToken);
+  const snapshot = await buildEntitySnapshot(companyId, taxYear, knownCompanies, springToken, options.manualMode === true);
   snapshotCache.set(key, { at: Date.now(), data: snapshot });
   return snapshot;
 }
@@ -123,8 +124,9 @@ export function clearSnapshotCache(companyId: number, taxYear: number): void {
 async function buildEntitySnapshot(
   companyId: number,
   taxYear: number,
-  knownCompanies?: RegistryCompany[],
-  springToken?: string | null,
+  knownCompanies: RegistryCompany[] | undefined,
+  springToken: string | null | undefined,
+  manualMode: boolean,
 ): Promise<EntitySnapshot> {
   const companies = knownCompanies ?? (await listCompanies());
   const company = companies.find((entry) => entry.companyId === companyId) ?? (await getRegistryCompany(companyId));
@@ -167,7 +169,7 @@ async function buildEntitySnapshot(
 
   // Manual entry replaces ledger figures before the arithmetic, so the tax due on screen is
   // built from what the preparer typed by the same engine, never a second hand-made path.
-  const manual = await loadManualValues(companyId, taxYear);
+  const manual = await loadManualValues(companyId, taxYear, { samplesWhenEmpty: manualMode });
   const figures = applyManualValues(loaded.figures, manual.values, profile.priorYearExcessCredit);
   const computation = computeTax(figures, profile, rates, carryovers.input);
   const vat = computeVat(figures, profile, rates);

@@ -32,10 +32,10 @@ export interface QuarterFigures {
   sales: number;
   salesVat: number;
   /**
-   * Sales invoiced with no VAT. The instance records no zero-rated/exempt classification, so
-   * this is the money the 2550Q needs sorted into those two lines and it is shown as one figure.
+   * Sales invoiced with no VAT: zero-rated plus VAT-exempt when the ERP reports either.
+   * Null when neither is recorded, so the page does not present an unknown figure as zero.
    */
-  vatFreeSales: number;
+  vatFreeSales: number | null;
   /** Header discounts; the itemized view nets them out of its product totals. */
   discounts: number;
   returns: number;

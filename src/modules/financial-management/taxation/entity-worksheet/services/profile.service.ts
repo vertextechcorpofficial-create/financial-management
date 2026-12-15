@@ -1,6 +1,6 @@
 import "server-only";
 
-import { asNumber, asString, createItem, updateItem, listItems } from "./directus";
+import { DirectusError, asNumber, asNumberOrNull, asString, createItem, updateItem, listItems } from "./directus";
 import { phtStamp } from "../pht";
 import { DEFAULT_PROFILE } from "../constants";
 import { appendAudit, changedFields } from "./auditLog";
@@ -28,6 +28,22 @@ interface ProfileRow {
   tax_agent_fee_rate?: number | string | null;
   prior_year_excess_credit?: number | string | null;
   notes?: string | null;
+  rdo_code?: string | null;
+  date_of_incorporation?: string | null;
+  asset_classification?: string | null;
+}
+
+const SAMPLE_RDO_CODE = "040";
+const SAMPLE_DATE_OF_INCORPORATION = "2005-05-15";
+
+/** Deterministic BIR sample classification until the profile column is populated. */
+function sampleAssetClassification(assetsExcludingLand: unknown): string {
+  const assets = asNumberOrNull(assetsExcludingLand);
+  if (assets == null) return "SMALL";
+  if (assets <= 3_000_000) return "MICRO";
+  if (assets <= 15_000_000) return "SMALL";
+  if (assets <= 100_000_000) return "MEDIUM";
+  return "LARGE";
 }
 
 /** The money-bearing profile columns the audit trail records one row per field for. */
@@ -66,8 +82,17 @@ const FIELDS = [
   "notes",
 ];
 
+const EXTENDED_FIELDS = [...FIELDS, "rdo_code", "date_of_incorporation", "asset_classification"];
+
 export function defaultProfile(companyId: number, taxYear: number): EntityProfile {
-  return { companyId, taxYear, ...DEFAULT_PROFILE };
+  return {
+    companyId,
+    taxYear,
+    ...DEFAULT_PROFILE,
+    rdoCode: SAMPLE_RDO_CODE,
+    dateOfIncorporation: SAMPLE_DATE_OF_INCORPORATION,
+    assetClassification: sampleAssetClassification(DEFAULT_PROFILE.assetsExcludingLand),
+  };
 }
 
 function toProfile(row: ProfileRow, companyId: number, taxYear: number): EntityProfile {
@@ -87,17 +112,35 @@ function toProfile(row: ProfileRow, companyId: number, taxYear: number): EntityP
     taxAgentFeeRate: asNumber(row.tax_agent_fee_rate, 15),
     priorYearExcessCredit: asNumber(row.prior_year_excess_credit),
     notes: asString(row.notes) || null,
+    rdoCode: asString(row.rdo_code) || SAMPLE_RDO_CODE,
+    dateOfIncorporation: asString(row.date_of_incorporation) || SAMPLE_DATE_OF_INCORPORATION,
+    assetClassification: asString(row.asset_classification).toUpperCase() || sampleAssetClassification(row.assets_excluding_land),
   };
+}
+
+async function readProfileRow(companyId: number, taxYear: number): Promise<ProfileRow | null> {
+  const filter = { _and: [{ company_id: { _eq: companyId } }, { tax_year: { _eq: taxYear } }] };
+  try {
+    const { rows } = await listItems<ProfileRow>("tax_company_profile", {
+      fields: EXTENDED_FIELDS,
+      filter,
+      limit: 1,
+    });
+    return rows[0] ?? null;
+  } catch (error) {
+    if (!(error instanceof DirectusError)) throw error;
+    const { rows } = await listItems<ProfileRow>("tax_company_profile", {
+      fields: FIELDS,
+      filter,
+      limit: 1,
+    });
+    return rows[0] ?? null;
+  }
 }
 
 export async function loadProfile(companyId: number, taxYear: number): Promise<EntityProfile> {
   try {
-    const { rows } = await listItems<ProfileRow>("tax_company_profile", {
-      fields: FIELDS,
-      filter: { _and: [{ company_id: { _eq: companyId } }, { tax_year: { _eq: taxYear } }] },
-      limit: 1,
-    });
-    const row = rows[0];
+    const row = await readProfileRow(companyId, taxYear);
     return row ? toProfile(row, companyId, taxYear) : defaultProfile(companyId, taxYear);
   } catch {
     // Table not created yet: the page still opens with a default profile rather than dying.

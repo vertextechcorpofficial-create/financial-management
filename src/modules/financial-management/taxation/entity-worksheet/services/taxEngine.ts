@@ -24,6 +24,18 @@ import {
   VAT_RATE,
 } from "../constants";
 
+/** The profile attributes the arithmetic reads; the other modules' profile shapes carry only these. */
+type TaxProfile = Pick<
+  EntityProfile,
+  | "regime"
+  | "registeredShare"
+  | "deductionMethod"
+  | "assetsExcludingLand"
+  | "taxableYearOfOperations"
+  | "priorYearExcessCredit"
+  | "vatRegistered"
+>;
+
 /**
  * The arithmetic from the tax desk document, and nothing else.
  *
@@ -55,7 +67,7 @@ const FALLBACK_RATES: TaxRates = {
   missing: [],
 };
 
-function registeredOnly(profile: EntityProfile, value: number): number {
+function registeredOnly(profile: TaxProfile, value: number): number {
   if (profile.regime === "REGULAR") return value;
   return (value * profile.registeredShare) / 100;
 }
@@ -77,7 +89,7 @@ const BASIS_LABELS: Record<CostBasis, string> = {
 
 function scenarioFor(
   figures: QuarterFigures[],
-  profile: EntityProfile,
+  profile: TaxProfile,
   rates: TaxRates,
   basis: CostBasis,
   creditsPerQuarter: number[],
@@ -207,7 +219,7 @@ export const NO_CARRYOVERS: CarryoverInput = { nolco: [], mcit: [], actualPaid: 
 
 export function computeTax(
   figures: QuarterFigures[],
-  profile: EntityProfile,
+  profile: TaxProfile,
   rates: TaxRates = FALLBACK_RATES,
   carryovers: CarryoverInput = NO_CARRYOVERS,
 ): TaxComputation {
@@ -310,7 +322,7 @@ export function computeTax(
 
 export function computeVat(
   figures: QuarterFigures[],
-  profile: EntityProfile,
+  profile: TaxProfile,
   rates: TaxRates = FALLBACK_RATES,
 ): VatComputation {
   const outputVat = figures.map((quarter) => round(quarter.salesVat));
@@ -346,7 +358,7 @@ export function computeVat(
 export function buildLines(
   figures: QuarterFigures[],
   computation: TaxComputation,
-  profile: EntityProfile,
+  profile: TaxProfile,
 ): WorksheetLine[] {
   const column = (pick: (quarter: QuarterFigures, index: number) => number) =>
     figures.map((quarter, index) => round(pick(quarter, index)));

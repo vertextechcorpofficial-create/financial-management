@@ -3,6 +3,7 @@ import "server-only";
 import { createItem, DirectusError, listItems, updateItem } from "./directus";
 import { listRegistryCompanies } from "./registry";
 import { appendRateAudit, currentActor, diffValues, formatValues } from "./auditLog";
+import { derivedAtcCode } from "../constants";
 import { phtStamp } from "../pht";
 import type {
   RateConfig,
@@ -37,7 +38,7 @@ const SETTING_FIELDS = [
   "notes",
 ];
 
-const WITHHOLDING_FIELDS = [
+const WITHHOLDING_BASE_FIELDS = [
   "rate_id",
   "company_id",
   "income_type",
@@ -46,6 +47,8 @@ const WITHHOLDING_FIELDS = [
   "requires_top_withholding_agent",
   "effective_from",
 ];
+
+const WITHHOLDING_FIELDS = [...WITHHOLDING_BASE_FIELDS, "atc_code"];
 
 const number = (value: unknown, fallback = 0): number => {
   const parsed = Number(value);
@@ -75,14 +78,38 @@ function settingsRow(raw: Record<string, unknown>): RateSettingRow {
 
 function withholdingRow(raw: Record<string, unknown>): WithholdingRateRow {
   const tier = text(raw.rate_tier).toUpperCase();
+  const incomeType = (text(raw.income_type).toUpperCase() || "OTHER") as WithholdingIncomeType;
+  const rateTier = tier === "LARGE" || tier === "MEDIUM" || tier === "SMALL" ? tier : null;
+  const storedAtc = text(raw.atc_code).trim();
   return {
     rateId: raw.rate_id == null ? null : number(raw.rate_id),
-    incomeType: (text(raw.income_type).toUpperCase() || "OTHER") as WithholdingIncomeType,
-    rateTier: tier === "LARGE" || tier === "MEDIUM" || tier === "SMALL" ? tier : null,
+    incomeType,
+    rateTier,
+    atcCode: storedAtc || derivedAtcCode({ incomeType, rateTier }),
     rate: number(raw.rate),
     requiresTopWithholdingAgent: raw.requires_top_withholding_agent === true || Number(raw.requires_top_withholding_agent) === 1,
     effectiveFrom: text(raw.effective_from).slice(0, 10),
   };
+}
+
+async function readWithholdingRows(companyId: number) {
+  const filter = { company_id: { _eq: companyId } };
+  try {
+    return await listItems<Record<string, unknown>>("tax_withholding_rates", {
+      fields: WITHHOLDING_FIELDS,
+      filter,
+      sort: "income_type,rate_tier",
+      limit: 100,
+    });
+  } catch (error) {
+    if (!(error instanceof DirectusError)) throw error;
+    return listItems<Record<string, unknown>>("tax_withholding_rates", {
+      fields: WITHHOLDING_BASE_FIELDS,
+      filter,
+      sort: "income_type,rate_tier",
+      limit: 100,
+    });
+  }
 }
 
 function settingsPayload(companyId: number, row: RateSettingRow): Record<string, unknown> {
@@ -149,12 +176,7 @@ export async function loadRateConfig(companyId: number | null): Promise<RateConf
       sort: "-effective_from",
       limit: 50,
     });
-    const withholding = await listItems<Record<string, unknown>>("tax_withholding_rates", {
-      fields: WITHHOLDING_FIELDS,
-      filter: { company_id: { _eq: company.companyId } },
-      sort: "income_type,rate_tier",
-      limit: 100,
-    });
+    const withholding = await readWithholdingRows(company.companyId);
     return {
       companies: list,
       company,
@@ -233,7 +255,7 @@ async function existingSetting(rateId: number): Promise<Record<string, unknown> 
 async function existingWithholding(rateId: number): Promise<Record<string, unknown> | null> {
   try {
     const { rows } = await listItems<Record<string, unknown>>("tax_withholding_rates", {
-      fields: WITHHOLDING_FIELDS,
+      fields: WITHHOLDING_BASE_FIELDS,
       filter: { rate_id: { _eq: rateId } },
       limit: 1,
     });
