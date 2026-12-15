@@ -76,5 +76,5 @@ export type EnrollmentDetail = EnrollmentListItem & {
   payrollHandoff: PayrollHandoffView | null;
   successor: { enrollmentId: number; effectiveMonth: string; state: HandoffStatus } | null;
 };
-export type EnrollmentOutcome = { id: number; revision: number; status: "ENROLLED" | "AGENCY_DECLINED" };
+export type EnrollmentOutcome = { id: number; revision: number; status: "APPROVED" | "ENROLLED" | "AGENCY_DECLINED" };
 export type PriorLoan = { id: number; program: string | null; reference: string | null };

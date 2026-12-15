@@ -1,5 +1,7 @@
 import "server-only";
 
+import { finalPayEvidence } from "./final-pay";
+
 import { z } from "zod";
 import { todayManila } from "@/modules/financial-management/cooperative/members/format";
 import { exactMoney } from "./rules-enrollment";
@@ -156,6 +158,7 @@ async function project(rows: Enrolled[], period: { openMonth: string; businessDa
     const departmentId = departmentByEmployee.get(row.employee_user_id) ?? null;
     return {
       id: row.id, revision: row.revision, reference,
+      finalPay: finalPayEvidence(history, row.agency_statements[0]),
       agencyReference: enrollment.agencyReference, employee,
       department: departmentId === null ? null : names.get(departmentId) ?? null, departmentId,
       agencyId: row.agency_id, agency,

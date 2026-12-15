@@ -62,7 +62,8 @@ function EmployeeDetails({ employee }: { employee: EmployeeSummary }) {
   </dl>;
 }
 
-export function RequestEditor({ initial, agencies, applicant, onBack, onReload, embedded, onDirtyChange }: {
+export function RequestEditor({ initial, agencies, applicant, onBack, onReload, embedded, onDirtyChange, onEnroll }: {
+  onEnroll?: (id: number) => void;
   initial: LoanRequest | null; agencies: AgencyChoice[];
   applicant?: Pick<EmployeeChoice, "id" | "name">;
   onBack: (view?: RequestView, notice?: string) => void; onReload: (id: number) => void;
@@ -224,7 +225,7 @@ export function RequestEditor({ initial, agencies, applicant, onBack, onReload, 
     onBack(record ? "drafts" : undefined);
   }
 
-  if (readOnly) return <RequestReview key={record.revision} record={record} api={api} onBack={() => onBack()}
+  if (readOnly) return <RequestReview onEnroll={onEnroll} key={record.revision} record={record} api={api} onBack={() => onBack()}
     onCancelled={() => onBack("decided", `${record.reference} cancelled.`)} onReload={() => onReload(record.id)} />;
 
   const options = (values: readonly string[]) => values.map(value => ({ value, label: value }));
@@ -371,7 +372,7 @@ export function RequestEditor({ initial, agencies, applicant, onBack, onReload, 
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Submit this loan request?</AlertDialogTitle>
-          <AlertDialogDescription>The request will be sent to Loan Approval. You can still cancel it before enrollment.</AlertDialogDescription>
+          <AlertDialogDescription>The request will be sent to Loan Approval. You can cancel it before the first payment. If Payroll received the loan, confirm the stop first.</AlertDialogDescription>
         </AlertDialogHeader>
         <dl className="grid gap-2 text-sm">
           <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Employee</dt><dd className="text-right font-medium">{employee?.name ?? "—"}</dd></div>

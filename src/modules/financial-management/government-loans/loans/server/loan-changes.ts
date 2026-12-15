@@ -3,9 +3,9 @@ import "server-only";
 import { z } from "zod";
 import { todayManila } from "@/modules/financial-management/cooperative/members/format";
 import { changeLabels } from "./lifecycle";
+import { assertNoIssuedClearance } from "./staff-events";
 import { monthAfter } from "./monthly-payroll";
-import { amountFromCentavos, projectLoanPosition } from "./position";
-import { centavos } from "./contract";
+import { projectLoanPosition } from "./position";
 import { GOVERNMENT_LOAN_CHANGE_INSTRUCTIONS, GOVERNMENT_LOAN_REQUEST_HISTORY } from "./directus";
 import { readEnrollmentRows } from "./enrollment-sources";
 import { readOpenMonth } from "./loan-enrollment";
@@ -79,8 +79,7 @@ export async function getLoanChanges(id: number) {
     getRegisterLoan(id, new URLSearchParams()), readLoanChangeHistory(id), readChangeInstructions({ request_id: { _eq: id } }),
   ]);
   const reversed = new Set(history.map(event => event.after_values.reversedRevision));
-  const settled = detail.loan.status === "SEPARATED" ? (await readLoanSchedule(id, detail.openMonth)).history.find(result => result.status === "X") : undefined;
-  const finalPay = settled ? { withheld: settled.amount, unpaid: amountFromCentavos(centavos(settled.expected) - centavos(settled.amount)) } : null;
+  const finalPay = detail.loan.status === "SEPARATED" ? detail.loan.finalPay ?? null : null;
   return { ...detail, finalPay, history: history.map(event => ({ ...event, reversed: reversed.has(event.revision) })), instructions };
 }
 
@@ -98,6 +97,7 @@ export async function recordLoanChange(id: number, body: unknown, key: string | 
     readLoanSchedule(id, month), readLoanChangeHistory(id), readMonthReceipts(month), readChangeInstructions({ request_id: { _eq: id } }),
   ]);
   if (selected.row.revision !== data.expectedRevision) throw new LoanRequestError(409, "The loan changed. Reload and review it.");
+  await assertNoIssuedClearance(selected.row.employee_user_id);
   const today = todayManila();
   const position = projectLoanPosition({ ...selected.schedule, openMonth: month, businessDate: today,
     deductions: selected.history, statement: null, coveredThrough: selected.coveredThrough });

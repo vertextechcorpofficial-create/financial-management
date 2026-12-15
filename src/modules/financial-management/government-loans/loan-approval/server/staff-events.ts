@@ -61,7 +61,10 @@ export const employeeFilter = { is_employee: { _eq: true },
 
 export async function assertNoIssuedClearance(id: number) {
   const [employee] = await readEnrollmentRows("user", staffEmployee, personFields, { user_id: { _eq: id }, ...employeeFilter }, 1);
-  if (!employee?.separation_date) return;
-  const [clearance] = await readStaffEvents({ event_key: { _eq: "clearance:" + id + ":" + employee.separation_date } }, 1);
-  if (clearance) throw new LoanRequestError(409, "Loan clearance has already been issued for this separation.");
+  if (!employee) return;
+  const records = await readStaffEvents({ employee_id: { _eq: id }, kind: { _eq: "CLEARANCE" }, status: { _eq: "ISSUED" } }, 1);
+  if (records.some(record => record.event_key === "clearance:" + id + ":" + employee.separation_date ||
+    record.detail.hiredOn === employee.user_dateOfHire)) {
+    throw new LoanRequestError(409, "Loan clearance has already been issued for this separation.");
+  }
 }

@@ -33,6 +33,8 @@ export const enrollRequest = (record: EnrollmentDetail, form: EnrollmentTerms, k
   mutation("/" + record.id + "/enroll", { form, expectedRevision: record.request.revision }, key);
 export const resubmitEnrollment = (record: EnrollmentDetail, form: EnrollmentTerms, key: string) =>
   mutation("/" + record.id + "/resubmit", { form, expectedRevision: record.request.revision }, key);
+export const submitEnrollment = (record: EnrollmentDetail, key: string) =>
+  mutation("/" + record.id + "/submit", { expectedRevision: record.request.revision }, key);
 export const previewExisting = (form: ExistingLoanForm) => request<ExistingLoanReview>("/existing-preview", {
   method: "POST", body: JSON.stringify({ form }), headers: { "Content-Type": "application/json" },
 });
@@ -42,12 +44,12 @@ export const declineAgency = (record: EnrollmentDetail, reason: string, key: str
 
 const evidencePath = (id: number, kind: EnrollmentEvidenceKind) => `/${id}/evidence/${kind}`;
 export const enrollmentEvidenceUrl = (id: number, kind: EnrollmentEvidenceKind) => endpoint + evidencePath(id, kind);
-export function uploadEnrollmentEvidence(record: EnrollmentDetail, kind: EnrollmentEvidenceKind, file: File, key: string) {
+export function uploadEnrollmentEvidence(id: number, revision: number, kind: EnrollmentEvidenceKind, file: File, key: string) {
   const body = new FormData();
   body.append("documentTypeId", "1");
   body.append("uploadKey", key);
   body.append("files", file);
-  return request<{ id: number; revision: number }>(evidencePath(record.id, kind), {
-    method: "POST", body, headers: { "If-Match": String(record.request.revision) },
+  return request<{ id: number; revision: number }>(evidencePath(id, kind), {
+    method: "POST", body, headers: { "If-Match": String(revision) },
   });
 }

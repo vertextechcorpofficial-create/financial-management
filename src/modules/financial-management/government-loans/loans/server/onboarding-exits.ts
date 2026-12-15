@@ -2,6 +2,8 @@ import "server-only";
 
 import { z } from "zod";
 import { todayManila } from "@/modules/financial-management/cooperative/members/format";
+import { exitCandidates } from "./exit-candidates";
+import { finalPayEvidence } from "./final-pay";
 import { eligibleHire } from "./lifecycle";
 import { projectLoanPosition } from "./position";
 import type { AgencyActor } from "./agencies";
@@ -39,43 +41,47 @@ export async function readDeclaredTransferEmployee(id: number) {
   return declaration?.detail.hasLoans === true ? { id: person.id, name: person.name, department: null } : undefined;
 }
 
-async function clearanceLoans(id: number, month: string) {
-  const loans = await readMonthlyLoanSchedules(month, id);
-  const pending = await pendingRefundLoanIds(loans.map(loan => loan.row.id));
-  return loans.map(loan => clearanceLoan(loan, pending, month));
-}
-
 type ScheduleRow = Awaited<ReturnType<typeof readMonthlyLoanSchedules>>[number];
 function clearanceLoan(loan: ScheduleRow, pending: Set<number>, month: string) {
   const { status, active } = projectLoanPosition({ ...loan.schedule, openMonth: month, businessDate: todayManila(),
     deductions: loan.history, statement: null, coveredThrough: loan.coveredThrough });
   const refundPending = pending.has(loan.row.id);
-  const finalPay = loan.history.filter(result => result.status === "X").at(-1);
+  const finalPay = finalPayEvidence(loan.history, loan.row.agency_statements[0]);
   return { loanId: loan.row.id, reference: loan.reference, agency: loan.agency, status, refundPending,
-    blocked: active || refundPending, finalPay: finalPay ? { expected: finalPay.expected, withheld: finalPay.amount } : null };
+    blocked: active || refundPending || Boolean(finalPay && finalPay.unpaid !== "0.00"), finalPay };
 }
 
-async function exitLoanIndex(month: string) {
-  const schedules = await readMonthlyLoanSchedules(month);
-  const pending = await pendingRefundLoanIds(schedules.map(loan => loan.row.id));
-  const byEmployee = new Map<number, ReturnType<typeof clearanceLoan>[]>();
-  for (const loan of schedules) {
-    const rows = byEmployee.get(loan.row.employee_user_id) ?? [];
-    rows.push(clearanceLoan(loan, pending, month));
-    byEmployee.set(loan.row.employee_user_id, rows);
-  }
-  return byEmployee;
+async function exits(month: string, search: object[], page: number, employeeId?: number) {
+  const schedules = await readMonthlyLoanSchedules(month, employeeId);
+  const candidates = await exitCandidates(schedules, search, employeeId);
+  const people = candidates.slice((page - 1) * pageSize, page * pageSize);
+  const ids = new Set(people.map(item => item.user_id));
+  const loans = schedules.filter(item => ids.has(item.row.employee_user_id));
+  const pending = await pendingRefundLoanIds(loans.map(item => item.row.id));
+  return { items: people.map(item => ({
+    person: { ...personView(item), separationOn: item.separation_date, source: item.source },
+    record: item.record ?? null,
+    loans: loans.filter(loan => loan.row.employee_user_id === item.user_id).map(loan => clearanceLoan(loan, pending, month)),
+  })), hasMore: candidates.length > page * pageSize };
+}
+
+async function exitReview(employee: number, month: string) {
+  const [review] = (await exits(month, [], 1, employee)).items;
+  if (!review) throw new LoanRequestError(422, "A valid HR separation date or final-pay request is required.");
+  return review;
 }
 
 const eventKey = (mode: "hires" | "exits", id: number, date: string) => (mode === "hires" ? "declaration:" : "clearance:") + id + ":" + date;
 export async function listOnboardingExits(params: URLSearchParams) {
   const { mode, page, q, employee } = parseInput(query, Object.fromEntries(params));
   if (employee !== undefined) {
+    if (mode === "exits") {
+      const review = await exitReview(employee, await readOpenLoanMonth());
+      return { ...review, loans: review.record?.detail.loans ?? review.loans };
+    }
     const person = await readPerson(employee);
-    const date = mode === "hires" ? person.hiredOn : person.separationOn;
-    const [record] = date ? await readStaffEvents({ event_key: { _eq: eventKey(mode, employee, date) } }, 1) : [];
-    const loans = mode === "exits" ? record?.detail.loans ?? await clearanceLoans(employee, await readOpenLoanMonth()) : [];
-    return { person, record: record ?? null, loans };
+    const [record] = person.hiredOn ? await readStaffEvents({ event_key: { _eq: eventKey(mode, employee, person.hiredOn) } }, 1) : [];
+    return { person, record: record ?? null, loans: [] };
   }
   const today = todayManila();
   const first = new Date(Date.parse(today) - 150 * 86_400_000).toISOString().slice(0, 10);
@@ -83,23 +89,22 @@ export async function listOnboardingExits(params: URLSearchParams) {
     { user_fname: { _icontains: part } }, { user_mname: { _icontains: part } }, { user_lname: { _icontains: part } },
     ...(/^[1-9]\d{0,9}$/.test(part) ? [{ user_id: { _eq: Number(part) } }] : []),
   ] })) : [];
-  const filter = { ...employeeFilter,
-    ...(mode === "hires" ? { user_dateOfHire: { _gte: first, _lte: today } } : { separation_date: { _nnull: true } }),
-    _and: [...employeeFilter._and, ...search],
-  };
+  if (mode === "exits") {
+    const result = await exits(await readOpenLoanMonth(), search, page);
+    return { items: result.items.map(({ person, record, loans }) => ({
+      ...person, status: record?.status ?? null, hasLoans: loans.length > 0, loans,
+    })), hasMore: result.hasMore };
+  }
+  const filter = { ...employeeFilter, user_dateOfHire: { _gte: first, _lte: today }, _and: [...employeeFilter._and, ...search] };
   const rows = await readEnrollmentRows("user", staffEmployee, personFields, filter, pageSize + 1,
     "user_lname,user_fname,user_id", (page - 1) * pageSize);
   const people = rows.slice(0, pageSize).map(personView);
-  const keys = people.flatMap(person => {
-    const date = mode === "hires" ? person.hiredOn : person.separationOn;
-    return date ? [eventKey(mode, person.id, date)] : [];
-  });
+  const keys = people.flatMap(person => person.hiredOn ? [eventKey(mode, person.id, person.hiredOn)] : []);
   const events = keys.length ? await readStaffEvents({ event_key: { _in: keys } }, keys.length) : [];
-  const loanIndex = mode === "exits" ? await exitLoanIndex(await readOpenLoanMonth()) : new Map<number, ReturnType<typeof clearanceLoan>[]>();
   return { items: people.map(person => {
     const event = events.find(row => row.employee_id === person.id);
     return { ...person, status: event?.status ?? null, hasLoans: event?.detail.hasLoans === true,
-      loans: loanIndex.get(person.id) ?? [] };
+      loans: [] };
   }), hasMore: rows.length > pageSize };
 }
 
@@ -148,31 +153,34 @@ export async function recordOnboardingExit(body: unknown, key: string | null, ac
   const command = loanCommand(key, { workflow: "onboarding-exits", ...data }, actor);
   const previous = await staffEventReplay(command);
   if (previous) return previous;
-  const person = await readPerson(data.employeeId);
   const isDeclaration = data.kind === "DECLARE";
-  const date = isDeclaration ? person.hiredOn : person.separationOn;
-  if (!date || (isDeclaration && !eligibleHire(date, todayManila()))) {
-    throw new LoanRequestError(422, isDeclaration ? "This employee is outside the 150-day declaration window." : "A VOS separation date is required.");
-  }
-  const indexedKey = eventKey(isDeclaration ? "hires" : "exits", person.id, date);
-  const [existing] = await readStaffEvents({ event_key: { _eq: indexedKey } }, 1);
-  if (existing) {
-    if (data.kind === "DECLARE" && (existing.detail.hasLoans !== data.hasLoans || existing.detail.note !== data.note)) {
-      throw new LoanRequestError(409, "A declaration for this hire date is already recorded.");
-    }
-    return existing;
-  }
   const month = await readOpenLoanMonth();
   const period = isDeclaration ? undefined : await nextPeriodCommand(month);
+  const review = isDeclaration ? null : await exitReview(data.employeeId, month);
+  if (review?.record) return review.record;
+  const person = review?.person ?? await readPerson(data.employeeId);
+  const date = review ? review.person.separationOn : person.hiredOn;
+  if (!date || (isDeclaration && !eligibleHire(date, todayManila()))) {
+    throw new LoanRequestError(422, "This employee is outside the 150-day declaration window.");
+  }
+  const indexedKey = eventKey(isDeclaration ? "hires" : "exits", person.id, date);
   let snapshot: Record<string, unknown> = { name: person.name, effectiveDate: date };
-  if (data.kind === "DECLARE") snapshot = { ...snapshot, hasLoans: data.hasLoans, note: data.note };
-  else {
-    const loans = await clearanceLoans(person.id, month);
-    if (loans.some(loan => loan.blocked)) throw new LoanRequestError(409, "Close or settle every loan and confirm any pending Payroll payout first.");
-    if ((await readPerson(person.id)).separationOn !== date || await readOpenLoanMonth() !== month) {
+  if (data.kind === "DECLARE") {
+    const [existing] = await readStaffEvents({ event_key: { _eq: indexedKey } }, 1);
+    if (existing && (existing.detail.hasLoans !== data.hasLoans || existing.detail.note !== data.note)) {
+      throw new LoanRequestError(409, "A declaration for this hire date is already recorded.");
+    }
+    if (existing) return existing;
+    snapshot = { ...snapshot, hasLoans: data.hasLoans, note: data.note };
+  } else if (review) {
+    if (review.loans.some(loan => loan.blocked)) throw new LoanRequestError(409,
+      "Settle all loans, document final-pay shortfalls and confirm pending refunds before clearance.");
+    const current = await readPerson(person.id);
+    if (current.hiredOn !== person.hiredOn || (current.separationOn ?? date) !== date ||
+      (!current.separationOn && review.person.source === "HR record") || await readOpenLoanMonth() !== month) {
       throw new LoanRequestError(409, "Employee separation details changed. Reload the clearance.");
     }
-    snapshot = { ...snapshot, loans, month };
+    snapshot = { ...snapshot, hiredOn: person.hiredOn, source: review.person.source, loans: review.loans, month };
   }
   const id = loanCommandPartKey(command.key, "staff-record");
   return saveStaffEvent(command, { id, reference: id, event_key: indexedKey,

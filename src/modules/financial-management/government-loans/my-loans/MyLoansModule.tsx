@@ -13,7 +13,7 @@ import { date, dateTime, peso } from "@/modules/financial-management/cooperative
 import { copyText } from "@/modules/financial-management/property-ledger/utils/clipboard";
 import { DetailSkeleton, EmptyState, MetricButton, MetricCard, MetricCardsSkeleton, StatusChip, TableRowsSkeleton } from "./components/ui";
 import { statusLabel } from "./components/status";
-import { PostingDisputesModule } from "./components/PostingDisputesModule";
+import { PostingDisputesModule, PostingProblemDialog } from "./components/PostingDisputesModule";
 import { useRetainedLifecycleRead } from "./components/lifecycle-client";
 import { RequestReview } from "./components/RequestReview";
 import { employeeRequestApi } from "./components/request-api";
@@ -246,7 +246,9 @@ export function MyLoansModule({ applicant }: { applicant: Pick<EmployeeChoice, "
   const [tab, setTab] = useState<LedgerTab>("active");
   const [selected, setSelected] = useState<LedgerRow>();
   const [detail, setDetail] = useState<{ id: number | null; editor: boolean }>();
-  const [reportSignal, setReportSignal] = useState(0);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportFiled, setReportFiled] = useState<string>();
+  const [disputesKey, setDisputesKey] = useState(0);
   const [copying, setCopying] = useState(false);
   const skipUrlWrite = useRef(true);
   const loaded = useRetainedLifecycleRead<Ledger>(endpoint, refresh);
@@ -287,8 +289,7 @@ export function MyLoansModule({ applicant }: { applicant: Pick<EmployeeChoice, "
   }
 
   function openReport() {
-    setReportSignal(value => value + 1);
-    scrollTo("my-posting-disputes");
+    setReportOpen(true);
   }
 
   async function copyStatement() {
@@ -405,8 +406,13 @@ export function MyLoansModule({ applicant }: { applicant: Pick<EmployeeChoice, "
       </section>
     </>}
     <section id="my-posting-disputes" className="scroll-mt-4">
-      <PostingDisputesModule key={`disputes-${reportSignal}`} self initialFiling={reportSignal > 0} />
+      <PostingDisputesModule key={`disputes-${disputesKey}`} self initialSelected={reportFiled} />
     </section>
+    <PostingProblemDialog open={reportOpen} onOpenChange={setReportOpen} onFiled={reference => {
+      setReportFiled(reference);
+      setDisputesKey(value => value + 1);
+      toast.success(`Dispute ${reference} filed.`);
+    }} />
     <Dialog open={!!selected} onOpenChange={open => { if (!open) setSelected(undefined); }}>
       <DialogContent className="flex max-h-[85dvh] flex-col sm:max-w-3xl">
         {selected && <LoanHistory key={selected.id} loan={selected} />}

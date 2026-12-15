@@ -87,7 +87,8 @@ function SortHeader({ label, sortKey, sort, direction, align, onSort }: {
   </TableHead>;
 }
 
-export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
+export function LoanRequestsModule({ applicant, initialNew, onSummary, onEnroll }: {
+  onEnroll?: (id: number) => void;
   applicant?: Pick<EmployeeChoice, "id" | "name">; initialNew?: boolean; onSummary?: (summary: RequestSummary) => void;
 } = {}) {
   const { agencyOptions, getRequest, getRequests } = applicant ? employeeRequestApi : staffRequestApi;
@@ -231,7 +232,7 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
 
   if (selected !== null && !applyInDialog) return <div className="space-y-3">
     {agencyError}
-    {selected === "new" || record?.record ? <RequestEditor key={selected + ":" + attempt} initial={record?.record ?? null}
+    {selected === "new" || record?.record ? <RequestEditor onEnroll={onEnroll} key={selected + ":" + attempt} initial={record?.record ?? null}
       agencies={agencies.items} applicant={applicant} onBack={showList} onReload={id => { setSelected(id); setAttempt(value => value + 1); }} /> :
       <div className="space-y-3">
         <Button variant="ghost" onClick={() => showList()}>Back to requests</Button>
@@ -246,7 +247,7 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary }: {
       <div>
         <h2 className="text-lg font-semibold">{applicant ? isDrafts ? "Your unfinished requests" : "Your loan requests" : "Loan Requests"}</h2>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-          File an employee&apos;s SSS, Pag-IBIG, or lender loan application. The request goes to Loan Approval; once the agency approves it, enroll it under Enrollment.
+          File an employee&apos;s SSS, Pag-IBIG, or lender loan application. After approval, open the request and choose Start enrollment. Saved enrollments appear in Enrollment.
         </p>
       </div>
       <Button type="button" onClick={() => setSelected("new")}><Plus /> {applicant ? "Apply for a loan" : "New request"}</Button>

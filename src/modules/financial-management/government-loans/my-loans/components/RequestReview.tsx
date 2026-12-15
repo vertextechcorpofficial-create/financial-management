@@ -42,7 +42,7 @@ const terminalStatuses: RequestStatus[] = ["REJECTED", "CANCELLED", "AGENCY_DECL
 const nextStep: Record<RequestStatus, string> = {
   DRAFT: "Complete the required request fields and submit for approval.",
   REQUESTED: "Waiting for company approval.",
-  APPROVED: "Approved. Record the agency terms and evidence in Enrollment.",
+  APPROVED: "Approved. Staff can start enrollment from Requests.",
   REJECTED: "The request was rejected. Review the decision history below.",
   CANCELLED: "The request was cancelled.",
   ENROLLED: "Waiting for enrollment verification.",
@@ -159,7 +159,7 @@ export function RequestReview({ record, onBack, onCancelled, onReload, api = sta
   return <div className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <Button type="button" variant="ghost" onClick={onBack}><ArrowLeft /> Back to requests</Button>
-      {canCancelRequest(record.status) && <AlertDialog open={open} onOpenChange={next => {
+      {!record.hasEnrollment && canCancelRequest(record.status) && <AlertDialog open={open} onOpenChange={next => {
         if (busy) return;
         if (next) setReason("");
         setOpen(next);

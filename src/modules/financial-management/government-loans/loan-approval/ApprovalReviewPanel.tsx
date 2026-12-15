@@ -78,7 +78,7 @@ export function ApprovalReviewPanel({ review, onBack, onReload, onDecision }: {
       <Button type="button" variant="ghost" disabled={busy} onClick={onBack}><ArrowLeft /> Back to approvals</Button>
       {request.requestedAt && <p className="text-sm text-muted-foreground">Filed {dateTime(request.requestedAt)} PHT</p>}
     </div>
-    {request.status === "APPROVED" && <p className="text-sm font-medium">Approved — awaiting agency</p>}
+    {request.status === "APPROVED" && <p className="text-sm font-medium">Approved</p>}
     {request.status === "REQUESTED" && <div className="flex flex-wrap items-center gap-2 text-sm">
       <Badge variant="outline">Filed by {filedBy ?? "—"}</Badge>
       {waitingDays !== null && <Badge variant="outline">{waitingDays} {waitingDays === 1 ? "day" : "days"} waiting</Badge>}
@@ -111,7 +111,7 @@ export function ApprovalReviewPanel({ review, onBack, onReload, onDecision }: {
           <AlertDialogTitle>{confirmAction === "APPROVE" ? "Approve" : "Reject"} {request.reference}?</AlertDialogTitle>
           <AlertDialogDescription>
             {confirmAction === "APPROVE"
-              ? "The request will move to approved and await agency terms in Enrollment."
+              ? "The approved request stays in Requests until staff start enrollment."
               : "The request will be rejected and the employee will see your reason."}
           </AlertDialogDescription>
         </AlertDialogHeader>

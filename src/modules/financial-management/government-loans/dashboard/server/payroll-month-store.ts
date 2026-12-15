@@ -50,6 +50,31 @@ const amountSumRow = z.object({
   sum: z.object({ amount: z.union([z.string(), z.number()]).transform(String).pipe(z.string().regex(/^\d+(\.\d{1,2})?$/)) }),
 });
 
+const expectedSumRow = z.object({
+  receipt_id: z.uuid(),
+  sum: z.object({ expected: z.union([z.string(), z.number()]).transform(String).pipe(z.string().regex(/^\d+(\.\d{1,2})?$/)) }),
+});
+
+/** Sums payroll-expected amounts per receipt for the dashboard trend. */
+export async function sumExpectedByReceipt(receiptIds: string[]) {
+  const result = new Map<string, bigint>();
+  for (let start = 0; start < receiptIds.length; start += 25) {
+    const chunk = receiptIds.slice(start, start + 25);
+    for (let offset = 0; ; offset += limit) {
+      const query = new URLSearchParams({
+        "groupBy[]": "receipt_id", "aggregate[sum]": "expected",
+        sort: "receipt_id", limit: String(limit), offset: String(offset),
+        filter: JSON.stringify({ receipt_id: { _in: chunk } }),
+      });
+      const { data } = z.object({ data: z.array(expectedSumRow).max(limit) })
+        .parse(await readGovernmentLoansItems(GOVERNMENT_LOAN_PAYROLL_RESULTS, query));
+      for (const row of data) result.set(row.receipt_id, (result.get(row.receipt_id) ?? 0n) + centavos(row.sum.expected));
+      if (data.length < limit) break;
+    }
+  }
+  return result;
+}
+
 /**
  * Sums payroll result amounts per receipt and agency with Directus aggregates,
  * replacing full row scans for callers that only need totals.
