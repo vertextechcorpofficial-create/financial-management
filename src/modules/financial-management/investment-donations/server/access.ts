@@ -35,6 +35,15 @@ async function rows<T extends z.ZodType>(collection: string, fields: string, fil
   return z.object({ data: z.array(schema) }).parse(await response.json()).data;
 }
 
+export async function readActorNames(ids: unknown[]) {
+  const actors = [...new Set(ids.map(Number).filter(id => Number.isSafeInteger(id) && id > 0))];
+  if (!actors.length) return {};
+  try {
+    const directory = await rows("user", "user_id,user_fname,user_mname,user_lname,nickname", { user_id: { _in: actors } }, Actor);
+    return Object.fromEntries(directory.map(user => [String(user.user_id), [user.user_fname, user.user_mname, user.user_lname].map(value => value?.trim()).filter(Boolean).join(" ") || user.nickname?.trim() || `User ${user.user_id}`]));
+  } catch { return {}; }
+}
+
 export async function ledgerAccess() {
   const session = await proxySpring("/auth/me", undefined, undefined, 10000);
   if ([401, 403, 404].includes(session.status)) return null;
@@ -76,10 +85,6 @@ export async function ledgerAccess() {
   // fallback. A non-empty map is authoritative for deployments that provide it.
   const roles = remoteRoles && Object.keys(remoteRoles).length > 0 ?
     Object.fromEntries(workspaces.map(key => [key, remoteRoles[key] ?? "view"])) : undefined;
-  let actorNames: Record<string, string> = {};
-  try {
-    const directory = await rows("user", "user_id,user_fname,user_mname,user_lname,nickname", {}, Actor);
-    actorNames = Object.fromEntries(directory.map(user => [String(user.user_id), [user.user_fname, user.user_mname, user.user_lname].filter(Boolean).join(" ") || user.nickname || `User ${user.user_id}`]));
-  } catch { /* Actor names are supplemental; access must still work when the directory is restricted. */ }
+  const actorNames = await readActorNames([id]);
   return { id, actorName: identity.name ?? tokenDisplayName(userToken) ?? identity.email ?? "", actorNames, admin, workspaces, roles, rolesAuthoritative: roles !== undefined, userToken };
 }

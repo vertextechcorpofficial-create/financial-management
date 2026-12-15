@@ -7,7 +7,8 @@ import { journalCsv } from "../ledger";
 import { financialStatementExport } from "../reporting";
 import { reconciliationLines, reconciliationApprovalError } from "../reconciliation";
 import { parseReconciliations } from "./reconciliation-access";
-import { ledgerAccess } from "./access";
+import { ledgerAccess, readActorNames } from "./access";
+import { readCommittedSnapshot } from "./committed-snapshot";
 import { ledgerDatabase } from "./database";
 import { allows, canExportFullLedger, canManageMaster, canUseDataTools, workspaceRole } from "./permissions";
 import { MasterDataError, masterCommand } from "./master-data.mjs";
@@ -308,19 +309,21 @@ export async function readLedgerActivity(limit = 100) {
     if (!canExportFullLedger(await ledgerAccess())) return failure("Permission to view every workspace is required to inspect the full activity log.");
     const sources = ["cgl_audit_events", "cgl_master_events", "cgl_period_events", "cgl_reconciliation_events", "cgl_annual_review_events"];
     const parse = (value: unknown): unknown => typeof value === "string" ? JSON.parse(value) : value ?? null;
-    const batches = process.env.CGL_MYSQL_URL
+    const snapshot = process.env.CGL_MYSQL_URL ? null : await readCommittedSnapshot();
+    const batches = snapshot ? ["auditEvents", "masterEvents", "periodEvents", "reconciliationEvents", "annualReviewEvents"].map(key => snapshot[key] ?? []) : process.env.CGL_MYSQL_URL
       ? await ledgerDatabase().transaction(async trx => Promise.all(sources.map(table => trx(table).orderBy("occurred_at", "desc").orderBy("id", "desc").limit(limit).select("*"))),
         { isolationLevel: "repeatable read", readOnly: true })
       : await Promise.all(sources.map(table => ledgerClient()(table, { query: { sort: "-occurred_at,-id", limit: String(limit) } })));
     if (batches.some(rows => !Array.isArray(rows))) throw new Error("Invalid activity response.");
      const events = batches.flatMap((rows: unknown, index: number) => (rows as Record<string, unknown>[]).map((row: Record<string, unknown>) => ({
         id: `${sources[index]}:${String(row.id)}`,
-        at: row.occurred_at instanceof Date ? row.occurred_at.toISOString() : String(row.occurred_at),
-        actor: Number(row.actor), action: String(row.action),
-        entity: String(row.entity ?? row.entry_id ?? row.month_start ?? row.fiscal_start ?? ""),
+        at: row.occurred_at instanceof Date ? row.occurred_at.toISOString() : String(row.occurred_at ?? row.occurredAt ?? ""),
+        actor: Number(row.actor), actorName: String(row.actorName ?? row.actor_name ?? ""), action: String(row.action),
+        entity: String(row.entity ?? row.entry_id ?? row.entryId ?? row.month_start ?? row.month ?? row.fiscal_start ?? ""),
         before: parse(row.before_state), after: parse(row.after_state ?? row.payload ?? row.checks),
        }))).sort((a: { at: string; id: string }, b: { at: string; id: string }) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id)).slice(0, limit);
-    return { ok: true as const, events };
+    const actorNames = await readActorNames(events.map(event => event.actor));
+    return { ok: true as const, events: events.map(event => ({ ...event, actorName: event.actorName || actorNames[String(event.actor)] || "" })) };
   } catch {
     return failure("The activity log is unavailable. No records were changed.");
   }

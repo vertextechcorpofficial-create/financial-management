@@ -10,25 +10,26 @@ const detailedTypes = {
   "portfolio-rebalancing": new Set(["buy", "sell", "fee", "expaccrue", "exppay"]),
   "charitable-giving": new Set(["donation", "grant"]),
   "tax-compliance": new Set(["sell", "donation", "taxpay", "taxadj", "taxtrueup", "subscribe", "issue", "shareTransfer", "declareDividend", "payDividend", "divdeclare", "divpay"]),
-  "period-close": new Set(["sell", "donation", "taxpay", "taxadj", "taxtrueup", "subscribe", "issue", "shareTransfer", "declareDividend", "payDividend", "divdeclare", "divpay", "debt", "debtpay", "accrual"]),
+  "period-close": new Set(["sell", "donation", "taxpay", "taxadj", "taxtrueup", "subscribe", "issue", "shareTransfer", "declareDividend", "payDividend", "divdeclare", "divpay", "debt", "debtpay", "accrual", "accrue", "receive", "expaccrue", "exppay"]),
 };
 const safeDataKeys = ["amount", "sym", "acctType", "qty", "price", "fees", "taxClass", "feeBreakdown", "method", "picks",
   "gain", "cost", "stt", "cgt", "tax", "taxForm", "form", "exempt", "deductible", "deductibility", "fmv", "charityId", "orgId", "dafId", "toId", "target",
   "gross", "net", "withheld", "fwt", "fwtRate", "recId", "payDate", "kind", "shares", "holderId", "subId", "certId", "perShare", "recordDate",
   "dst", "dstBase", "base", "rate", "periodClose", "month", "reverses", "cashCommand", "giftCommand", "tradeCommand", "source", "principal", "interest",
   "wht", "donorTax", "annualDonorTax", "capitalCommand", "dividendId", "loanId", "incId", "fromDeposits", "paid", "par", "transferId", "holderType",
-  "taxDue", "taxId", "dstRate", "vehicle", "donee", "charityName", "deductBasis", "fullDeduct", "receipt", "consumed", "lotId", "payments", "valuation", "recordDate", "boardRef"];
+  "taxDue", "taxId", "dstRate", "vehicle", "donee", "charityName", "deductBasis", "fullDeduct", "receipt", "consumed", "lotId", "payments", "valuation", "recordDate", "boardRef",
+  "taxBase", "taxRate", "donorRate", "cgtRate", "rateEffectiveDate", "paymentChannel", "transactionReference", "paymentEvidence"];
 
 /** Aggregates retain account balances but never original IDs, free text or metadata. */
-export function aggregateJournal(journal, tagMap = new Map()) {
+export function aggregateJournal(journal, tagMap = new Map(), daily = false) {
   const groups = new Map();
   const sourceEntries = new Map(journal.map(row => [row.id, row]));
   for (const entry of journal) {
-    const month = entry.date.slice(0, 7);
+    const month = daily ? entry.date : entry.date.slice(0, 7);
     const sourceType = entry.type === "reversal" ? sourceEntries.get(entry.data?.reverses)?.type ?? entry.data?.sourceType : undefined;
     const key = `${month}|${entry.type}|${sourceType ?? ""}|${entry.reversedBy ? "reversed" : "active"}|${entry.type === "donation" ? String(entry.data?.exempt) : ""}`;
-    const row = groups.get(key) ?? { id: token(key), no: 0, date: `${month}-01`, type: entry.type,
-      memo: "Server-aggregated monthly activity", data: sourceType ? { sourceType } : {}, lines: [], ...(entry.reversedBy ? { reversedBy: "summary-reversal" } : {}) };
+    const row = groups.get(key) ?? { id: token(key), no: 0, date: daily ? month : `${month}-01`, type: entry.type,
+      memo: daily ? "Server-aggregated daily activity" : "Server-aggregated monthly activity", data: sourceType ? { sourceType } : {}, lines: [], ...(entry.reversedBy ? { reversedBy: "summary-reversal" } : {}) };
     if (entry.type === "donation") {
       row.data.amount = Number(row.data.amount ?? 0) + Number(entry.data?.amount ?? 0);
       row.data.exempt = entry.data?.exempt === true;
@@ -123,7 +124,7 @@ export function projectLedger(workspace, journal, registers) {
   }
   const analytics = workspace === "overview" || annual;
   const investment = analytics || reconciliation || ["inflows-investing", "portfolio-rebalancing", "charitable-giving", "period-close"].includes(workspace);
-  if (investment) copy("classes", "securities");
+  if (investment) copy("classes", "securities", "priceHist");
   if (["portfolio-rebalancing", "charitable-giving"].includes(workspace)) copy("lots", "priceHist");
   else if (investment) {
     const positions = new Map();
@@ -149,11 +150,12 @@ export function projectLedger(workspace, journal, registers) {
       id: token(row.id), holderId: token(row.holderId), subId: row.subId ? token(row.subId) : "", no: "", certNo: "",
       ...(row.history ? { history: row.history.map(event => ({ date: event.date, action: event.action, transferId: token(event.transferId) })) } : {}) }));
   }
-  if (analytics || ["inflows-investing", "period-close"].includes(workspace)) {
+  if (analytics || ["inflows-investing", "portfolio-rebalancing", "period-close"].includes(workspace)) {
     out.debts = registers.debts.map(row => ({ ...row, id: analytics ? tagMap.get(row.id) : row.id,
       name: analytics ? "Loan" : row.name }));
   }
   if (workspace === "capital-stock") copy("corp", "holders", "subs", "certs", "transfers", "dividends", "calls", "capitalIncreases");
+  if (workspace === "tax-compliance") out.corp.secRegDate = registers.corp.secRegDate;
   if (workspace === "inflows-investing") {
     copy("subs");
     out.holders = registers.holders.map(row => ({ id: row.id, name: row.name }));
@@ -164,12 +166,12 @@ export function projectLedger(workspace, journal, registers) {
   if (reconciliation || annual || ["overview", "period-close"].includes(workspace)) {
     copy("periods", "priceHist");
     if (workspace === "period-close") copy("debts");
-    out.periodEvents = (registers.periodEvents ?? []).map(event => ({ ...event, actor: workspace === "period-close" ? event.actor : 0, reason: workspace === "period-close" ? event.reason : null }));
-    if (workspace !== "period-close") for (const period of Object.values(out.periods)) { delete period.closedBy; delete period.accruedBy; delete period.reopenReason; }
+    out.periodEvents = (registers.periodEvents ?? []).map(event => ({ ...event, reason: workspace === "period-close" ? event.reason : null }));
+    if (workspace !== "period-close") for (const period of Object.values(out.periods)) { delete period.reopenReason; }
   }
   if (reconciliation || ["period-close", "overview"].includes(workspace)) {
     copy("recons");
-    if (!reconciliation) for (const row of Object.values(out.recons)) { row.notes = {}; row.by = ""; }
+    if (!reconciliation) for (const row of Object.values(out.recons)) { row.notes = {}; }
   }
   if (annual) copy("review");
   if (["capital-stock", "portfolio-rebalancing", "charitable-giving"].includes(workspace)) {
@@ -186,12 +188,17 @@ export function projectLedger(workspace, journal, registers) {
     }), registers: out };
   }
   if (types) {
-    const detailedIds = new Set(journal.filter(entry => types.has(entry.type)).map(row => row.id));
+    const detailedIds = new Set(journal.filter(entry => types.has(entry.type) ||
+      (["tax-compliance", "period-close"].includes(workspace) && entry.data?.taxForm)).map(row => row.id));
     const isDetailed = entry => detailedIds.has(entry.id) || (entry.type === "reversal" && detailedIds.has(entry.data?.reverses));
     const detailed = journal.filter(isDetailed).map(entry => ({ ...entry,
       memo: workspace === "tax-compliance" ? `${entry.type} JE-${entry.no}` : entry.memo, data: pick(entry.data, safeDataKeys) }));
     // Unrelated activity contributes balances only, never transaction-level details.
-    const summary = aggregateJournal(journal.filter(entry => !isDetailed(entry)));
+    // Preserve only balance dependencies, not unrelated transaction metadata.
+    const balanceTags = new Map(journal.flatMap(entry => entry.lines.filter(line =>
+      ["2000", "2010", "2100", "2110", "2200", "1200", "1210", "3020"].includes(line.acct) && line.tag
+    ).map(line => [line.tag, line.tag])));
+    const summary = aggregateJournal(journal.filter(entry => !isDetailed(entry)), balanceTags, true);
     // As-of lots need exact movement dates and reversal links, not monthly totals.
     // Keep accounting in the summaries and expose no cross-workspace metadata.
     const lotWorkspace = ["portfolio-rebalancing", "charitable-giving"].includes(workspace);

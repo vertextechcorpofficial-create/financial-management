@@ -40,6 +40,7 @@ import { stockReports, taxReports, filingReviewPack } from "./reporting";
 import { pooledBalance } from "./donations";
 import { rateEffectiveOn } from "./rates";
 import { AnnualReviewForm } from "./AnnualReviewForm";
+import { actorLabel } from "./actor-label";
 import type { ReviewEvent } from "./annual-review";
 import { planDeployment } from "./deployment";
 import { reconciliationLines, reconciliationApprovalError } from "./reconciliation";
@@ -95,13 +96,6 @@ function friendlyDate(value?: string | null) {
   if (!value) return "—";
   const date = new Date(value);
   return Number.isNaN(date.valueOf()) ? value : new Intl.DateTimeFormat("en-PH", { dateStyle: "medium", timeStyle: "short" }).format(date);
-}
-
-function actorLabel(actor: unknown, currentActor: number, currentName: string, eventName?: string, actorNames: Record<string, string> = {}) {
-  const name = eventName?.trim() || actorNames[String(actor)] || "";
-  if (name) return Number(actor) === currentActor && currentName ? `${name} (you)` : name;
-  if (typeof actor === "string" && actor.trim() && !/^\d+$/.test(actor)) return actor;
-  return "Finance team member";
 }
 
 function friendlyTaxClass(value: string) {
@@ -220,6 +214,9 @@ export default function InvestmentDonationsModule({ workspace, canPost, canRever
   const fallbackAsOf = (evaluatedAt ?? new Date().toISOString()).slice(0, 10);
   const requestedAsOf = searchParams.get("asOf");
   const [asOf, setAsOf] = useState(/^\d{4}-\d{2}-\d{2}$/.test(requestedAsOf ?? "") ? requestedAsOf! : fallbackAsOf);
+  useEffect(() => {
+    setAsOf(/^\d{4}-\d{2}-\d{2}$/.test(requestedAsOf ?? "") ? requestedAsOf! : fallbackAsOf);
+  }, [requestedAsOf, fallbackAsOf]);
   const entries = [...journal].filter(row => row.date <= asOf).sort((a, b) => b.date.localeCompare(a.date) || b.no - a.no);
   const asOfRegisters = { ...registersAtDate(registers, asOf, journal, masterEvents, auditEvents), lots: lotsAtDate(registers.lots, entries, asOf) };
   const { policy } = asOfRegisters;
@@ -247,6 +244,10 @@ export default function InvestmentDonationsModule({ workspace, canPost, canRever
   const [deploymentAmount, setDeploymentAmount] = useState("");
   const [deploymentThreshold, setDeploymentThreshold] = useState(policy.lumpThreshold);
   const [deploymentTranches, setDeploymentTranches] = useState(Math.min(6, policy.tranches));
+  useEffect(() => {
+    setDeploymentThreshold(policy.lumpThreshold);
+    setDeploymentTranches(Math.min(6, policy.tranches));
+  }, [policy.lumpThreshold, policy.tranches]);
   const plan = planDeployment(Number(deploymentAmount), deploymentThreshold, deploymentTranches, allocation);
   const reserveNeed = policy.reserveMonths * policy.monthlyExpenses;
   const highInterest = asOfRegisters.debts.filter(debt => debt.rate > policy.debtThreshold &&
@@ -1067,8 +1068,8 @@ export default function InvestmentDonationsModule({ workspace, canPost, canRever
             </nav>}
              <p className="text-sm text-muted-foreground">{reconReview ? "The preparer edits figures; you review and approve." : "Signed in as Preparer. Enter bank and broker statement figures, explain differences, and save a draft."}</p>
             {reconciliations === null && <p className="text-sm text-muted-foreground">Reconciliation is read-only: draft storage is unavailable.</p>}
-             {recon ? <p className="text-sm">{recon.signed_at ? <>Signed by <strong>{actorLabel(recon.approved_by, actor, actorName)}</strong> on {friendlyDate(recon.signed_at)}</> :
-               <>Waiting for approval by Finance head</>}</p> : snapshot?.at ? <p className="text-sm">Signed by <strong>{actorLabel(snapshot.by, actor, actorName)}</strong> on {friendlyDate(snapshot.at)}</p>
+              {recon ? <p className="text-sm">{recon.signed_at ? <>Signed by <strong>{actorLabel(recon.approved_by, actor, actorName, undefined, actorNames)}</strong> on {friendlyDate(recon.signed_at)}</> :
+                <>Waiting for approval by Finance head</>}</p> : snapshot?.at ? <p className="text-sm">Signed by <strong>{actorLabel(snapshot.by, actor, actorName, undefined, actorNames)}</strong> on {friendlyDate(snapshot.at)}</p>
                : <p className="text-sm text-muted-foreground">No signed statement snapshot for this month.</p>}
               {reconAttachment && <div className="flex flex-wrap items-center gap-2 rounded-md border p-3 text-sm"><span>Statement attachment: <strong>{reconAttachment.filename}</strong> ({Math.ceil(reconAttachment.size / 1024)} KB)</span><Button type="button" size="sm" variant="outline" disabled={downloadingReconEvidence} onClick={() => downloadReconEvidence(reconAttachment.id, reconAttachment.filename)}>{downloadingReconEvidence ? "Downloading..." : "Download attachment"}</Button></div>}
                 {month && <div className="flex flex-wrap items-center justify-between rounded-md border px-3 py-2"><span className="font-medium">{month} · statement date {statementDate}</span><StatusBadge status={month >= calendarMonth ? "Open" : reconSigned && reconChanged ? "Changed after sign-off" : reconSigned && (reconApprovalIssue || unresolvedReasons > 0 || reconLines.some(line => Math.abs(line.difference ?? 0) > (line.isCash ? 0.004 : 0.0000005)) ) ? "Signed - review required" : reconSigned ? "Reconciled" : recon ? "Draft saved" : "Open"} tone={month >= calendarMonth ? "info" : reconSigned && reconChanged ? "danger" : reconSigned && (reconApprovalIssue || unresolvedReasons > 0 || reconLines.some(line => Math.abs(line.difference ?? 0) > (line.isCash ? 0.004 : 0.0000005))) ? "warning" : reconSigned ? "success" : recon ? "warning" : "info"} /></div>}
@@ -1193,14 +1194,14 @@ export default function InvestmentDonationsModule({ workspace, canPost, canRever
             <Button variant="outline" disabled={!reportEntries.length} onClick={() => downloadJournal(reportEntries)}><Download /> Export annual activity</Button>
           </div>
            {annualReviews === null && <p className="text-sm text-muted-foreground">Review storage is unavailable. Evidence is read-only.</p>}
-               <AnnualReviewForm key={`${workspace}:${reviewStart}`} fiscalStart={reviewStart} actor={actor} actorName={actorName}
+                <AnnualReviewForm key={`${workspace}:${reviewStart}`} fiscalStart={reviewStart} actor={actor} actorName={actorName} actorNames={actorNames}
                 mode={workspace === "annual-review-approver" ? "approve" : "prepare"}
                  record={annualReviews?.find(row => row.fiscal_start === reviewStart)} canPrepare={canPost && annualReviews !== null && workspace === "annual-review-preparer"}
                  canApprove={canPost && annualReviews !== null && workspace === "annual-review-approver" && reconciliationRole === "approve"}
                  generatedEvidence={annualEvidence?.[reviewStart]}
                  history={annualHistory?.filter(row => row.fiscal_start === reviewStart)} />
         </CardContent></Card>}
-         {section === "Policy & targets" && <Policy registers={registers} entries={entries} canEdit={canPost && approved}
+          {section === "Policy & targets" && <Policy key={JSON.stringify([registers.policy, registers.corp, registers.classes, registers.accountMappings])} registers={registers} entries={entries} canEdit={canPost && approved}
            dataTools={<DataTools maintenanceEnabled={registers.dataToolsEnabled} canExport={registers.canExportFullLedger} unmappedAccounts={registers.unmappedAccounts ?? [...new Set(entries.flatMap(entry => entry.lines.filter(line => line.dr || line.cr).map(line => line.acct)))].filter(code => !(registers.accountMappings as { account: string; coaCode?: string }[] | undefined)?.some(mapping => mapping.account === code && mapping.coaCode)).length} />} />}
       </section>
   </main>;

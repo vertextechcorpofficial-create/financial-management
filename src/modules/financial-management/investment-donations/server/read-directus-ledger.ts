@@ -4,7 +4,7 @@ import { ledgerClient, ledgerRows } from "./directus-ledger.mjs";
 import { registerKeys, type AuditEvent, type LedgerRegisters, type MasterEvent } from "./registers";
 import { ledgerDatabase } from "./database";
 import { assertStorageReady, readStoredJournal, readStoredRegisters, withPeriodEvents } from "./storage.mjs";
-import { latestPostingSnapshot } from "./read-postings.mjs";
+import { readCommittedSnapshot } from "./committed-snapshot";
 
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 const historyRows = <T extends Record<string, unknown>>(rows: T[]) => rows.map(row => ({ ...row,
@@ -64,7 +64,7 @@ export async function readDirectusLedger() {
   // this path must not require an additional environment variable.
   const request = ledgerClient();
   let authoritative = null;
-  try { authoritative = await latestPostingSnapshot(request); }
+   try { authoritative = await readCommittedSnapshot(); }
   catch (error) {
     // The source-record table is introduced after the existing normalized
     // deployment. Its absence is a migration state, not a reason to hide the

@@ -5,9 +5,9 @@ import type { RateHistory } from "../rates";
 export const registerKeys = ["corp", "policy", "classes", "securities", "priceHist", "lots", "debts", "holders",
   "subs", "certs", "transfers", "dividends", "charities", "grants", "periods", "recons", "review"] as const;
 export type CapitalIncrease = { id: string; date: string; from: number; to: number; secRef: string; secApprovedDate?: string };
-export type MasterEvent = { id?: number | string; entity: string; entity_id?: string; entityId?: string; action?: string;
+export type MasterEvent = { actor?: number; actorName?: string; actor_name?: string; id?: number | string; entity: string; entity_id?: string; entityId?: string; action?: string;
   revision?: number; before_state?: unknown; after_state?: unknown; occurred_at?: string; occurredAt?: string; commandId?: string | null };
-export type AuditEvent = { id?: number | string; entry_id?: string | null; entryId?: string | null; entity_id?: string; entityId?: string;
+export type AuditEvent = { actor?: number; actorName?: string; actor_name?: string; id?: number | string; entry_id?: string | null; entryId?: string | null; entity_id?: string; entityId?: string;
   action: string; before_state?: unknown; after_state?: unknown; occurred_at?: string; occurredAt?: string; commandId?: string | null };
 export type LedgerRegisters = Omit<Pick<typeof sample, typeof registerKeys[number]>, "periods" | "lots" | "dividends" | "transfers" | "certs" | "classes" | "securities" | "holders" | "charities" | "corp" | "priceHist" | "recons"> & {
   policy: typeof sample.policy & { rateHistory?: RateHistory };
