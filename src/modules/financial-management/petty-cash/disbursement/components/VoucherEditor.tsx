@@ -11,7 +11,7 @@ import { onboardingRequestId, OnboardingError } from "../providers/onboarding.ap
 import { useVoucherCommand, useVoucherPreview, useVoucherRead } from "../hooks/useVouchers";
 import { VOUCHER_FILE_ACCEPT, VOUCHER_FILE_GUIDANCE, voucherFileError } from "../utils/voucherFiles";
 import { ErrorBox, Field, NativeSelect, OnboardingFeedback } from "./OnboardingCommon";
-import { TotalsSkeleton, VoucherEditorSkeleton } from "../../components/PettyCashSkeletons";
+import { TotalsSkeleton, VoucherEditorSkeleton } from "./PettyCashSkeletons";
 import { useFundDecision } from "../hooks/useFunds";
 import { VoucherChoice } from "./VoucherChoice";
 import { VoucherPayeeRegister } from "./VoucherPayeeRegister";

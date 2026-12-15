@@ -294,7 +294,7 @@ export function EnrollmentEditor({ record, agencies, openMonth, canOpenSetup, on
         </label>}
       </fieldset>
       {!record && <ol className="flex flex-wrap gap-1.5 text-xs" aria-label="Enrollment steps">
-        {["Enter terms", "Check Payroll match", "Save for verification"].map((label, index) =>
+        {["Enter terms", "Check Payroll match", "Save enrollment"].map((label, index) =>
           <li key={label} className={"rounded-full border px-2 py-0.5 " + (index + 1 < step ? "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200"
             : index + 1 === step ? "border-primary bg-primary text-primary-foreground" : "bg-muted text-muted-foreground")}>{index + 1}. {label}</li>)}
       </ol>}
@@ -311,7 +311,7 @@ export function EnrollmentEditor({ record, agencies, openMonth, canOpenSetup, on
         </ul>}
       </section>}
       <RequestSection title="Required for verification">
-        <p className="text-sm text-muted-foreground">Attach these after saving. Verification cannot proceed without the required evidence.</p>
+        <p className="text-sm text-muted-foreground">Attach these after saving, then submit the enrollment for verification. Verification cannot proceed without the required evidence.</p>
         <ul className="list-disc space-y-1 pl-5 text-sm">
           {requiredEvidence.map(kind => <li key={kind}>{enrollmentEvidenceKinds[kind]}
             <span aria-hidden="true" className="text-destructive"> *</span></li>)}
@@ -323,7 +323,7 @@ export function EnrollmentEditor({ record, agencies, openMonth, canOpenSetup, on
           : "A second person verifies the enrollment before deductions start."}</p>
         <Button type="submit" disabled={Boolean(pending) || !months.length || Boolean(unusual && !fields.referenceConfirmed) || missingRequired.length > 0}>
           {pending === "enroll" ? "Saving…" : pending === "review" ? "Checking…" :
-            correcting ? "Resubmit for verification" : "Save & send for verification"}
+            correcting ? "Resubmit for verification" : "Save enrollment"}
         </Button>
       </div>
     </form>}

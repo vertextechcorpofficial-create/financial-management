@@ -323,9 +323,11 @@ export async function listUndepositedAssets(): Promise<UndepositedAsset[]> {
     !depositedInvoices.has(Number(row.id)) && !excludedNames.has(asString(row.type).trim().toUpperCase())
     && !/^ewt-/i.test(asString(row.source_temp_id)));
   const sourceMethods = new Map<string, number>();
-  // A stored label can differ from the current method name or the settlement category.
+  const sourceBankIds = new Map<string, number>();
+  // A stored label can differ from the current method name or the settlement category;
+  // CHECK settlements also resolve their drawee bank via collection_details.bank -> bank_names.
   const candidatePouches = [...new Set(candidates.flatMap(row =>
-    row.source_temp_id && row.source_temp_id !== "CASH_SUMMARY" && !/^(cash|check)$/i.test(asString(row.type).trim())
+    row.source_temp_id && row.source_temp_id !== "CASH_SUMMARY" && !/^cash$/i.test(asString(row.type).trim())
       ? row.collection_id ?? []
       : [],
   ))];
@@ -333,20 +335,48 @@ export async function listUndepositedAssets(): Promise<UndepositedAsset[]> {
     const collectionIds = candidatePouches.slice(start, start + 100);
     const limit = 100;
     for (let page = 1; ; page++) {
-      const { rows, total } = await listItems<{ id: number; collection_id: number; remarks: string | null; payment_method: number }>("collection_details", {
-        fields: ["id", "collection_id", "remarks", "payment_method"], sort: "id", limit, page,
-        filter: { collection_id: { _in: collectionIds }, payment_method: { _nnull: true } },
+      const { rows, total } = await listItems<{
+        id: number;
+        collection_id: number;
+        remarks: string | null;
+        payment_method: number | null;
+        bank: number | string | null;
+      }>("collection_details", {
+        fields: ["id", "collection_id", "remarks", "payment_method", "bank"], sort: "id", limit, page,
+        filter: { collection_id: { _in: collectionIds } },
       });
       for (const row of rows) {
-        const method = Number(row.payment_method);
-        if (row.remarks) sourceMethods.set(row.collection_id + ":" + row.remarks, method);
-        sourceMethods.set(row.collection_id + ":collection-detail-" + row.id, method);
-        sourceMethods.set(row.collection_id + ":chk-db-" + row.id, method);
+        const method = row.payment_method != null ? Number(row.payment_method) : null;
+        const bankId = row.bank != null ? Number(row.bank) : 0;
+        const keys = [
+          ...(row.remarks ? [row.collection_id + ":" + row.remarks] : []),
+          row.collection_id + ":collection-detail-" + row.id,
+          row.collection_id + ":chk-db-" + row.id,
+        ];
+        for (const key of keys) {
+          if (method != null) sourceMethods.set(key, method);
+          if (bankId > 0) sourceBankIds.set(key, bankId);
+        }
       }
       if (page * limit >= total || rows.length === 0) break;
     }
   }
   const sourceMethod = (row: SettlementRow) => sourceMethods.get(row.collection_id + ":" + row.source_temp_id);
+  const sourceBankId = (row: SettlementRow) => sourceBankIds.get(row.collection_id + ":" + row.source_temp_id);
+  const bankIds = [...new Set(sourceBankIds.values())];
+  const bankNameById = new Map<number, string>();
+  for (let start = 0; start < bankIds.length; start += 200) {
+    const batch = bankIds.slice(start, start + 200);
+    const { rows: bankRows } = await listItems<{ id: number; bank_name: string | null }>("bank_names", {
+      fields: ["id", "bank_name"],
+      filter: { id: { _in: batch } },
+      limit: 200,
+    }).catch(() => ({ rows: [] as { id: number; bank_name: string | null }[] }));
+    for (const bank of bankRows) {
+      const name = asString(bank.bank_name).trim();
+      if (name) bankNameById.set(Number(bank.id), name);
+    }
+  }
   const pendingInvoices = candidates.filter(row => sourceMethod(row) !== WITHHOLDING_METHOD_ID);
   const pendingOverages = overageDetails.filter((row) => !depositedDetails.has(Number(row.id)));
   if (!pendingInvoices.length && !pendingOverages.length) return [];
@@ -406,6 +436,8 @@ export async function listUndepositedAssets(): Promise<UndepositedAsset[]> {
     const check = isCheck
       ? checkByRef.get(asString(parent?.collection_receipt_no) || asString(parent?.docNo) || "")
       : undefined;
+    const detailBankId = isCheck ? sourceBankId(row) : undefined;
+    const resolvedBankName = detailBankId ? (bankNameById.get(detailBankId) ?? null) : null;
 
     return {
       rowKey: `inv:${Number(row.id)}`,
@@ -421,7 +453,7 @@ export async function listUndepositedAssets(): Promise<UndepositedAsset[]> {
       paymentMethodId: isCheck ? CHECK : CASH,
       customer: (customerCode ? customerNames.get(customerCode) : undefined) ?? customerCode,
       customerCode,
-      bankName: isCheck ? (check?.draweeBank ?? null) : null,
+      bankName: isCheck ? (resolvedBankName ?? check?.draweeBank ?? null) : null,
       checkNo: isCheck ? (check?.checkNo ?? null) : null,
       chequeDate: null,
       collectionDate,

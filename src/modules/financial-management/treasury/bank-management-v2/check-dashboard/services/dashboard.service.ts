@@ -42,6 +42,8 @@ import { repairLegacyText } from "../_lib/text";
 type RawDepositLine = {
   id: number;
   bank_deposit_id: number | null;
+  collection_invoice_id?: number | null;
+  collection_detail_id?: number | null;
   payment_method: number | string | null;
   deposit_status: string | null;
   check_no: string | null;
@@ -198,8 +200,9 @@ async function loadSlips(ids: number[]): Promise<Map<number, RawSlip>> {
     invoice_id: number | null;
     amount: number | string | null;
     type: string | null;
+    source_temp_id?: string | null;
   }>("collection_invoices", {
-    fields: ["id", "collection_id", "invoice_id", "amount", "type"],
+    fields: ["id", "collection_id", "invoice_id", "amount", "type", "source_temp_id"],
     filter: {
       _or: [{ type: { _icontains: "check" } }, { type: { _icontains: "cheque" } }],
     },
@@ -212,7 +215,7 @@ async function loadSlips(ids: number[]): Promise<Map<number, RawSlip>> {
   if (pending.length === 0) return { rows: [], truncated: capped };
   // One physical check can settle several invoices, so rows are grouped per receipt:
   // counting settlement lines would show five "checks" whenever one check paid five bills.
-  const groups = new Map<string, { collectionId: number; amount: number; invoiceIds: number[] }>();
+  const groups = new Map<string, { collectionId: number; amount: number; invoiceIds: number[]; sourceTempIds: string[] }>();
   for (const row of pending) {
     const collectionId = asNumber(row.collection_id);
     const key = collectionId > 0 ? `c:${collectionId}` : `s:${asNumber(row.id)}`;
@@ -220,12 +223,55 @@ async function loadSlips(ids: number[]): Promise<Map<number, RawSlip>> {
       collectionId,
       amount: 0,
       invoiceIds: [],
+      sourceTempIds: [],
     };
     group.amount += asNumber(row.amount);
     if (row.invoice_id != null) group.invoiceIds.push(asNumber(row.invoice_id));
+    const tempId = asString(row.source_temp_id).trim();
+    if (tempId && tempId !== "CASH_SUMMARY") group.sourceTempIds.push(tempId);
     groups.set(key, group);
   }
   const collectionIds = [...new Set([...groups.values()].map((group) => group.collectionId).filter((id) => id > 0))];
+  const sourceBankIds = new Map<string, number>();
+  for (let start = 0; start < collectionIds.length; start += 100) {
+    const batch = collectionIds.slice(start, start + 100);
+    const limit = 100;
+    for (let page = 1; ; page++) {
+      const { rows: detailRows, total } = await listItems<{
+        id: number;
+        collection_id: number;
+        remarks: string | null;
+        bank: number | string | null;
+      }>("collection_details", {
+        fields: ["id", "collection_id", "remarks", "bank"],
+        filter: { collection_id: { _in: batch }, bank: { _nnull: true } },
+        sort: "id",
+        limit,
+        page,
+      }).catch(() => ({ rows: [] as { id: number; collection_id: number; remarks: string | null; bank: number | string | null }[], total: 0 }));
+      for (const row of detailRows) {
+        const bankId = row.bank != null ? Number(row.bank) : 0;
+        if (bankId <= 0) continue;
+        if (row.remarks) sourceBankIds.set(`${row.collection_id}:${row.remarks}`, bankId);
+        sourceBankIds.set(`${row.collection_id}:collection-detail-${row.id}`, bankId);
+        sourceBankIds.set(`${row.collection_id}:chk-db-${row.id}`, bankId);
+      }
+      if (page * limit >= total || detailRows.length === 0) break;
+    }
+  }
+  const draweeBankNameById = new Map<number, string>();
+  const draweeBankIds = [...new Set(sourceBankIds.values())];
+  for (let start = 0; start < draweeBankIds.length; start += 200) {
+    const { rows: bankRows } = await listItems<{ id: number; bank_name: string | null }>("bank_names", {
+      fields: ["id", "bank_name"],
+      filter: { id: { _in: draweeBankIds.slice(start, start + 200) } },
+      limit: 200,
+    }).catch(() => ({ rows: [] as { id: number; bank_name: string | null }[] }));
+    for (const bank of bankRows) {
+      const name = asString(bank.bank_name).trim();
+      if (name) draweeBankNameById.set(Number(bank.id), name);
+    }
+  }
   const parents = new Map<number, RawCollection>();
   for (let start = 0; start < collectionIds.length; start += 100) {
     const { rows } = await listItems<RawCollection>("collection", {
@@ -288,6 +334,10 @@ async function loadSlips(ids: number[]): Promise<Map<number, RawSlip>> {
     if (!date || date < from || date > to) continue;
     const check = receipt ? byReceipt.get(receipt) : undefined;
     const code = group.invoiceIds.map((id) => customerCodes.get(id)).find(Boolean);
+    const detailBankId = group.sourceTempIds
+      .map((tempId) => sourceBankIds.get(`${group.collectionId}:${tempId}`))
+      .find((id): id is number => id != null && id > 0);
+    const resolvedDraweeBank = detailBankId ? (draweeBankNameById.get(detailBankId) ?? null) : null;
     rows.push({
       id: -(5001 + index),
       check_no: check?.checkNo ?? null,
@@ -304,7 +354,7 @@ async function loadSlips(ids: number[]): Promise<Map<number, RawSlip>> {
       target_bank_id: null,
       origin: "COLLECTION",
       receipt_no: receipt || null,
-      bank_name: check?.draweeBank ?? null,
+      bank_name: resolvedDraweeBank ?? check?.draweeBank ?? null,
       register_status: null,
     });
     index += 1;
@@ -320,6 +370,8 @@ async function loadSlips(ids: number[]): Promise<Map<number, RawSlip>> {
     fields: [
       "id",
       "bank_deposit_id",
+      "collection_invoice_id",
+      "collection_detail_id",
       "payment_method",
       "deposit_status",
       "check_no",
@@ -341,6 +393,63 @@ async function loadSlips(ids: number[]): Promise<Map<number, RawSlip>> {
   const slips = await loadSlips([
     ...new Set(lines.map((line) => asNumber(line.bank_deposit_id)).filter((id) => id > 0)),
   ]);
+  const lineSettlementIds = [...new Set(lines.map((line) => asNumber(line.collection_invoice_id)).filter((id) => id > 0))];
+  const lineDetailIds = [...new Set(lines.map((line) => asNumber(line.collection_detail_id)).filter((id) => id > 0))];
+  const lineSettlementById = new Map<number, { invoice_id: number | null }>();
+  for (let start = 0; start < lineSettlementIds.length; start += 100) {
+    const { rows } = await listItems<{ id: number; invoice_id: number | null }>("collection_invoices", {
+      fields: ["id", "invoice_id"],
+      filter: { id: { _in: lineSettlementIds.slice(start, start + 100) } },
+      limit: 100,
+    }).catch(() => ({ rows: [] as { id: number; invoice_id: number | null }[] }));
+    for (const r of rows) lineSettlementById.set(Number(r.id), { invoice_id: r.invoice_id });
+  }
+  const lineDetailById = new Map<number, { invoice_id: number | null; customer_code: string | null }>();
+  for (let start = 0; start < lineDetailIds.length; start += 100) {
+    const { rows } = await listItems<{ id: number; invoice_id: number | null; customer_code: string | null }>("collection_details", {
+      fields: ["id", "invoice_id", "customer_code"],
+      filter: { id: { _in: lineDetailIds.slice(start, start + 100) } },
+      limit: 100,
+    }).catch(() => ({ rows: [] as { id: number; invoice_id: number | null; customer_code: string | null }[] }));
+    for (const r of rows) lineDetailById.set(Number(r.id), { invoice_id: r.invoice_id, customer_code: r.customer_code });
+  }
+  const lineInvoiceIds = [
+    ...new Set([
+      ...[...lineSettlementById.values()].map((r) => asNumber(r.invoice_id)).filter((id) => id > 0),
+      ...[...lineDetailById.values()].map((r) => asNumber(r.invoice_id)).filter((id) => id > 0),
+    ]),
+  ];
+  const lineCustomerCodeByInvoice = new Map<number, string>();
+  for (let start = 0; start < lineInvoiceIds.length; start += 100) {
+    const { rows } = await listItems<{ invoice_id: number; customer_code: string | null }>("sales_invoice", {
+      fields: ["invoice_id", "customer_code"],
+      filter: { invoice_id: { _in: lineInvoiceIds.slice(start, start + 100) } },
+      limit: 100,
+    }).catch(() => ({ rows: [] as { invoice_id: number; customer_code: string | null }[] }));
+    for (const r of rows) {
+      const code = asString(r.customer_code).trim();
+      if (code && code !== "0") lineCustomerCodeByInvoice.set(Number(r.invoice_id), code);
+    }
+  }
+  const lineCustomerNames = await loadCustomerNames([
+    ...new Set([
+      ...lineCustomerCodeByInvoice.values(),
+      ...[...lineDetailById.values()]
+        .map((r) => asString(r.customer_code).trim())
+        .filter((c) => c && c !== "0"),
+    ]),
+  ]);
+  const resolveLinePayor = (line: RawDepositLine): string | null => {
+    const detail = line.collection_detail_id ? lineDetailById.get(asNumber(line.collection_detail_id)) : undefined;
+    const settlement = !detail && line.collection_invoice_id
+      ? lineSettlementById.get(asNumber(line.collection_invoice_id))
+      : undefined;
+    const invId = asNumber(settlement?.invoice_id ?? detail?.invoice_id);
+    const rawDetailCode = asString(detail?.customer_code).trim();
+    const code = (invId > 0 ? lineCustomerCodeByInvoice.get(invId) : undefined)
+      ?? (rawDetailCode && rawDetailCode !== "0" ? rawDetailCode : null);
+    return (code ? lineCustomerNames.get(code) : undefined) ?? code ?? null;
+  };
   const survivors = new Map<string, RawCheck>();
   for (const row of register.rows) {
     const key = unionKey(asString(row.check_no), asNumber(row.amount), asNumber(row.bank_account_id));
@@ -363,12 +472,14 @@ async function loadSlips(ids: number[]): Promise<Map<number, RawSlip>> {
     const lineStatus = asString(line.deposit_status).toUpperCase();
     const slipStatus = asString(slip?.status).toUpperCase();
     const survivor = survivors.get(key);
+    const linePayor = resolveLinePayor(line);
     if (survivor) {
       survivor.deposit_no = asString(slip?.deposit_no) || null;
       survivor.deposit_date = toPhtDateString(slip?.deposit_date) || null;
       survivor.deposit_status = lineStatus || slipStatus || null;
       survivor.deposit_line_id = Number(line.id);
       survivor.target_bank_id = asNumber(slip?.target_bank_id) || null;
+      if (!survivor.payor && linePayor) survivor.payor = linePayor;
       survivor.status = effectiveStatus(
         asString(survivor.direction),
         asString(survivor.status).toUpperCase(),
@@ -389,7 +500,7 @@ async function loadSlips(ids: number[]): Promise<Map<number, RawSlip>> {
       direction,
       bank_account_id: bankId || null,
       payee: null,
-      payor: null,
+      payor: linePayor,
       released_at: null,
       deposited_at: toPhtDateString(slip?.deposit_date) || null,
       cleared_at: toPhtDateString(slip?.cleared_at) || null,
@@ -502,7 +613,7 @@ export async function buildSummary(filters: SummaryFilters): Promise<DashboardSu
     ]),
   );
   const byStatus = new Map<string, StatusSlice>();
-  const byBank = new Map<number, BankRow>();
+  const byBank = new Map<string, BankRow>();
   const scatter: ScatterPoint[] = [];
   const clearingSamples: number[] = [];
   const today = dayIndex(phtToday());
@@ -511,7 +622,16 @@ export async function buildSummary(filters: SummaryFilters): Promise<DashboardSu
     const amount = asNumber(row.amount);
     const direction = asString(row.direction).toUpperCase();
     const accountId = asNumber(row.bank_account_id);
-    const bankName = bankLabel(accounts.get(accountId), accountId || null);
+    const account = accounts.get(accountId);
+    const draweeName = row.bank_name ? repairLegacyText(row.bank_name) : null;
+    const bankName = draweeName ?? bankLabel(account, accountId || null);
+    const bankPrimary = draweeName ?? (account ? repairLegacyText(account.bank_name) : null) ?? bankName;
+    const bankAccountNumber = account?.account_number ? asString(account.account_number).trim() : null;
+    const bankKey = accountId > 0
+      ? `acct:${accountId}`
+      : draweeName
+        ? `drawee:${draweeName.toLowerCase()}`
+        : "acct:0";
     if (direction === "ISSUED") {
       totals.issued += 1;
       totals.issuedValue += amount;
@@ -568,9 +688,11 @@ export async function buildSummary(filters: SummaryFilters): Promise<DashboardSu
     slice.count += 1;
     slice.value += amount;
     byStatus.set(slice.status, slice);
-    const bank = byBank.get(accountId) ?? {
+    const bank = byBank.get(bankKey) ?? {
       bankAccountId: accountId,
       label: bankName,
+      bankName: bankPrimary,
+      accountNumber: bankAccountNumber,
       count: 0,
       clearedCount: 0,
       averageDays: null,
@@ -586,7 +708,7 @@ export async function buildSummary(filters: SummaryFilters): Promise<DashboardSu
           bank.averageDays === null ? days : (bank.averageDays * (bank.clearedCount - 1) + days) / bank.clearedCount;
       }
     }
-    byBank.set(accountId, bank);
+    byBank.set(bankKey, bank);
   }
   if (clearingSamples.length > 0) {
     totals.averageClearingDays = clearingSamples.reduce((sum, days) => sum + days, 0) / clearingSamples.length;
@@ -655,6 +777,14 @@ export async function listChecks(filters: CheckFilters & { page: number; pageSiz
     const accountId = asNumber(row.bank_account_id);
     const age = today !== null ? today - (dayIndex(row.check_date) ?? today) : null;
     const origin = row.origin ?? "REGISTER";
+    const account = accounts.get(accountId);
+    const draweeName = row.bank_name ? repairLegacyText(row.bank_name) : null;
+    const bankDisplay = draweeName
+      ?? (origin === "COLLECTION"
+        ? "Drawee bank not recorded"
+        : bankLabel(account, accountId || null));
+    const bankPrimary = draweeName ?? (account ? repairLegacyText(account.bank_name) : null) ?? bankDisplay;
+    const bankAccountNumber = account?.account_number ? asString(account.account_number).trim() : null;
     return {
       id: Number(row.id),
       checkNo: asString(row.check_no) || "-",
@@ -662,11 +792,9 @@ export async function listChecks(filters: CheckFilters & { page: number; pageSiz
       direction: asString(row.direction).toUpperCase() || "RECEIVED",
       payee: repairLegacyText(asString(row.payee)),
       payor: repairLegacyText(asString(row.payor)),
-      bank: row.bank_name
-        ? (repairLegacyText(row.bank_name) ?? "Drawee bank not recorded")
-        : origin === "COLLECTION"
-          ? "Drawee bank not recorded"
-          : bankLabel(accounts.get(accountId), accountId || null),
+      bank: bankDisplay,
+      bankName: bankPrimary,
+      accountNumber: bankAccountNumber,
       amount: roundMoney(asNumber(row.amount)),
       status,
       daysOutstanding: isOutstanding(status) && age !== null ? Math.max(0, age) : null,

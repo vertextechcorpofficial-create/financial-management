@@ -1,5 +1,5 @@
-import BankReconciliationWorkspace from "@/modules/financial-management/treasury/bank-reconciliation/BankReconciliationWorkspace";
+import BankReconciliationReportsModule from "@/modules/financial-management/treasury/bank-reconciliation/reports/BankReconciliationReportsModule";
 
 export default function Page() {
-  return <BankReconciliationWorkspace workspace="reports" />;
+  return <BankReconciliationReportsModule />;
 }

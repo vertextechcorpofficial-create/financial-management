@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Download, FileText, Loader2 } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
@@ -10,27 +11,29 @@ type PreviewState =
   | { status: "error"; message: string }
   | { status: "ready"; url: string; kind: "image" | "pdf" | "other" };
 
-export function EvidencePreview({ name, url, kindLabel }: { name: string; url: string; kindLabel: string }) {
+export function EvidencePreview({ name, url, kindLabel, meta }: { name: string; url: string; kindLabel: string; meta?: string }) {
   const [open, setOpen] = useState(false);
+  const notifyDownload = () => toast.success(`Downloading ${name}…`);
   return <>
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
       <button type="button" onClick={() => setOpen(true)}
         className="min-w-0 break-words text-left text-primary underline underline-offset-2 hover:no-underline">
         {name}
       </button>
+      {meta && <span className="text-xs text-muted-foreground">{meta}</span>}
       <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setOpen(true)}>
         Preview
       </Button>
       <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" asChild>
-        <a href={url} download={name}>Download</a>
+        <a href={url} download={name} onClick={notifyDownload}>Download</a>
       </Button>
     </div>
-    {open && <EvidencePreviewDialog onOpenChange={setOpen} name={name} url={url} kindLabel={kindLabel} />}
+    {open && <EvidencePreviewDialog onOpenChange={setOpen} name={name} url={url} kindLabel={kindLabel} onDownload={notifyDownload} />}
   </>;
 }
 
-function EvidencePreviewDialog({ onOpenChange, name, url, kindLabel }: {
-  onOpenChange: (open: boolean) => void; name: string; url: string; kindLabel: string;
+function EvidencePreviewDialog({ onOpenChange, name, url, kindLabel, onDownload }: {
+  onOpenChange: (open: boolean) => void; name: string; url: string; kindLabel: string; onDownload: () => void;
 }) {
   const [state, setState] = useState<PreviewState>({ status: "loading" });
 
@@ -89,7 +92,7 @@ function EvidencePreviewDialog({ onOpenChange, name, url, kindLabel }: {
       </div>
       <DialogFooter>
         <Button variant="outline" asChild>
-          <a href={url} download={name}><Download className="size-4" /> Download</a>
+          <a href={url} download={name} onClick={onDownload}><Download className="size-4" /> Download</a>
         </Button>
         <DialogClose asChild><Button variant="outline">Close</Button></DialogClose>
       </DialogFooter>

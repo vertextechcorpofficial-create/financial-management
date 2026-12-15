@@ -94,6 +94,7 @@ export const requestDecisionLabels = {
   REQUEST_REJECTED: "Request rejected",
   REQUEST_CANCELLED: "Request cancelled",
   REQUEST_ENROLLED: "Loan enrolled",
+  ENROLLMENT_SAVED: "Enrollment saved",
   ENROLLMENT_RETURNED: "Enrollment returned",
   ENROLLMENT_RESUBMITTED: "Enrollment resubmitted",
   ENROLLMENT_VERIFIED: "Enrollment verified",
@@ -193,6 +194,7 @@ export type LoanRequest = RequestListItem & {
   form: RequestForm;
   documents: RequestDocument[];
   filedAssessment: Pick<RequestAssessment, "capacity" | "checks"> | null;
+  hasEnrollment?: boolean;
   decisionHistory: RequestDecision[];
 };
 export type Page<T> = { items: T[]; hasMore: boolean };

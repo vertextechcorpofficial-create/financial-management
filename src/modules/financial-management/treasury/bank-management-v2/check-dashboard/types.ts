@@ -26,6 +26,8 @@ export type StatusSlice = {
 export type BankRow = {
   bankAccountId: number;
   label: string;
+  bankName?: string | null;
+  accountNumber?: string | null;
   count: number;
   clearedCount: number;
   /** Mean days from release or deposit to clearing; null when nothing cleared. */
@@ -85,6 +87,8 @@ export type CheckRow = {
   payee: string | null;
   payor: string | null;
   bank: string;
+  bankName?: string | null;
+  accountNumber?: string | null;
   amount: number;
   /** Effective status: a received check's deposit state wins over its register row. */
   status: string;

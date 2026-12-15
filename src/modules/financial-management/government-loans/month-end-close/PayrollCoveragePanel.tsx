@@ -26,6 +26,18 @@ function Metric({ label, value }: { label: string; value: string }) {
   return <MetricCard label={label} value={value} />;
 }
 
+function FailedDeductions({ items }: { items: { payrollLoanId: number; reference: string }[] }) {
+  if (!items.length) return null;
+  return <details className="rounded-md border p-2 text-sm">
+    <summary className="cursor-pointer font-medium">Failed deductions ({items.length})</summary>
+    <ul className="mt-2 space-y-1">
+      {items.map(item => <li key={item.payrollLoanId}>
+        Not deducted · Payroll loan #{item.payrollLoanId} · {item.reference}
+      </li>)}
+    </ul>
+  </details>;
+}
+
 export function PayrollCoveragePanel({ data, onChanged }: { data: PeriodSetupView; onChanged: () => void }) {
   const allRuns = data.runs.cutoffs.flatMap(cutoff => cutoff.runs);
   const [selected, setSelected] = useState<Set<number>>(() => new Set(
@@ -46,6 +58,8 @@ export function PayrollCoveragePanel({ data, onChanged }: { data: PeriodSetupVie
     .filter(cutoff => cutoff.runIds.length);
   const selectedRuns = selectedCutoffs.reduce((total, cutoff) => total + cutoff.runIds.length, 0);
   const allSelected = allRuns.length > 0 && allRuns.every(run => selected.has(run.id));
+  const recordedFailures = data.contract?.outcomes.filter(outcome => outcome.status === "F") ?? [];
+  const previewFailures = preview?.summary.outcomeDetails.filter(outcome => outcome.status === "F") ?? [];
   const sameCoverage = Boolean(preview && data.contractHash === preview.contractHash);
   const replacing = Boolean(data.contract) && !sameCoverage;
   const canReview = Boolean(data.openMonth && approvalReference.trim() && selectedRuns && !command.busy);
@@ -128,18 +142,10 @@ export function PayrollCoveragePanel({ data, onChanged }: { data: PeriodSetupVie
         <Metric label="Payroll runs" value={String(savedRunCount)} />
         <Metric label="Employees covered" value={String(data.contract.employeeControls.length)} />
         <Metric label="Total deductions" value={peso((data.contract.employeeControls.reduce((sum, row) => sum + Math.round(Number(row.actual) * 100), 0) / 100).toFixed(2))} />
-        <Metric label="Final pay / failed" value={String(data.contract.outcomes.length)} />
+        <Metric label="Failed deductions" value={String(recordedFailures.length)} />
         <Metric label="Payroll settled" value={data.contract.settled ? "Yes" : "No"} />
       </div>
-      {!!data.contract.outcomes.length && <details className="rounded-md border p-2 text-sm">
-        <summary className="cursor-pointer font-medium">Final pay / failed deductions ({data.contract.outcomes.length})</summary>
-        <ul className="mt-2 space-y-1">
-          {data.contract.outcomes.map(outcome => <li key={outcome.status + ":" + outcome.payrollLoanId}>
-            {outcome.status === "X" ? "Final pay" : "Not deducted"} · Payroll loan #{outcome.payrollLoanId}
-            {outcome.balance ? " · " + peso(outcome.balance) : ""} · {outcome.reference}
-          </li>)}
-        </ul>
-      </details>}
+      <FailedDeductions items={recordedFailures} />
       {!data.contractMatchesOpenMonth && <p role="status" className="rounded-md border border-amber-300 bg-amber-50/60 p-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
         The recorded coverage is for {monthLabel(data.contract.month)}, but the open month is {data.openMonth ? monthLabel(data.openMonth) : "not set"}.
       </p>}
@@ -206,18 +212,10 @@ export function PayrollCoveragePanel({ data, onChanged }: { data: PeriodSetupVie
         <Metric label="Payroll runs" value={String(preview.summary.runIds.length)} />
         <Metric label="Employees covered" value={String(preview.summary.controls)} />
         <Metric label="Total deductions" value={peso(preview.summary.controlTotal)} />
-        <Metric label="Final pay / failed" value={String(preview.summary.outcomes)} />
+        <Metric label="Failed deductions" value={String(previewFailures.length)} />
         <Metric label="Refund payouts" value={String(preview.summary.refunds)} />
       </div>
-      {!!preview.summary.outcomeDetails.length && <details className="rounded-md border p-2 text-sm">
-        <summary className="cursor-pointer font-medium">Final pay / failed deductions ({preview.summary.outcomeDetails.length})</summary>
-        <ul className="mt-2 space-y-1">
-          {preview.summary.outcomeDetails.map(outcome => <li key={outcome.status + ":" + outcome.payrollLoanId}>
-            {outcome.status === "X" ? "Final pay" : "Not deducted"} · Payroll loan #{outcome.payrollLoanId}
-            {outcome.balance ? " · " + peso(outcome.balance) : ""} · {outcome.reference}
-          </li>)}
-        </ul>
-      </details>}
+      <FailedDeductions items={previewFailures} />
       {preview.warnings.length > 0 && <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50/60 p-3 text-sm dark:border-amber-900 dark:bg-amber-950/20">
         <p className="font-medium text-amber-900 dark:text-amber-200">Payroll receipt confirmation will be blocked until these are resolved:</p>
         <ul className="list-disc space-y-1 pl-5 text-amber-900/90 dark:text-amber-100/90">

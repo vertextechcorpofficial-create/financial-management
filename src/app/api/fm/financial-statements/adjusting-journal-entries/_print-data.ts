@@ -1,9 +1,11 @@
 import type { AdjustingEntry, AjeAccess, AjePrintReport } from "@/modules/financial-management/financial-statements/adjusting-journal-entries/types";
-import { proxySpring, refreshedAccessToken } from "./_spring";
+import { requireAjeAccess } from "@/modules/financial-management/financial-statements/adjusting-journal-entries/server/access";
+import { getEntry, reportEntries } from "@/modules/financial-management/financial-statements/adjusting-journal-entries/server/query";
+import { centsOf, moneyString } from "@/modules/financial-management/financial-statements/adjusting-journal-entries/server/gl-master";
 
 export const AJE_RESOURCE = "/api/financial-statements/adjusting-journal-entries";
+/** @deprecated Spring injection point retained only so existing callers still typecheck; print data now loads via query.ts. */
 export type SpringReader = (path: string, init?: RequestInit, token?: string) => Promise<Response>;
-type PrintContext = { cookies: string[]; token?: string };
 
 export class AjePrintError extends Error {
   constructor(message: string, public status = 502, public cookies: string[] = []) { super(message); }
@@ -20,59 +22,78 @@ export function reportPrintParams(query: URLSearchParams) {
   return result;
 }
 
-async function read(path: string, context: PrintContext, spring: SpringReader): Promise<unknown> {
-  let response: Response;
-  try { response = await spring(path, undefined, context.token); }
-  catch { throw new AjePrintError("The journal service is unavailable. Please try again.", 502, context.cookies); }
-  context.cookies.push(...response.headers.getSetCookie());
-  context.token = refreshedAccessToken(response) || context.token;
-  if (!response.ok) {
-    const error = await response.json().catch(() => null);
-    throw new AjePrintError(error?.message || "Unable to load the requested adjusting entries.", response.status, context.cookies);
+function toPrintError(error: unknown): AjePrintError {
+  if (error instanceof AjePrintError) return error;
+  const status =
+    error !== null && typeof error === "object" && "status" in error
+      ? Number((error as { status: unknown }).status)
+      : NaN;
+  if (error instanceof Error && Number.isSafeInteger(status) && status >= 400 && status < 600) {
+    return new AjePrintError(error.message, status, []);
   }
-  if (!response.headers.get("content-type")?.includes("application/json")) {
-    throw new AjePrintError("JSON report output is unavailable. Update ERP_SERVER before using summary PDFs.", 503, context.cookies);
-  }
-  try { return await response.json(); }
-  catch { throw new AjePrintError("The journal service returned an incomplete response. No PDF was generated.", 502, context.cookies); }
+  return new AjePrintError("The journal service is unavailable. Please try again.", 502, []);
 }
 
-function isActor(value: unknown): value is AjeAccess {
-  const actor = value as AjeAccess | null;
-  return Boolean(actor && Number.isSafeInteger(actor.userId) && actor.userId > 0 && typeof actor.userName === "string");
-}
 function isEntry(value: unknown): value is AdjustingEntry {
   const entry = value as AdjustingEntry | null;
   return Boolean(entry && Number.isSafeInteger(entry.id) && entry.id > 0 && typeof entry.status === "string"
     && typeof entry.transactionDate === "string" && typeof entry.totalDebit === "number" && Number.isFinite(entry.totalDebit)
     && typeof entry.totalCredit === "number" && Number.isFinite(entry.totalCredit));
 }
-const decimal = (value: unknown) => typeof value === "string" && /^-?\d+(?:\.\d+)?$/.test(value);
 
-export async function loadEntryPrint(id: string, spring: SpringReader = proxySpring) {
+export async function loadEntryPrint(id: string, _spring?: SpringReader) {
+  void _spring;
   if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) throw new AjePrintError("Invalid adjustment ID.", 400);
-  const context: PrintContext = { cookies: [] };
-  const entry = await read(AJE_RESOURCE + "/" + id, context, spring);
-  if (!isEntry(entry) || entry.id !== Number(id) || !Array.isArray(entry.details)) {
-    throw new AjePrintError("The journal service returned invalid adjustment details.", 502, context.cookies);
+  let actorRaw: Awaited<ReturnType<typeof requireAjeAccess>>;
+  try {
+    actorRaw = await requireAjeAccess();
+  } catch (error) {
+    throw toPrintError(error);
   }
-  const actor = await read(AJE_RESOURCE + "/access", context, spring);
-  if (!isActor(actor)) throw new AjePrintError("Unable to verify the user generating this PDF.", 502, context.cookies);
-  return { entry, actor, cookies: context.cookies, generatedAt: new Date().toISOString() };
+  let entry: AdjustingEntry;
+  try {
+    entry = await getEntry(Number(id));
+  } catch (error) {
+    throw toPrintError(error);
+  }
+  if (!isEntry(entry) || entry.id !== Number(id) || !Array.isArray(entry.details)) {
+    throw new AjePrintError("The journal service returned invalid adjustment details.", 502, []);
+  }
+  const actor: AjeAccess = { userId: actorRaw.actorId, userName: actorRaw.actorName };
+  return { entry, actor, cookies: [] as string[], generatedAt: new Date().toISOString() };
 }
 
-export async function loadSummaryPrint(query: URLSearchParams, spring: SpringReader = proxySpring) {
-  const context: PrintContext = { cookies: [] };
-  const params = reportPrintParams(query);
-  const report = await read(AJE_RESOURCE + "/report?" + params, context, spring) as AjePrintReport;
-  if (!report || !Array.isArray(report.entries) || !report.entries.every(isEntry)
-    || !Number.isSafeInteger(report.totalRecords) || report.totalRecords !== report.entries.length
-    || new Set(report.entries.map(entry => entry.id)).size !== report.totalRecords
-    || !decimal(report.totalDebit) || !decimal(report.totalCredit) || !isActor(report.generatedBy)
-    || typeof report.generatedAt !== "string" || !Number.isFinite(Date.parse(report.generatedAt))) {
-    throw new AjePrintError("The journal service returned an incomplete or invalid summary. No PDF was generated.", 502, context.cookies);
+export async function loadSummaryPrint(query: URLSearchParams, _spring?: SpringReader) {
+  void _spring;
+  let actorRaw: Awaited<ReturnType<typeof requireAjeAccess>>;
+  try {
+    actorRaw = await requireAjeAccess();
+  } catch (error) {
+    throw toPrintError(error);
   }
-  return { report, params, cookies: context.cookies };
+  const params = reportPrintParams(query);
+  let entries: AdjustingEntry[];
+  try {
+    entries = await reportEntries(params, actorRaw);
+  } catch (error) {
+    throw toPrintError(error);
+  }
+  if (!Array.isArray(entries) || !entries.every(isEntry)
+    || new Set(entries.map(entry => entry.id)).size !== entries.length) {
+    throw new AjePrintError("The journal service returned an incomplete or invalid summary. No PDF was generated.", 502, []);
+  }
+  const totalDebitCents = entries.reduce((sum, entry) => sum + centsOf(entry.totalDebit), 0n);
+  const totalCreditCents = entries.reduce((sum, entry) => sum + centsOf(entry.totalCredit), 0n);
+  const actor: AjeAccess = { userId: actorRaw.actorId, userName: actorRaw.actorName };
+  const report: AjePrintReport = {
+    entries,
+    totalRecords: entries.length,
+    totalDebit: entries.length === 0 ? "0" : moneyString(totalDebitCents),
+    totalCredit: entries.length === 0 ? "0" : moneyString(totalCreditCents),
+    generatedBy: actor,
+    generatedAt: new Date().toISOString(),
+  };
+  return { report, params, cookies: [] as string[] };
 }
 
 export function printMoney(value: number | string) {
@@ -81,6 +102,6 @@ export function printMoney(value: number | string) {
   if (!match) throw new AjePrintError("The report contains an invalid monetary value.");
   const fraction = (match[3] || "").padEnd(3, "0");
   const cents = BigInt(match[2]) * 100n + BigInt(fraction.slice(0, 2)) + (fraction[2] >= "5" ? 1n : 0n);
-  return (match[1] && cents !== 0n ? "-" : "") + "₱" + (cents / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",")
+  return (match[1] && cents !== 0n ? "-" : "") + "\u20b1" + (cents / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",")
     + "." + (cents % 100n).toString().padStart(2, "0");
 }

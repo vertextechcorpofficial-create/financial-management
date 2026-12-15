@@ -6,7 +6,7 @@ import { FundingAccountChoice } from "./components/FundingAccountChoice";
 import { DecisionConfirm } from "./components/DecisionConfirm";
 import { ReviewActions } from "./components/ReviewActions";
 import { ErrorBox, Field, OnboardingFeedback } from "./components/OnboardingCommon";
-import { ReviewSkeleton, PreviewSkeleton } from "../components/PettyCashSkeletons";
+import { ReviewSkeleton, PreviewSkeleton } from "./components/PettyCashSkeletons";
 import { useFundDecision, useFundRead } from "./hooks/useFunds";
 import { OnboardingError } from "./providers/onboarding.api";
 import type { Choice } from "./onboarding-types";

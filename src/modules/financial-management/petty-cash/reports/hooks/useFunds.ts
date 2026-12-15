@@ -20,7 +20,7 @@ export function useFundDecision<T = FundDetails>() {
   async function completed() {
     if (!pending.current) return null;
     try {
-      const status = await fundApi<{ state: string; result: { record?: T } }>(`requests/${pending.current.key}`);
+      const status = await fundApi<{ state: string; result: { record?: T } }>(`reports/requests/${pending.current.key}`);
       return status.state === "COMPLETED" ? status.result.record ?? null : null;
     } catch { return null; }
   }

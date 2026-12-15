@@ -1,27 +1,20 @@
+// Trusted shared kernel (Rule 2 exception, documented decision): generic shell stays in the
+// Petty Cash feature folder — workspace modules are rendered by their own pages, not here.
 "use client";
 
-import { createContext, Suspense, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Separator } from "@/components/ui/separator";
-import { PageSkeleton } from "./PettyCashSkeletons";
+import { PageSkeleton } from "./PettyCashPageSkeleton";
 import { NavUser } from "@/components/shared/app-sidebar/nav-user";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
-import { PETTY_CASH_ROOT, PETTY_CASH_WORKSPACES, isPettyCashWorkspace, type PettyCashContext, type PettyCashWorkspaceKey } from "../types";
+import { PETTY_CASH_ROOT, PETTY_CASH_WORKSPACES, isPettyCashWorkspace, type PettyCashContext } from "../types";
 import { loadPettyCashContext, PettyCashApiError } from "../providers/foundation.api";
 import { loginUrl } from "../utils/sessionExpiry";
 import { PettyCashReloadProvider } from "./PettyCashReload";
-import PettyCashOnboardingModule from "../onboarding/PettyCashOnboardingModule";
-import PettyCashDisbursementModule from "../disbursement/PettyCashDisbursementModule";
-import PettyCashDisbursementApprovalModule from "../disbursement-approval/PettyCashDisbursementApprovalModule";
-import PettyCashFundsModule from "../master-list/PettyCashFundsModule";
-import PettyCashOnboardingApprovalModule from "../onboarding-approval/PettyCashOnboardingApprovalModule";
-import PettyCashReplenishmentApprovalModule from "../replenishment-approval/PettyCashReplenishmentApprovalModule";
-import PettyCashReplenishmentModule from "../replenishment/PettyCashReplenishmentModule";
-import PettyCashCashCountModule from "../cash-count/PettyCashCashCountModule";
-import PettyCashReportsModule from "../reports/PettyCashReportsModule";
 import type { PettyCashHeaderUser } from "../utils/headerUser";
 
 const Context = createContext<PettyCashContext | null>(null);
@@ -67,24 +60,4 @@ function PettyCashPageAccess({ children, headerUser }: { children: ReactNode; he
       </main>
     </div>
   </PettyCashReloadProvider>;
-}
-
-
-export function PettyCashWorkspace({ workspace }: { workspace?: PettyCashWorkspaceKey }) {
-  const context = useContext(Context); const router = useRouter();
-  const first = Object.keys(PETTY_CASH_WORKSPACES).find(key => context?.workspaces.some(item => item.key === key));
-  useEffect(() => { if (!workspace && first) router.replace(`${PETTY_CASH_ROOT}/${first}`); }, [workspace, first, router]);
-  if (!context) return null;
-  if (!workspace) return first ? <PageSkeleton label="Opening your workspace" /> : <div className="rounded-xl border p-6"><h1 className="text-2xl font-semibold">Petty Cash</h1><p className="mt-2 text-muted-foreground" role="status">No Petty Cash submodules assigned. Ask your administrator to assign the required child modules.</p></div>;
-  if (!context.workspaces.some(item => item.key === workspace)) return <div role="alert" className="rounded-xl border p-6"><h1 className="text-xl font-semibold">Access denied</h1><p className="mt-2">You do not have access to this Petty Cash workspace.</p></div>;
-  if (workspace === "reports") return <PettyCashReportsModule />;
-  if (workspace === "disbursement-approval") return <PettyCashDisbursementApprovalModule />;
-  if (workspace === "cash-count") return <PettyCashCashCountModule actorId={context.actorId} actorName={context.actorName} />;
-  if (workspace === "replenishment-approval") return <PettyCashReplenishmentApprovalModule />;
-  if (workspace === "replenishment") return <PettyCashReplenishmentModule />;
-  if (workspace === "onboarding") return <PettyCashOnboardingModule />;
-  if (workspace === "disbursement") return <PettyCashDisbursementModule />;
-  if (workspace === "onboarding-approval") return <PettyCashOnboardingApprovalModule />;
-  if (workspace === "master-list") return <Suspense fallback={<PageSkeleton label="Loading Master List" workspace="master-list" />}><PettyCashFundsModule /></Suspense>;
-  return null;
 }

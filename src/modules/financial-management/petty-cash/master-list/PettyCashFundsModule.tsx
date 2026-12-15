@@ -11,7 +11,7 @@ import { UpdatedAgo } from "../components/UpdatedAgo";
 import { PettyCashPageHeader } from "../components/PettyCashPageHeader";
 import { FundStatusBadge } from "./components/FundStatusBadge";
 import { OnboardingFeedback } from "./components/OnboardingCommon";
-import { ResponsiveListSkeleton, ReviewSkeleton, StatsSkeleton } from "../components/PettyCashSkeletons";
+import { ResponsiveListSkeleton, ReviewSkeleton, StatsSkeleton } from "./components/PettyCashSkeletons";
 import { onboardingFieldError } from "./utils/onboardingFeedback";
 import type { Choice, Page } from "./onboarding-types";
 import type { FundChange, FundInfo, FundPosition, MasterSummary, MasterFundRecord } from "./master-types";

@@ -23,22 +23,27 @@ export function BankList({
   return (
     <ul className="space-y-1">
       {banks.slice(0, 7).map((bank) => {
-        const active = selected === bank.bankAccountId;
+        const active = selected !== undefined && bank.bankAccountId > 0 && selected === bank.bankAccountId;
         const width = max > 0 ? Math.max(4, Math.round((bank.count / max) * 100)) : 0;
         return (
-          <li key={bank.bankAccountId}>
+          <li key={`${bank.bankAccountId}:${bank.label}`}>
             <button
               type="button"
               aria-pressed={active}
               onClick={() => onSelect(bank.bankAccountId)}
-              title={`Show ${bank.label} checks in the table`}
+              title={`Show ${bank.bankName ?? bank.label} checks in the table`}
               className={cn(
                 "w-full rounded-md px-1.5 py-1.5 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 active && "bg-muted",
               )}
             >
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="min-w-0 truncate text-xs font-medium">{bank.label}</span>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-medium">{bank.bankName ?? bank.label}</div>
+                  {bank.accountNumber ? (
+                    <div className="truncate text-[11px] tabular-nums text-muted-foreground">{bank.accountNumber}</div>
+                  ) : null}
+                </div>
                 <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
                   {formatNumber(bank.count)} · {bank.averageDays === null ? "—" : `${bank.averageDays} d`}
                 </span>

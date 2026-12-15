@@ -188,10 +188,11 @@ export const adjustingJournalEntriesApi = {
     return parseResponse<AdjustingEntryPostedAdjustmentHistory>(res, "Failed to load existing posted adjustments");
   },
 
-  async searchSourceJournalEntries(query: string, limit = 10): Promise<AdjustingEntrySourceJournalSummary[]> {
+  async searchSourceJournalEntries(query: string, limit = 10, page = 0): Promise<AdjustingEntrySourceJournalSummary[]> {
     const params = new URLSearchParams({
       q: query.trim(),
       limit: String(limit),
+      page: String(Math.max(0, page)),
     });
     const res = await fetchWithAuthRetry(`${BASE}/source-journal-entries?${params.toString()}`, { cache: "no-store" });
     return parseResponse<AdjustingEntrySourceJournalSummary[]>(res, "Failed to search source journal entries");

@@ -41,7 +41,7 @@ export const requestRow = z.object({
   ),
   updated_at: z.string(), requested_at: z.string().nullable(),
 });
-export const requestDetailRow = requestRow.extend({ filed_assessment: z.custom<LoanRequest["filedAssessment"]>() });
+export const requestDetailRow = requestRow.extend({ enrollment: z.record(z.string(), z.unknown()).nullable(), filed_assessment: z.custom<LoanRequest["filedAssessment"]>() });
 const decisionRow = z.object({
   id: positiveId, action: decisionActions, actor_name: z.string(), occurred_at: z.string(),
   before_values: z.object({ status: statuses }).nullable(),
@@ -124,7 +124,7 @@ export async function requestDetails(row: Stored, documents?: StoredLoanDocument
     documents ?? readRequestDocuments(row.id),
     row.status === "DRAFT" ? [] : readRequestDecisions(row.id, row.revision),
   ]);
-  return { ...listItem(row), form: row.form, documents: storedDocuments.flatMap(document => {
+  return { ...listItem(row), hasEnrollment: Boolean(row.enrollment), form: row.form, documents: storedDocuments.flatMap(document => {
     const kind = documentKind.safeParse(document.kind);
     return kind.success ? [{ id: document.id, kind: kind.data, name: document.file_name, size: document.size_bytes }] : [];
   }), filedAssessment: row.filed_assessment, decisionHistory };
@@ -397,7 +397,7 @@ export async function cancelLoanRequest(id: number, body: unknown, key: string |
 
   const current = owned ?? await readRequest(id);
   if (current.revision !== expectedRevision) throw staleRequest();
-  if (!canCancelRequest(current.status)) {
+  if (current.enrollment || !canCancelRequest(current.status)) {
     throw new LoanRequestError(409, "Only requested or approved loans can be cancelled before enrollment.");
   }
   return writeRequestRevision(command, "REQUEST_CANCELLED", current, { status: "CANCELLED" },

@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { ErrorBox, OnboardingFeedback } from "./OnboardingCommon";
 import { DecisionConfirm } from "./DecisionConfirm";
 import { ReviewActions } from "./ReviewActions";
-import { ReviewSkeleton } from "../../components/PettyCashSkeletons";
+import { ReviewSkeleton } from "./PettyCashSkeletons";
 import { ReplenishmentStatus } from "./ReplenishmentStatus";
 import { useFundDecision, useFundRead } from "../hooks/useFunds";
 import { onboardingFieldError } from "../utils/onboardingFeedback";

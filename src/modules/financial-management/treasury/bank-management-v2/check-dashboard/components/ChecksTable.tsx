@@ -160,7 +160,14 @@ export function ChecksTable({
                     </TableCell>
                     <TableCell className="tabular-nums">{phtDisplayDate(row.checkDate)}</TableCell>
                     <TableCell className="max-w-[220px] truncate">{(row.direction === "ISSUED" ? row.payee : row.payor) ?? "Unknown"}</TableCell>
-                    <TableCell className="max-w-[200px] truncate text-muted-foreground">{row.bank}</TableCell>
+                    <TableCell className="max-w-[200px]">
+                      <div className="truncate font-medium text-foreground">{row.bankName ?? row.bank}</div>
+                      {row.accountNumber ? (
+                        <div className="truncate text-[11px] tabular-nums text-muted-foreground">{row.accountNumber}</div>
+                      ) : row.origin === "COLLECTION" ? (
+                        <div className="truncate text-[11px] text-muted-foreground">Drawee bank</div>
+                      ) : null}
+                    </TableCell>
                     <TableCell className="max-w-[140px] truncate text-xs text-muted-foreground">{row.depositNo ?? "\u2014"}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatCurrency(row.amount)}</TableCell>
                     <TableCell>

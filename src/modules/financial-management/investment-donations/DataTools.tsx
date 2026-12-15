@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { exportFinancialStatements, exportFullJournal, exportLedgerBackup, loadLedgerSample, restoreLedgerBackup, readLedgerActivity } from "./server/commands";
 import { mutationError, mutationToast } from "./mutation-toast";
+import { actorLabel } from "./actor-label";
 
 export function DataTools({ maintenanceEnabled = false, canExport = true, onExportJournal, unmappedAccounts = 0 }: {
   maintenanceEnabled?: boolean; canExport?: boolean; onExportJournal?: () => void; unmappedAccounts?: number;
@@ -22,7 +23,7 @@ export function DataTools({ maintenanceEnabled = false, canExport = true, onExpo
   const [afterEntry, setAfterEntry] = useState(0);
   const [includeClosing, setIncludeClosing] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string }>();
-  const [activity, setActivity] = useState<{ id: string; at: string; actor: number; action: string; entity: string; before: unknown; after: unknown }[]>();
+   const [activity, setActivity] = useState<{ id: string; at: string; actor: number; actorName?: string; action: string; entity: string; before: unknown; after: unknown }[]>();
   const maintenanceAllowed = maintenanceEnabled && process.env.NODE_ENV !== "production";
   const phrase = mode === "restore" ? "RESTORE EMPTY LEDGER" : "LOAD SAMPLE INTO EMPTY LEDGER";
   async function exportCsv(financial: boolean) {
@@ -110,7 +111,7 @@ export function DataTools({ maintenanceEnabled = false, canExport = true, onExpo
     {activity && <div className="space-y-2"><h4 className="font-medium">Latest activity</h4>
       {activity.length === 0 && <p className="text-sm text-muted-foreground">No activity records.</p>}
        {activity.map(event => <details className="rounded-md border p-3 text-sm" key={event.id}>
-         <summary className="flex cursor-pointer flex-wrap items-center gap-2"><span>{new Date(event.at).toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" })}</span><Badge variant="outline">Finance team member</Badge><span>{actionLabels[event.action] ?? "Activity recorded"}</span><span className="text-muted-foreground">{event.entity}</span></summary>
+          <summary className="flex cursor-pointer flex-wrap items-center gap-2"><span>{new Date(event.at).toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" })}</span><Badge variant="outline">{actorLabel(event.actor, 0, "", event.actorName)}</Badge><span>{actionLabels[event.action] ?? "Activity recorded"}</span><span className="text-muted-foreground">{event.entity}</span></summary>
         <div className="mt-2 grid gap-3 md:grid-cols-2"><div>Before<pre className="overflow-x-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(event.before, null, 2)}</pre></div>
           <div>After<pre className="overflow-x-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(event.after, null, 2)}</pre></div></div>
       </details>)}
