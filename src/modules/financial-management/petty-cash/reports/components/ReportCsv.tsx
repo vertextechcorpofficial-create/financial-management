@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { OnboardingError } from "../providers/onboarding.api";
 import { redirectToLogin } from "../../utils/sessionExpiry";
 import { MasterError } from "./MasterCommon";
-import { CsvSkeleton } from "../../components/PettyCashSkeletons";
+import { CsvSkeleton } from "./PettyCashSkeletons";
 
 export function ReportCsv({ dataset, query, title, onClose }: { dataset: string; query: string; title: string; onClose: () => void }) {
   const [result, setResult] = useState<{ text?: string; error?: Error } | null>(null), [revision, setRevision] = useState(0), [message, setMessage] = useState("");

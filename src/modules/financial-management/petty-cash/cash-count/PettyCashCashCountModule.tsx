@@ -11,7 +11,7 @@ import type { FundInfo, Denomination, CountInput, CountPreview, CashCount, Pendi
 import { COUNT_TYPES, cashCountStatus } from "./master-types";
 import { MasterTable, MasterError, MasterChoice } from "./components/MasterCommon";
 import { Field, OnboardingFeedback } from "./components/OnboardingCommon";
-import { FormSkeleton, ResponsiveListSkeleton, StatsSkeleton, TableSkeleton } from "../components/PettyCashSkeletons";
+import { FormSkeleton, ResponsiveListSkeleton, StatsSkeleton, TableSkeleton } from "./components/PettyCashSkeletons";
 import { FundSelect } from "./components/FundSelect";
 import { UpdatedAgo } from "../components/UpdatedAgo";
 import { PettyCashPageHeader } from "../components/PettyCashPageHeader";

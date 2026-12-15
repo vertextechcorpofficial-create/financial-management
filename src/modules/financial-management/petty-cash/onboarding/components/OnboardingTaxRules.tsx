@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import type { Page, TaxRule } from "../onboarding-types";
 import { useOnboardingCommand, useOnboardingRead } from "../hooks/useOnboarding";
 import { ErrorBox, Field, NativeSelect, Paging } from "./OnboardingCommon";
-import { TableSkeleton } from "../../components/PettyCashSkeletons";
+import { TableSkeleton } from "./PettyCashSkeletons";
 
 const documents = { INVOICE: "Invoice", OFFICIAL_RECEIPT: "Official receipt", ACKNOWLEDGEMENT: "Acknowledgement receipt", OTHER: "Other" };
 const RULE_HEADERS = ["Code", "Kind", "Payee classification", "Rate (%)", "Effective dates", "Verification", "Action"];

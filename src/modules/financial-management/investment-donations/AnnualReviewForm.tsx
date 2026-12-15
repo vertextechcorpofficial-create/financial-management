@@ -8,11 +8,12 @@ import { Check, RefreshCcw, Save } from "lucide-react";
 import { normalizeReviewEvidence, reviewItems, type ReviewEvent } from "./annual-review";
 import { submitLedger } from "./ledger-api";
 import { mutationError, mutationToast } from "./mutation-toast";
+import { actorLabel } from "./actor-label";
 
-export function AnnualReviewForm({ fiscalStart, record, mode, canPrepare, canApprove, actor, actorName = "", history = [], generatedEvidence = [] }: {
+export function AnnualReviewForm({ fiscalStart, record, mode, canPrepare, canApprove, actor, actorName = "", actorNames = {}, history = [], generatedEvidence = [] }: {
   mode: "prepare" | "approve";
   fiscalStart: string; record?: ReviewEvent; canPrepare: boolean; canApprove: boolean; actor: number; actorName?: string;
-  history?: readonly ReviewEvent[]; generatedEvidence?: readonly string[];
+  history?: readonly ReviewEvent[]; generatedEvidence?: readonly string[]; actorNames?: Record<string, string>;
 }) {
   const router = useRouter();
   const [saving, setSaving] = useState(false);
@@ -46,9 +47,9 @@ export function AnnualReviewForm({ fiscalStart, record, mode, canPrepare, canApp
     finally { setSaving(false); }
   }
   return <div className="space-y-3">
-    <div className="flex flex-wrap items-start justify-between gap-3 rounded-md border p-3"><div><span className={`inline-flex rounded border px-2 py-1 text-xs font-medium ${signed ? "border-emerald-300 bg-emerald-50 text-emerald-800" : "border-amber-300 bg-amber-50 text-amber-800"}`}>{signed ? "Approved" : record?.action === "reopen" ? "Reopened" : "Draft"}</span><p className="mt-2 text-sm">{mode === "approve" ? record && !signed ? `Awaiting your approval: prepared by ${Number(record.prepared_by) === actor && actorName ? actorName : `User ${record.prepared_by}`} on ${record.occurred_at.slice(0, 10)}` : "No review awaiting approval" : "Review all five SOP items and save your checklist for independent approval."}</p></div><div className="flex flex-wrap gap-2">{mode === "prepare" && !signed && <Button type="submit" form="annual-review-checklist" value="draft" disabled={saving || !canPrepare}><Save aria-hidden="true" />Save draft</Button>}{mode === "approve" && !signed && <><Button type="submit" form="annual-review-approval" value="sign" disabled={saving || !canApprove || !complete || !record || record.stale || Number(record.prepared_by) === actor}><Check aria-hidden="true" />Approve</Button><Button type="button" variant="outline" disabled={!record || !canApprove || saving} onClick={() => setSendBack(value => !value)}>Send back to preparer</Button></>}</div></div>
-    {record && <p className="text-sm">{signed ? `Signed by ${Number(record.actor) === actor && actorName ? `${actorName} (you)` : "Finance team member"} on ${record.occurred_at.slice(0, 10)}` :
-      `Prepared by ${Number(record.prepared_by) === actor && actorName ? actorName : `User ${record.prepared_by}`} on ${record.occurred_at.slice(0, 10)}`} · Revision {record.revision}</p>}
+    <div className="flex flex-wrap items-start justify-between gap-3 rounded-md border p-3"><div><span className={`inline-flex rounded border px-2 py-1 text-xs font-medium ${signed ? "border-emerald-300 bg-emerald-50 text-emerald-800" : "border-amber-300 bg-amber-50 text-amber-800"}`}>{signed ? "Approved" : record?.action === "reopen" ? "Reopened" : "Draft"}</span><p className="mt-2 text-sm">{mode === "approve" ? record && !signed ? `Awaiting your approval: prepared by ${actorLabel(record.prepared_by, actor, actorName, undefined, actorNames)} on ${record.occurred_at.slice(0, 10)}` : "No review awaiting approval" : "Review all five SOP items and save your checklist for independent approval."}</p></div><div className="flex flex-wrap gap-2">{mode === "prepare" && !signed && <Button type="submit" form="annual-review-checklist" value="draft" disabled={saving || !canPrepare}><Save aria-hidden="true" />Save draft</Button>}{mode === "approve" && !signed && <><Button type="submit" form="annual-review-approval" value="sign" disabled={saving || !canApprove || !complete || !record || record.stale || Number(record.prepared_by) === actor}><Check aria-hidden="true" />Approve</Button><Button type="button" variant="outline" disabled={!record || !canApprove || saving} onClick={() => setSendBack(value => !value)}>Send back to preparer</Button></>}</div></div>
+    {record && <p className="text-sm">{signed ? `Signed by ${actorLabel(record.actor, actor, actorName, undefined, actorNames)} on ${record.occurred_at.slice(0, 10)}` :
+      `Prepared by ${actorLabel(record.prepared_by, actor, actorName, undefined, actorNames)} on ${record.occurred_at.slice(0, 10)}`} · Revision {record.revision}</p>}
     {record?.stale && <p role="alert" className="text-sm text-destructive">Stale review: ledger evidence has changed or its saved fingerprint is missing. {signed ? "Reopen and prepare a fresh checklist; the prior signature does not attest to current evidence." : "Save a fresh checklist before approval."}</p>}
     <form id="annual-review-checklist" key={record?.revision ?? 0} onSubmit={submit} className="space-y-2">
       <fieldset disabled={mode !== "prepare" || signed || !canPrepare || saving} className="space-y-1">
@@ -75,7 +76,7 @@ export function AnnualReviewForm({ fiscalStart, record, mode, canPrepare, canApp
     {feedback && <p role={feedback.ok ? "status" : "alert"}>{feedback.text}</p>}
     {history.length > 0 && <details open><summary className="cursor-pointer font-medium">Review history</summary><label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={showAll} onChange={event => setShowAll(event.target.checked)} />Show all changes</label>
       <div className="overflow-x-auto"><table className="mt-2 w-full text-sm"><thead><tr className="border-b text-left"><th className="p-2">Revision</th><th className="p-2">Action</th><th className="p-2">User</th><th className="p-2">When</th><th className="p-2">Reason</th></tr></thead>
-         <tbody>{history.filter(row => showAll || row.action !== "draft").map(row => <tr key={`${row.fiscal_start}:${row.revision}`} className="border-b"><td className="p-2">{row.revision}</td><td className="p-2">{row.action === "sign" ? "Approved" : row.action === "reopen" ? "Reopened" : "Draft saved"}</td><td className="p-2">{Number(row.actor) === actor && actorName ? `${actorName} (you)` : `User ${row.actor}`}</td><td className="p-2 whitespace-nowrap">{row.occurred_at.slice(0, 10)}</td><td className="p-2">{row.reason ?? "—"}</td></tr>)}</tbody></table></div>
+          <tbody>{history.filter(row => showAll || row.action !== "draft").map(row => <tr key={`${row.fiscal_start}:${row.revision}`} className="border-b"><td className="p-2">{row.revision}</td><td className="p-2">{row.action === "sign" ? "Approved" : row.action === "reopen" ? "Reopened" : "Draft saved"}</td><td className="p-2">{actorLabel(row.actor, actor, actorName, undefined, actorNames)}</td><td className="p-2 whitespace-nowrap">{row.occurred_at.slice(0, 10)}</td><td className="p-2">{row.reason ?? "—"}</td></tr>)}</tbody></table></div>
     </details>}
   </div>;
 }

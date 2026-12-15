@@ -30,7 +30,7 @@ export function PendingCommands({ actor }: { actor: number }) {
         setLoading(command.commandId); setMessage(undefined);
         try {
           const result = await checkLedgerCommandStatus(command.commandId);
-          setMessage(result.state === "completed" ? `Committed${result.number != null ? ` as JE-${result.number}` : " successfully"}. Refresh the workspace to see the saved records.` :
+          setMessage(result.state === "completed" ? `Committed${result.number != null ? ` as JE-${result.number}` : " successfully"}. Workspace refresh requested.` :
             result.state === "failed" ? result.message ?? "The command was rejected; no financial posting was committed by this command." :
               result.message ?? "The outcome is still unknown. Keep this command ID and do not create a replacement entry.");
         } catch { setMessage("Status could not be confirmed. Keep this command ID and check again later."); }

@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useReferenceChoices } from "../hooks/useReferenceChoices";
-import type { BankBranchReference, BankReconciliationReferenceResource, BankReconciliationReferences, MemoOffsetSide } from "../../reference-types";
+import type { BankBranchReference, BankReconciliationReferenceResource, BankReconciliationReferences, MemoOffsetSide } from "../reference-types";
 import { ChoiceListSkeleton } from "./BankReconciliationSkeletons";
 import { BankAccountLabel, bankAccountLabel } from "./BankAccountLabel";
 

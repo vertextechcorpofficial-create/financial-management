@@ -9,7 +9,7 @@ import { useOnboardingCommand, useOnboardingRead } from "../hooks/useOnboarding"
 import { OnboardingChoice } from "./OnboardingChoice";
 import { ErrorBox, Field, NativeSelect, OnboardingFeedback, Paging } from "./OnboardingCommon";
 import { FundStatusBadge } from "./FundStatusBadge";
-import { TableSkeleton } from "../../components/PettyCashSkeletons";
+import { TableSkeleton } from "./PettyCashSkeletons";
 import { UpdatedAgo } from "../../components/UpdatedAgo";
 import { onboardingFieldError, onboardingFieldErrors } from "../utils/onboardingFeedback";
 import { fundFilterParams } from "../utils/fundFilters";

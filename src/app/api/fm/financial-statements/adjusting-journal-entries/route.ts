@@ -1,19 +1,29 @@
-import { NextRequest } from "next/server";
-import { buildSpringListPath, proxySpring } from "./_spring";
+import { NextRequest, NextResponse } from "next/server";
+import {
+  ajeErrorResponse,
+  requireAjeAccess,
+} from "@/modules/financial-management/financial-statements/adjusting-journal-entries/server/access";
+import { listEntries } from "@/modules/financial-management/financial-statements/adjusting-journal-entries/server/query";
+import { createEntry } from "@/modules/financial-management/financial-statements/adjusting-journal-entries/server/workflow";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
-  return proxySpring(buildSpringListPath(request.nextUrl.searchParams), {
-    method: "GET",
-  });
+  try {
+    const actor = await requireAjeAccess();
+    return NextResponse.json(await listEntries(request.nextUrl.searchParams, actor));
+  } catch (error) {
+    return ajeErrorResponse(error);
+  }
 }
 
 export async function POST(request: NextRequest) {
-  const body = await request.text();
-  return proxySpring(buildSpringListPath(new URLSearchParams()), {
-    method: "POST",
-    body,
-  });
+  try {
+    const actor = await requireAjeAccess();
+    const body = await request.json().catch(() => null);
+    return NextResponse.json(await createEntry(actor, body), { status: 201 });
+  } catch (error) {
+    return ajeErrorResponse(error);
+  }
 }

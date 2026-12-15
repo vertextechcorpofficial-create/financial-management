@@ -19,11 +19,11 @@ import { ReportsSkeleton } from "./components/BankReconciliationSkeletons";
 import type { ReportContext, ReportFilters, ReportScope } from "./report-types";
 import { exportTime } from "./services/reconcileExport";
 import { REPORT_TITLES, isReportKey } from "./services/reportSelection";
-import { PageHeader } from "../components/ui/PageHeader";
-import { SectionCard } from "../components/ui/SectionCard";
-import { StatusBadge } from "../components/ui/StatusBadge";
-import { EmptyState, ErrorAlert, InlineNotice } from "../components/ui/Feedback";
-import { displayDate } from "../components/ui/format";
+import { PageHeader } from "./components/ui/PageHeader";
+import { SectionCard } from "./components/ui/SectionCard";
+import { StatusBadge } from "./components/ui/StatusBadge";
+import { EmptyState, ErrorAlert, InlineNotice } from "./components/ui/Feedback";
+import { displayDate } from "./components/ui/format";
 
 function ReportPeriod({ period, entity }: ReportContext) {
   const closed = period.status === "CLOSED";

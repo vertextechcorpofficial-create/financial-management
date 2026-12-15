@@ -7,7 +7,7 @@ import { UpdatedAgo } from "../components/UpdatedAgo";
 import { PettyCashPageHeader } from "../components/PettyCashPageHeader";
 import { ErrorBox, Paging } from "./components/OnboardingCommon";
 import { FundSelect } from "./components/FundSelect";
-import { ResponsiveListSkeleton } from "../components/PettyCashSkeletons";
+import { ResponsiveListSkeleton } from "./components/PettyCashSkeletons";
 import { VoucherReview, voucherMoney } from "./components/VoucherReview";
 import { VoucherDecisionDetails } from "./components/VoucherDecisionDetails";
 import { dateTime } from "../utils/dateTime";

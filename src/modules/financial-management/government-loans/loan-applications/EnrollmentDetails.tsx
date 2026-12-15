@@ -43,7 +43,9 @@ export function EnrollmentDetails({ record, documentHref, payrollEvidenceHref, c
         Replaced by enrollment {successor.enrollmentId} · {successor.state === "ACCEPTED" ? "Renewal acknowledged by Payroll" : "Payroll acknowledgement pending"}
       </p>}
     </div>
-    <RequestStatusSummary record={record.request} reason={enrollment?.returnReason ?? undefined} />
+    <RequestStatusSummary record={record.request} reason={enrollment?.returnReason ?? undefined}
+      nextStepOverride={record.status === "APPROVED" && record.enrollment
+        ? "Enrollment saved. Submit it for verification once the required evidence is on file." : undefined} />
     {enrollment && <RequestSection title="Saved loan terms">
       <div className="flex flex-wrap gap-2">
         {enrollment.referenceConfirmed && <Badge variant="outline">Reference confirmed as printed</Badge>}

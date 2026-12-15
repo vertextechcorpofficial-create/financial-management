@@ -1,6 +1,7 @@
 import type { Entry } from "./ledger";
 import type { DonationDocument } from "./server/donation-documents";
 import type { AuditEvent, LedgerRegisters, MasterEvent } from "./server/registers";
+import { filingDocumentsAtDate } from "./filing-cutoff.mjs";
 
 type RecordValue = Record<string, unknown>;
 
@@ -263,34 +264,6 @@ export function registersAtDate(registers: LedgerRegisters, asOf: string, entrie
   return next as unknown as LedgerRegisters;
 }
 
-function sourceEntryDate(key: string, entries: readonly Entry[]) {
-  const entry = key.startsWith("journal:") ? entries.find(row => String(row.no) === key.slice(8)) : entries.find(row => row.id === key);
-  return entry?.date;
-}
-
 export function documentsAtDate(documents: Record<string, DonationDocument> | null, auditEvents: readonly AuditEvent[] = [], entries: readonly Entry[] = [], asOf: string) {
-  if (!documents) return documents;
-  const hasHistory = auditEvents.some(event => ["gift_document", "cgt_filing"].includes(String(event.action)));
-  const relevant = auditEvents.filter(event => ["gift_document", "cgt_filing"].includes(String(event.action)) && !eventIsAfter(event, asOf));
-  if (!hasHistory) {
-    return Object.fromEntries(Object.entries(documents).filter(([key, value]) => {
-      const date = sourceEntryDate(key, entries);
-      return Boolean(date && date <= asOf && (!value.filedOn || value.filedOn <= asOf));
-    }));
-  }
-  const latest = new Map<string, AuditEvent>();
-  for (const event of relevant.sort((a, b) => effectiveDate(a)?.localeCompare(effectiveDate(b) ?? "") || Number(eventId(a)) - Number(eventId(b)))) {
-    const value = record(parsed(event.after_state));
-    const key = String(event.entry_id ?? event.entryId ?? value?.entry_id ?? "");
-    if (key) latest.set(key, event);
-  }
-  const output: Record<string, DonationDocument> = {};
-  for (const [key, event] of latest) {
-    const value = parsed(event.after_state);
-    if (!record(value)) continue;
-    const doc = value as DonationDocument;
-    output[key] = doc;
-    if (doc.journalNo) output[`journal:${doc.journalNo}`] = doc;
-  }
-  return output;
+  return filingDocumentsAtDate(documents, auditEvents, entries, asOf) as Record<string, DonationDocument> | null;
 }

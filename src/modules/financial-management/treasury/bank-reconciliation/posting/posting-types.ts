@@ -1,4 +1,4 @@
-import type { AccountReference, CompanyReference, DepartmentReference } from "../reference-types";
+import type { AccountReference, CompanyReference, DepartmentReference } from "./reference-types";
 import type { ReconciliationPeriod } from "./setup-types";
 import type { ReconciliationSummary } from "./transaction-types";
 

@@ -32,6 +32,7 @@ function ChangeReview({ id, onSaved }: { id: number; onSaved: () => void }) {
   const [refresh, setRefresh] = useState(0);
   const [selectedKind, setKind] = useState<ChangeKind>("AMORTIZATION");
   const [reversal, setReversal] = useState<number>();
+  const [printing, setPrinting] = useState<string>();
   const command = useLifecycleCommand();
   const url = loansApi + "/changes/" + id;
   const loaded = useLifecycleRead<ChangeDetail>(url, refresh);
@@ -54,6 +55,28 @@ function ChangeReview({ id, onSaved }: { id: number; onSaved: () => void }) {
     const fields = Object.fromEntries(new FormData(event.currentTarget));
     return command.run(url, { expectedRevision: data.loan.revision, note: fields.note,
       change: reversal ? { kind: "REVERSE", revision: reversal, reason: fields.reason } : { kind, ...fields } }, saved);
+  }
+
+  async function downloadAcknowledgement(instructionId: string, revision: number) {
+    setPrinting(instructionId);
+    try {
+      const response = await fetch(url + "/acknowledgement?instructionId=" + instructionId, { cache: "no-store" });
+      if (!response.ok || !response.headers.get("content-type")?.startsWith("application/pdf")) {
+        const error = await response.json().catch(() => null);
+        toast.error(error?.message ?? "Could not generate the acknowledgement PDF. Refresh and try again.");
+        return;
+      }
+      const link = document.createElement("a");
+      const objectUrl = URL.createObjectURL(await response.blob());
+      link.href = objectUrl;
+      link.download = loan.reference + "-Rev-" + revision + "-Payroll-Acknowledgement.pdf";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch {
+      toast.error("Could not download the acknowledgement PDF. Check your connection and try again.");
+    } finally {
+      setPrinting(undefined);
+    }
   }
 
   async function exportFile(instructionId: string) {
@@ -131,9 +154,13 @@ function ChangeReview({ id, onSaved }: { id: number; onSaved: () => void }) {
             {row && ["QUEUED", "EXPORTED", "RETRYABLE"].includes(row.state) && <Button size="sm" variant="outline"
               disabled={command.busy || !row.payroll_loan_id} onClick={() => void exportFile(row.id)}>Download instruction</Button>}
             {row && (row.state === "EXPORTED" || row.state === "ACKNOWLEDGED" && row.action === "REFUND") && <>
+              <Button type="button" size="sm" variant="outline" disabled={command.busy || Boolean(printing)}
+                onClick={() => void downloadAcknowledgement(row.id, event.revision)}>
+                {printing === row.id ? "Generating PDF..." : "Acknowledgement template"}
+              </Button>
               <Button asChild size="sm" variant="outline"><a download="loan-change-acknowledgement.csv"
                 href={"data:text/csv;charset=utf-8," + encodeURIComponent(acknowledgementTemplate +
-                  [row.id, row.details.transmissionId, row.payroll_loan_id, row.effective_month, "", "", ""].join(",") + "\r\n")}>Acknowledgement template</a></Button>
+                  [row.id, row.details.transmissionId, row.payroll_loan_id, row.effective_month, "", "", ""].join(",") + "\r\n")}>Download acknowledgement CSV</a></Button>
               <label className="text-xs">Import Payroll acknowledgement
                 <Input type="file" accept=".csv,text/csv" disabled={command.busy} onChange={event => {
                   const file = event.target.files?.[0];

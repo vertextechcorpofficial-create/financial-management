@@ -8,7 +8,7 @@ import { useOnboardingCommand, useOnboardingRead } from "../hooks/useOnboarding"
 import { OnboardingError } from "../providers/onboarding.api";
 import { OnboardingChoice } from "./OnboardingChoice";
 import { ErrorBox } from "./OnboardingCommon";
-import { FormSkeleton } from "../../components/PettyCashSkeletons";
+import { FormSkeleton } from "./PettyCashSkeletons";
 import { onboardingFieldError } from "../utils/onboardingFeedback";
 
 type TaxRole = "INPUT_VAT" | "EWT_PAYABLE" | "CASH_OVER_SHORT" | "DUE_FROM_CUSTODIAN" | "DUE_TO_CUSTODIAN" | "REPLENISHMENT_CLEARING";

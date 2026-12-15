@@ -5,7 +5,7 @@ import type {
   RegisterAccountResult,
   UpdateAccountResult,
 } from "../types";
-import type { CompanyReference } from "@/modules/financial-management/treasury/bank-reconciliation/reference-types";
+import type { CompanyReference } from "@/modules/financial-management/treasury/bank-reconciliation/reconcile/reference-types";
 import type { BankConfiguration } from "@/modules/financial-management/treasury/bank-reconciliation/reconcile/setup-types";
 import { SetupError } from "@/modules/financial-management/treasury/bank-reconciliation/reconcile/providers/bankReconciliationSetupApi";
 

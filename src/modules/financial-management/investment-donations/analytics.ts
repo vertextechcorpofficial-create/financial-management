@@ -51,18 +51,23 @@ export function capitalSummary(entries: readonly Entry[], registers: LedgerRegis
 
 export function charitableDeduction(entries: readonly Entry[], registers: LedgerRegisters, from: string, to: string) {
   const policy = registers.policy as LedgerRegisters["policy"] & { itemizes?: string; taxableIncome?: number; deductCap?: number; marginalRate?: number };
-  let full = 0, limited = 0;
+  let full = 0, limited = 0, excluded = 0;
   const gifts = entries.filter(row => row.type === "donation" && !row.reversedBy && row.date >= from && row.date <= to);
   for (const gift of gifts) {
-    const basis = centavos(Number(gift.data.deductBasis ?? gift.data.amount));
+    const amount = Number(gift.data.deductBasis ?? gift.data.amount);
+    const basis = Number.isFinite(amount) ? Math.round(Math.abs(amount) * 100 + 1e-8) : NaN;
+    if (!Number.isSafeInteger(basis)) { excluded++; continue; }
     if (gift.data.fullDeduct === true || (gift.data.fullDeduct !== false && gift.data.exempt === true)) full += basis;
     else if (String(gift.data.donee ?? "none") !== "none" || gift.data.deductible === true) limited += basis;
   }
   const itemized = policy.itemizes !== "no" && policy.itemizes !== "osd";
-  const limit = centavos(Math.max(0, policy.taxableIncome ?? 0) * rateEffectiveOn(policy, "deductCap", to) / 100);
+  const limitAmount = Math.max(0, Number(policy.taxableIncome ?? 0)) * rateEffectiveOn(policy, "deductCap", to) / 100;
+  const limit = Number.isFinite(limitAmount) && Number.isSafeInteger(Math.round(limitAmount * 100 + 1e-8)) ? Math.round(limitAmount * 100 + 1e-8) : 0;
   const deductible = itemized ? full + Math.min(limited, limit) : 0;
+  const savingAmount = deductible / 100 * rateEffectiveOn(policy, "marginalRate", to) / 100;
+  const saving = Number.isFinite(savingAmount) && Number.isSafeInteger(Math.round(savingAmount * 100 + 1e-8)) ? Math.round(savingAmount * 100 + 1e-8) : 0;
   return { full: full / 100, limited: limited / 100, limit: limit / 100, deductible: deductible / 100,
-    saving: centavos(deductible / 100 * rateEffectiveOn(policy, "marginalRate", to) / 100) / 100, itemized };
+    saving: saving / 100, itemized, excluded };
 }
 
 export function giftCandidates(registers: LedgerRegisters, date: string) {
@@ -83,7 +88,7 @@ export function giftCandidates(registers: LedgerRegisters, date: string) {
 
 export function periodChecklist(month: string, entries: readonly Entry[], registers: LedgerRegisters, today: string,
   signed?: { snap: Record<string, number>; cash: Record<string, number | string | null>; units: Record<string, number | string | null> },
-  documents?: Record<string, { status?: string }> | null) {
+  documents?: Record<string, { status?: string; filedOn?: string | null }> | null) {
   const end = new Date(`${month}-01T00:00:00Z`);
   if (!Number.isFinite(+end)) return [];
   end.setUTCMonth(end.getUTCMonth() + 1, 0);
@@ -104,9 +109,12 @@ export function periodChecklist(month: string, entries: readonly Entry[], regist
     { label: "The month has ended", required: true, ok: through < today },
     { label: "Previous month is closed", required: true, ok: month === first || Boolean(registers.periods[previous.toISOString().slice(0, 7)]?.closedAt) },
     { label: "Reconciliation signed and unchanged", required: true, ok: unchanged },
-    { label: "Month-end accruals posted (or none needed)", required: true, ok: through < today && (Boolean(registers.periods[month]?.accruedAt) || accrued) },
+     { label: "Month-end accruals posted (or none needed)", required: true, ok: through < today && accrued },
     { label: "Income receivable reviewed", required: false, ok: ["1200", "1210"].every(code => Math.abs(balance(entries, code, undefined, through)) < 0.005) },
-     { label: "BIR payments and returns due by month-end settled", required: true, ok: documents != null && Math.abs(balance(entries, "2200", undefined, through)) < 0.005 && !entries.some(entry => entry.date <= through && entry.data.taxForm && !String(entry.data.taxForm).includes("2322") && !entry.reversedBy && (!entry.data.taxDue || String(entry.data.taxDue) <= through) && (documents[entry.id] ?? documents[`journal:${entry.no}`])?.status !== "filed-manually") },
+      { label: "BIR payments and returns due by month-end settled", required: true, ok: documents != null && Math.abs(balance(entries, "2200", undefined, through)) < 0.005 && !entries.some(entry => {
+        const doc = documents[entry.id] ?? documents[`journal:${entry.no}`];
+        return entry.date <= through && entry.data.taxForm && !String(entry.data.taxForm).includes("2322") && !entry.reversedBy && (!entry.data.taxDue || String(entry.data.taxDue) <= through) && (doc?.status !== "filed-manually" || Boolean(doc.filedOn && doc.filedOn > through));
+      }) },
      { label: "Month-end prices recorded for holdings", required: true, ok: positionsAtClose.every(position => {
          const [sym] = position.key.split("|");
          const security = registers.securities[sym];

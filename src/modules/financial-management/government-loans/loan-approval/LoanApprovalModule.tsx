@@ -14,6 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import { dateTime, peso } from "@/modules/financial-management/cooperative/members/format";
 import { EmptyState, MetricButton, MetricCard, MetricCardsSkeleton, PersonAvatar } from "./components/ui";
+import { AgencyFilter } from "./components/AgencyFilter";
 import { approvalAgencies, approvalDecisions, approvalQueue, approvalReview } from "./api";
 import { REQUEST_SLA_DAYS } from "./rules";
 import {
@@ -370,11 +371,8 @@ export function LoanApprovalModule() {
       <div className="flex flex-wrap items-center gap-3">
         <Input aria-label="Search requests" placeholder="Employee or request no." className="max-w-xs" value={search} maxLength={120}
           onChange={event => changeFilter(() => setSearch(event.target.value))} />
-        <NativeSelect aria-label="Filter by agency" value={agency} disabled={!agencies?.data}
-          onChange={event => changeFilter(() => setAgency(event.target.value))}>
-          <option value="">All agencies</option>
-          {agencies?.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </NativeSelect>
+        <AgencyFilter label="Filter by agency" value={agency} disabled={!agencies?.data} agencies={agencies?.data}
+          onChange={value => changeFilter(() => setAgency(value))} />
         <NativeSelect aria-label="Filter by filed checks" value={checks}
           onChange={event => changeFilter(() => setChecks(event.target.value as ChecksFilter))}>
           <option value="">All checks</option><option value="ready">Ready to approve</option><option value="review">Needs review</option>

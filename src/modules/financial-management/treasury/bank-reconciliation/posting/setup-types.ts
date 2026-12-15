@@ -1,4 +1,4 @@
-import type { AccountReference, BankAccountReference, CompanyReference, BankReconciliationReferencePage } from "../reference-types";
+import type { AccountReference, BankAccountReference, CompanyReference, BankReconciliationReferencePage } from "./reference-types";
 
 export type BankConfiguration = BankAccountReference & {
   companyId: number | null; glCoaId: number | null; version: number;

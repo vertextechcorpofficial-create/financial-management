@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { createSetupMaster, getSetupMasterOptions } from "../providers/bankReconciliationSetupApi";
-import type { AccountReference, CompanyReference } from "../../reference-types";
+import type { AccountReference, CompanyReference } from "../reference-types";
 import type { MasterOptions } from "../setup-types";
 
 export type NewReference = "companies" | "accounts";

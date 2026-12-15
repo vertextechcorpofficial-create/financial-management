@@ -3,7 +3,7 @@ import { autoMatch, type AutoItem } from "./auto-matcher";
 import type { ReconciliationPeriod } from "../setup-types";
 import type { TransactionSide } from "../transaction-types";
 import { withCommandLease } from "./commands";
-import { proxySpring } from "@/app/api/fm/treasury/bank-reconciliation/_spring";
+import { getLedgerFeed } from "./gl-feed";
 import { BankReconciliationDirectusError, directusCreate, directusDelete, directusItem, directusItems, directusUpdate } from "../../server/directus";
 import { BankReconciliationRequestError } from "../../server/errors";
 import { getPeriod } from "./periods";
@@ -78,10 +78,6 @@ interface JournalRow {
 }
 
 const MATCH_FIELDS = "id,label,difference,difference_kind,offset_account_id,unmatched_at,unmatched_by,created_at";
-
-// Same Spring ledger-feed path the refresh route handler calls
-// (src/app/api/fm/treasury/bank-reconciliation/[...operation]/route.ts).
-const LEDGER_FEED_ROOT = "/api/v1/treasury/bank-reconciliation";
 
 /**
  * Session context for the CHECK write-back (manual match and auto-match
@@ -303,12 +299,12 @@ function disbursementPaymentId(sourceKey: string): number | null {
   return match ? positiveId(match[1]) : null;
 }
 
-// DEPOSITED slips cannot be cleared through Spring (its clear accepts only
-// PREPARED|PARTIALLY_BOUNCED), so the cleared state is mirrored in Directus:
+// DEPOSITED slips are outside the ERP clearDeposit statuses it accepts
+// (PREPARED|PARTIALLY_BOUNCED only), so the cleared state is mirrored in Directus:
 // header under a status compare-and-swap (a concurrent clear elsewhere also
 // satisfies the goal), then in-flight detail lines to CLEARED. The CAS also
 // stamps deposit_reference_no with depositReference — the same derived clear
-// reference the Spring branch sends (first matched bank line reference
+// reference the clearPreparedSlip branch sends (first matched bank line reference
 // sliced to 100 chars, else `BR-MATCH-<matchId>`) — so the unmatch revert in
 // revertClearedDepositsOnRelease can identify this slip as BR-cleared by its
 // reference evidence (empty reference, the released match's bank reference,
@@ -338,6 +334,68 @@ async function mirrorClearDepositedSlip(slipId: number, actorId: number, deposit
     { deposit_status: "CLEARED" },
     { signal }
   );
+}
+
+// Directus clear for PREPARED / PARTIALLY_BOUNCED slips, replicating ERP
+// BankDepositService.clearDeposit: the caller has already status-guarded
+// the slip; a non-empty deposit reference is required (the BR-derived
+// reference, no validation document on this path); at least one
+// IN_TRANSIT detail line must remain (409 otherwise, as in ERP); then the
+// header {status CLEARED, cleared_at, cleared_by, deposit_reference_no,
+// validated_slip_file_id: null — the Directus field for the ERP
+// validationDocumentFileId column} is written under a status CAS and the
+// IN_TRANSIT detail lines move to CLEARED. Throws
+// BankReconciliationRequestError on failure so callers roll the match
+// back (fail-closed), as the Spring clear did.
+async function clearPreparedSlip(slipId: number, actorId: number, depositReference: string, signal?: AbortSignal) {
+  const reference = depositReference.trim().slice(0, 100);
+  if (!reference) {
+    throw new BankReconciliationRequestError(400, "A deposit reference number or validation document is required.");
+  }
+  try {
+    const inTransit = await directusItems<RawRow>("bank_deposit_details", {
+      "filter[bank_deposit_id][_eq]": String(slipId),
+      "filter[deposit_status][_eq]": "IN_TRANSIT",
+      fields: "id",
+      limit: "1"
+    }, { signal });
+    if (inTransit.length === 0) {
+      throw new BankReconciliationRequestError(409, "A deposit cannot be cleared because no assets remain in transit.");
+    }
+    const updated = await directusUpdate(
+      "bank_deposit",
+      { id: { _eq: slipId }, status: { _in: "PREPARED,PARTIALLY_BOUNCED" } },
+      {
+        status: "CLEARED",
+        cleared_at: manilaNow(),
+        cleared_by: actorId,
+        deposit_reference_no: reference,
+        validated_slip_file_id: null
+      },
+      { signal }
+    );
+    if (updated.length === 0) {
+      const current = await directusItem<RawRow>("bank_deposit", slipId, { fields: "id,status", signal });
+      if (!current || text(current.status).toUpperCase() !== "CLEARED") {
+        throw new BankReconciliationRequestError(503, `Deposit slip #${slipId} changed before it could be cleared. The match was rolled back.`);
+      }
+      return;
+    }
+    await directusUpdate(
+      "bank_deposit_details",
+      { bank_deposit_id: { _eq: slipId }, deposit_status: { _eq: "IN_TRANSIT" } },
+      { deposit_status: "CLEARED" },
+      { signal }
+    );
+  } catch (error) {
+    if (error instanceof BankReconciliationDirectusError) {
+      throw new BankReconciliationRequestError(
+        error.status >= 500 ? 503 : error.status,
+        error.message || "The matched deposit could not be cleared in the bank deposit module."
+      );
+    }
+    throw error;
+  }
 }
 
 // Mirror-revert of mirrorClearDepositedSlip (best-effort, called only from
@@ -399,18 +457,16 @@ async function matchedLedgerLineIds(periodId: number, signal?: AbortSignal): Pro
 // reference+amount; passes 2-3 deliberately do not invoke this).
 // When every current LIFECYCLE DEPOSIT line of a slip in this period is
 // matched, the slip is cleared upstream by status:
-// - PREPARED / PARTIALLY_BOUNCED: Spring clear (the endpoint the
-//   bank-deposits clear proxy calls, POST
-//   /api/v1/treasury/bank-deposits/<id>/clear, see
-//   src/app/api/fm/treasury/bank-deposits/[id]/clear/route.ts) with the
+// - PREPARED / PARTIALLY_BOUNCED: Directus clear replicating ERP
+//   BankDepositService.clearDeposit (see clearPreparedSlip) with the
 //   depositReference from the matched bank line (or BR-MATCH-<matchId>),
-//   no validation document, invoked through proxySpring.
-// - DEPOSITED: Spring rejects these (clear accepts only
+//   no validation document.
+// - DEPOSITED: ERP clearDeposit rejects these (it accepts only
 //   PREPARED|PARTIALLY_BOUNCED with IN_TRANSIT lines), so the cleared state
 //   is mirrored directly in Directus instead — bank_deposit header
 //   {status:"CLEARED", cleared_at, cleared_by, deposit_reference_no} under a
 //   status CAS (deposit_reference_no stamped with the same derived clear
-//   reference the Spring branch sends, so the unmatch revert evidence check
+//   reference the clearPreparedSlip branch sends, so the unmatch revert evidence check
 //   identifies the slip), plus its
 //   bank_deposit_details deposit_status moved to "CLEARED" for in-flight
 //   lines (field/values per bank-management-v2 deposit.service.ts:45,49,50,
@@ -430,8 +486,8 @@ async function matchedLedgerLineIds(periodId: number, signal?: AbortSignal): Pro
 // reverted there — a cleared check stays CLEARED upstream.
 //
 // Residuals: (1) No unclear/revert endpoint exists on either path, so the
-// deposit revert in release() is a Directus mirror only: a slip Spring
-// cleared (PREPARED/PARTIALLY_BOUNCED) goes back to DEPOSITED in Directus
+// deposit revert in release() is a Directus mirror only: a slip cleared
+// here (PREPARED/PARTIALLY_BOUNCED) goes back to DEPOSITED in Directus
 // while its GL clearing posting stands. (2) Cash-only DEPOSITED slips have
 // no DEPOSIT:<id> lifecycle line to trigger the write-back here (their E07
 // cash posting zeroes the lifecycle cash remainder at refresh, refresh.ts
@@ -499,23 +555,7 @@ async function clearCompletedDeposits(
       continue;
     }
     if (!["PREPARED", "PARTIALLY_BOUNCED"].includes(status)) continue;
-    const response = await proxySpring(
-      `/api/v1/treasury/bank-deposits/${slipId}/clear`,
-      {
-        method: "POST",
-        body: JSON.stringify({ depositReference, validationDocumentFileId: null }),
-        signal
-      },
-      undefined,
-      60000
-    );
-    if (!response.ok) {
-      const payload = await response.json().catch(() => null) as { message?: unknown } | null;
-      const message = payload && typeof payload.message === "string" && payload.message
-        ? payload.message
-        : "The matched deposit could not be cleared in the bank deposit module.";
-      throw new BankReconciliationRequestError(response.status >= 500 ? 503 : response.status, message);
-    }
+    await clearPreparedSlip(slipId, actorId, depositReference, signal);
   }
 }
 
@@ -676,7 +716,7 @@ async function clearCompletedChecks(
 // journal_reference (fallback shared by the cash-only clear below and the
 // GL-seeded unmatch revert in revertClearedDepositsOnRelease, used when the
 // line's persisted journal_reference does not resolve a slip): fetch the period GL
-// feed (the same proxySpring feed call the refresh route handler uses),
+// feed (the Directus gl-feed the refresh route handler uses),
 // map E07 deposit journals (journal_module=deposit, journal_event=E07)
 // journal_no -> journal_reference, then find this period bank's slip by
 // deposit_no/deposit_reference_no == journal_reference. Returns
@@ -691,15 +731,12 @@ async function resolveSlipsByJournalNos(
 ): Promise<Map<string, RawRow>> {
   const slipByJournalNo = new Map<string, RawRow>();
   if (journalNos.size === 0) return slipByJournalNo;
-  const feedResponse = await proxySpring(
-    `${LEDGER_FEED_ROOT}/periods/${period.id}/ledger/feed`,
-    { method: "GET", cache: "no-store", signal },
-    undefined,
-    60000
-  );
-  if (!feedResponse.ok) return slipByJournalNo;
-  const feed = await feedResponse.json().catch(() => null) as { rows?: unknown } | null;
-  const feedRows = Array.isArray(feed?.rows) ? feed.rows as RawRow[] : [];
+  let feedRows: RawRow[];
+  try {
+    feedRows = (await getLedgerFeed(period.id, signal)).rows;
+  } catch {
+    return slipByJournalNo;
+  }
   const referenceByJournalNo = new Map<string, string>();
   for (const row of feedRows) {
     if (text(row.journal_module) !== "deposit" || text(row.journal_event) !== "E07") continue;
@@ -1235,7 +1272,7 @@ async function history(period: ReconciliationPeriod, match: MatchRow, signal?: A
 // GL seeding leaves the lifecycle seeding untouched): reverting must never
 // block the unmatch. Residuals: a slip can stay CLEARED upstream while its
 // BR lines are unmatched again (refresh then suppresses its lifecycle
-// lines until it is cleared/reverted manually), and a Spring-cleared slip
+// lines until it is cleared/reverted manually), and a Directus-cleared slip
 // is reverted in Directus only while its GL clearing posting stands (no
 // unclear endpoint exists). Checks are deliberately NOT reverted here: a
 // check cleared by clearCompletedChecks stays CLEARED upstream.

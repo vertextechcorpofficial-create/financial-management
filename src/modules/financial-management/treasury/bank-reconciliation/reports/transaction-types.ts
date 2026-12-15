@@ -1,5 +1,5 @@
 import type { LedgerJournalReference, ReconciliationPeriod } from "./setup-types";
-import type { AccountReference } from "../reference-types";
+import type { AccountReference } from "./reference-types";
 
 export type LedgerTreatment = "DEPOSIT_IN_TRANSIT" | "OUTSTANDING_CHECK" | "BOOK_ERROR";
 export type LineTreatmentCode = "RECORD_IN_BOOKS" | "BANK_ERROR" | LedgerTreatment;

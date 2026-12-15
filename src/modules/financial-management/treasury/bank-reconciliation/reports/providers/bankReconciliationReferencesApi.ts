@@ -1,5 +1,5 @@
 import { BANK_RECONCILIATION_ROOT } from "../../workspaces";
-import type { BankBranchReference, BankReconciliationContext, BankReconciliationReferencePage, BankReconciliationReferenceQuery, BankReconciliationReferenceResource, BankReconciliationReferences } from "../../reference-types";
+import type { BankBranchReference, BankReconciliationContext, BankReconciliationReferencePage, BankReconciliationReferenceQuery, BankReconciliationReferenceResource, BankReconciliationReferences } from "../reference-types";
 
 const BASE = `/api${BANK_RECONCILIATION_ROOT}`;
 

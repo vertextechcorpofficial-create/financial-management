@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { consignmentRequestId } from "@/modules/financial-management/consignment/utils/request-id";
 import { dateTime, peso } from "@/modules/financial-management/cooperative/members/format";
 import { EmptyState, MetricButton, MetricCard, MetricCardsSkeleton, PersonAvatar } from "./components/ui";
+import { AgencyFilter } from "./components/AgencyFilter";
 import { approvalAgencies, approvalDocumentUrl } from "./components/api";
 import { REQUEST_SLA_DAYS } from "./components/rules-approval";
 import { RequestApiError } from "./components/request-api";
@@ -374,10 +375,8 @@ export function LoanVerificationModule() {
         onChange={event => changeStatus(event.target.value as VerificationStatus)}>
         {verificationStatuses.map(item => <option value={item} key={item}>{requestStatusLabels[item]}</option>)}
       </NativeSelect>
-      <NativeSelect aria-label="Filter verification by agency" value={agency} onChange={event => changeFilter(() => setAgency(event.target.value))}>
-        <option value="">All agencies</option>
-        {agencies?.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </NativeSelect>
+      <AgencyFilter label="Filter verification by agency" value={agency} agencies={agencies?.data}
+        onChange={value => changeFilter(() => setAgency(value))} />
       <label className="flex items-center gap-2 self-center text-sm">
         <Checkbox checked={overdue} onCheckedChange={value => changeFilter(() => setOverdue(value === true))} /> Overdue only
       </label>

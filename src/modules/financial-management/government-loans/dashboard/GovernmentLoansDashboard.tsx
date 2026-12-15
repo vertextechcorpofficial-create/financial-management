@@ -9,6 +9,7 @@ import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, Table
 import { cn } from "@/lib/utils";
 import { date, dateTime, peso } from "@/modules/financial-management/cooperative/members/format";
 import { useRetainedLifecycleRead } from "./components/lifecycle-client";
+import { AgencyLoansChart, AgencyWithheldChart, MonthlyTrendChart } from "./components/DashboardCharts";
 import type { readLoanDashboard } from "./server/dashboard";
 
 type Dashboard = Awaited<ReturnType<typeof readLoanDashboard>>;
@@ -99,6 +100,11 @@ function DashboardSkeleton() {
       <Skeleton className="h-72 rounded-xl" />
       <Skeleton className="h-72 rounded-xl" />
     </div>
+    <Skeleton className="h-80 rounded-xl" />
+    <div className="grid gap-4 xl:grid-cols-2">
+      <Skeleton className="h-72 rounded-xl" />
+      <Skeleton className="h-72 rounded-xl" />
+    </div>
     <Skeleton className="h-56 rounded-xl" />
   </div>;
 }
@@ -126,6 +132,10 @@ export function GovernmentLoansDashboard() {
     const key = row.code || row.agency;
     agencyCounts.set(key, (agencyCounts.get(key) ?? 0) + row.count);
   }
+  const agencyLoans = [...data.programs.reduce((groups, row) => {
+    groups.set(row.agency, (groups.get(row.agency) ?? 0) + row.count);
+    return groups;
+  }, new Map<string, number>())].map(([agency, count]) => ({ agency, count }));
   const cards: KpiCardData[] = [
     { label: "Active loans", value: data.activeLoans.toLocaleString("en-PH"),
       detail: data.activeEmployees
@@ -182,6 +192,32 @@ export function GovernmentLoansDashboard() {
     <div className="grid grid-cols-2 gap-2 sm:gap-3 xl:grid-cols-4">
       {cards.map(card => <KpiCard key={card.label} card={card} />)}
     </div>
+
+    <div className="grid gap-4 xl:grid-cols-2">
+      <section className="min-w-0 space-y-3 rounded-xl border bg-card p-4 shadow-xs">
+        <div>
+          <h2 className="font-semibold">Active loans by agency</h2>
+          <p className="text-xs text-muted-foreground">Share of the {data.activeLoans.toLocaleString("en-PH")} active loans, top six agencies.</p>
+        </div>
+        <AgencyLoansChart rows={agencyLoans} />
+      </section>
+
+      <section className="min-w-0 space-y-3 rounded-xl border bg-card p-4 shadow-xs">
+        <div>
+          <h2 className="font-semibold">Withheld balance by agency</h2>
+          <p className="text-xs text-muted-foreground">Not yet remitted as of {date(data.businessDate)} PHT.</p>
+        </div>
+        <AgencyWithheldChart rows={data.agencyBalances} />
+      </section>
+    </div>
+
+    <section className="min-w-0 space-y-3 rounded-xl border bg-card p-4 shadow-xs">
+      <div>
+        <h2 className="font-semibold">Monthly amortizations, withholdings, and remittances</h2>
+        <p className="text-xs text-muted-foreground">Recorded payroll months through {monthLabel(data.month)}.</p>
+      </div>
+      <MonthlyTrendChart points={data.trend} />
+    </section>
 
     <div className="grid gap-4 xl:grid-cols-2">
       <section className="min-w-0 space-y-3 rounded-xl border bg-card p-4 shadow-xs">

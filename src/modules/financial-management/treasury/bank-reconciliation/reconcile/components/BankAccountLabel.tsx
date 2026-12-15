@@ -1,4 +1,4 @@
-import type { BankAccountReference } from "../../reference-types";
+import type { BankAccountReference } from "../reference-types";
 
 type BankIdentity = Pick<BankAccountReference, "bankName" | "branch" | "accountNumber">;
 function parts(bank: BankIdentity) {

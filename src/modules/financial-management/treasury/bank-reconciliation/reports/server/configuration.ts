@@ -1,4 +1,4 @@
-import type { AccountReference, CompanyReference } from "../../reference-types";
+import type { AccountReference, CompanyReference } from "../reference-types";
 import type { BankConfiguration } from "../setup-types";
 import { directusItem, directusItems } from "../../server/directus";
 import { BankReconciliationRequestError } from "../../server/errors";

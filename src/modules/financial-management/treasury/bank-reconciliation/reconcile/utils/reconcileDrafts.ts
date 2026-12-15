@@ -1,5 +1,5 @@
 import type { SetupFields } from "../hooks/usePeriodSetup";
-import type { AccountReference } from "../../reference-types";
+import type { AccountReference } from "../reference-types";
 import type { LedgerTreatment, TransactionSide } from "../transaction-types";
 
 export type EntryFields = { date: string; reference: string; description: string; amount: string; treatment?: LedgerTreatment; offsetAccount?: AccountReference | null };
