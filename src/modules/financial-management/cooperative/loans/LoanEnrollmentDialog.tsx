@@ -5,14 +5,14 @@ import { AlertTriangle, HandCoins, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
-import { ConsoleDialog, Kv } from "../console/components/ui";
-import { SectionHeading } from "../members/components";
-import { fieldErrorsFrom, MemberApiError, memberFetch, newRequestKey } from "../members/client";
-import { date, peso } from "../members/format";
-import type { Product } from "../policies/policy-types";
-import type { LoanEnrollmentChoices, LoanEnrollmentPreview } from "../server/loan-enrollment";
-import type { LoanEnrollmentResult } from "../server/loan-enrollment-save";
-import type { LoanRevisionSeed } from "../server/loan-revision";
+import { ConsoleDialog, Kv } from "./components/ui";
+import { SectionHeading } from "./components/index";
+import { fieldErrorsFrom, MemberApiError, memberFetch, newRequestKey } from "../shared/client";
+import { date, peso } from "../shared/format";
+import type { Product } from "./policies/policy-types";
+import type { LoanEnrollmentChoices, LoanEnrollmentPreview } from "./server/loan-enrollment";
+import type { LoanEnrollmentResult } from "./server/loan-enrollment-save";
+import type { LoanRevisionSeed } from "./server/loan-revision";
 import { AssessmentCheck } from "./components";
 import { amountToCents, centsToAmount } from "./loan-schedule";
 import { LoanMemberSelect } from "./LoanMemberSelect";
@@ -286,7 +286,7 @@ export function LoanEnrollmentDialog({ onClose, onSaved, revisionId }: {
           <div className="flex flex-wrap items-center justify-end gap-2">
             <p className="mr-auto hidden max-w-xs text-left text-[11px] leading-4 text-muted-foreground sm:block">
               {revising ? "Resubmitting returns the same loan to Approvals for review."
-                : preview?.snapshot.documents.some(rule => rule.enforcement === "BLOCK")
+                : (preview?.snapshot.documents.length ?? 0) > 0
                   ? "Enrolling saves this loan as a draft until its required documents are uploaded."
                   : "Enrolling files the signed agreement and sends the loan to Approvals."}
             </p>

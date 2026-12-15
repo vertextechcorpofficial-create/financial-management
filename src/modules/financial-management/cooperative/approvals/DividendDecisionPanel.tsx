@@ -5,9 +5,9 @@ import { AlertTriangle, CheckCircle2, Loader2, RotateCcw, XCircle } from "lucide
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { Panel } from "../console/components/ui";
-import type { DividendApproval } from "../console/dividends/types";
-import { fieldErrorsFrom, MemberApiError, memberFetch, newRequestKey } from "../members/client";
+import { Panel } from "./components/ui";
+import type { DividendApproval } from "./year-end-dividends/types";
+import { fieldErrorsFrom, MemberApiError, memberFetch, newRequestKey } from "../shared/client";
 
 type Action = "approve" | "reject" | "revise";
 

@@ -1,4 +1,28 @@
+import { headers } from "next/headers";
 import { JournalEntry, JournalEntryListSchema, PostedAdjustmentTotals } from "../types";
+
+/**
+ * Absolute URL + cookie header for calling this app's own FM BFF from server
+ * code. The BFF authenticates via the session cookie (requireAjeAccess), so
+ * the caller's cookie header is forwarded. Falls back to FM_APP_BASE_URL when
+ * there is no request scope.
+ */
+async function bffPostedTotalsTarget(): Promise<{ url: string; cookie: string }> {
+  const path = "/api/fm/financial-statements/adjusting-journal-entries/posted-totals";
+  try {
+    const requestHeaders = await headers();
+    const host = requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host");
+    if (host) {
+      const proto = (requestHeaders.get("x-forwarded-proto") ?? "http").split(",")[0].trim() || "http";
+      return { url: `${proto}://${host}${path}`, cookie: requestHeaders.get("cookie") ?? "" };
+    }
+  } catch {
+    // No request scope (e.g. a script); fall through to the configured base URL.
+  }
+  const base = (process.env.FM_APP_BASE_URL || "").replace(/\/+$/, "");
+  if (!base) throw new Error("Failed to fetch posted adjusting entry totals: app origin unavailable");
+  return { url: `${base}${path}`, cookie: "" };
+}
 
 /**
  * Server-side service for fetching general ledger entries from the master database.
@@ -90,26 +114,25 @@ export async function getGroupedJournalEntries(
 
 export async function getPostedAdjustmentTotals(
   sourceJeNos: string[],
-  token?: string
+  // Retained for signature compatibility; the FM BFF authenticates via the
+  // forwarded session cookie instead of a bearer token.
+  _token?: string
 ): Promise<PostedAdjustmentTotals[]> {
+  void _token;
   const uniqueSourceJeNos = Array.from(new Set(sourceJeNos.map((jeNo) => jeNo.trim()).filter(Boolean)));
   if (uniqueSourceJeNos.length === 0) return [];
 
-  const url = `${process.env.SPRING_API_BASE_URL}/api/financial-statements/adjusting-journal-entries/posted-totals`;
-
   try {
-    const headers: Record<string, string> = {
+    const { url, cookie } = await bffPostedTotalsTarget();
+    const requestHeaders: Record<string, string> = {
       "cache-no-store": "true",
       "Content-Type": "application/json",
     };
-
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
+    if (cookie) requestHeaders.Cookie = cookie;
 
     const response = await fetch(url, {
       method: "POST",
-      headers,
+      headers: requestHeaders,
       body: JSON.stringify(uniqueSourceJeNos),
       cache: "no-store",
     });

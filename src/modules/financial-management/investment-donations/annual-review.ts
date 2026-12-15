@@ -6,6 +6,28 @@ export const reviewItems = [
   "Policy and targets",
 ] as const;
 
+export type ReviewEvidence = {
+  note: string;
+  reference: string;
+  snapshot?: string;
+};
+
+export function emptyReviewEvidence(): ReviewEvidence[] {
+  return reviewItems.map(() => ({ note: "", reference: "" }));
+}
+
+/** Keep legacy review events usable while presenting a fixed five-item shape. */
+export function normalizeReviewEvidence(value: readonly Partial<ReviewEvidence>[] | null | undefined): ReviewEvidence[] {
+  return reviewItems.map((_, index) => {
+    const item = Array.isArray(value) ? value[index] : undefined;
+    return {
+      note: typeof item?.note === "string" ? item.note : "",
+      reference: typeof item?.reference === "string" ? item.reference : "",
+      snapshot: typeof item?.snapshot === "string" ? item.snapshot : undefined,
+    };
+  });
+}
+
 export type ReviewEvent = {
   fiscal_start: string;
   revision: number;
@@ -16,6 +38,7 @@ export type ReviewEvent = {
   reason: string | null;
   occurred_at: string;
   evidenceFingerprint?: string;
+  evidence?: ReviewEvidence[];
   stale?: boolean;
 };
 

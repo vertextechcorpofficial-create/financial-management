@@ -26,7 +26,7 @@ const reconSchema = z.object({ month_start: calendarDate, revision: integer, pre
 const reconEventSchema = z.object({ ...eventBase, month_start: calendarDate, revision: integer,
     action: z.enum(["draft", "sign", "reopen"]), before_state: z.unknown().nullable(), after_state: z.unknown() }).strict();
 const reviewSchema = z.object({ ...eventBase, fiscal_start: calendarDate, revision: integer, prepared_by: integer,
-    action: z.enum(["draft", "sign", "reopen"]), checks: z.unknown(), reason: z.string().max(500).nullable() }).strict();
+    action: z.enum(["draft", "sign", "reopen"]), checks: z.unknown(), evidence: z.unknown().optional(), evidence_fingerprint: z.string().max(128).nullable().optional(), reason: z.string().max(500).nullable() }).strict();
 const periodEventSchema = z.object({ ...eventBase, month_start: calendarDate, action: z.enum(["accrue", "close", "reopen"]),
     entry_id: key.nullable(), reason: z.string().max(500).nullable() }).strict();
 const masterEventSchema = z.object({ ...eventBase, entity: z.string().min(1).max(64), entity_id: key,
@@ -59,7 +59,7 @@ export function validateBackup(input) {
     if (!r.corp || !r.policy || !Number.isInteger(r.policy.fyStart) || r.policy.fyStart < 1 || r.policy.fyStart > 12 ||
         !Number.isFinite(r.corp.par) || r.corp.par <= 0 || !Number.isSafeInteger(r.corp.authorized) || r.corp.authorized <= 0)
         fail("Invalid corporation or policy settings.");
-    const pct = ["sttRate", "sttRateOld", "divFwt", "intFwt", "cgtUnlisted", "donorRate", "deductCap", "marginalRate", "dstIssue", "dstTransfer", "divWhtInd", "divWhtNr", "brokerRate", "vatRate", "pseFee", "sccpFee"];
+    const pct = ["sttRate", "sttRateOld", "divFwt", "intFwt", "cgtUnlisted", "donorRate", "deductCap", "marginalRate", "dstIssue", "dstIssueOld", "dstTransfer", "divWhtInd", "divWhtNr", "brokerRate", "vatRate", "pseFee", "sccpFee"];
     if (pct.some(name => !Number.isFinite(r.policy[name]) || r.policy[name] < 0 || r.policy[name] > 100))
         fail("Invalid policy tax ranges.");
     for (const name of ["classes", "lots", "debts", "holders", "subs", "certs", "transfers", "dividends", "charities", "grants"]) {
@@ -131,7 +131,7 @@ export function validateBackup(input) {
         }
     }
     for (const charity of r.charities)
-        if (!Number.isFinite(charity.expenseRatio) || charity.expenseRatio < 0 || charity.expenseRatio > 100 ||
+        if ((charity.expenseRatio !== null && (!Number.isFinite(charity.expenseRatio) || charity.expenseRatio < 0 || charity.expenseRatio > 100)) || (charity.donee === "accredited" && charity.expenseRatio === null) ||
             Object.values(charity.checks ?? {}).some(date => date && !calendarDate.safeParse(date).success))
             fail("Invalid organization vetting.");
     const ids = new Set(), numbers = new Set(), reversed = new Set();

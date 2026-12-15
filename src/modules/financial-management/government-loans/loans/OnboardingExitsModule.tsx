@@ -11,16 +11,16 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { date, dateTime, peso } from "@/modules/financial-management/cooperative/members/format";
-import { DetailSkeleton, EmptyState, PersonAvatar, StatusChip, TableRowsSkeleton } from "../components/ui";
-import { centavos } from "../payroll-handoff/contract";
+import { DetailSkeleton, EmptyState, PersonAvatar, StatusChip, TableRowsSkeleton } from "./components/ui";
+import { centavos } from "./components/contract";
 import { amountFromCentavos } from "./position";
 import { loansApi, useLifecycleCommand, useLifecycleRead } from "./lifecycle-client";
 import { registerStatusLabels, type RegisterStatus } from "./types";
 
-type Person = { id: number; name: string; hiredOn: string | null; separationOn: string | null };
+type Person = { id: number; name: string; hiredOn: string | null; separationOn: string | null; source?: string };
 type RecordView = { actor_name: string; recorded_at: string; detail: { hasLoans?: boolean; note?: string } };
 type Loan = { loanId: number; reference: string; agency: string; status: RegisterStatus; refundPending: boolean;
-  blocked: boolean; finalPay: { expected: string; withheld: string } | null };
+  blocked: boolean; finalPay: { expected: string; withheld: string; unpaid?: string; settledOn?: string | null; cutoff?: string } | null };
 type PersonRow = Person & { status: string | null; hasLoans: boolean; loans: Loan[] };
 type Page = { items: PersonRow[]; hasMore: boolean };
 type Mode = "hires" | "exits";
@@ -54,7 +54,7 @@ function EmployeeReview({ mode, id, onSaved }: { mode: Mode; id: number; onSaved
   return <div className="space-y-3">
     <div className="flex flex-wrap items-center gap-2 text-sm">
       <span className="font-medium">{person.name}</span>
-      <span className="text-muted-foreground">{mode === "hires" ? "Hired " + date(person.hiredOn) : "Separating " + date(person.separationOn)}</span>
+      <span className="text-muted-foreground">{mode === "hires" ? "Hired " + date(person.hiredOn) : "Separating " + date(person.separationOn) + " / " + person.source}</span>
     </div>
     {record && <p role="status" className="text-sm">{mode === "hires"
       ? record.detail.hasLoans ? "Existing loans declared" : "No existing loans declared"
@@ -79,7 +79,11 @@ function EmployeeReview({ mode, id, onSaved }: { mode: Mode; id: number; onSaved
           </div>
           <p className="mt-1 text-muted-foreground">{loan.agency}</p>
           {loan.finalPay && <p>Final pay withheld {peso(loan.finalPay.withheld)} · Unpaid agency balance {
-            peso(amountFromCentavos(centavos(loan.finalPay.expected) - centavos(loan.finalPay.withheld)))}</p>}
+            peso(loan.finalPay.unpaid ?? amountFromCentavos(centavos(loan.finalPay.expected) - centavos(loan.finalPay.withheld)))}</p>}
+          {loan.finalPay?.settledOn && <p>Settled by agency statement dated {date(loan.finalPay.settledOn)}.</p>}
+          {loan.finalPay?.unpaid && loan.finalPay.unpaid !== "0.00" && <p className="text-amber-700">
+            Record a zero-balance agency statement in Loan Register dated after {date(loan.finalPay.cutoff)}.
+          </p>}
         </li>)}
       </ul>
       {!loans.length && <p className="text-sm text-muted-foreground">No verified loans for this employee.</p>}
@@ -205,22 +209,24 @@ export function OnboardingExitsModule() {
                 </div>
               </div>
             </TableCell>
-              <TableCell>{date(person.separationOn)}</TableCell>
+              <TableCell>{date(person.separationOn)}<p className="text-xs text-muted-foreground">{person.source}</p></TableCell>
               <TableCell>
                 {person.loans.length ? <div className="space-y-1">
+                  <p className="text-xs text-muted-foreground">{person.loans.length} total / {open} outstanding</p>
                   {person.loans.map(loan => <div key={loan.loanId} className="flex flex-wrap items-center gap-1 text-xs">
                     <span className="font-mono">{loan.reference}</span>
                     <StatusChip status={loan.status} label={registerStatusLabels[loan.status]} />
+                    {loan.finalPay?.unpaid && loan.finalPay.unpaid !== "0.00" && <Badge variant="outline">Unpaid {peso(loan.finalPay.unpaid)}</Badge>}
                     {loan.refundPending && <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-800">Refund</Badge>}
                   </div>)}
                 </div> : <span className="text-sm text-muted-foreground">No verified loans</span>}
               </TableCell>
-              <TableCell>{issued ? <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300">Cleared</Badge>
-                : open ? <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">{open} open</Badge>
-                : <Badge variant="outline">Ready</Badge>}</TableCell>
+              <TableCell>{issued ? <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300">Issued</Badge>
+                : open ? <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">Blocked ({open})</Badge>
+                : <Badge variant="outline">Ready for clearance</Badge>}</TableCell>
               <TableCell>
                 <div className="flex flex-wrap justify-end gap-1">
-                  {!issued && !open && <Button type="button" size="sm" disabled={command.busy} onClick={() => clear(person)}>Issue clearance</Button>}
+                  {!issued && <Button type="button" size="sm" disabled={command.busy || open > 0} onClick={() => clear(person)}>Issue loan clearance</Button>}
                   <Button type="button" size="sm" variant="outline" onClick={() => setSelected({ mode: "exits", id: person.id, name: person.name })}>Review</Button>
                 </div>
               </TableCell>

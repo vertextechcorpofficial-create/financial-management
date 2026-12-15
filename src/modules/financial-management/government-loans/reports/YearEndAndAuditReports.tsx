@@ -4,16 +4,24 @@ import { useState } from "react";
 import { SearchX } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { date, peso } from "@/modules/financial-management/cooperative/members/format";
-import { EmptyState } from "../components/ui";
-import { useRetainedLifecycleRead } from "../loans/lifecycle-client";
-import type { reportYearEnd } from "../server/year-end-report";
-import type { reportAuditTrail } from "../server/audit-report";
+import { EmptyState } from "./components/ui";
+import { useRetainedLifecycleRead } from "./components/lifecycle-client";
+import type { reportYearEnd } from "./server/year-end-report";
+import type { reportAuditTrail, reportAuditActors } from "./server/audit-report";
+import type { reportEmployees } from "./server/loan-reports";
 import { AgencyBadge, ReadFeedback, ReportPages, TableSkeleton } from "./GovernmentLoanReports";
-import { CopyReport, ReportControls, ReportHeader, ReportMetric, useReportView } from "./ReportControls";
+import { CopyReport, ReportControls, ReportHeader, ReportMetric, SortHeader, useReportView } from "./ReportControls";
+import { EmployeeLedgerPicker } from "./EmployeeLedgerPicker";
+import type { yearEndAgencySorts, reportSorts } from "./report-options";
+
+type AgencySort = keyof typeof yearEndAgencySorts;
+type EmployeeSort = "name" | "department" | "total";
+type AuditSort = keyof typeof reportSorts.audit;
 
 const base = "/api/fm/government-loans/reports";
 const money = (value: string | null) => value === null ? "—" : peso(value);
@@ -25,29 +33,98 @@ type YearEnd = Awaited<ReturnType<typeof reportYearEnd>>;
 type Audit = Awaited<ReturnType<typeof reportAuditTrail>>;
 
 export function YearEndSummaryReport({ actorId }: { actorId?: number }) {
-  const state = useReportView("year", actorId);
+  const state = useReportView("year", actorId, { savedViews: false });
   const [refresh, retry] = useState(0);
+  const [pickerQuery, setPickerQuery] = useState("");
+  const [pickerPage, setPickerPage] = useState(1);
+  const [pickerRefresh, retryPicker] = useState(0);
+  const [selected, setSelected] = useState<{ id: string; name: string }>();
   const url = base + "/year-end?" + state.params;
   const loaded = useRetainedLifecycleRead<YearEnd>(url, refresh);
   const data = loaded.data;
+  const pickerOptions = useRetainedLifecycleRead<Awaited<ReturnType<typeof reportEmployees>>>(base + "/employees?" +
+    new URLSearchParams({ q: pickerQuery, page: String(pickerPage) }), pickerRefresh);
+  const filters = state.view.filters;
+  const employeeId = filters.employeeId;
+  const selectedName = pickerOptions.data?.items.find(item => String(item.id) === employeeId)?.name ??
+    (selected && selected.id === employeeId ? selected.name : undefined) ??
+    data?.employees.find(item => String(item.id) === employeeId)?.name;
+  const years = data ? Array.from({ length: 6 }, (_, offset) => String(Number(data.openYear) - offset)) : [];
+  const year = filters.year ?? data?.year ?? "";
+  const agencySort = (filters.agencySort ?? "agency") as AgencySort;
+  const agencyDirection = filters.agencyDirection ?? "asc";
+
+  function setFilters(next: Record<string, string>) {
+    state.apply({ ...state.view, filters: next });
+  }
+
+  function toggleAgencySort(key: AgencySort) {
+    if (key === agencySort) {
+      setFilters({ ...filters, agencySort: key, agencyDirection: agencyDirection === "asc" ? "desc" : "asc" });
+      return;
+    }
+    setFilters({ ...filters, agencySort: key, agencyDirection: key === "agency" ? "asc" : "desc" });
+  }
+
+  function toggleEmployeeSort(key: EmployeeSort) {
+    if (key === state.view.sort) {
+      state.apply({ ...state.view, direction: state.view.direction === "asc" ? "desc" : "asc" });
+      return;
+    }
+    state.apply({ ...state.view, sort: key, direction: key === "total" ? "desc" : "asc" });
+  }
 
   return <section className="space-y-4">
     <ReportHeader title="Year-End Summary" subtitle="What was deducted, remitted and paid in penalties for the year, by agency and by employee.">
       {data && <CopyReport key={url} url={url + "&format=csv"} filename={`government-loans-year-end-${data.year}.csv`} countLabel="employees" />}
     </ReportHeader>
-    <ReportControls state={state}>
+    <ReportControls state={state} instant onReset={() => {
+      setPickerQuery(""); setPickerPage(1); setSelected(undefined);
+    }}>
       <label className="grid gap-1 text-sm">Payroll year
-        <Input type="number" name="year" min={1000} max={data?.openYear ?? 9999}
-          placeholder={data?.openYear ?? "Open Payroll year"} defaultValue={state.view.filters.year ?? ""} className="w-40" />
+        <NativeSelect aria-label="Payroll year" value={year} disabled={!data}
+          onChange={event => setFilters({ ...filters, year: event.target.value })}>
+          {!year && <option value="">Loading years…</option>}
+          {year && !years.includes(year) && <option value={year}>{year}</option>}
+          {years.map(value => <option key={value} value={value}>{value}</option>)}
+        </NativeSelect>
       </label>
-      <label className="grid gap-1 text-sm">Employee name or ID
-        <Input name="q" defaultValue={state.view.filters.q ?? ""} maxLength={120} />
-      </label>
+      <div className="grid min-w-56 gap-1.5 text-sm">
+        <Label htmlFor="year-end-employee-picker">Employee name or ID</Label>
+        <EmployeeLedgerPicker
+          id="year-end-employee-picker"
+          selectedId={employeeId}
+          selectedName={selectedName}
+          options={pickerOptions.data}
+          loading={!pickerOptions.data && !pickerOptions.error}
+          pending={pickerOptions.pending}
+          error={pickerOptions.error}
+          query={pickerQuery}
+          page={pickerPage}
+          emptyMessage="No employees match."
+          onQueryChange={value => { setPickerQuery(value); setPickerPage(1); }}
+          onPageChange={setPickerPage}
+          onSelect={option => {
+            setSelected({ id: String(option.id), name: option.name });
+            const next: Record<string, string> = { ...filters, employeeId: String(option.id) };
+            delete next.q;
+            setFilters(next);
+          }}
+          onClear={() => {
+            setSelected(undefined);
+            const next = { ...filters };
+            delete next.employeeId;
+            setFilters(next);
+          }}
+          onRetry={() => retryPicker(value => value + 1)}
+        />
+      </div>
       <label className="grid gap-1 text-sm">Department
-        <NativeSelect aria-label="Department" name="department" defaultValue={state.view.filters.department ?? ""}>
+        <NativeSelect aria-label="Department" value={filters.department ?? ""}
+          onChange={event => setFilters({ ...filters, department: event.target.value })}>
           <option value="">All departments</option>
-          {state.view.filters.department && !data?.departments.some(row => String(row.id) === state.view.filters.department) &&
-            <option value={state.view.filters.department}>Department {state.view.filters.department}</option>}
+          {filters.department && !data?.departments.some(row => String(row.id) === filters.department) &&
+            <option value={filters.department}>Department {filters.department}</option>}
           {data?.departments.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
         </NativeSelect>
       </label>
@@ -77,8 +154,12 @@ export function YearEndSummaryReport({ actorId }: { actorId?: number }) {
         <div className={cn("hidden overflow-x-auto rounded-lg border md:block", loaded.pending && "opacity-60")}>
           <Table>
             <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-card"><TableRow>
-              {["Agency", "Withheld · Payroll year", "Remitted · Payroll year", "Outstanding · Payroll year", "Late remittances · Payroll year", "Penalties · Payment year"]
-                .map(label => <TableHead key={label} className={label !== "Agency" ? "text-right" : undefined}>{label}</TableHead>)}
+              <SortHeader label="Agency" sortKey="agency" sort={agencySort} direction={agencyDirection} onSort={toggleAgencySort} />
+              <SortHeader label="Withheld · Payroll year" sortKey="withheld" sort={agencySort} direction={agencyDirection} align="right" onSort={toggleAgencySort} />
+              <SortHeader label="Remitted · Payroll year" sortKey="remitted" sort={agencySort} direction={agencyDirection} align="right" onSort={toggleAgencySort} />
+              <SortHeader label="Outstanding · Payroll year" sortKey="outstanding" sort={agencySort} direction={agencyDirection} align="right" onSort={toggleAgencySort} />
+              <SortHeader label="Late remittances · Payroll year" sortKey="late" sort={agencySort} direction={agencyDirection} align="right" onSort={toggleAgencySort} />
+              <SortHeader label="Penalties · Payment year" sortKey="penalties" sort={agencySort} direction={agencyDirection} align="right" onSort={toggleAgencySort} />
             </TableRow></TableHeader>
             <TableBody>{data.agencies.map(row => <TableRow key={row.id}>
               <TableCell><div><AgencyBadge name={row.agency} code={row.code} /></div>
@@ -130,8 +211,10 @@ export function YearEndSummaryReport({ actorId }: { actorId?: number }) {
         <div className={cn("hidden overflow-x-auto rounded-lg border md:block", loaded.pending && "opacity-60")}>
           <Table>
             <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-card"><TableRow>
-              {["Employee", "Department", "Agency deductions", "Total"].map(label =>
-                <TableHead key={label} className={label === "Total" ? "text-right" : undefined}>{label}</TableHead>)}
+              <SortHeader label="Employee" sortKey="name" sort={state.view.sort} direction={state.view.direction} onSort={toggleEmployeeSort} />
+              <SortHeader label="Department" sortKey="department" sort={state.view.sort} direction={state.view.direction} onSort={toggleEmployeeSort} />
+              <TableHead>Agency deductions</TableHead>
+              <SortHeader label="Total" sortKey="total" sort={state.view.sort} direction={state.view.direction} align="right" onSort={toggleEmployeeSort} />
             </TableRow></TableHeader>
             <TableBody>
               {data.employees.map(row => <TableRow key={row.id}><TableCell>{row.name} · {row.id}</TableCell>
@@ -153,29 +236,62 @@ export function YearEndSummaryReport({ actorId }: { actorId?: number }) {
         </article>)}
           {!data.employees.length && <p className="rounded-lg border p-4 text-sm text-muted-foreground">No employee deductions match.</p>}
         </div>
-        <ReportPages page={state.page} more={data.hasMore} change={state.setPage} label="Year-end employee pages" />
+        <ReportPages page={state.page} more={data.hasMore} change={state.setPage} label="Year-end employee pages"
+          size={state.view.size} onSize={value => state.apply({ ...state.view, size: value })} />
       </div>
     </>}
   </section>;
 }
 
 export function AuditTrailReport({ actorId }: { actorId?: number }) {
-  const state = useReportView("audit", actorId);
+  const state = useReportView("audit", actorId, { savedViews: false });
   const [refresh, retry] = useState(0);
+  const [actorQuery, setActorQuery] = useState("");
+  const [actorPage, setActorPage] = useState(1);
+  const [actorRefresh, retryActors] = useState(0);
+  const [selected, setSelected] = useState<{ id: string; name: string }>();
   const url = base + "/audit?" + state.params;
   const loaded = useRetainedLifecycleRead<Audit>(url, refresh);
   const data = loaded.data;
+  const actors = useRetainedLifecycleRead<Awaited<ReturnType<typeof reportAuditActors>>>(base + "/actors?" +
+    new URLSearchParams({ q: actorQuery, page: String(actorPage) }), actorRefresh);
+  const filters = state.view.filters;
+  const selectedActorId = filters.user;
+  // The picker's own page holds only one slice of staff, so fall back to the actor in the rows.
+  const selectedName = actors.data?.items.find(item => String(item.id) === selectedActorId)?.name ??
+    (selected && selected.id === selectedActorId ? selected.name : undefined) ??
+    data?.items.find(item => item.actorId === selectedActorId)?.actor;
+
+  function toggleSort(key: AuditSort) {
+    if (key === state.view.sort) {
+      state.apply({ ...state.view, direction: state.view.direction === "asc" ? "desc" : "asc" });
+      return;
+    }
+    state.apply({ ...state.view, sort: key, direction: key === "at" ? "desc" : "asc" });
+  }
   return <section className="space-y-3">
     <ReportHeader title="Audit Trail" subtitle="Every action in the module: who did it, when, and what changed. Entries cannot be edited or deleted.">
       {data && <CopyReport key={url} url={url + "&format=csv"} filename="government-loans-audit-trail.csv" countLabel="events" />}
     </ReportHeader>
-    <ReportControls state={state}>
-      {([["user", "User name or ID", 120], ["action", "Action", 100], ["reference", "Reference or detail", 200]] as const).map(([key, label, limit]) =>
-        <label key={key} className="grid gap-1 text-sm">{label}
-          <Input name={key} maxLength={limit} defaultValue={state.view.filters[key] ?? ""} />
-        </label>)}
-      <label className="grid gap-1 text-sm">From (Manila)<Input type="date" name="from" defaultValue={state.view.filters.from ?? ""} /></label>
-      <label className="grid gap-1 text-sm">To (Manila)<Input type="date" name="to" defaultValue={state.view.filters.to ?? ""} /></label>
+    <ReportControls state={state} showSort={false} showDirection={false} showSize={false}>
+      <label className="grid min-w-0 gap-1 text-sm">Search reference or detail
+        <Input name="reference" maxLength={200} placeholder="Reference, loan, or payment" aria-label="Reference or detail"
+          defaultValue={filters.reference ?? ""} className="w-full sm:w-64" />
+      </label>
+      <input type="hidden" name="user" value={selectedActorId ?? ""} />
+      <div className="grid w-full gap-1 text-sm sm:w-64">
+        <Label htmlFor="audit-actor">Employee name</Label>
+        <EmployeeLedgerPicker id="audit-actor" selectedId={selectedActorId} selectedName={selectedName}
+          options={actors.data} loading={!actors.data && !actors.error} pending={actors.pending} error={actors.error}
+          query={actorQuery} page={actorPage} emptyMessage="No staff match."
+          onQueryChange={value => { setActorQuery(value); setActorPage(1); }}
+          onPageChange={setActorPage}
+          onSelect={option => setSelected({ id: String(option.id), name: option.name })}
+          onClear={() => setSelected(undefined)}
+          onRetry={() => retryActors(value => value + 1)} />
+      </div>
+      <label className="grid gap-1 text-sm">From (Manila)<Input type="date" name="from" defaultValue={filters.from ?? ""} /></label>
+      <label className="grid gap-1 text-sm">To (Manila)<Input type="date" name="to" defaultValue={filters.to ?? ""} /></label>
     </ReportControls>
     {!data && !loaded.error && <TableSkeleton rows={6} />}
     {loaded.error && <ReadFeedback error={loaded.error} retry={() => retry(value => value + 1)} message="Loading audit trail…" />}
@@ -184,7 +300,11 @@ export function AuditTrailReport({ actorId }: { actorId?: number }) {
       <div className={cn("hidden overflow-x-auto rounded-lg border md:block", loaded.pending && "opacity-60")}>
         <Table>
           <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-card"><TableRow>
-            {["When (Manila)", "User", "Action", "Reference", "Details"].map(label => <TableHead key={label}>{label}</TableHead>)}
+            <SortHeader label="When (Manila)" sortKey="at" sort={state.view.sort} direction={state.view.direction} onSort={toggleSort} />
+            <SortHeader label="User" sortKey="actor" sort={state.view.sort} direction={state.view.direction} onSort={toggleSort} />
+            <SortHeader label="Action" sortKey="label" sort={state.view.sort} direction={state.view.direction} onSort={toggleSort} />
+            <SortHeader label="Reference" sortKey="reference" sort={state.view.sort} direction={state.view.direction} onSort={toggleSort} />
+            <SortHeader label="Details" sortKey="detail" sort={state.view.sort} direction={state.view.direction} onSort={toggleSort} />
           </TableRow></TableHeader>
           <TableBody>
             {data.items.map(event => <TableRow key={event.key}>
@@ -192,9 +312,7 @@ export function AuditTrailReport({ actorId }: { actorId?: number }) {
               <TableCell>{event.actor}{event.role && <span className="block text-xs text-muted-foreground">{event.role}</span>}</TableCell>
               <TableCell><Badge variant="outline">{event.label}</Badge></TableCell>
               <TableCell className="whitespace-normal break-all">
-                <span>{event.references[0]}</span>
-                {event.references.length > 1 && <details className="mt-1 text-xs"><summary className="cursor-pointer">More references</summary>
-                  {event.references.slice(1).map(reference => <div key={reference}>{reference}</div>)}</details>}
+                {event.references[0] ?? "—"}
               </TableCell>
               <TableCell className="min-w-48 whitespace-normal break-words">
                 {event.details.length > 0 && <ul className="space-y-1">{event.details.map((detail, index) => <li key={index}>{detail}</li>)}</ul>}
@@ -209,12 +327,13 @@ export function AuditTrailReport({ actorId }: { actorId?: number }) {
       <div className={cn("space-y-2 md:hidden", loaded.pending && "opacity-60")}>{data.items.map(event => <article key={event.key} className="space-y-2 rounded-lg border p-3 text-sm">
         <div className="flex flex-wrap items-start justify-between gap-2"><p className="font-medium">{event.actor}</p><Badge variant="outline">{event.label}</Badge></div>
         <p className="text-xs text-muted-foreground">{manila.format(new Date(event.at))}{event.role && " · " + event.role}</p>
-        {event.references.length > 0 && <p className="break-all text-xs">{event.references.join(" · ")}</p>}
+        {event.references[0] && <p className="break-all text-xs">{event.references[0]}</p>}
         {event.details.length > 0 && <ul className="list-inside list-disc text-xs text-muted-foreground">{event.details.map((detail, index) => <li key={index}>{detail}</li>)}</ul>}
       </article>)}
         {!data.items.length && <p className="rounded-lg border p-4 text-sm text-muted-foreground">No audit entries match.</p>}
       </div>
-      <ReportPages page={state.page} more={data.hasMore} change={state.setPage} label="Audit pages" />
+      <ReportPages page={state.page} more={data.hasMore} change={state.setPage} label="Audit pages"
+        size={state.view.size} onSize={value => state.apply({ ...state.view, size: value })} />
     </>}
   </section>;
 }

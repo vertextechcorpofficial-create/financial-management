@@ -1,5 +1,5 @@
-import { listApprovalAgencies, listRemittanceApproval } from "@/modules/financial-management/government-loans/server/remittance-approval";
-import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/server/request-response";
+import { listApprovalAgencies, listRemittanceApproval } from "@/modules/financial-management/government-loans/remittance-approval/server/remittance-approval";
+import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/remittance-approval/server/request-response";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

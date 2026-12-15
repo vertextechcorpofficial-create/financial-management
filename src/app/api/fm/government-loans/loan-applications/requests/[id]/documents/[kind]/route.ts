@@ -1,6 +1,6 @@
-import { documentKind, requestId } from "@/modules/financial-management/government-loans/server/loan-requests";
-import { downloadRequestDocument, saveRequestDocument } from "@/modules/financial-management/government-loans/server/request-documents";
-import { LoanRequestError } from "@/modules/financial-management/government-loans/server/request-input";
+import { documentKind, requestId } from "@/modules/financial-management/government-loans/loan-applications/server/loan-requests";
+import { downloadRequestDocument, saveRequestDocument } from "@/modules/financial-management/government-loans/loan-applications/server/request-documents";
+import { LoanRequestError } from "@/modules/financial-management/government-loans/loan-applications/server/request-input";
 import { withRequestAccess } from "../../../_response";
 
 export const runtime = "nodejs";

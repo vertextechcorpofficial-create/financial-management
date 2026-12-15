@@ -10,7 +10,7 @@ import { ajeAttachmentPreviewUrl, ajeAttachmentThumbnailUrl, ajeAttachmentUrl, a
 import { AjeAttachmentPreview, isPreviewableAjeImage } from "./AjeAttachmentPreview";
 import { AjeDataFreshness, AjeRetryAlert } from "./AjeDataFreshness";
 import { auditEventSummary, formatDate, formatDateTime, money, statusBadgeClass } from "./formatters";
-import { availableActions } from "./AdjustingEntriesTable";
+import { availableActions, isEntryCreator } from "./AdjustingEntriesTable";
 
 export function canConfirmSubmission(entry: AdjustingEntry | null, reviewReady: boolean, notes: string) {
   return Boolean(entry && reviewReady && availableActions(entry).includes("submit")
@@ -58,8 +58,9 @@ type Props = {
   onCloseAutoFocus: (event: { preventDefault: () => void }) => void;
 };
 
-export function AjeReviewDialog({ open, journalNumber, entry, attachments, loading, error, attachmentsLoading, attachmentsError, detailsUpdatedAt, attachmentsUpdatedAt, auditEvents, auditLoading, auditError, auditUpdatedAt, canReview, onAction, confirmingPosting, postingBusy, postingUncertain, checkingPosting, onCheckPosting, postingError, confirmingSubmission, submissionBusy, submissionError, submissionNotes, onSubmissionNotesChange, onCancelSubmission, onConfirmSubmission, onRequestPosting, onCancelPosting, onConfirmPosting, onRetryDetails, onRetryAttachments, onRetryAudit, onClose, onCloseAutoFocus }: Props) {
+export function AjeReviewDialog({ open, journalNumber, entry, attachments, loading, error, attachmentsLoading, attachmentsError, detailsUpdatedAt, attachmentsUpdatedAt, auditEvents, auditLoading, auditError, auditUpdatedAt, canReview, userId, onAction, confirmingPosting, postingBusy, postingUncertain, checkingPosting, onCheckPosting, postingError, confirmingSubmission, submissionBusy, submissionError, submissionNotes, onSubmissionNotesChange, onCancelSubmission, onConfirmSubmission, onRequestPosting, onCancelPosting, onConfirmPosting, onRetryDetails, onRetryAttachments, onRetryAudit, onClose, onCloseAutoFocus }: Props) {
   const reviewActions = entry ? availableActions(entry).filter(action => action === "post" || action === "retry" || action === "reject" || action === "reject-final") : [];
+  const canWithdraw = Boolean(entry && entry.status === "Submitted" && isEntryCreator(entry, userId) && availableActions(entry).includes("withdraw"));
   const reviewReady = Boolean(entry && !loading && !error && !attachmentsLoading && !attachmentsError && !auditLoading && !auditError);
   const revisionNotesRequired = entry?.status === "For Revision";
   return <Dialog open={open} onOpenChange={value => { if (!value && !postingBusy && !submissionBusy) onClose(); }}>
@@ -141,7 +142,7 @@ export function AjeReviewDialog({ open, journalNumber, entry, attachments, loadi
       </div>}
       </div>
       <DialogFooter className="shrink-0 flex-wrap border-t bg-background px-6 py-4">
-        {!loading && entry && <Button type="button" variant="outline" asChild><a href={ajeEntryPrintUrl(entry.id,"pdf")} target="_blank" rel="noopener noreferrer">Print PDF</a></Button>}
+        {!loading && entry && ((postingBusy || submissionBusy || checkingPosting) ? <Button type="button" variant="outline" disabled>Print PDF</Button> : <Button type="button" variant="outline" asChild><a href={ajeEntryPrintUrl(entry.id,"pdf")} target="_blank" rel="noopener noreferrer">Print PDF</a></Button>)}
         {confirmingSubmission ? <>
           <Button type="button" variant="outline" disabled={submissionBusy} onClick={onCancelSubmission}>Cancel submission</Button>
           <Button type="button" className="bg-green-700 text-white hover:bg-green-800 focus-visible:ring-green-600/50" disabled={submissionBusy || !canConfirmSubmission(entry,reviewReady,submissionNotes)} onClick={() => { if (entry) onConfirmSubmission(entry,submissionNotes); }}>{submissionBusy ? "Submitting..." : "Confirm submission"}</Button>
@@ -150,6 +151,7 @@ export function AjeReviewDialog({ open, journalNumber, entry, attachments, loadi
           <Button type="button" className="bg-green-700 text-white hover:bg-green-800 focus-visible:ring-green-600/50" disabled={postingBusy || postingUncertain || !reviewReady || !reviewActions.some(action => action === "post" || action === "retry")} onClick={() => { if (entry) onConfirmPosting(entry); }}>{postingBusy ? "Posting..." : "Confirm posting"}</Button>
           {postingUncertain && <Button type="button" disabled={checkingPosting || postingBusy} onClick={onCheckPosting}>{checkingPosting ? "Checking status..." : "Check posting status"}</Button>}
         </> : <>
+          {canWithdraw && entry && <Button type="button" variant="outline" onClick={() => onAction(entry, "withdraw")}>Withdraw</Button>}
           {canReview && entry && reviewActions.includes("reject-final") && <Button type="button" variant="destructive" onClick={() => onAction(entry, "reject-final")}>Reject</Button>}
           {canReview && entry && reviewActions.includes("reject") && <Button type="button" variant="outline" onClick={() => onAction(entry, "reject")}>Return for revision</Button>}
           {canReview && entry && reviewActions.some(action => action === "post" || action === "retry") && <Button type="button" onClick={onRequestPosting}>{entry.status === "Failed" ? "Retry posting" : "Post"}</Button>}

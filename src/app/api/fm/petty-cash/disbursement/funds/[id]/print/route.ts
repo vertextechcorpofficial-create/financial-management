@@ -1,18 +1,23 @@
-import { NextResponse } from "next/server";
-import { readPettyCash } from "../../../../_spring";
+import { NextRequest, NextResponse } from "next/server";
+import { withDirectusPettyCashAccess } from "../../../../_directus-access";
 import { readPrintCompany } from "../../../../_company";
-import { voucherListPdf, type VoucherPrintList } from "../../../_print";
+import { voucherListPdf } from "../../../_print";
+import { openVoucherPrintList } from "../../../../../../../../modules/financial-management/petty-cash/disbursement/server/voucher-reads";
+import { reportNow } from "../../../../../../../../modules/financial-management/petty-cash/disbursement/server/report-filters";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!/^[1-9]\d{0,17}$/.test(id)) return NextResponse.json({ message: "Invalid fund reference." }, { status: 400 });
-  const source = await readPettyCash(`disbursement/print-list?fundId=${id}`);
-  if (!source.ok) return source;
-  const data = await source.json() as VoucherPrintList, headers = new Headers(source.headers);
-  const company = await readPrintCompany({ workspace: "disbursement", fundId: Number(id) });
-  if (company instanceof Response) return company;
-  data.company = company;
-  headers.set("Content-Type", "application/pdf"); headers.set("Content-Disposition", `inline; filename="${data.fund.docNo.replace(/[^a-zA-Z0-9_-]/g, "_")}-voucher-list.pdf"`); headers.set("Cache-Control", "private, no-store"); headers.set("X-Content-Type-Options", "nosniff"); headers.delete("Content-Length");
-  return new NextResponse(Buffer.from(voucherListPdf(data)), { headers });
+  return withDirectusPettyCashAccess(request, "disbursement", async ({ context }) => {
+    const data = await openVoucherPrintList(Number(id), request.signal);
+    if (!data) return NextResponse.json({ message: "Active fund not found." }, { status: 404 });
+    const company = await readPrintCompany({ fundId: Number(id) });
+    if (company instanceof Response) return company;
+    const name = data.fund.docNo.replace(/[^a-zA-Z0-9_-]/g, "_");
+    return new NextResponse(Buffer.from(voucherListPdf({ ...data, company, asOf: reportNow().slice(0, 10), preparedBy: context.actorName })), { headers: {
+      "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${name}-voucher-list.pdf"`,
+      "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+    } });
+  });
 }

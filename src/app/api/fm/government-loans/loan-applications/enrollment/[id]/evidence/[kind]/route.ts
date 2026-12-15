@@ -1,5 +1,5 @@
-import { requestId } from "@/modules/financial-management/government-loans/server/loan-requests";
-import { downloadEnrollmentEvidence, parseEnrollmentEvidenceKind, saveEnrollmentEvidence } from "@/modules/financial-management/government-loans/server/request-documents";
+import { requestId } from "@/modules/financial-management/government-loans/loan-applications/server/loan-requests";
+import { downloadEnrollmentEvidence, parseEnrollmentEvidenceKind, saveEnrollmentEvidence } from "@/modules/financial-management/government-loans/loan-applications/server/request-documents";
 import { withRequestAccess } from "../../../../requests/_response";
 
 export const runtime = "nodejs";

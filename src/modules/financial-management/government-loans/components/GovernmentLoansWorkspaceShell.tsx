@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   BadgeCheck, BarChart3, CalendarCheck2, ClipboardCheck, FilePlus2, HandCoins,
@@ -11,7 +11,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TabIcon } from "./tab-icons";
 import { tabTriggerClass } from "./ui";
 import dynamic from "next/dynamic";
-import type { EmployeeChoice } from "../requests/types";
+import type { EmployeeChoice } from "../loan-applications/types-requests";
 import type { GovernmentLoansTab, GovernmentLoansWorkspace, GovernmentLoansWorkspaceKey } from "../workspaces";
 
 function TabLoading() {
@@ -21,16 +21,16 @@ function TabLoading() {
   </div>;
 }
 
-const LoanApprovalModule = dynamic(() => import("../approval/LoanApprovalModule").then(module => module.LoanApprovalModule), { loading: TabLoading });
-const LoanEnrollmentModule = dynamic(() => import("../enrollment/LoanEnrollmentModule").then(module => module.LoanEnrollmentModule), { loading: TabLoading });
-const LoanVerificationModule = dynamic(() => import("../enrollment/LoanVerificationModule").then(module => module.LoanVerificationModule), { loading: TabLoading });
+const LoanApprovalModule = dynamic(() => import("../loan-approval/LoanApprovalModule").then(module => module.LoanApprovalModule), { loading: TabLoading });
+const LoanEnrollmentModule = dynamic(() => import("../loan-applications/LoanEnrollmentModule").then(module => module.LoanEnrollmentModule), { loading: TabLoading });
+const LoanVerificationModule = dynamic(() => import("../loan-approval/LoanVerificationModule").then(module => module.LoanVerificationModule), { loading: TabLoading });
 const LoanRegisterModule = dynamic(() => import("../loans/LoanRegisterModule").then(module => module.LoanRegisterModule), { loading: TabLoading });
 const LoanChangesModule = dynamic(() => import("../loans/LoanChangesModule").then(module => module.LoanChangesModule), { loading: TabLoading });
 const OnboardingExitsModule = dynamic(() => import("../loans/OnboardingExitsModule").then(module => module.OnboardingExitsModule), { loading: TabLoading });
 const PostingDisputesModule = dynamic(() => import("../loans/PostingDisputesModule").then(module => module.PostingDisputesModule), { loading: TabLoading });
 const MyLoansModule = dynamic(() => import("../my-loans/MyLoansModule").then(module => module.MyLoansModule), { loading: TabLoading });
 const GovernmentLoansDashboard = dynamic(() => import("../dashboard/GovernmentLoansDashboard").then(module => module.GovernmentLoansDashboard), { loading: TabLoading });
-const PayrollInstructionsModule = dynamic(() => import("../payroll-handoff/PayrollInstructionsModule").then(module => module.PayrollInstructionsModule), { loading: TabLoading });
+const PayrollInstructionsModule = dynamic(() => import("../loans/PayrollInstructionsModule").then(module => module.PayrollInstructionsModule), { loading: TabLoading });
 const AgenciesModule = dynamic(() => import("../remittances/agencies/AgenciesModule").then(module => module.AgenciesModule), { loading: TabLoading });
 const AgencyBillingModule = dynamic(() => import("../remittances/billing/AgencyBillingModule").then(module => module.AgencyBillingModule), { loading: TabLoading });
 const RemittancePreparationModule = dynamic(() => import("../remittances/preparation/RemittancePreparationModule").then(module => module.RemittancePreparationModule), { loading: TabLoading });
@@ -41,7 +41,7 @@ const EmployeeLedgerReport = dynamic(() => import("../reports/GovernmentLoanRepo
 const RemittanceReport = dynamic(() => import("../reports/GovernmentLoanReports").then(module => module.RemittanceReport), { loading: TabLoading });
 const AuditTrailReport = dynamic(() => import("../reports/YearEndAndAuditReports").then(module => module.AuditTrailReport), { loading: TabLoading });
 const YearEndSummaryReport = dynamic(() => import("../reports/YearEndAndAuditReports").then(module => module.YearEndSummaryReport), { loading: TabLoading });
-const LoanRequestsModule = dynamic(() => import("../requests/LoanRequestsModule").then(module => module.LoanRequestsModule), { loading: TabLoading });
+const LoanRequestsModule = dynamic(() => import("../loan-applications/LoanRequestsModule").then(module => module.LoanRequestsModule), { loading: TabLoading });
 
 const workspaceIcons: Record<GovernmentLoansWorkspaceKey, LucideIcon> = {
   dashboard: LayoutDashboard,
@@ -77,6 +77,8 @@ export function GovernmentLoansWorkspaceShell({ workspace, tabs, transferEmploye
   const isScaffold = !hasDashboard && !hasAgencies && !hasRequests && !hasApprovals && !hasLoans && !hasMyLoans && !hasRemittanceApproval && !hasMonthEndClose && !hasReports;
   const searchParams = useSearchParams();
 
+  const [applicationTab, setApplicationTab] = useState(transferEmployee ? "enrollment" : initialTab ?? "requests");
+  const [enrollmentId, setEnrollmentId] = useState<number>();
   useEffect(() => {
     if (!tabs.length || !searchParams.has("tab")) return;
     const params = new URLSearchParams(searchParams.toString());
@@ -114,7 +116,9 @@ export function GovernmentLoansWorkspaceShell({ workspace, tabs, transferEmploye
         <Badge variant="outline">Registration scaffold</Badge>
       </div>}
 
-      {tabs.length ? <Tabs key={initialTab} defaultValue={transferEmployee ? "enrollment" : initialTab ?? tabs[0].key} className={isScaffold ? "mt-4 gap-4" : "gap-4"}>
+      {tabs.length ? <Tabs key={initialTab} defaultValue={initialTab ?? tabs[0].key}
+        value={hasRequests ? applicationTab : undefined}
+        onValueChange={hasRequests ? tab => { setEnrollmentId(undefined); setApplicationTab(tab); } : undefined} className={isScaffold ? "mt-4 gap-4" : "gap-4"}>
         <div className="overflow-x-auto">
           <TabsList aria-label={`${workspace.title} tabs`} className="flex h-auto w-full max-w-full min-w-0 justify-start gap-1 overflow-x-auto rounded-lg bg-muted/50 p-1">
             {tabs.map(tab => <TabsTrigger key={tab.key} value={tab.key} className={tabTriggerClass}>
@@ -127,8 +131,8 @@ export function GovernmentLoansWorkspaceShell({ workspace, tabs, transferEmploye
           {hasAgencies && tab.key === "agencies" ? <AgenciesModule /> :
             hasAgencies && tab.key === "to-remit" ? <RemittancePreparationModule /> :
             hasAgencies && tab.key === "billing-reconciliation" ? <AgencyBillingModule /> :
-            hasRequests && tab.key === "requests" ? <LoanRequestsModule /> :
-            hasRequests && tab.key === "enrollment" ? <LoanEnrollmentModule transferEmployee={transferEmployee} canOpenSetup={canOpenSetup} /> :
+            hasRequests && tab.key === "requests" ? <LoanRequestsModule onEnroll={id => { setEnrollmentId(id); setApplicationTab("enrollment"); }} /> :
+            hasRequests && tab.key === "enrollment" ? <LoanEnrollmentModule initialRequestId={enrollmentId} transferEmployee={transferEmployee} canOpenSetup={canOpenSetup} /> :
             hasApprovals && tab.key === "loan-requests" ? <LoanApprovalModule /> :
             hasApprovals && tab.key === "enrollment-verification" ? <LoanVerificationModule /> :
             hasLoans && (tab.key === "register" || tab.key === "agency-balances") ? <LoanRegisterModule tab={tab.key} /> :

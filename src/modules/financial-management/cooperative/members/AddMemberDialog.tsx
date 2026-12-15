@@ -9,11 +9,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
-import { ConsoleDialog, Kv, StatusChip } from "../console/components/ui";
+import { ConsoleDialog, Kv, StatusChip } from "./components/ui";
 import { SectionHeading } from "./components";
 import { MemberSelect } from "./MemberSelect";
-import { MemberApiError, memberFetch, newRequestKey } from "./client";
-import { date, feeChannelLabel, peso, todayManila } from "./format";
+import { MemberApiError, memberFetch, newRequestKey } from "../shared/client";
+import { date, feeChannelLabel, peso, todayManila } from "../shared/format";
 import type { EnrollmentPreview, EnrollmentResult, MemberCandidate } from "./types";
 
 function CheckLine({ ok, label, detail }: { ok: boolean; label: string; detail: string }) {

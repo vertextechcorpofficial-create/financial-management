@@ -75,6 +75,10 @@ export type LoanPosition = {
 };
 
 export type RegisterLoan = LoanPosition & {
+  finalPay?: {
+    expected: string; withheld: string; shortfall: string; unpaid: string; cutoff?: string;
+    settlementStatementId: string | null; settledOn: string | null;
+  } | null;
   id: number;
   revision: number;
   reference: string;

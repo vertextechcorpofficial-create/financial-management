@@ -1,4 +1,4 @@
-import { getMemberStatement } from "@/modules/financial-management/cooperative/server/member-service";
+import { getMemberStatement } from "@/modules/financial-management/cooperative/members/server/member-service";
 import { memberRouteId, missingMemberId, withMembers } from "../../_response";
 
 export const runtime = "nodejs";

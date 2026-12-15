@@ -31,7 +31,8 @@ export default function CustomersMemoCreationModule() {
     const [suppliers, setSuppliers] = useState<Supplier[]>([]);
     const [customers, setCustomers] = useState<Customer[]>([]);
     const [salesmen, setSalesmen] = useState<Salesman[]>([]);
-    const [coas, setCoas] = useState<ChartOfAccount[]>([]);
+    const [creditCoas, setCreditCoas] = useState<ChartOfAccount[]>([]);
+    const [debitCoas, setDebitCoas] = useState<ChartOfAccount[]>([]);
     const [loadingInitial, setLoadingInitial] = useState(true);
 
     // 2. Form State
@@ -50,13 +51,14 @@ export default function CustomersMemoCreationModule() {
     useEffect(() => {
         const load = async () => {
             try {
-                const [s, c, sl, co] = await Promise.all([
-                    fetchSuppliers(), fetchCustomers(), fetchSalesmen(), fetchCOAs()
+                const [s, c, sl, creditAccounts, debitAccounts] = await Promise.all([
+                    fetchSuppliers(), fetchCustomers(), fetchSalesmen(), fetchCOAs("credit"), fetchCOAs("debit")
                 ]);
                 setSuppliers(s);
                 setCustomers(c);
                 setSalesmen(sl);
-                setCoas(co);
+                setCreditCoas(creditAccounts);
+                setDebitCoas(debitAccounts);
             } catch {
                 toast.error("Lookup data sync failed.");
             } finally {
@@ -202,7 +204,7 @@ export default function CustomersMemoCreationModule() {
                         suppliers={suppliers}
                         customers={customers}
                         salesmen={salesmen}
-                        coas={coas}
+                        coas={balanceType === 1 ? creditCoas : debitCoas}
                         selectedSupplier={selectedSupplier}
                         onSupplierChange={setSelectedSupplier}
                         selectedCustomer={selectedCustomer}

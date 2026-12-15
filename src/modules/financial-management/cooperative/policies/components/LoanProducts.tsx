@@ -6,9 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { CooperativeFilterBar, CooperativeFilterField, CooperativeFilterSummary } from "../../components/CooperativeFilterBar";
-import { CooperativePager } from "../../components/CooperativePager";
-import { Panel, StatusChip } from "../../console/components/ui";
+import { CooperativeFilterBar, CooperativeFilterField, CooperativeFilterSummary } from "./filter-bar";
+import { CooperativePager } from "./pager";
+import { Panel, StatusChip } from "./ui";
 import { calculateLoanExample } from "../loan-terms";
 import { money, productSchema, repaymentFrequencies, repaymentModes, type Product, type ProductDraft } from "../policy-types";
 import { policyValue } from "../policy-labels";
@@ -179,15 +179,11 @@ function ProductEditor({ context, product, close }: { context: PolicyContext; pr
 
     <section className="space-y-3 border-t pt-4">
       <h3 className="text-sm font-semibold">Required documents</h3>
+      <p className="text-xs text-muted-foreground">Required documents must be uploaded before the loan can be submitted for approval.</p>
       {draft.documentRules.map(rule => {
         const label = context.state.documentTypes.find(type => type.id === rule.documentTypeId)?.name ?? "Document type";
-        return <div key={rule.documentTypeId} className="grid grid-cols-[minmax(0,1fr)_8rem_auto] items-end gap-2 rounded-md border p-2">
+        return <div key={rule.documentTypeId} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-md border p-2">
           <span className="min-w-0 self-center break-words text-sm font-medium">{label}</span>
-          <PolicySelect label="Enforcement" aria-label={`Enforcement for ${label}`} value={rule.enforcement} onChange={e =>
-            update("documentRules", draft.documentRules.map(row => row.documentTypeId === rule.documentTypeId
-              ? { ...row, enforcement: e.target.value as "WARN" | "BLOCK" } : row))}>
-            <option value="WARN">Warn</option><option value="BLOCK">Block</option>
-          </PolicySelect>
           <Button type="button" size="sm" variant="outline" onClick={() =>
             update("documentRules", draft.documentRules.filter(row => row.documentTypeId !== rule.documentTypeId))}>Remove</Button>
         </div>;
@@ -198,7 +194,7 @@ function ProductEditor({ context, product, close }: { context: PolicyContext; pr
           {availableDocs.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}
         </PolicySelect>
         <Button type="button" variant="outline" disabled={!documentId} onClick={() => {
-          update("documentRules", [...draft.documentRules, { documentTypeId: Number(documentId), enforcement: "WARN" }]);
+          update("documentRules", [...draft.documentRules, { documentTypeId: Number(documentId), enforcement: "BLOCK" }]);
           setDocumentId("");
         }}>Add</Button>
       </div>

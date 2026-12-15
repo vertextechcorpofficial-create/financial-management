@@ -1,5 +1,5 @@
-import { bulkVerifyEnrollments } from "@/modules/financial-management/government-loans/server/loan-verification";
-import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/server/request-response";
+import { bulkVerifyEnrollments } from "@/modules/financial-management/government-loans/loan-approval/server/loan-verification";
+import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/loan-approval/server/request-response";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

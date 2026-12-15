@@ -1,22 +1,40 @@
 "use client";
 
-import React from "react";
-import { Loader2 } from "lucide-react";
+import React, { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useApprovals } from "./hooks/useApprovals";
 import ApprovalsKPICards from "./components/ApprovalsKPICards";
 import WaitingApprovalsTable from "./components/WaitingApprovalsTable";
 import RecentlyDecidedTable from "./components/RecentlyDecidedTable";
+import ApprovalDetailModal from "./components/ApprovalDetailModal";
+import type { ApprovalEventItem } from "./types";
 
 export default function ApprovalsModule() {
   const { data, isLoading, error, processingId, handleApprove, handleReject, refresh } =
     useApprovals();
+  const [selectedItem, setSelectedItem] = useState<ApprovalEventItem | null>(null);
 
   if (isLoading) {
     return (
-      <div className="flex flex-col items-center justify-center p-20 space-y-3">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" />
-        <p className="text-xs text-muted-foreground">Loading approvals...</p>
+      <div className="p-6 md:p-8 space-y-6 max-w-[1400px] mx-auto min-h-screen">
+        <div className="space-y-2">
+          <Skeleton className="h-9 w-44" />
+          <Skeleton className="h-3.5 w-96" />
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="bg-card border rounded-xl p-4 space-y-3 shadow-2xs">
+              <Skeleton className="h-3 w-28" />
+              <Skeleton className="h-7 w-28" />
+            </div>
+          ))}
+        </div>
+        <div className="bg-card border rounded-xl p-5 space-y-3 shadow-2xs">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-10 w-full rounded-md" />
+          ))}
+        </div>
       </div>
     );
   }
@@ -54,13 +72,31 @@ export default function ApprovalsModule() {
       {/* Waiting for approval table */}
       <WaitingApprovalsTable
         items={data.waitingApprovals}
+        currentUserId={data.currentUserId}
+        onSelectItem={setSelectedItem}
         onApprove={handleApprove}
         onReject={handleReject}
         processingId={processingId}
       />
 
       {/* Recently decided table */}
-      <RecentlyDecidedTable items={data.recentlyDecided} />
+      <RecentlyDecidedTable
+        items={data.recentlyDecided}
+        onSelectItem={setSelectedItem}
+      />
+
+      {/* In-context Approval Entry Details Modal */}
+      <ApprovalDetailModal
+        item={selectedItem}
+        open={selectedItem !== null}
+        onOpenChange={(open) => {
+          if (!open) setSelectedItem(null);
+        }}
+        currentUserId={data.currentUserId}
+        processingId={processingId}
+        onApprove={handleApprove}
+        onReject={handleReject}
+      />
 
       {/* Footnote note */}
       <p className="text-[11px] text-muted-foreground">

@@ -1,4 +1,4 @@
-import { getPolicyVersions } from "@/modules/financial-management/cooperative/server/policies";
+import { getPolicyVersions } from "@/modules/financial-management/cooperative/policies/server/policies";
 import { withPolicies } from "../_response";
 
 export const runtime = "nodejs";

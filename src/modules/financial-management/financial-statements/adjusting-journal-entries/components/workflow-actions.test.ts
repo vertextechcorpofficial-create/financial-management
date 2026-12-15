@@ -67,9 +67,10 @@ test("authorized users may post their own entries regardless of historical appro
   assert.equal(isEntryPoster(entry("Submitted", { entryOrigin: "SYSTEM" }), 27), false);
 });
 
-test("Submitted entries expose no Creation actions while Posting retains review actions", () => {
+test("Submitted entries expose withdraw only to their creator in Creation while Posting retains review actions", () => {
   const submitted = entry("Submitted");
-  for (const userId of [24, 25, 26, 27, undefined]) {
+  assert.deepEqual(actionsForPresentation(submitted, 24, true), ["withdraw"]);
+  for (const userId of [25, 26, 27, undefined]) {
     assert.deepEqual(actionsForPresentation(submitted, userId, true), []);
   }
   assert.deepEqual(actionsForPresentation(submitted, 24, false), ["post", "reject", "reject-final"]);
@@ -97,6 +98,18 @@ test("Submitted adjustments and reversals show only View in Creation on desktop 
     assert.ok(posting.includes(">Post</button>"));
     assert.equal(posting.includes("Approve selected"), false);
   }
+});
+
+test("creator sees Withdraw for own Submitted entry in Creation, non-creator does not", () => {
+  const base = { entries: [entry("Submitted")], loading: false, readOnly: false,
+    onView: () => {}, onAction: () => {}, onReverse: () => {} };
+  // Withdraw is a secondary action: it renders as a DropdownMenuItem that only
+  // mounts when the menu opens, so static markup exposes the "More actions"
+  // trigger for the creator and no trigger at all for a non-creator.
+  const creatorView = renderToStaticMarkup(createElement(AdjustingEntriesTable, { ...base, presentation: "creation", userId: 24 }));
+  assert.ok(creatorView.includes("More actions for AJE-00007"));
+  const otherView = renderToStaticMarkup(createElement(AdjustingEntriesTable, { ...base, presentation: "creation", userId: 27 }));
+  assert.equal(otherView.includes("More actions"), false);
 });
 
 test("all tables show lifecycle actors and times", () => {

@@ -1,4 +1,4 @@
-import { loanEnrollmentChoices, previewLoanEnrollment } from "@/modules/financial-management/cooperative/server/loan-enrollment";
+import { loanEnrollmentChoices, previewLoanEnrollment } from "@/modules/financial-management/cooperative/loans/server/loan-enrollment";
 import { withLoans } from "../_response";
 
 export const runtime = "nodejs";

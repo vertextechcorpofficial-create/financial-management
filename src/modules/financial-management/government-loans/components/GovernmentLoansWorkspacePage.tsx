@@ -4,8 +4,8 @@ import {
 } from "@/components/ui/breadcrumb";
 import { Separator } from "@/components/ui/separator";
 import { SidebarTrigger } from "@/components/ui/sidebar";
-import { requireGovernmentLoansPage } from "../server/page-access";
-import { readDeclaredTransferEmployee } from "../server/onboarding-exits";
+import { requireGovernmentLoansPage } from "@/modules/financial-management/government-loans/server/page-access";
+import { readDeclaredTransferEmployee } from "../loans/server/onboarding-exits";
 import {
   GOVERNMENT_LOANS_TABS,
   GOVERNMENT_LOANS_WORKSPACES,

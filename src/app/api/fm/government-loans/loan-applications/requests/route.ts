@@ -1,4 +1,4 @@
-import { listLoanRequests, saveLoanRequest } from "@/modules/financial-management/government-loans/server/loan-requests";
+import { listLoanRequests, saveLoanRequest } from "@/modules/financial-management/government-loans/loan-applications/server/loan-requests";
 import { withRequestAccess } from "./_response";
 
 export const runtime = "nodejs";

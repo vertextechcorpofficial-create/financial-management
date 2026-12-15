@@ -6,11 +6,11 @@ import { Plus } from "lucide-react";
 
 export type EntryOption = { id: string; label: string; description?: string; disabled?: boolean };
 
-export function EntryLauncher({ options, onSelect, disabled = false, disabledReason }: {
-  options: readonly EntryOption[]; onSelect: (id: string) => void; disabled?: boolean; disabledReason?: string;
+export function EntryLauncher({ options, onSelect, disabled = false, disabledReason, className }: {
+  options: readonly EntryOption[]; onSelect: (id: string) => void; disabled?: boolean; disabledReason?: string; className?: string;
 }) {
   const [open, setOpen] = useState(false);
-  return <div className="space-y-3">
+  return <div className={`space-y-3 ${className ?? ""}`}>
     <Button type="button" disabled={disabled || !options.length} title={disabledReason} aria-expanded={open} onClick={() => setOpen(!open)}><Plus aria-hidden="true" /> New entry</Button>
     {disabled && disabledReason && <p className="text-sm text-muted-foreground">{disabledReason}</p>}
     {open && <section aria-label="Choose new entry" className="rounded-lg border bg-card p-3">

@@ -26,12 +26,13 @@ import type { BankCheck } from "../types";
 
 export type CheckAction = "RELEASE" | "DEPOSIT" | "CLEAR" | "RETURN" | "CANCEL" | "REPLACE" | "VIEW";
 
-export type BatchMode = "RELEASE" | "DEPOSIT" | "CLEAR";
+// No batch CLEAR here: manual clearing (single and batch) is hidden because
+// checks clear via Bank Reconciliation matching (see allowedActions below).
+export type BatchMode = "RELEASE" | "DEPOSIT";
 
 const BATCH_BUTTONS: { mode: BatchMode; label: string; done: string }[] = [
   { mode: "RELEASE", label: "Release", done: "released" },
   { mode: "DEPOSIT", label: "Deposit", done: "deposited" },
-  { mode: "CLEAR", label: "Clear", done: "cleared" },
 ];
 
 /**
@@ -54,8 +55,10 @@ export function allowedActions(check: BankCheck): { action: CheckAction; label: 
     actions.push({ action: "CANCEL", label: "Cancel check", destructive: true });
   }
   if (status === "IN_CLEARING") {
-    // Rows 4 and 10.
-    actions.push({ action: "CLEAR", label: "Mark cleared" });
+    // Rows 4 and 10: no per-row "Mark cleared" here — manual clearing (single
+    // and batch) is hidden because checks clear via Bank Reconciliation
+    // matching (see BR matching-writes clearCompletedChecks), so the manual
+    // trigger stays hidden.
     // Rows 5, 6 and 11.
     actions.push({ action: "RETURN", label: "Record return" });
     if (direction === "ISSUED") actions.push({ action: "CANCEL", label: "Cancel check", destructive: true });
@@ -69,16 +72,19 @@ export function allowedActions(check: BankCheck): { action: CheckAction; label: 
   return actions;
 }
 
-/** Spec section 5: a row is tickable only when a batch action can actually run on it. */
+/**
+ * Spec section 5: a row is tickable only when a batch action can actually run on it.
+ * IN_CLEARING rows are not tickable: manual clearing (single and batch) is hidden
+ * because checks clear via Bank Reconciliation matching.
+ */
 export function batchActionFor(check: BankCheck): BatchMode | null {
-  if (check.status === "IN_CLEARING") return "CLEAR";
   if (check.status === "PENDING" && check.direction === "ISSUED") return "RELEASE";
   if (check.status === "RECEIVED" && !check.isPdc) return "DEPOSIT";
   return null;
 }
 
 const NOT_BATCHABLE_TITLE =
-  "Only pending, received and in-clearing checks can be released, deposited or cleared together.";
+  "Only pending and received checks can be released or deposited together.";
 
 const ACTION_MENU_CLASS: Record<CheckAction, string> = {
   VIEW: "",
@@ -141,7 +147,7 @@ export function ChecksTable({
   const allOnPageSelected = pageEligible.length > 0 && pageEligible.every((row) => selected.has(row.id));
   const selectedRows = checks.filter((row) => selected.has(row.id));
   const selectedTotal = selectedRows.reduce((sum, row) => sum + row.amount, 0);
-  const selectedCounts: Record<BatchMode, number> = { RELEASE: 0, DEPOSIT: 0, CLEAR: 0 };
+  const selectedCounts: Record<BatchMode, number> = { RELEASE: 0, DEPOSIT: 0 };
   for (const row of selectedRows) {
     const mode = batchActionFor(row);
     if (mode) selectedCounts[mode] += 1;
@@ -205,7 +211,7 @@ export function ChecksTable({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/30 px-4 py-2.5">
         {selectedRows.length === 0 ? (
           <>
-            <p className="text-sm text-muted-foreground">Tick checks to release, deposit or clear them together.</p>
+            <p className="text-sm text-muted-foreground">Tick checks to release or deposit them together.</p>
             <Button
               type="button"
               variant="outline"
@@ -213,7 +219,7 @@ export function ChecksTable({
               disabled={eligibleRows.length === 0}
               title={
                 eligibleRows.length === 0
-                  ? "No check in the current view can be released, deposited or cleared."
+                  ? "No check in the current view can be released or deposited."
                   : filtered
                     ? "Selects the checks in the current view that a batch action can run on."
                     : undefined
@@ -237,7 +243,7 @@ export function ChecksTable({
                     key={mode}
                     type="button"
                     size="sm"
-                    variant={mode === "CLEAR" ? "default" : "outline"}
+                    variant="outline"
                     disabled={count === 0}
                     title={count === 0 ? `No selected check can be ${done}.` : undefined}
                     onClick={() => onBatchAction(mode)}

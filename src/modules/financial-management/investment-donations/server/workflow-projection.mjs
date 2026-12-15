@@ -28,6 +28,16 @@ function timestamp(value) {
 // original millisecond timestamps remain in the immutable source snapshots.
 const sqlTimestamp = value => timestamp(value).slice(0, 19).replace("T", " ");
 const zoned = value => value instanceof Date || /Z$|[+-]\d{2}:\d{2}$/i.test(String(value ?? ""));
+const emptyReviewEvidence = () => Array.from({ length: 5 }, () => ({ note: "", reference: "" }));
+function reviewEvidence(value) {
+  if (value == null) return emptyReviewEvidence();
+  const parsed = json(value);
+  if (!Array.isArray(parsed) || parsed.length !== 5 || parsed.some(item => !item || typeof item.note !== "string" ||
+      typeof item.reference !== "string" || item.note.trim().length > 500 || item.reference.trim().length > 200)) {
+    throw new Error("Invalid annual review evidence.");
+  }
+  return parsed.map(item => ({ note: item.note.trim(), reference: item.reference.trim() }));
+}
 
 function sourceClockOffset(postings, origins) {
   const offsets = new Set();
@@ -62,7 +72,19 @@ function payload(value) {
   if (!parsed || ["cash", "units", "notes", "snap"].some(key => !parsed[key] || typeof parsed[key] !== "object" || Array.isArray(parsed[key]))) {
     throw new Error("A reconciliation projection has an invalid statement payload.");
   }
-  return clone(parsed);
+  const next = clone(parsed);
+  if (parsed.evidenceFileId !== undefined || parsed.evidenceFile !== undefined) {
+    const file = parsed.evidenceFile;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(parsed.evidenceFileId ?? "")) ||
+        !file || typeof file !== "object" || Array.isArray(file) || file.id !== parsed.evidenceFileId ||
+        typeof file.filename !== "string" || !file.filename.trim() || file.filename.length > 255 ||
+        !["application/pdf", "image/jpeg", "image/png"].includes(file.type) ||
+        !Number.isSafeInteger(file.size) || file.size < 1 || file.size > 1024 * 1024) {
+      throw new Error("A reconciliation projection has an invalid statement attachment.");
+    }
+    next.evidenceFile = { id: file.id, filename: file.filename, type: file.type, size: file.size };
+  }
+  return next;
 }
 function canonicalRow(table, value) {
   const row = clone(value);
@@ -76,14 +98,18 @@ function canonicalRow(table, value) {
       delete row.payload._projection.state_revision;
     }
   }
-  for (const field of ["before_state", "after_state", "checks"]) if (row[field] != null) row[field] = json(row[field]);
+  for (const field of ["before_state", "after_state", "checks", "evidence"]) if (row[field] != null) row[field] = json(row[field]);
+  if (table === "cgl_annual_review_events") {
+    row.evidence = reviewEvidence(row.evidence);
+    row.evidence_fingerprint = row.evidence_fingerprint ?? row.evidenceFingerprint ?? null;
+  }
   for (const field of ["month_start", "fiscal_start"]) if (row[field]) row[field] = date(row[field], field);
   for (const field of ["occurred_at", "signed_at"]) if (row[field]) row[field] = timestamp(row[field]);
   for (const field of ["id", "revision", "actor", "prepared_by", "approved_by"]) if (row[field] != null) row[field] = Number(row[field]);
   const fields = table === "cgl_reconciliations" ? ["month_start", "revision", "prepared_by", "approved_by", "signed_at", "payload"] :
     table === "cgl_reconciliation_events" ? ["id", "month_start", "actor", "revision", "action", "before_state", "after_state", "occurred_at"] :
       table === "cgl_period_events" ? ["id", "month_start", "actor", "action", "entry_id", "source_entry_id", "reason", "occurred_at"] :
-        ["id", "fiscal_start", "revision", "actor", "prepared_by", "action", "checks", "reason", "occurred_at"];
+       ["id", "fiscal_start", "revision", "actor", "prepared_by", "action", "checks", "evidence", "evidence_fingerprint", "reason", "occurred_at"];
   return Object.fromEntries(fields.map(field => [field, row[field] ?? null]));
 }
 
@@ -153,8 +179,11 @@ export function buildWorkflowProjection(postings, existing = {}, { origins = pos
       issue("annual-review-history", `${event.fiscal_start}:${event.revision}`, event, origin);
       return null;
     }
+    const evidence = reviewEvidence(event.evidence);
+    const evidenceFingerprint = event.evidenceFingerprint ?? event.evidence_fingerprint ?? null;
     return { fiscal_start: periodDate(event.fiscal_start), revision: positive(event.revision, "event revision"), actor: positive(event.actor, "actor"),
-      prepared_by: positive(event.prepared_by, "preparer"), action: event.action, checks, reason: event.reason ?? null, occurred_at: sqlTimestamp(when) };
+      prepared_by: positive(event.prepared_by, "preparer"), action: event.action, checks, evidence, evidence_fingerprint: evidenceFingerprint,
+      reason: event.reason ?? null, occurred_at: sqlTimestamp(when) };
   });
   let legacySignedMonths = 0;
   const reconRows = Array.isArray(latestState.recons) ? latestState.recons : [];

@@ -1,5 +1,5 @@
-import { cancelLoanRequest, requestId } from "@/modules/financial-management/government-loans/server/loan-requests";
-import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/server/request-response";
+import { cancelLoanRequest, requestId } from "@/modules/financial-management/government-loans/my-loans/server/loan-requests";
+import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/my-loans/server/request-response";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

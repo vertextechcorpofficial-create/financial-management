@@ -1,7 +1,7 @@
-import { clearanceDocumentScope } from "@/modules/financial-management/cooperative/server/clearance-documents";
+import { clearanceDocumentScope } from "@/modules/financial-management/cooperative/exit-clearance/server/clearance-documents";
 import {
   discardCooperativeDocumentParts, listCooperativeDocuments, stageCooperativeDocumentPart, uploadCooperativeDocuments,
-} from "@/modules/financial-management/cooperative/server/documents";
+} from "@/modules/financial-management/cooperative/shared/documents/server/documents";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

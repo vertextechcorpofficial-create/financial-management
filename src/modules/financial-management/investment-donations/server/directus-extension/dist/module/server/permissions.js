@@ -1,4 +1,6 @@
 export function workspaceRole(access, workspace, config = process.env.CGL_WORKSPACE_ROLES) {
+    if (!access)
+        return "none";
     const siblingGrant = (keys) => access?.workspaces.some(key => keys.includes(key)) ?? false;
     const hasModuleAccess = access?.workspaces.includes(workspace) ||
         (workspace === "annual-review-preparer" && siblingGrant(["annual-review-approver"])) ||

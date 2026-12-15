@@ -1,6 +1,6 @@
-import { getLoanReversalPreview, reverseLoanPayment } from "@/modules/financial-management/cooperative/server/loan-payments";
-import { LoanError } from "@/modules/financial-management/cooperative/server/loans";
-import { remittanceLinks } from "@/modules/financial-management/cooperative/server/payroll-remittance-store";
+import { getLoanReversalPreview, reverseLoanPayment } from "../../../../../../../../modules/financial-management/cooperative/transactions/loans/server/loan-payments";
+import { LoanError } from "../../../../../../../../modules/financial-management/cooperative/transactions/loans/server/loans";
+import { remittanceLinks } from "@/modules/financial-management/cooperative/transactions/server/payroll-remittance-store";
 import { withLoans } from "../../../../loans/_response";
 
 export const runtime = "nodejs";

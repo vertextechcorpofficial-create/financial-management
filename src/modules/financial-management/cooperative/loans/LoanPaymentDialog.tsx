@@ -8,13 +8,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { ConsoleDialog, Kv, Panel } from "../console/components/ui";
-import { MetricCard } from "../members/components";
-import { fieldErrorsFrom, MemberApiError, memberFetch, newRequestKey } from "../members/client";
-import { date, peso } from "../members/format";
-import type { PayableLoans } from "../server/loan-payment-register";
-import type { LoanPaymentPreview, LoanPaymentResult, LoanPaymentSummary } from "../server/loan-payments";
-import { PayrollRunSelect } from "../transactions/PayrollRunSelect";
+import { ConsoleDialog, Kv, Panel } from "./components/ui";
+import { MetricCard } from "./components/index";
+import { fieldErrorsFrom, MemberApiError, memberFetch, newRequestKey } from "../shared/client";
+import { date, peso } from "../shared/format";
+import type { PayableLoans } from "./server/loan-payment-register";
+import type { LoanPaymentPreview, LoanPaymentResult, LoanPaymentSummary } from "./server/loan-payments";
+import { PayrollRunSelect } from "./transactions/PayrollRunSelect";
 
 export function LoanPaymentDialog({ endpoint, loanId, onClose, onPosted }: {
   endpoint: string;

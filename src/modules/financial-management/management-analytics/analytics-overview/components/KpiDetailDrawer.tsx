@@ -66,7 +66,7 @@ interface DriversPayload {
     companyName?: string;
     code: string;
     label: string;
-    sharePct: number;
+    sharePct: number | null;
     impactValue: number | null;
     recordCount?: number;
   }>;
@@ -385,14 +385,14 @@ export function KpiDetailDrawer({
                             ) : null}
                           </span>
                           <span className="font-mono tabular-nums text-muted-foreground">
-                            {formatNumber(d.sharePct, 1)}%
+                            {d.sharePct != null ? `${formatNumber(d.sharePct, 1)}%` : "—"}
                             {d.recordCount !== undefined ? ` · ${d.recordCount} rec` : ""}
                           </span>
                         </div>
                         <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
                           <div
                             className="h-full rounded-full bg-teal-700 dark:bg-teal-400"
-                            style={{ width: `${Math.min(100, Math.max(4, d.sharePct))}%` }}
+                            style={{ width: `${Math.min(100, Math.max(4, d.sharePct ?? 0))}%` }}
                           />
                         </div>
                       </div>
@@ -548,8 +548,8 @@ export function KpiDetailDrawer({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border/50">
-                        {transactions.data.rows.slice(0, 8).map((tx) => (
-                          <tr key={`${tx.companyCode ?? ""}-${tx.recordId}`}>
+                        {transactions.data.rows.slice(0, 8).map((tx, idx) => (
+                          <tr key={`${tx.companyCode ?? ""}-${tx.recordId}-${idx}`}>
                             <td className="py-2 pr-2 font-mono text-[11px]">
                               <span>{tx.recordId}</span>
                               {tx.companyCode ? (

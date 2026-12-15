@@ -1,5 +1,5 @@
-import { getLoanRegister } from "@/modules/financial-management/cooperative/server/loans";
-import { saveLoanEnrollment } from "@/modules/financial-management/cooperative/server/loan-enrollment-save";
+import { getLoanRegister } from "@/modules/financial-management/cooperative/loans/server/loans";
+import { saveLoanEnrollment } from "@/modules/financial-management/cooperative/loans/server/loan-enrollment-save";
 import { withLoans } from "./_response";
 
 export const runtime = "nodejs";

@@ -7,6 +7,8 @@ import {
   fetchItems,
   fetchUsers,
   fetchConditions,
+  fetchDepreciationMethods,
+  fetchRegistrationLookups,
   updateAsset,
   fetchGeneralSetting,
   generateAssetTag,
@@ -36,6 +38,12 @@ export async function GET(req: Request) {
         break;
       case "conditions":
         data = await fetchConditions();
+        break;
+      case "depreciation_methods":
+        data = await fetchDepreciationMethods();
+        break;
+      case "lookups":
+        data = await fetchRegistrationLookups();
         break;
       case "items":
         data = await fetchItems();

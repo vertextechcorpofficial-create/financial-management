@@ -1,4 +1,4 @@
-import { createAgency, listAgencies } from "@/modules/financial-management/government-loans/server/agencies";
+import { createAgency, listAgencies } from "@/modules/financial-management/government-loans/remittances/server/agencies";
 import { withAgencyAccess } from "./_response";
 
 export const runtime = "nodejs";

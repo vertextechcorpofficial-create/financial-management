@@ -1,7 +1,7 @@
-import DividendsModule from "@/modules/financial-management/cooperative/console/dividends/DividendsModule";
+import DividendsModule from "@/modules/financial-management/cooperative/year-end-dividends/DividendsModule";
 import { CooperativePageHeader } from "@/modules/financial-management/cooperative/components/CooperativePageHeader";
 import { requireCooperativePage } from "@/modules/financial-management/cooperative/server/page-access";
-import { todayManila } from "@/modules/financial-management/cooperative/server/member-read";
+import { todayManila } from "../../../../../modules/financial-management/cooperative/year-end-dividends/members/server/member-read";
 
 export default async function CooperativeYearEndDividendsPage() {
   const { actorName, actorEmail } = await requireCooperativePage("year-end-dividends");

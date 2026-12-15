@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { ConsoleDialog, Kv, Panel, StatusChip } from "../../console/components/ui";
+import { ConsoleDialog, Kv, Panel, StatusChip } from "./ui";
 import { policiesApi, policyRequest } from "../policy-client";
 import { policyVersionDate } from "../policy-labels";
 import type { PolicySnapshot, PolicyVersionDetail, PolicyVersionSummary } from "../policy-types";

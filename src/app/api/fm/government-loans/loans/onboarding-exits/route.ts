@@ -1,5 +1,5 @@
-import { listOnboardingExits, recordOnboardingExit } from "@/modules/financial-management/government-loans/server/onboarding-exits";
-import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/server/request-response";
+import { listOnboardingExits, recordOnboardingExit } from "@/modules/financial-management/government-loans/loans/server/onboarding-exits";
+import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/loans/server/request-response";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export function GET(request: Request) {

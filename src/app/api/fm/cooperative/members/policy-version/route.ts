@@ -1,4 +1,4 @@
-import { assignMemberPolicyVersions } from "@/modules/financial-management/cooperative/server/member-policy";
+import { assignMemberPolicyVersions } from "@/modules/financial-management/cooperative/members/server/member-policy";
 import { withMembers } from "../_response";
 
 export const runtime = "nodejs";

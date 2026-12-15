@@ -81,7 +81,20 @@ export type IssueCheckPayload = {
   remarks: string | null;
   /** P44: AP-CTL or NTP-CTL. */
   controlKey: "AP_CONTROL" | "NTP_CONTROL";
+  /** Prefilled from the series and editable; absent lets the server allocate. */
+  checkNo?: string | null;
 };
+
+export type NextCheckNo = { checkNo: string; series: string | null };
+
+/** The leaf the issue form should show, read without consuming it. Null when no series has a free number. */
+export async function fetchNextCheckNo(accountId: number): Promise<NextCheckNo | null> {
+  const response = await fetch(
+    `/api/fm/treasury/bank-management-v2/check-clearing-management/next-check-no?bankAccountId=${accountId}`,
+    { cache: "no-store" },
+  );
+  return unwrap<NextCheckNo | null>(response);
+}
 
 export type ReceiveCheckPayload = {
   bankAccountId: number;
@@ -199,4 +212,32 @@ export async function createCheckbook(payload: {
   seriesEnd: string;
 }): Promise<{ series: CheckbookSeries }> {
   return postJson("/api/fm/treasury/bank-management-v2/check-clearing-management/checkbooks", payload);
+}
+export type PartyOption = { id: number; label: string; description: string | null };
+
+/** Supplier (payee) or customer (payor) options, narrowed by what the operator types. */
+export async function fetchParties(kind: "supplier" | "customer", query: string): Promise<PartyOption[]> {
+  const data = await unwrap<{ parties: PartyOption[] }>(
+    await fetch(
+      `/api/fm/treasury/bank-management-v2/check-clearing-management/parties?kind=${kind}${query.trim() ? `&q=${encodeURIComponent(query.trim())}` : ""}`,
+      { cache: "no-store" },
+    ),
+  );
+  return data.parties;
+}
+
+export async function createParty(payload: {
+  kind: "supplier" | "customer";
+  name: string;
+  code?: string;
+  storeName?: string;
+}): Promise<PartyOption> {
+  const data = await unwrap<{ party: PartyOption }>(
+    await fetch("/api/fm/treasury/bank-management-v2/check-clearing-management/parties", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  );
+  return data.party;
 }

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { referenceResponse, requireWorkspace } from "@/app/api/fm/treasury/bank-reconciliation/_references";
-import { buildTransactionTemplate } from "@/modules/financial-management/treasury/bank-reconciliation/services/transactionExcel";
-import { IMPORT_LAYOUTS, type TransactionSide } from "@/modules/financial-management/treasury/bank-reconciliation/transaction-types";
+import { buildTransactionTemplate } from "@/modules/financial-management/treasury/bank-reconciliation/reconcile/services/transactionExcel";
+import { IMPORT_LAYOUTS, type TransactionSide } from "@/modules/financial-management/treasury/bank-reconciliation/reconcile/transaction-types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

@@ -1,6 +1,6 @@
-import { readOwnLoan } from "@/modules/financial-management/government-loans/server/loan-reports";
-import { parseInput, positiveId } from "@/modules/financial-management/government-loans/server/request-input";
-import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/server/request-response";
+import { readOwnLoan } from "@/modules/financial-management/government-loans/my-loans/server/loan-reports";
+import { parseInput, positiveId } from "@/modules/financial-management/government-loans/my-loans/server/request-input";
+import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/my-loans/server/request-response";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

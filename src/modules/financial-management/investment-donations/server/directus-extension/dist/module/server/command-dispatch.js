@@ -7,9 +7,11 @@ export { InvalidCommand };
 export class CommandValidationError extends Error {
 }
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const reviewEvidence = z.object({ note: z.string().trim().max(500), reference: z.string().trim().max(200), snapshot: z.string().trim().max(1000).optional() }).strict();
 const annualReview = z.object({ fiscalStart: z.string(), revision: z.number().int().nonnegative(),
-    checks: z.array(z.boolean()).length(5).optional(), reason: z.string().trim().max(500).optional(),
-    type: z.enum(["draft", "sign", "reopen"]) });
+    checks: z.array(z.boolean()).length(5).optional(),
+    evidence: z.array(reviewEvidence).length(5).optional().default(Array.from({ length: 5 }, () => ({ note: "", reference: "" }))),
+    reason: z.string().trim().max(500).optional(), type: z.enum(["draft", "sign", "reopen"]) }).refine(value => value.type !== "reopen" || Boolean(value.reason?.trim()), { path: ["reason"], message: "A reopen reason is required." });
 const donationDocument = z.object({ id: z.string().min(1).max(64), journalNo: z.number().int().positive().optional(), reference: z.string().trim().min(1).max(200),
     status: z.enum(["reference-only", "filed-manually"]).optional(), filedOn: date.optional(),
     receiptReference: z.string().trim().min(1).max(200).optional(), evidenceReference: z.string().trim().min(1).max(200).optional(),
@@ -18,7 +20,8 @@ const donationDocument = z.object({ id: z.string().min(1).max(64), journalNo: z.
 const period = z.object({ month: z.string().regex(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/),
     type: z.enum(["accrue", "close", "reopen"]), reason: z.string().trim().max(500).optional() });
 const statement = z.object({ cash: z.record(z.string().max(100), z.number().finite().nullable()),
-    units: z.record(z.string().max(100), z.number().finite().nullable()), notes: z.record(z.string().max(100), z.string().max(500)) });
+    units: z.record(z.string().max(100), z.number().finite().nullable()), notes: z.record(z.string().max(100), z.string().max(500)),
+    adjustments: z.record(z.string().max(100), z.string().max(200)).default({}), evidenceFileId: z.string().uuid().optional() });
 const reconciliation = z.object({ month: z.string().regex(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/), revision: z.number().int().nonnegative(),
     type: z.enum(["draft", "sign", "reopen"]), statement: statement.optional(), reason: z.string().trim().min(1).max(500).optional() });
 const trade = z.object({ type: z.enum(["buy", "sell"]), date, sym: z.string().min(1).max(64),
@@ -32,7 +35,7 @@ const gift = trade.omit({ type: true, acctType: true, fees: true, account: true 
     type: z.literal("gift"), target: z.string().min(1).max(64), valuation: z.string().trim().min(1).max(200)
 });
 const giving = z.discriminatedUnion("type", [gift, z.object({ type: z.literal("grant"), date, fund: z.string().min(1).max(64),
-        recipient: z.string().min(1).max(64), amount: z.number().positive().max(1e12) })]);
+        recipient: z.string().min(1).max(64), amount: z.number().positive().max(1e12), memo: z.string().trim().max(500).optional() })]);
 const certificate = z.object({ date, target: z.string().min(1).max(64), certNo: z.string().trim().regex(/^[A-Za-z0-9-]{1,40}$/) });
 const subscription = z.object({ date, holderId: z.string().min(1).max(64), shares: z.number().int().positive(),
     price: z.number().positive(), paid: z.number().nonnegative(), account: z.enum(["1000", "1010", "1020"]),
@@ -53,12 +56,16 @@ const capital = z.discriminatedUnion("type", [
 ]);
 const cash = z.object({ type: z.enum(["transfer", "fee", "interest", "dividend", "taxpay", "expaccrue", "exppay", "accrueDividend", "accrueInterest", "collectIncome", "cashDonation", "subcollect", "borrow", "repay", "contribution"]), date,
     amount: z.number().positive().max(1e12), account: z.enum(["1000", "1010", "1020"]), target: z.string().max(100).optional(), memo: z.string().max(250), payDate: date.optional(),
+    receipt: z.object({ cert: z.boolean(), f1800: z.boolean() }).strict().optional(), documentReference: z.string().trim().max(200).optional(),
     name: z.string().trim().max(120).optional(), rate: z.number().min(0).max(100).optional(),
     source: z.enum(["deposit", "advance", "opening", "Deposit for future stock subscription", "Advance from stockholder", "Opening balance"]).optional(),
     secCriteriaMet: z.boolean().optional(), confirmCriteria: z.boolean().optional(), secApplicationRef: z.string().trim().max(200).optional(),
     requestedShares: z.number().int().positive().max(1e12).optional(), proceeds: z.enum(["existing", "cash"]).optional(), scheduled: z.boolean().optional(),
     fwtRate: z.number().min(0).max(100).optional(), sym: z.string().max(64).optional(),
-    principal: z.number().nonnegative().max(1e12).optional(), interest: z.number().nonnegative().max(1e12).optional() });
+    principal: z.number().nonnegative().max(1e12).optional(), interest: z.number().nonnegative().max(1e12).optional(),
+    paymentChannel: z.string().trim().min(1).max(100).optional(), transactionReference: z.string().trim().min(1).max(200).optional(),
+    evidenceFileId: z.string().uuid().optional() }).refine(value => value.type !== "taxpay" ||
+    Boolean(value.paymentChannel && value.transactionReference && value.evidenceFileId), "Record BIR Tax Payment requires a payment channel, transaction reference and uploaded payment evidence.");
 // Directus journal rows use the persisted UUID plus the `:entry` discriminator
 // in some deployments; both forms identify the same immutable source row.
 const reversal = z.object({ id: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?::entry)?$/i), date, reason: z.string().trim().min(1).max(200) });
@@ -82,8 +89,10 @@ function parse(schema, input, message) {
 }
 /** Validate and authorize on every request, before looking up an idempotent response. */
 export function prepareLedgerCommand(operation, input, access) {
-    const raw = input && typeof input === "object" && !Array.isArray(input)
-        ? Object.fromEntries(Object.entries(input).filter(([key]) => key !== "actor")) : input;
+    if (input && typeof input === "object" && ["actor", "commandId", "expectedRevision", "paymentEvidence", "evidenceFile"].some(key => Object.hasOwn(input, key))) {
+        throw new CommandValidationError("Ledger identity and verification metadata are resolved by the server.");
+    }
+    const raw = input;
     let payload;
     let requiredWorkspace;
     let requiredRole = "prepare";

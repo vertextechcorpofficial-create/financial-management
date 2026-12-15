@@ -1,4 +1,4 @@
-import { listLoanPaymentJournal, listPayableLoans } from "@/modules/financial-management/cooperative/server/loan-payment-register";
+import { listLoanPaymentJournal, listPayableLoans } from "../../../../../../modules/financial-management/cooperative/transactions/loans/server/loan-payment-register";
 import { withLoans } from "../../loans/_response";
 
 export const runtime = "nodejs";

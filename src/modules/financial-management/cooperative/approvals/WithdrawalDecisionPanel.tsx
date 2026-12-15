@@ -8,10 +8,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { Kv, Panel } from "../console/components/ui";
-import { fieldErrorsFrom, MemberApiError, memberFetch, newRequestKey } from "../members/client";
-import { peso } from "../members/format";
-import type { WithdrawalDecision, WithdrawalDetail } from "../server/withdrawals";
+import { Kv, Panel } from "./components/ui";
+import { fieldErrorsFrom, MemberApiError, memberFetch, newRequestKey } from "../shared/client";
+import { peso } from "../shared/format";
+import type { WithdrawalDecision, WithdrawalDetail } from "./transactions/withdrawals/server/withdrawals";
 
 type Request = WithdrawalDetail["request"];
 type Review = Extract<NonNullable<WithdrawalDetail["review"]>, { fingerprint: string }>;

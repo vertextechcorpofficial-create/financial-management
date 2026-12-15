@@ -229,10 +229,24 @@ export const columns: ColumnDef<AssetTableData>[] = [
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
-              onClick={() => meta?.onDeactivate?.(asset)}
-              className="text-destructive focus:text-destructive"
+              disabled={asset.record_status !== "active" || Boolean(asset.is_disposed)}
+              onClick={() => {
+                if (asset.record_status === "active" && !asset.is_disposed) {
+                  meta?.onDeactivate?.(asset);
+                }
+              }}
+              className={
+                asset.record_status !== "active" || asset.is_disposed
+                  ? "text-muted-foreground opacity-60 cursor-not-allowed"
+                  : "text-destructive focus:text-destructive"
+              }
             >
-              <Ban className="mr-2 h-4 w-4" /> Deactivate
+              <Ban className="mr-2 h-4 w-4" />{" "}
+              {asset.is_disposed
+                ? "Disposed"
+                : asset.record_status !== "active"
+                ? "Deactivated"
+                : "Deactivate"}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

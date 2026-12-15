@@ -1,5 +1,6 @@
 import { balance, centavos, validateLines, type Entry, type Line } from "./ledger";
 import { assertFutureBalances } from "./financial-engine.mjs";
+import { rateEffectiveOn, type RatePolicy } from "./rates";
 
 export type CashAction = "transfer" | "fee" | "interest" | "taxpay" | "expaccrue" | "exppay" |
   "accrueDividend" | "accrueInterest" | "collectIncome" | "subcollect" | "dividend" | "contribution";
@@ -10,7 +11,7 @@ const cash = ["1000", "1010", "1020"];
 
 export function buildCashEntry(
   entries: readonly Entry[], closed: readonly string[], command: CashCommand,
-  id: string, interestRate: number, dividendRate = 0,
+  id: string, interestRate: number | RatePolicy, dividendRate = 0,
 ): Entry {
   const { account, target, type, date, memo } = command;
   const day = new Date(`${date}T00:00:00Z`);
@@ -29,6 +30,10 @@ export function buildCashEntry(
     if (dr || cr) lines.push({ acct, dr, cr, tag });
   };
   const data: Record<string, unknown> = { cashCommand: type };
+  const policy = typeof interestRate === "object" ? interestRate : undefined;
+  const defaultInterestRate = typeof interestRate === "number" ? interestRate : 20;
+  const effectiveInterestRate = () => policy ? rateEffectiveOn(policy, "intFwt", date) : defaultInterestRate;
+  const effectiveDividendRate = () => policy ? rateEffectiveOn(policy, "divFwt", date) : dividendRate;
   switch (type) {
     case "contribution": {
       const source = ({ deposit: "Deposit for future stock subscription", advance: "Advance from stockholder", opening: "Opening balance" })[command.source ?? ""] ?? command.source;
@@ -57,11 +62,11 @@ export function buildCashEntry(
       break;
     case "dividend":
     case "interest": {
-      const rate = command.fwtRate ?? (type === "interest" ? interestRate : dividendRate);
+      const rate = command.fwtRate ?? (type === "interest" ? effectiveInterestRate() : effectiveDividendRate());
       if (!Number.isFinite(rate) || rate < 0 || rate > 100) throw new Error("Enter a withholding rate between zero and 100.");
       const tax = centavos(amount * rate / 100);
       Object.assign(data, { kind: type === "interest" ? "Interest" : "Dividend", gross: amount, fwt: tax / 100,
-        net: (centavos(amount) - tax) / 100, rate, sym: command.sym ?? "", recId: "" });
+        net: (centavos(amount) - tax) / 100, rate, rateEffectiveDate: date, sym: command.sym ?? "", recId: "" });
       add(account, (centavos(amount) - tax) / 100, 0);
       add("5300", tax / 100, 0, command.sym ?? "");
       add(type === "interest" ? "4010" : "4000", 0, amount, command.sym ?? "");
@@ -91,12 +96,12 @@ export function buildCashEntry(
       if (!line || !target || amount > balance(entries, line.acct, target, date)) {
         throw new Error("Payment exceeds the outstanding income receivable.");
       }
-      const rate = command.fwtRate ?? (line.acct === "1210" ? interestRate : dividendRate);
+      const rate = command.fwtRate ?? (line.acct === "1210" ? effectiveInterestRate() : effectiveDividendRate());
       if (!Number.isFinite(rate) || rate < 0 || rate > 100) throw new Error("Invalid withholding policy.");
       const withheld = centavos(amount * rate / 100);
       const sym = typeof receivable?.data.sym === "string" ? receivable.data.sym : "";
       Object.assign(data, { recId: target, kind: line.acct === "1210" ? "Interest" : "Dividend", gross: amount, fwt: withheld / 100,
-        net: (centavos(amount) - withheld) / 100, rate, sym });
+        net: (centavos(amount) - withheld) / 100, rate, rateEffectiveDate: date, sym });
       add(account, (centavos(amount) - withheld) / 100, 0);
       add("5300", withheld / 100, 0, sym);
       add(line.acct, 0, amount, target);

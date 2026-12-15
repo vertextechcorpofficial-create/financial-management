@@ -270,19 +270,66 @@ export async function GET(
       }
     }
 
-    // Parse saved resolutions from rawSession.remarks (if JSON)
+    // Parse saved resolutions and transaction_no from rawSession.remarks (if JSON)
     let savedResolutions: Record<string, { resolution?: string; note?: string; transferToDeptId?: number }> = {};
+    let transactionNo = "";
     if (rawSession.remarks) {
       try {
         const parsed = JSON.parse(rawSession.remarks) as {
+          transaction_no?: string;
           resolutions?: Record<string, { resolution?: string; note?: string; transferToDeptId?: number }>;
         };
-        if (parsed && typeof parsed === "object" && parsed.resolutions) {
-          savedResolutions = parsed.resolutions;
+        if (parsed && typeof parsed === "object") {
+          if (parsed.resolutions) {
+            savedResolutions = parsed.resolutions;
+          }
+          if (typeof parsed.transaction_no === "string" && parsed.transaction_no.trim()) {
+            transactionNo = parsed.transaction_no.trim();
+          }
         }
       } catch {
         // plain text remarks
       }
+    }
+
+    if (!transactionNo) {
+      const allSessions = await safeList<DirectusSession>(
+        "/items/asset_count_sessions?fields=id,count_date,started_at,remarks&sort=id&limit=500"
+      );
+      const maxSeqByYear: Record<string, number> = {};
+      const resolvedMap = new Map<number, string>();
+
+      for (const s of allSessions) {
+        if (!s.remarks) continue;
+        try {
+          const parsed = JSON.parse(s.remarks) as { transaction_no?: unknown };
+          if (typeof parsed.transaction_no === "string" && parsed.transaction_no.trim()) {
+            const val = parsed.transaction_no.trim();
+            resolvedMap.set(s.id, val);
+            const m = val.match(/^CNT-(\d{4})-(\d+)$/i);
+            if (m) {
+              maxSeqByYear[m[1]] = Math.max(maxSeqByYear[m[1]] || 0, Number(m[2]));
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      for (const s of allSessions) {
+        if (resolvedMap.has(s.id)) continue;
+        const yrMatch = (s.count_date || s.started_at || "").match(/^(\d{4})/);
+        const yr = yrMatch ? yrMatch[1] : String(new Date().getFullYear());
+        const nextSeq = (maxSeqByYear[yr] || 0) + 1;
+        maxSeqByYear[yr] = nextSeq;
+        resolvedMap.set(s.id, `CNT-${yr}-${String(nextSeq).padStart(4, "0")}`);
+      }
+
+      const fallbackYearMatch = (rawSession.count_date || rawSession.started_at || "").match(/^(\d{4})/);
+      const fallbackYear = fallbackYearMatch ? fallbackYearMatch[1] : String(new Date().getFullYear());
+      transactionNo =
+        resolvedMap.get(rawSession.id) ||
+        `CNT-${fallbackYear}-${String(rawSession.id).padStart(4, "0")}`;
     }
 
     const items: CountItemResult[] = [];
@@ -384,6 +431,7 @@ export async function GET(
 
     const session: CountSession = {
       id: rawSession.id,
+      transaction_no: transactionNo,
       name: rawSession.name,
       count_date: rawSession.count_date ? rawSession.count_date.slice(0, 10) : "",
       method_id: Number(rawSession.method_id || 1),

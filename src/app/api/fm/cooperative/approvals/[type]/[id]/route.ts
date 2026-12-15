@@ -1,4 +1,4 @@
-import { getApprovalDetail } from "@/modules/financial-management/cooperative/server/approvals";
+import { getApprovalDetail } from "@/modules/financial-management/cooperative/approvals/server/approvals";
 import { withApprovals } from "../../_response";
 
 export const runtime = "nodejs";

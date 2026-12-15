@@ -5,9 +5,9 @@ import { AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
-import { ConsoleDialog } from "../console/components/ui";
-import { memberFetch } from "./client";
-import { dateTime } from "./format";
+import { ConsoleDialog } from "./components/ui";
+import { memberFetch } from "../shared/client";
+import { dateTime } from "../shared/format";
 import type { MemberPolicyVersion } from "./types";
 
 export function MemberPolicyDialog({ userIds, currentVersionId, onClose, onAssigned }: {

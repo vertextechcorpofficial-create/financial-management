@@ -11,7 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { date, dateTime, peso } from "@/modules/financial-management/cooperative/members/format";
-import { EmptyState, DetailSkeleton, PersonAvatar, StatusChip } from "../components/ui";
+import { EmptyState, DetailSkeleton, PersonAvatar, StatusChip } from "./components/ui";
 import { disputeLabels, nextDisputeStatus, type DisputeStatus } from "./lifecycle";
 import { loansApi, useLifecycleCommand, useLifecycleRead } from "./lifecycle-client";
 

@@ -273,6 +273,8 @@ export type IssueCheckInput = {
   remarks: string | null;
   /** P44: AP-CTL or NTP-CTL. Absent on legacy callers, which get AP-CTL. */
   controlKey?: string | null;
+  /** What the form suggested, or what the operator typed over it. Absent allocates from the series. */
+  checkNo?: string | null;
 };
 
 export type ReceiveCheckInput = {
@@ -872,21 +874,17 @@ function formatSeriesNo(value: number, width: number): string {
   return String(value).padStart(width, "0");
 }
 
-/** Next unused leaf of the account's active checkbook series. */
-async function allocateCheckNo(accountId: number): Promise<string> {
+/** The next unused leaf of an account's active checkbook series, read without consuming it. */
+type SeriesLeaf = { book: CheckbookRow; candidate: number; width: number };
+
+async function nextLeaf(accountId: number): Promise<SeriesLeaf | null> {
   const { rows: series } = await listItems<CheckbookRow>(CHECKBOOKS, {
     fields: CHECKBOOK_FIELDS,
     filter: { bank_account_id: { _eq: accountId }, is_active: { _eq: true } },
     sort: "series_start",
     limit: 50,
   });
-
-  if (!series.length) {
-    const labels = await accountLabels([accountId]);
-    throw new ConflictError(
-      `No checkbook series with unused leaves is registered for ${labels.get(accountId) ?? "this account"}.`,
-    );
-  }
+  if (!series.length) return null;
 
   const { rows: issued } = await listItems<{ check_no: string | null }>(CHECKS, {
     fields: ["check_no"],
@@ -905,14 +903,74 @@ async function allocateCheckNo(accountId: number): Promise<string> {
     while (candidate <= end && used.has(candidate)) candidate += 1;
     if (candidate > end) continue;
 
-    await updateItem(CHECKBOOKS, book.id, { next_no: formatSeriesNo(candidate + 1, width) });
-    return formatSeriesNo(candidate, width);
+    return { book, candidate, width };
   }
+  return null;
+}
 
+async function seriesRefusal(accountId: number): Promise<ConflictError> {
   const labels = await accountLabels([accountId]);
-  throw new ConflictError(
+  return new ConflictError(
     `No checkbook series with unused leaves is registered for ${labels.get(accountId) ?? "this account"}.`,
   );
+}
+
+/** What the issue form shows before posting: the next leaf, and the series it belongs to. Writes nothing. */
+export async function peekCheckNo(accountId: number): Promise<{ checkNo: string; series: string | null } | null> {
+  const leaf = await nextLeaf(accountId);
+  if (!leaf) return null;
+  const range = [asString(leaf.book.series_start), asString(leaf.book.series_end)].filter(Boolean).join(" – ");
+  return { checkNo: formatSeriesNo(leaf.candidate, leaf.width), series: range || null };
+}
+
+/** Next unused leaf of the account's active checkbook series. */
+async function allocateCheckNo(accountId: number): Promise<string> {
+  const leaf = await nextLeaf(accountId);
+  if (!leaf) throw await seriesRefusal(accountId);
+  await updateItem(CHECKBOOKS, leaf.book.id, { next_no: formatSeriesNo(leaf.candidate + 1, leaf.width) });
+  return formatSeriesNo(leaf.candidate, leaf.width);
+}
+
+/**
+ * A number the operator typed over the suggestion still has to be a leaf of the account's series
+ * and must not already be on the register; the series pointer moves past it when it is ahead.
+ */
+async function acceptGivenCheckNo(accountId: number, raw: string): Promise<string> {
+  const value = raw.trim();
+  const candidate = numericSeriesValue(value);
+  if (!candidate) throw new ValidationError("Enter a check number.", "checkNo");
+
+  const labels = await accountLabels([accountId]);
+  const label = labels.get(accountId) ?? "this account";
+  const { rows: series } = await listItems<CheckbookRow>(CHECKBOOKS, {
+    fields: CHECKBOOK_FIELDS,
+    filter: { bank_account_id: { _eq: accountId }, is_active: { _eq: true } },
+    sort: "series_start",
+    limit: 50,
+  });
+  if (!series.length) {
+    throw new ConflictError(`No checkbook series is registered for ${label}. Add the series before issuing.`);
+  }
+
+  const book = series.find(
+    (row) => candidate >= numericSeriesValue(row.series_start) && candidate <= numericSeriesValue(row.series_end),
+  );
+  if (!book) throw new ConflictError(`Check ${value} is outside the registered series for ${label}.`);
+
+  const { rows: issued } = await listItems<{ check_no: string | null }>(CHECKS, {
+    fields: ["check_no"],
+    filter: { bank_account_id: { _eq: accountId }, direction: { _eq: "ISSUED" } },
+    limit: 1000,
+  });
+  if (issued.some((row) => numericSeriesValue(row.check_no) === candidate)) {
+    throw new ConflictError(`Check ${value} is already on this register.`);
+  }
+
+  const width = asString(book.series_start).replace(/\D/g, "").length || 1;
+  if (candidate >= numericSeriesValue(book.next_no)) {
+    await updateItem(CHECKBOOKS, book.id, { next_no: formatSeriesNo(candidate + 1, width) });
+  }
+  return value;
 }
 
 export async function issueCheck(input: IssueCheckInput, actorId: number | null): Promise<CheckWriteResult> {
@@ -923,7 +981,8 @@ export async function issueCheck(input: IssueCheckInput, actorId: number | null)
   if (!PAYABLE_KEYS.includes(controlKey)) {
     throw new ValidationError("Choose AP-CTL or NTP-CTL as the payable account.", "controlKey");
   }
-  const checkNo = await allocateCheckNo(input.bankAccountId);
+  const typed = input.checkNo?.trim();
+  const checkNo = typed ? await acceptGivenCheckNo(input.bankAccountId, typed) : await allocateCheckNo(input.bankAccountId);
   const account = await accountRef(input.bankAccountId);
   const postDated = input.checkDate > phtToday();
 

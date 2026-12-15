@@ -7,7 +7,8 @@ import { journalCsv } from "../ledger";
 import { financialStatementExport } from "../reporting";
 import { reconciliationLines, reconciliationApprovalError } from "../reconciliation";
 import { parseReconciliations } from "./reconciliation-access";
-import { ledgerAccess } from "./access";
+import { ledgerAccess, readActorNames } from "./access";
+import { readCommittedSnapshot } from "./committed-snapshot";
 import { ledgerDatabase } from "./database";
 import { allows, canExportFullLedger, canManageMaster, canUseDataTools, workspaceRole } from "./permissions";
 import { MasterDataError, masterCommand } from "./master-data.mjs";
@@ -18,7 +19,7 @@ import { backupLedger, dataToolsEnabled, restoreLedger, sampleBackup } from "./d
 import * as actions from "./actions";
 import { combineCsvWorkpapers } from "./export-workpapers.mjs";
 import { checkRemoteLedgerCommandStatus, remoteLedgerBackup } from "./remote-client";
-import { ledgerClient } from "./directus-ledger.mjs";
+import { ledgerClient, ledgerRows } from "./directus-ledger.mjs";
 import { createPosting, getPosting, postingHash } from "./directus-postings.mjs";
 import { prepareLedgerCommand, CommandValidationError } from "./command-dispatch";
 import { applyLedgerCommand, createLedgerState, StateEngineError } from "./state-engine.mjs";
@@ -26,9 +27,44 @@ import { executeLocalLedgerCommand, checkLocalLedgerCommandStatus } from "./loca
 import type { LedgerCommandStatus } from "../client-idempotency";
 import { verifyPaymentEvidence } from "./filing-evidence";
 import { projectCommittedWorkflows } from "./workflow-projection.mjs";
+import { LedgerValidationError } from "../validation-error";
+import type { AuditEvent } from "./registers";
 
 type CommandResult = { ok: false; message: string; state?: "unknown" | "failed" } | { ok: true; number?: number | null; revision?: number; id?: string; projection?: "complete" | "pending"; projectionMessage?: string };
 const failure = (message: string): { ok: false; message: string } => ({ ok: false, message });
+const prePostingFailureMessage = (kind: unknown) => {
+  switch (kind) {
+    case "giving":
+      return "Gift validation failed before posting. Nothing was saved. Check the gift details and try again.";
+    case "trade":
+      return "Trade validation failed before posting. Nothing was saved. Check the date, lots, and available units.";
+    default:
+      return "Validation failed before posting. Nothing was saved. Check the request and try again.";
+  }
+};
+const unconfirmedFailureMessage = (kind: unknown) => {
+  switch (kind) {
+    case "giving":
+      return "Gift status is unknown. Check the pending command and ledger activity before retrying. Do not create a replacement gift.";
+    case "trade":
+      return "Trade status is unknown. Check the pending command and ledger activity before retrying. Do not create a replacement trade.";
+    default:
+      return "Save status is unknown. Check the pending command and ledger activity before retrying.";
+  }
+};
+const knownBusinessFailureMessage = (kind: unknown, error: unknown) => {
+  const raw = error instanceof Error ? error.message : String(error ?? "");
+  const remaining = kind === "giving" && raw.match(/^Only ([\d.]+) units remain in the selected lot for (\d{4}-\d{2}-\d{2})\.$/);
+  if (remaining) return `Only ${remaining[1]} units are available in this lot on ${remaining[2]}. Choose fewer units or another lot.`;
+  if (kind === "reconciliation" && /Invalid reconciliation values\./i.test(raw)) {
+    const keys = [...raw.matchAll(/statement\.notes\.([^:;]+): Too big/gi)].map(match => match[1]);
+    return keys.length
+      ? `Shorten the notes for ${keys.join(", ")}. Each reconciliation note must be 500 characters or fewer.`
+      : "Shorten the reconciliation notes. Each note must be 500 characters or fewer, then save the draft again.";
+  }
+  if (/This month is closed/i.test(raw)) return "The selected date is in a closed month. Choose a date in an open month.";
+  return undefined;
+};
 const operation = z.object({ operation: z.enum(["cash", "reverse", "reconciliation", "period", "donation-document", "trade", "annual-review", "issue-certificate", "giving", "cgt-reconcile", "cgt-filing", "subscribe", "capital", "master", "prices"]), input: z.unknown(), commandId: z.string().uuid().optional(), expectedActor: z.number().int().positive().optional() }).strict();
 
 /** Next Server Actions enforce same-origin transport; actor/permissions are resolved per call. */
@@ -76,6 +112,13 @@ export async function executeLedgerCommand(input: unknown): Promise<CommandResul
       if (["cgt-filing", "donation-document"].includes(request.data.operation) && prepared.payload.status === "filed-manually") {
         prepared.payload.evidenceFile = await verifyPaymentEvidence(String(prepared.payload.evidenceFileId), access.id, "filing");
       }
+      if (request.data.operation === "reconciliation" && prepared.payload.type === "draft") {
+        const statement = prepared.payload.statement as { evidenceFileId?: string } | undefined;
+        if (statement?.evidenceFileId) {
+          prepared.payload.statement = { ...statement,
+            evidenceFile: await verifyPaymentEvidence(statement.evidenceFileId, access.id, "reconciliation") };
+        }
+      }
       const registerSnapshot = current.registers as typeof current.registers & { periods?: unknown; recons?: unknown };
       if (request.data.operation === "reconciliation" && prepared.payload.type === "sign") {
         const saved = parseReconciliations(currentWithPosting.recons ?? registerSnapshot.recons ?? [])
@@ -88,11 +131,26 @@ export async function executeLedgerCommand(input: unknown): Promise<CommandResul
           reconciliationLines(String(prepared.payload.month), current.journal, current.registers.lots)
             .map(line => [line.key, line.current])) };
       }
-      const transition = applyLedgerCommand(createLedgerState({ journal: current.journal, registers: registerSnapshot,
-        periods: currentWithPosting.periods ?? registerSnapshot.periods, recons: currentWithPosting.recons ?? registerSnapshot.recons, auditEvents: currentWithPosting.auditEvents,
-        masterEvents: currentWithPosting.masterEvents, periodEvents: currentWithPosting.periodEvents, reconciliationEvents: currentWithPosting.reconciliationEvents,
-        annualReviewEvents: currentWithPosting.annualReviewEvents }),
-        { operation: request.data.operation, input: prepared.payload, actor: access.id, commandId: request.data.commandId });
+       let auditEvents: AuditEvent[] = (currentWithPosting.auditEvents ?? []) as AuditEvent[];
+       if (request.data.operation === "period" && !process.env.CGL_MYSQL_URL) {
+         const history = await ledgerRows(ledgerClient(), "cgl_postings", "state_revision");
+         const historical = history.flatMap(row => {
+           const snapshot = typeof row.snapshot === "string" ? JSON.parse(row.snapshot) : row.snapshot;
+           return Array.isArray(snapshot?.auditEvents) ? snapshot.auditEvents : [];
+         }) as typeof auditEvents;
+         const seen = new Set(auditEvents.map(event => `${event.id}:${event.action}:${event.entry_id ?? event.entryId ?? ""}`));
+         auditEvents = [...historical, ...auditEvents].filter(event => {
+           const key = `${event.id}:${event.action}:${event.entry_id ?? event.entryId ?? ""}`;
+           if (seen.has(key) && historical.includes(event)) return false;
+           seen.add(key); return true;
+         });
+       }
+       const transition = applyLedgerCommand(createLedgerState({ journal: current.journal, registers: registerSnapshot,
+         periods: currentWithPosting.periods ?? registerSnapshot.periods, recons: currentWithPosting.recons ?? registerSnapshot.recons, auditEvents,
+         masterEvents: currentWithPosting.masterEvents, periodEvents: currentWithPosting.periodEvents, reconciliationEvents: currentWithPosting.reconciliationEvents,
+         annualReviewEvents: currentWithPosting.annualReviewEvents }),
+         { operation: request.data.operation, input: request.data.operation === "period" ? { ...prepared.payload, actorName: access.actorName } : prepared.payload,
+           actor: access.id, commandId: request.data.commandId });
       directusWriteStarted = true;
       const saved = await createPosting({ commandId: request.data.commandId, stateRevision: currentRevision + 1, actor: access.id,
         operation: request.data.operation, postingDate: String((request.data.input as { date?: string; month?: string })?.date ?? `${(request.data.input as { month?: string })?.month ?? new Date().toISOString().slice(0, 7)}-01`),
@@ -130,12 +188,14 @@ export async function executeLedgerCommand(input: unknown): Promise<CommandResul
       default: return failure("Unknown ledger command.");
     }
   } catch (error) {
-    const validation = error instanceof MasterDataError || error instanceof CommandValidationError || error instanceof StateEngineError;
+    const validation = !directusWriteStarted && (error instanceof MasterDataError || error instanceof CommandValidationError || error instanceof StateEngineError || error instanceof LedgerValidationError);
+    const knownMessage = knownBusinessFailureMessage(kind, error);
+    if (knownMessage && validation && !directusWriteStarted) return { ok: false, state: "failed", message: knownMessage };
     if (!validation && !process.env.CGL_MYSQL_URL && directusPostingAbsent && !directusWriteStarted) {
       console.error("Ledger command failed before posting", { operation: kind, commandId: request.success ? request.data.commandId : undefined, error });
-      return { ok: false, state: "failed", message: "The command failed before any posting was sent. No changes were committed. Refresh and retry." };
+      return { ok: false, state: "failed", message: prePostingFailureMessage(kind) };
     }
-    const message = validation ? error.message : "The command could not be confirmed. Retry the same command after checking your connection.";
+    const message = validation ? error.message : unconfirmedFailureMessage(kind);
     return { ok: false, message, ...(validation ? { state: "failed" as const } : (!process.env.CGL_MYSQL_URL || (request.success && request.data.commandId) ? { state: "unknown" as const } : {})) };
   }
 }
@@ -249,19 +309,21 @@ export async function readLedgerActivity(limit = 100) {
     if (!canExportFullLedger(await ledgerAccess())) return failure("Permission to view every workspace is required to inspect the full activity log.");
     const sources = ["cgl_audit_events", "cgl_master_events", "cgl_period_events", "cgl_reconciliation_events", "cgl_annual_review_events"];
     const parse = (value: unknown): unknown => typeof value === "string" ? JSON.parse(value) : value ?? null;
-    const batches = process.env.CGL_MYSQL_URL
+    const snapshot = process.env.CGL_MYSQL_URL ? null : await readCommittedSnapshot();
+    const batches = snapshot ? ["auditEvents", "masterEvents", "periodEvents", "reconciliationEvents", "annualReviewEvents"].map(key => snapshot[key] ?? []) : process.env.CGL_MYSQL_URL
       ? await ledgerDatabase().transaction(async trx => Promise.all(sources.map(table => trx(table).orderBy("occurred_at", "desc").orderBy("id", "desc").limit(limit).select("*"))),
         { isolationLevel: "repeatable read", readOnly: true })
       : await Promise.all(sources.map(table => ledgerClient()(table, { query: { sort: "-occurred_at,-id", limit: String(limit) } })));
     if (batches.some(rows => !Array.isArray(rows))) throw new Error("Invalid activity response.");
      const events = batches.flatMap((rows: unknown, index: number) => (rows as Record<string, unknown>[]).map((row: Record<string, unknown>) => ({
         id: `${sources[index]}:${String(row.id)}`,
-        at: row.occurred_at instanceof Date ? row.occurred_at.toISOString() : String(row.occurred_at),
-        actor: Number(row.actor), action: String(row.action),
-        entity: String(row.entity ?? row.entry_id ?? row.month_start ?? row.fiscal_start ?? ""),
+        at: row.occurred_at instanceof Date ? row.occurred_at.toISOString() : String(row.occurred_at ?? row.occurredAt ?? ""),
+        actor: Number(row.actor), actorName: String(row.actorName ?? row.actor_name ?? ""), action: String(row.action),
+        entity: String(row.entity ?? row.entry_id ?? row.entryId ?? row.month_start ?? row.month ?? row.fiscal_start ?? ""),
         before: parse(row.before_state), after: parse(row.after_state ?? row.payload ?? row.checks),
        }))).sort((a: { at: string; id: string }, b: { at: string; id: string }) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id)).slice(0, limit);
-    return { ok: true as const, events };
+    const actorNames = await readActorNames(events.map(event => event.actor));
+    return { ok: true as const, events: events.map(event => ({ ...event, actorName: event.actorName || actorNames[String(event.actor)] || "" })) };
   } catch {
     return failure("The activity log is unavailable. No records were changed.");
   }

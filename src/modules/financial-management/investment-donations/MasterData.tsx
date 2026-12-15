@@ -33,7 +33,7 @@ export function MasterData({ registers, revision = 0, kind, hideLauncher = false
   const security = kind === "security" && editing ? registers.securities[editing] : undefined;
   const charity = kind === "organization" ? registers.charities.find(row => row.id === editing) : undefined;
   const holder = kind === "holder" ? registers.holders.find(row => row.id === editing) : undefined;
-  const [donee, setDonee] = useState(charity?.donee ?? "accredited");
+  const [donee, setDonee] = useState(charity?.donee ?? "nonaccredited");
   const [tin, setTin] = useState(formatTin(holder?.tin ?? ""));
   useEffect(() => { setTin(formatTin(holder?.tin ?? "")); }, [editing, holder?.tin]);
   const name = kind === "security" ? "Security" : kind === "organization" ? "Organization" : "Stockholder";
@@ -42,7 +42,7 @@ export function MasterData({ registers, revision = 0, kind, hideLauncher = false
   const close = () => { setEditing(null); onClose?.(); };
   function open(id: string) {
     setEditing(id); setFeedback(undefined);
-    setDonee(registers.charities.find(row => row.id === id)?.donee ?? "accredited");
+    setDonee(registers.charities.find(row => row.id === id)?.donee ?? "nonaccredited");
     setTin(formatTin(registers.holders.find(row => row.id === id)?.tin ?? ""));
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -57,8 +57,8 @@ export function MasterData({ registers, revision = 0, kind, hideLauncher = false
       ...(!security ? { price: Number(form.get("price")), priceDate: text("priceDate") } : {}),
     } : kind === "holder" ? { name: text("name"), type: text("type"), tin: text("tin"),
       nationality: text("nationality"), address: text("address"), active: form.has("active"), inactive: !form.has("active") } : {
-      name: text("name"), reg: text("reg"), jurisdiction: text("jurisdiction"), focus: text("focus"),
-      donee, accredUntil: donee === "accredited" ? text("accredUntil") : "", expenseRatio: text("expenseRatio") === "" ? "" : Number(form.get("expenseRatio")),
+      name: text("name"), reg: text("reg"), tin: text("tin"), jurisdiction: text("jurisdiction"), focus: text("focus"),
+      donee, accredUntil: donee === "accredited" ? text("accredUntil") : "", expenseRatio: text("expenseRatio") === "" ? null : Number(form.get("expenseRatio")),
       isDAF: form.has("isDAF"), notes: text("notes"), active: form.has("active"), inactive: !form.has("active"),
       checks: { reg: text("check-reg") || null, gov: text("check-gov") || null, pay: text("check-pay") || null },
     };
@@ -81,19 +81,18 @@ export function MasterData({ registers, revision = 0, kind, hideLauncher = false
     detail: `${securityTaxClasses[row.taxClass as keyof typeof securityTaxClasses] ?? row.taxClass}${"inactive" in row && row.inactive ? " · Inactive" : ""}` })) :
     kind === "holder" ? registers.holders.map(row => ({ id: row.id, name: row.name, detail: `${row.type} · ${row.tin || "TIN not recorded"}${row.active === false || row.inactive ? " · Inactive" : ""}` })) :
     registers.charities.map(row => ({ id: row.id, name: row.name, detail: `${row.donee} · ${row.checks.reg && row.checks.gov && row.checks.pay ? "Vetted" : "Vetting incomplete"}${row.active === false || row.inactive ? " · Inactive" : ""}` }));
-  return <Card>
-    <CardHeader><CardTitle>{name} register</CardTitle></CardHeader>
-    <CardContent className="space-y-3">
+  return <Card className={formOnly ? "contents" : undefined}>
+    {!formOnly && <CardHeader><CardTitle>{name} register</CardTitle></CardHeader>}
+    <CardContent className={formOnly ? "contents" : "space-y-3"}>
       {editing === null && !hideLauncher && <Button type="button" variant="outline" disabled={!canEdit} title={!canEdit ? "Approval permission or posting service is unavailable." : undefined} onClick={() => open("")}>Add {name.toLowerCase()}</Button>}
       {editing !== null && <LedgerDialog open onOpenChange={openState => { if (!openState) close(); }} title={`${editing ? "Edit" : "Add"} ${name.toLowerCase()}`} wide><form key={`${kind}:${editing}`} onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
-        <h3 className="font-medium sm:col-span-2">{editing ? "Edit" : "Add"} {name.toLowerCase()}</h3>
         {kind === "security" && <>
           <label>Ticker or code<Input name="sym" required maxLength={64} defaultValue={security?.sym} disabled={!!security} /></label>
           <label>Name<Input name="name" required maxLength={160} defaultValue={security?.name} /></label>
-          <label className="grid gap-1">Asset class<select name="cls" className={selectClass} defaultValue={security?.cls} disabled={!!hasLots}>
+          <label className="grid gap-1">Asset class<select name="cls" required className={selectClass} defaultValue={security?.cls} disabled={!!hasLots}>
             {registers.classes.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
           </select>{hasLots && <span className="text-sm text-muted-foreground">Locked after the first lot; historical ledger account is preserved.</span>}</label>
-          <label className="grid gap-1">Tax class<select name="taxClass" className={selectClass} defaultValue={security?.taxClass ?? "listed"}>
+          <label className="grid gap-1">Tax class<select name="taxClass" required className={selectClass} defaultValue={security?.taxClass ?? "listed"}>
             {Object.entries(securityTaxClasses).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select></label>
           {!security && <><label>Initial price<Input name="price" type="number" min="0.000001" step="0.000001" required /></label>
@@ -102,7 +101,7 @@ export function MasterData({ registers, revision = 0, kind, hideLauncher = false
         </>}
         {kind === "holder" && <>
           <label>Name<Input name="name" required maxLength={160} defaultValue={holder?.name} /></label>
-          <label className="grid gap-1">Stockholder type<select name="type" className={selectClass} defaultValue={holder?.type ?? "individual"}>
+          <label className="grid gap-1">Stockholder type<select name="type" required className={selectClass} defaultValue={holder?.type ?? "individual"}>
             {Object.entries(holderTypes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             {holder?.type && !(holder.type in holderTypes) && <option value={holder.type}>{holder.type}</option>}
           </select></label>
@@ -116,15 +115,16 @@ export function MasterData({ registers, revision = 0, kind, hideLauncher = false
         {kind === "organization" && <>
           <label>Organization name<Input name="name" required maxLength={160} defaultValue={charity?.name} /></label>
           <label>SEC registration no.<Input name="reg" required maxLength={200} defaultValue={charity?.reg} /></label>
+          <label>TIN<Input name="tin" required pattern="[0-9]{3}-[0-9]{3}-[0-9]{3}(-[0-9]{3})?" maxLength={15} defaultValue={String(charity?.tin ?? "")} onChange={event => { event.target.value = formatTin(event.target.value); }} placeholder="123-456-789-000" inputMode="numeric" /></label>
           <label>Jurisdiction<Input name="jurisdiction" required maxLength={100} defaultValue={charity?.jurisdiction ?? "Philippines"} /></label>
-          <label className="grid gap-1">Focus area<select name="focus" className={selectClass} defaultValue={charity?.focus}>
-            {[...new Set([...registers.policy.focusAreas.split(",").map(row => row.trim()).filter(Boolean), "Pooled giving fund", "Other", ...(charity?.focus ? [charity.focus] : [])])].map(value => <option key={value}>{value}</option>)}
+          <label className="grid gap-1">Focus area<select name="focus" required className={selectClass} defaultValue={charity?.focus ?? ""}>
+            <option value="">Choose focus area</option>{[...new Set([...registers.policy.focusAreas.split(",").map(row => row.trim()).filter(Boolean), ...(charity?.focus ? [charity.focus] : [])])].map(value => <option key={value}>{value}</option>)}
           </select></label>
-          <label className="grid gap-1">Donee status<select className={selectClass} value={donee} onChange={event => setDonee(event.target.value)}>
+          <label className="grid gap-1">Donee status<select required className={selectClass} value={donee} onChange={event => setDonee(event.target.value)}>
             <option value="accredited">Accredited NGO (PCNC / BIR)</option><option value="government">Government (priority program)</option><option value="nonaccredited">Not accredited</option>
           </select></label>
           {donee === "accredited" && <label>Accreditation valid until<Input name="accredUntil" type="date" required defaultValue={charity?.accredUntil} /></label>}
-          <label>Admin expense ratio (%)<Input name="expenseRatio" type="number" min="0" max="100" step="0.01" required defaultValue={charity?.expenseRatio ?? 0} /></label>
+          <label>Admin expense ratio (%)<Input name="expenseRatio" type="number" min="0" max="100" step="0.01" required={donee === "accredited"} defaultValue={charity?.expenseRatio ?? ""} /></label>
           <label className="flex items-center gap-2"><input name="isDAF" type="checkbox" defaultChecked={charity?.isDAF} />Pooled giving fund / re-granting foundation</label>
           <label className="sm:col-span-2">Notes<Input name="notes" maxLength={1000} defaultValue={charity?.notes} /></label>
           <fieldset className="grid gap-3 sm:col-span-2 sm:grid-cols-3"><legend>Vetting dates (leave blank until verified)</legend>

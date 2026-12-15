@@ -1,4 +1,4 @@
-import { calculateLoanExample } from "../policies/loan-terms";
+import { calculateLoanExample } from "./policies/loan-terms";
 
 export type LoanFrequency = "CUTOFF" | "MONTHLY";
 export type LoanMethod = "DIMINISHING" | "FLAT" | "MARKUP" | "UPFRONT";

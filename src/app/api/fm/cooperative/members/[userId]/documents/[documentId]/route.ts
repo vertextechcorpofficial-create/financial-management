@@ -1,5 +1,5 @@
-import { removeCooperativeDocument, serveCooperativeDocument } from "@/modules/financial-management/cooperative/server/documents";
-import { memberDocumentScope } from "@/modules/financial-management/cooperative/server/member-service";
+import { removeCooperativeDocument, serveCooperativeDocument } from "@/modules/financial-management/cooperative/shared/documents/server/documents";
+import { memberDocumentScope } from "@/modules/financial-management/cooperative/members/server/member-service";
 import { memberRouteId, missingMemberId } from "../../../_response";
 
 export const runtime = "nodejs";

@@ -1,5 +1,5 @@
-import { centavos } from "../../payroll-handoff/contract";
-import { amountFromCentavos } from "../../loans/position";
+import { centavos } from "../components/contract";
+import { amountFromCentavos } from "../components/position";
 
 export function remittanceLiability(withheld: string | null, payments: { state: string; withheld: string; entered_penalty: string }[]) {
   let paid = 0n;

@@ -7,15 +7,37 @@ import { buildTrade, cgtBalance } from "../trades.js";
 import { assertPriorLoanAccruals, buildLoanEntry, loanInterest } from "../loans.js";
 import { postDividend, transferShares } from "./capital-register.mjs";
 import { reviewItems } from "../annual-review.js";
+import { rateEffectiveOn } from "../rates.js";
 import { dependencyEntries, assertFutureBalances, validPostingDate } from "../financial-engine.mjs";
 import { reverseFinancialEntry } from "./financial-reversal.mjs";
+import { annualEvidenceFingerprint } from "./annual-evidence.mjs";
+import { readStoredJournal, readStoredRegisters, withPeriodEvents } from "./storage.mjs";
 export class InvalidCommand extends Error {
 }
 const json = value => typeof value === "string" ? JSON.parse(value) : value;
 const dateOnly = value => value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
 const invalid = message => { throw new InvalidCommand(message); };
+const emptyReviewEvidence = () => Array.from({ length: 5 }, () => ({ note: "", reference: "" }));
+const validReviewEvidence = value => {
+    if (value === undefined)
+        return emptyReviewEvidence();
+    if (!Array.isArray(value) || value.length !== reviewItems.length || value.some(item => !item || typeof item !== "object" ||
+        typeof item.note !== "string" || typeof item.reference !== "string" || (item.snapshot !== undefined && typeof item.snapshot !== "string") || item.note.trim().length > 500 || item.reference.trim().length > 200 || String(item.snapshot ?? "").trim().length > 1000)) {
+        invalid("Annual review evidence requires five valid note and reference items.");
+    }
+    return value.map(item => ({ note: item.note.trim(), reference: item.reference.trim(), snapshot: String(item.snapshot ?? "").trim() }));
+};
+async function annualFingerprint(trx) {
+    const [registers, journal, periods, recons, auditEvents, masterEvents, periodEvents, reconciliationEvents] = await Promise.all([
+        readStoredRegisters(table => trx(table).select("*")), readStoredJournal(trx), trx("cgl_periods").select("*"),
+        trx("cgl_reconciliations").select("*"), trx("cgl_audit_events").select("*"), trx("cgl_master_events").select("*"),
+        trx("cgl_period_events").select("*"), trx("cgl_reconciliation_events").select("*"),
+    ]);
+    return annualEvidenceFingerprint({ registers: withPeriodEvents(registers, periods, periodEvents), journal, periods, recons,
+        auditEvents, masterEvents, periodEvents, reconciliationEvents });
+}
 export async function updateAnnualReview(database, input) {
-    const { actor, fiscalStart, revision, type, checks, reason } = input;
+    const { actor, fiscalStart, revision, type, checks, evidence, reason } = input;
     if (!Number.isSafeInteger(actor) || actor < 1 || !Number.isSafeInteger(revision) || revision < 0 ||
         !/^[1-9]\d{3}-(0[1-9]|1[0-2])-01$/.test(fiscalStart) ||
         !["draft", "sign", "reopen"].includes(type))
@@ -34,17 +56,30 @@ export async function updateAnnualReview(database, input) {
         if (Number(latest?.revision ?? 0) !== revision)
             invalid("The review changed. Refresh before continuing.");
         const validChecks = list => Array.isArray(list) && list.length === reviewItems.length && list.every(item => typeof item === "boolean");
+        const nextEvidence = type === "draft" ? validReviewEvidence(evidence) : validReviewEvidence(json(latest?.evidence));
+        const fingerprint = await annualFingerprint(trx);
         if (type === "draft" && (!validChecks(checks) || latest?.action === "sign"))
             invalid("Reopen the signed review before editing its checklist.");
         if (type === "sign" && (!latest || latest.action === "sign" ||
             !validChecks(json(latest.checks)) || !json(latest.checks).every(Boolean)))
             invalid("Complete the saved checklist before approval.");
-        if (type === "reopen" && (latest?.action !== "sign" || typeof reason !== "string" || !reason.trim() || reason.trim().length > 500)) {
-            invalid("Select a signed review and enter a reason.");
+        if (type === "sign") {
+            if (Number(latest.prepared_by) === actor)
+                invalid("A different authenticated actor must approve this annual review.");
+            const end = new Date(`${fiscalStart}T00:00:00Z`);
+            end.setUTCFullYear(end.getUTCFullYear() + 1);
+            if (today < end.toISOString().slice(0, 10))
+                invalid("The financial year has not ended.");
+            if (latest.evidence_fingerprint !== fingerprint && latest.evidenceFingerprint !== fingerprint)
+                invalid("Annual review evidence changed. Save a fresh checklist before signing.");
+        }
+        if (type === "reopen" && (!latest || latest.action === "reopen" || typeof reason !== "string" || reason.trim().length < 10 || reason.trim().length > 500)) {
+            invalid("Select a saved review and enter a reason of at least 10 characters.");
         }
         await trx("cgl_annual_review_events").insert({
             fiscal_start: fiscalStart, revision: revision + 1, actor, prepared_by: type === "sign" ? latest.prepared_by : actor,
             action: type, checks: JSON.stringify(type === "draft" ? checks : json(latest.checks)),
+            evidence: JSON.stringify(nextEvidence), evidence_fingerprint: fingerprint,
             reason: type === "reopen" ? reason.trim() : null,
             occurred_at: new Date().toISOString().replace("T", " ").replace("Z", ""),
         });
@@ -81,8 +116,11 @@ export async function recordDonationDocument(database, { actor, id, reference, c
         if (cgt ? !data.taxForm : entry.entry_type !== "donation" || typeof data.exempt !== "boolean") {
             invalid("This entry does not have the required tax treatment.");
         }
+        const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
         if (status === "filed-manually" && filedOn < dateOnly(entry.entry_date))
             invalid("The filing date cannot precede the transaction.");
+        if (status === "filed-manually" && filedOn > today)
+            invalid("The filing date cannot be in the future.");
         let evidenceFile = null;
         if (status === "filed-manually") {
             const settings = await trx("cgl_endpoint_settings").where({ id: 1 }).forUpdate().first();
@@ -308,9 +346,24 @@ export async function reconcile(trx, input) {
         data: json(row.entry_data), lines: grouped.get(row.id) ?? [] }));
     const previous = old ? json(old.payload) : null;
     const source = type === "sign" ? previous : input.statement;
+    let verifiedEvidence = null;
+    if (type === "draft" && input.statement?.evidenceFileId) {
+        const { validateStoredProof } = await import("./proof-validator.mjs");
+        const settings = await trx("cgl_endpoint_settings").where({ id: 1 }).forUpdate().first();
+        const file = await trx("directus_files").where({ id: input.statement.evidenceFileId }).forUpdate().first();
+        try {
+            verifiedEvidence = validateStoredProof(file, actor, settings?.service_user, "reconciliation");
+        }
+        catch (error) {
+            invalid(error.message);
+        }
+    }
     const baseline = reconciliationLines(month, entries, json(lots.payload));
     const keys = new Set([...baseline.map(row => row.key), ...Object.keys(source?.units ?? {})]);
-    const payload = { cash: Object.create(null), units: Object.create(null), notes: Object.create(null), snap: Object.create(null) };
+    const priorEvidence = previous?.evidenceFileId && previous?.evidenceFile ?
+        { evidenceFileId: previous.evidenceFileId, evidenceFile: previous.evidenceFile } : {};
+    const attachment = verifiedEvidence ? { evidenceFileId: verifiedEvidence.id, evidenceFile: verifiedEvidence } : priorEvidence;
+    const payload = { cash: Object.create(null), units: Object.create(null), notes: Object.create(null), adjustments: Object.create(null), snap: Object.create(null), ...attachment };
     if (keys.size > 2000)
         invalid("Too many statement lines.");
     for (const key of keys) {
@@ -321,24 +374,34 @@ export async function reconcile(trx, input) {
         const current = row?.current ?? 0;
         const value = source?.[bucket]?.[key];
         const note = source?.notes?.[key];
+        const adjustment = source?.adjustments?.[key];
         const digits = row?.isCash ? 2 : 6;
         if (value != null && (typeof value !== "number" || !Number.isFinite(value) ||
             Math.abs(value) > 1e12 || Number(value.toFixed(digits)) !== value))
             invalid("Invalid statement amount or precision.");
         if (note != null && (typeof note !== "string" || note.length > 500))
             invalid("Explanations must be at most 500 characters.");
+        if (adjustment != null && (typeof adjustment !== "string" || adjustment.length > 200))
+            invalid("Adjustment references must be at most 200 characters.");
         if (type === "sign") {
             if (previous.snap[key] !== current)
                 invalid("Ledger figures changed. Save a fresh draft before signing.");
             if (value == null || (Number((value - current).toFixed(digits)) !== 0 && !note?.trim())) {
                 invalid("Complete all statement figures and explain every difference before signing.");
             }
+            const materiality = row?.isCash ? 0.01 : 0.000001;
+            if (value != null && Math.abs(Number((value - current).toFixed(digits))) >= materiality && !adjustment?.trim())
+                invalid("Material differences require an adjustment reference before signing.");
         }
         payload.snap[key] = current;
         payload[bucket][key] = value ?? null;
         if (note?.trim())
             payload.notes[key] = note.trim();
+        if (adjustment?.trim())
+            payload.adjustments[key] = adjustment.trim();
     }
+    if (type === "sign" && Number(old.prepared_by) === actor)
+        invalid("A different authenticated actor must approve this reconciliation.");
     const next = { month_start, revision: revision + 1, prepared_by: type === "draft" ? actor : old.prepared_by,
         approved_by: type === "sign" ? actor : null,
         signed_at: type === "sign" ? new Date().toISOString().replace("T", " ").replace("Z", "") : null,
@@ -454,7 +517,7 @@ export async function transact(database, input) {
                 row.data.charityId === fund.id && row.data.vehicle === "DAF");
             if (!funding)
                 invalid("The fund has no active contribution.");
-            const grant = { id, date, dafId: fund.id, toId: recipient.id, amount: input.amount };
+            const grant = { id, date, dafId: fund.id, toId: recipient.id, amount: input.amount, memo: String(input.memo ?? "").trim().slice(0, 500) };
             await trx("cgl_registers").where({ name: "grants" }).update({ payload: JSON.stringify([...grants, grant]) });
             await trx("cgl_audit_events").insert({ entry_id: funding.id, actor, occurred_at: new Date().toISOString().replace("T", " ").replace("Z", ""),
                 action: "pooled_grant", after_state: JSON.stringify(grant) });
@@ -501,7 +564,7 @@ export async function transact(database, input) {
                 const policy = json(policyRow.payload);
                 const fy = fiscalDates(original.date, policy.fyStart);
                 entry.data.cgtFiscalStart = fy.from;
-                const totals = cgtBalance([...entries, entry], fy.from, fy.to, policy.cgtUnlisted);
+                const totals = cgtBalance([...entries, entry], fy.from, fy.to, rateEffectiveOn(policy, "cgtUnlisted", date));
                 cgtAdjustment = { fiscalStart: fy.from, fiscalEnd: fy.to, delta: totals.due - totals.booked };
             }
         }
@@ -595,7 +658,7 @@ export async function transact(database, input) {
                 invalid("Payment exceeds available deposits for future subscription.");
             const premium = total - capital;
             const policy = json(policyRow.payload);
-            const rate = date < "2025-07-01" ? policy.dstIssueOld : policy.dstIssue;
+            const rate = rateEffectiveOn(policy, "dstIssue", date);
             if (!Number.isFinite(rate) || rate < 0 || rate > 100)
                 throw new Error("Invalid original issue DST rate.");
             const dst = centavos(capital / 100 * rate / 100);
@@ -629,7 +692,7 @@ export async function transact(database, input) {
                 invalid("This month is closed.");
             if (entries.some(row => row.data.cgtFiscalStart === fy.from && row.date > date))
                 invalid("Post on or after later capital gains tax transactions and corrections for this fiscal year.");
-            const totals = cgtBalance(entries, fy.from, fy.to, policy.cgtUnlisted, date);
+            const totals = cgtBalance(entries, fy.from, fy.to, rateEffectiveOn(policy, "cgtUnlisted", date), date);
             const delta = totals.due - totals.booked;
             if (!delta)
                 invalid("No capital gains tax adjustment is due.");
@@ -711,7 +774,7 @@ export async function transact(database, input) {
                 }
             }
             catch (error) {
-                if (/^(Select |Choose |Enter |Payment exceeds|This month is closed|Use a date|Unlisted securities|Lot quantities|Selected lots|The selected lot|Trading costs|Complete |The organization's |Only taxable)/.test(error.message))
+                if (/^(Select |Choose |Enter |Payment exceeds|This month is closed|Use a date|Unlisted securities|Lot quantities|Selected lots|The selected lot|Trading costs|Complete |The organization's |Only taxable|Only listed)/.test(error.message))
                     invalid(error.message);
                 throw error;
             }
@@ -731,7 +794,7 @@ export async function transact(database, input) {
         }
         else {
             const policy = json(policyRow.payload);
-            const rate = policy?.intFwt;
+            const rate = rateEffectiveOn(policy, "intFwt", date);
             if (!Number.isFinite(rate) || rate < 0 || rate > 100)
                 throw new Error("Invalid withholding policy.");
             if (type === "subcollect") {
@@ -757,7 +820,13 @@ export async function transact(database, input) {
                 }
             }
             try {
-                entry = buildCashEntry(entries, closed, input, id, rate, policy.divFwt);
+                if (type === "taxpay") {
+                    const { validateStoredProof } = await import("./proof-validator.mjs");
+                    const settings = await trx("cgl_endpoint_settings").where({ id: 1 }).forUpdate().first();
+                    const file = await trx("directus_files").where({ id: input.evidenceFileId }).forUpdate().first();
+                    input = { ...input, paymentEvidence: validateStoredProof(file, actor, settings?.service_user, "payment") };
+                }
+                entry = buildCashEntry(entries, closed, input, id, policy);
                 if (type === "contribution" && ["deposit", "Deposit for future stock subscription"].includes(input.source)) {
                     Object.assign(entry.data, { secCriteriaMet: true, secApplicationRef: input.secApplicationRef.trim(), requestedShares: input.requestedShares });
                 }
@@ -771,7 +840,7 @@ export async function transact(database, input) {
         if (type === "sell" && entry.data.taxClass === "unlisted" && entries.some(row => row.type === "taxtrueup" && row.data.cgtFiscalStart === entry.data.cgtFiscalStart)) {
             const policy = json(policyRow.payload);
             const fy = fiscalDates(date, policy.fyStart);
-            const totals = cgtBalance([...entries, entry], fy.from, fy.to, policy.cgtUnlisted);
+            const totals = cgtBalance([...entries, entry], fy.from, fy.to, rateEffectiveOn(policy, "cgtUnlisted", date));
             cgtAdjustment = { fiscalStart: fy.from, fiscalEnd: fy.to, delta: totals.due - totals.booked };
         }
         try {

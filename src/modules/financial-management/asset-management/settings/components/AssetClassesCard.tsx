@@ -24,17 +24,25 @@ export default function AssetClassesCard({
   onUpdateClass,
   onRemoveClass,
 }: AssetClassesCardProps) {
-  const modelOptions = measurementModels.map((m) => ({
-    value: String(m.id),
-    label: m.name,
-    subLabel: m.description || undefined,
-  }));
+  const modelOptions = React.useMemo(
+    () =>
+      measurementModels.map((m) => ({
+        value: String(m.id),
+        label: m.name,
+        subLabel: m.description || undefined,
+      })),
+    [measurementModels]
+  );
 
-  const methodOptions = depreciationMethods.map((m) => ({
-    value: String(m.id),
-    label: m.name,
-    subLabel: m.description || undefined,
-  }));
+  const methodOptions = React.useMemo(
+    () =>
+      depreciationMethods.map((m) => ({
+        value: String(m.id),
+        label: m.name,
+        subLabel: m.description || undefined,
+      })),
+    [depreciationMethods]
+  );
 
   return (
     <div className="bg-card border rounded-xl shadow-2xs overflow-hidden">
