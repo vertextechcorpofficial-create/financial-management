@@ -4,7 +4,7 @@ import { ledgerClient, ledgerRows } from "./directus-ledger.mjs";
 import { registerKeys, type AuditEvent, type LedgerRegisters, type MasterEvent } from "./registers";
 import { ledgerDatabase } from "./database";
 import { assertStorageReady, readStoredJournal, readStoredRegisters, withPeriodEvents } from "./storage.mjs";
-import { latestPostingSnapshot } from "./read-postings.mjs";
+import { readCommittedSnapshot } from "./committed-snapshot";
 
 const json = (value: unknown) => typeof value === "string" ? JSON.parse(value) : value;
 const historyRows = <T extends Record<string, unknown>>(rows: T[]) => rows.map(row => ({ ...row,
@@ -16,6 +16,32 @@ const withMappingHealth = (registers: LedgerRegisters, journal: readonly Entry[]
   const mapped = new Set(mappings.filter(row => row.coaCode).map(row => row.account));
   const activeAccounts = new Set(journal.flatMap(entry => entry.lines.filter(line => line.dr || line.cr).map(line => line.acct)));
   return { ...registers, unmappedAccounts: [...activeAccounts].filter(account => !mapped.has(account)).length };
+};
+const withAuthoritativePeriodEvents = (snapshot: { registers: LedgerRegisters; periodEvents?: Array<Record<string, unknown>> }) => {
+  type PeriodEvent = NonNullable<LedgerRegisters["periodEvents"]>[number];
+  const rawEvents: Record<string, unknown>[] = snapshot.periodEvents ?? (snapshot.registers.periodEvents ?? []) as Record<string, unknown>[];
+  const events: PeriodEvent[] = rawEvents.map((event, index) => ({
+    id: Number(event.id ?? index + 1),
+    month: String(event.month ?? event.month_start ?? "").slice(0, 7),
+    actor: Number(event.actor ?? 0),
+    actorName: String(event.actorName ?? event.actor_name ?? ""),
+    action: String(event.action ?? ""),
+    entryId: event.entryId == null && event.entry_id == null ? null : String(event.entryId ?? event.entry_id),
+    reason: event.reason == null ? null : String(event.reason),
+    occurredAt: String(event.occurredAt ?? event.occurred_at ?? ""),
+  }));
+  const periods = { ...snapshot.registers.periods };
+  for (const event of events) {
+    const month = event.month;
+    if (!/^\d{4}-\d{2}$/.test(month)) continue;
+    const current = periods[month] ?? { closedAt: null };
+    const occurredAt = event.occurredAt;
+    if (event.action === "accrue") Object.assign(current, { accruedAt: occurredAt, accruedBy: String(event.actor ?? "") });
+    if (event.action === "close") Object.assign(current, { closedAt: occurredAt, closedBy: String(event.actor ?? ""), closedByName: events.find(candidate => candidate.id === event.id)?.actorName ?? "" });
+    if (event.action === "reopen") Object.assign(current, { closedAt: null, closedBy: undefined, closedByName: undefined, reopenedAt: occurredAt, reopenReason: event.reason ?? null });
+    periods[month] = current;
+  }
+  return { ...snapshot.registers, periods, periodEvents: events };
 };
 
 export async function readDirectusLedger() {
@@ -38,7 +64,7 @@ export async function readDirectusLedger() {
   // this path must not require an additional environment variable.
   const request = ledgerClient();
   let authoritative = null;
-  try { authoritative = await latestPostingSnapshot(request); }
+   try { authoritative = await readCommittedSnapshot(); }
   catch (error) {
     // The source-record table is introduced after the existing normalized
     // deployment. Its absence is a migration state, not a reason to hide the
@@ -49,7 +75,8 @@ export async function readDirectusLedger() {
     // Do not carry a prior legal entity's immutable snapshot into the current
     // source when the snapshot already exists. CGL is an independent source;
     // its corporation identity is not compared to FM's company directory.
-     return { ...authoritative, registers: withMappingHealth(authoritative.registers, authoritative.journal), masterEvents: authoritative.masterEvents ?? [], auditEvents: authoritative.auditEvents ?? [] };
+     const registers = withAuthoritativePeriodEvents(authoritative);
+     return { ...authoritative, registers: withMappingHealth(registers, authoritative.journal), masterEvents: authoritative.masterEvents ?? [], auditEvents: authoritative.auditEvents ?? [] };
   }
   const version = await ledgerRows(request, "cgl_storage_state", "id");
   if (Number(version[0]?.schema_version) !== 1) throw new Error("Normalized ledger migration is required.");

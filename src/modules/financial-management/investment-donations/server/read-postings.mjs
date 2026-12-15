@@ -1,6 +1,6 @@
 /** Read-only source-record adapter for the no-extension migration. */
 export async function latestPostingSnapshot(request) {
-  const rows = await request("cgl_postings", { query: { sort: "-state_revision", limit: "1", fields: "id,command_id,state_revision,actor,operation,payload_hash,posting_date,status,snapshot,created_at" } });
+  const rows = await request("cgl_postings", { query: { filter: JSON.stringify({ status: { _eq: "posted" } }), sort: "-state_revision", limit: "1", fields: "id,command_id,state_revision,actor,operation,payload_hash,posting_date,status,snapshot,created_at" } });
   if (!Array.isArray(rows) || rows.length === 0) return null;
   const row = rows[0];
   const snapshot = typeof row.snapshot === "string" ? JSON.parse(row.snapshot) : row.snapshot;

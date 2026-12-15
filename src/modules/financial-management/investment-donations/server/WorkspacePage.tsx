@@ -6,7 +6,7 @@ import { Separator } from "@/components/ui/separator";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import InvestmentDonationsModule from "@/modules/financial-management/investment-donations/InvestmentDonationsModule";
 import { INVESTMENT_DONATIONS_WORKSPACES, type WorkspaceKey } from "@/modules/financial-management/investment-donations/workspaces";
-import { ledgerAccess } from "@/modules/financial-management/investment-donations/server/access";
+import { ledgerAccess, readActorNames } from "@/modules/financial-management/investment-donations/server/access";
 import { readDirectusLedger } from "./read-directus-ledger";
 import { postingAvailable } from "./database";
 import { readReconciliations, type ReconciliationRecord } from "./reconciliation-access";
@@ -19,8 +19,9 @@ import { annualReviewEvidence } from "../analytics";
 import { fiscalDates } from "../ledger";
 import type { Entry } from "../ledger";
 import type { ReviewEvent } from "../annual-review";
-import type { AuditEvent } from "./registers";
+import type { AuditEvent, MasterEvent, LedgerRegisters } from "./registers";
 import { evaluateAttention } from "../attention";
+import { WorkspaceRefresh } from "../WorkspaceRefresh";
 
 const COOKIE_NAME = "vos_access_token";
 
@@ -79,7 +80,7 @@ export default async function InvestmentDonationsWorkspacePage({ workspace }: { 
     fiscalDates(asOf, registers.policy.fyStart).from, ...(journal as Entry[]).map((row: Entry) => fiscalDates(row.date, registers.policy.fyStart).from),
     ...(annualReviews ?? []).map((row: { fiscal_start: string }) => row.fiscal_start),
   ])).map(start => [start, annualReviewEvidence(journal, registers, start, donationDocuments, reconciliations)])) : undefined;
-   const projectedRegisters = projected.registers as unknown as typeof registers;
+    const projectedRegisters = projected.registers as unknown as LedgerRegisters;
    const historicalMasterEvents = ["capital-stock", "portfolio-rebalancing", "charitable-giving"].includes(workspace) ? masterEvents : [];
    const historicalAuditEvents = ["capital-stock", "portfolio-rebalancing", "charitable-giving"].includes(workspace) ? auditEvents :
      ["tax-compliance", "period-close"].includes(workspace) ? auditEvents.filter((event: AuditEvent) => ["gift_document", "cgt_filing"].includes(event.action)) : [];
@@ -93,9 +94,18 @@ export default async function InvestmentDonationsWorkspacePage({ workspace }: { 
   projectedRegisters.dataToolsEnabled = workspace === "policy-targets" && dataToolsEnabled() && canUseDataTools(access);
   projectedRegisters.canExportFullLedger = workspace === "policy-targets" && canExportFullLedger(access);
   const safeReconciliations = workspace.startsWith("monthly-reconciliation-") ? reconciliations : reconciliations?.map((row: ReconciliationRecord) => ({
-    ...row, prepared_by: 0, approved_by: row.approved_by ? 0 : null, payload: { ...row.payload, notes: {} },
+    ...row, payload: { ...row.payload, notes: {} },
   })) ?? null;
-  const safeReviews = annual ? annualReviews : annualReviews?.map((row: ReviewEvent) => ({ ...row, actor: 0, prepared_by: 0, reason: null })) ?? null;
+   const safeReviews = annual ? annualReviews : annualReviews?.map((row: ReviewEvent) => ({ ...row, reason: null })) ?? null;
+   Object.assign(access.actorNames, await readActorNames([
+     ...historicalMasterEvents.map((event: MasterEvent) => event.actor), ...historicalAuditEvents.map((event: AuditEvent) => event.actor),
+     ...(safeReconciliations ?? []).flatMap(row => [row.prepared_by, row.approved_by]),
+     ...(safeReviews ?? []).flatMap(row => [row.actor, row.prepared_by]),
+     ...(annualHistory ?? []).map(row => row.actor),
+     ...(projectedRegisters.periodEvents ?? []).map(row => row.actor),
+     ...Object.values(projectedRegisters.periods).flatMap(row => [row.closedBy, row.accruedBy]),
+     ...Object.values(projectedRegisters.recons).map(row => row.by),
+   ]));
   const token = (await cookies()).get(COOKIE_NAME)?.value;
   const currentUser = headerUser(token);
   return <div className="flex h-full min-h-0 flex-col">
@@ -111,16 +121,17 @@ export default async function InvestmentDonationsWorkspacePage({ workspace }: { 
       </div>
       <div className="flex h-full items-center px-4"><NavUser user={currentUser} /></div>
     </header>
-    <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+     <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+       <WorkspaceRefresh />
       {mayWrite && !canPost && <p className="px-6 pt-3 text-sm text-muted-foreground">Read-only: the transactional posting service is unavailable. Ledger viewing remains enabled.</p>}
-       <InvestmentDonationsModule workspace={definition.key} canPost={canPost && mayWrite} canReverse={canPost && mayReverse}
-        journal={projected.journal} registers={projectedRegisters} reconciliations={workspace === "overview" ? null : safeReconciliations} reconciliationRole={role} actor={access.id}
+       <InvestmentDonationsModule key={workspace} workspace={definition.key} canPost={canPost && mayWrite} canReverse={canPost && mayReverse}
+         journal={projected.journal} registers={projectedRegisters} reconciliations={workspace === "overview" ? null : safeReconciliations} reconciliationRole={role} actor={access.id} actorNames={access.actorNames}
         annualEvidence={annualEvidence} annualHistory={annualHistory} attention={attention} evaluatedAt={evaluatedAt}
         recentEntries={workspace === "overview" ? recentLedgerEntries(mayReverse ? projectLedger("transactions", currentJournal, registers).journal : currentJournal, mayReverse) : undefined}
          masterEvents={historicalMasterEvents} auditEvents={historicalAuditEvents}
-       actorName={currentUser.name}
+        actorName={access.actorNames[String(access.id)] || access.actorName}
         projectionNotice={workspace === "overview" || annual ? "Financial activity is summarized on the server; transaction and personal details are restricted to their authorized workspaces." : undefined}
-         annualReviews={workspace === "overview" ? null : safeReviews} donationDocuments={workspace === "overview" || annual ? null : workspace === "period-close" && donationDocuments ? Object.fromEntries(Object.entries(donationDocuments).map(([id, document]) => [id, { form: document.form, reference: "", status: document.status }])) : donationDocuments} />
+         annualReviews={workspace === "overview" ? null : safeReviews} donationDocuments={workspace === "overview" || annual ? null : workspace === "period-close" && donationDocuments ? Object.fromEntries(Object.entries(donationDocuments).map(([id, document]) => [id, { form: document.form, reference: "", status: document.status, filedOn: document.filedOn }])) : donationDocuments} />
     </main>
   </div>;
 }
