@@ -131,7 +131,7 @@ export async function executeLedgerCommand(input: unknown): Promise<CommandResul
             .map(line => [line.key, line.current])) };
       }
        let auditEvents: AuditEvent[] = (currentWithPosting.auditEvents ?? []) as AuditEvent[];
-       if (!process.env.CGL_MYSQL_URL) {
+       if (request.data.operation === "period" && !process.env.CGL_MYSQL_URL) {
          const history = await ledgerRows(ledgerClient(), "cgl_postings", "state_revision");
          const historical = history.flatMap(row => {
            const snapshot = typeof row.snapshot === "string" ? JSON.parse(row.snapshot) : row.snapshot;
