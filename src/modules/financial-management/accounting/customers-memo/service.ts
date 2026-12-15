@@ -26,8 +26,8 @@ export async function fetchSalesmen(): Promise<Salesman[]> {
     return json.data || [];
 }
 
-export async function fetchCOAs(): Promise<ChartOfAccount[]> {
-    const res = await fetch(`${API_BASE}?action=chart-of-accounts`);
+export async function fetchCOAs(memoType?: "credit" | "debit"): Promise<ChartOfAccount[]> {
+    const res = await fetch(`${API_BASE}?action=chart-of-accounts${memoType === "credit" ? "&memoType=credit" : ""}`);
     const json = await res.json();
     return json.data || [];
 }
