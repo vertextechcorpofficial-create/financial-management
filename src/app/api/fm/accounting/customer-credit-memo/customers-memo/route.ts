@@ -258,8 +258,12 @@ export async function GET(req: NextRequest) {
             }
 
             case "chart-of-accounts": {
+                const standardAccounts = { account_type: { _gte: 6, _lte: 11 } };
+                const filter = searchParams.get("memoType") === "credit"
+                    ? { _or: [standardAccounts, { account_type: { _eq: 1 }, is_payment: { _eq: 0 } }] }
+                    : standardAccounts;
                 const result = await directusFetch<DirectusListResponse<ChartOfAccountRow>>(
-                    `${DIRECTUS_URL}/items/chart_of_accounts?fields=coa_id,gl_code,account_title,balance_type&filter[account_type][_gte]=6&filter[account_type][_lte]=11&limit=-1&sort=account_title`
+                    `${DIRECTUS_URL}/items/chart_of_accounts?fields=coa_id,gl_code,account_title,balance_type&filter=${encodeURIComponent(JSON.stringify(filter))}&limit=-1&sort=account_title`
                 );
                 return NextResponse.json(result);
             }
