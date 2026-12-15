@@ -5,6 +5,7 @@ import {
   MATCH_TOLERANCE,
   PERIOD_KEYS,
   QUARTER_KEYS,
+  derivedAtcCodeForIncomeType,
   isQuarterPast,
   quarterOf,
   statutoryRateNear,
@@ -25,7 +26,9 @@ import type {
 import type { Actor } from "./actor";
 import { appendChangeLog, changedFields, formatValues } from "./changeLog";
 import { CompanyRequestError, groupedByDate, listRows } from "./companyClient";
+import { fetchErp2307Candidates } from "./erpTaxation.client";
 import {
+  DirectusError,
   asNumber,
   asString,
   createItem,
@@ -61,6 +64,8 @@ const FIELDS = [
   "created_at",
   "created_by",
 ];
+
+const EXTENDED_FIELDS = [...FIELDS, "atc_code", "certificate_no"];
 
 const CANCELLED_SALES = ["Cancelled", "Void", "cancelled", "void"];
 
@@ -113,9 +118,9 @@ function asDirection(value: string): CertificateDirection {
   return value === "ISSUED" ? "ISSUED" : "RECEIVED";
 }
 
-function asIncomeType(value: string): WithholdingIncomeType {
-  const known: WithholdingIncomeType[] = ["RENT", "FEE", "SERVICES", "CONSTRUCTION", "GOODS", "OTHER"];
-  return known.includes(value as WithholdingIncomeType) ? (value as WithholdingIncomeType) : "OTHER";
+function asIncomeType(value: unknown): string | null {
+  const text = asString(value).toUpperCase();
+  return text ? text : null;
 }
 
 function asSource(value: string): CertificateSource {
@@ -128,6 +133,7 @@ function dateOnly(value: unknown): string | null {
 }
 
 function mapCertificate(raw: Record<string, unknown>): Omit<CertificateRow, "status"> {
+  const incomeType = asIncomeType(raw.income_type);
   return {
     id: asNumber(raw.id),
     companyId: asNumber(raw.company_id),
@@ -137,7 +143,7 @@ function mapCertificate(raw: Record<string, unknown>): Omit<CertificateRow, "sta
     counterpartyCompanyId: raw.counterparty_company_id == null ? null : asNumber(raw.counterparty_company_id),
     counterpartyName: asString(raw.counterparty_name),
     counterpartyTin: asString(raw.counterparty_tin) || null,
-    incomeType: asIncomeType(asString(raw.income_type)),
+    incomeType,
     incomeAmount: roundMoney(asNumber(raw.income_amount)),
     taxRate: roundMoney(asNumber(raw.tax_rate)),
     taxWithheld: roundMoney(asNumber(raw.tax_withheld)),
@@ -145,9 +151,28 @@ function mapCertificate(raw: Record<string, unknown>): Omit<CertificateRow, "sta
     source: asSource(asString(raw.source)),
     sourceRef: asString(raw.source_ref) || null,
     remarks: asString(raw.remarks) || null,
+    atcCode: asString(raw.atc_code) || derivedAtcCodeForIncomeType(incomeType),
+    certificateNo: asString(raw.certificate_no) || null,
     createdAt: asString(raw.created_at),
     createdBy: raw.created_by == null ? null : asNumber(raw.created_by),
   };
+}
+
+async function readCertificateRows(companyId: number, taxYear: number) {
+  const filter = { _and: [{ company_id: { _eq: companyId } }, { tax_year: { _eq: taxYear } }] };
+  const query = (fields: string[]) =>
+    listItems<Record<string, unknown>>(COLLECTION, {
+      fields,
+      filter,
+      sort: "period_key,direction,counterparty_name",
+      limit: -1,
+    });
+  try {
+    return await query(EXTENDED_FIELDS);
+  } catch (error) {
+    if (!(error instanceof DirectusError)) throw error;
+    return query(FIELDS);
+  }
 }
 
 /**
@@ -177,11 +202,24 @@ interface ExpectedLedger {
   issuedKnown: boolean;
 }
 
+function candidateCounterpartyKey(candidate: {
+  counterpartyTin: string | null;
+  counterpartyName: string | null;
+  sourceRef: string;
+}): string {
+  const tin = (candidate.counterpartyTin ?? "").replace(/\D/g, "");
+  if (tin) return `TIN:${tin}`;
+  const name = (candidate.counterpartyName ?? "").trim().toLowerCase();
+  if (name) return `NAME:${name}`;
+  return `REF:${candidate.sourceRef.trim().toLowerCase()}`;
+}
+
 /** What the company's own invoices say each quarter should have been withheld. */
 async function loadExpectedLedger(
   company: RegistryCompany,
   taxYear: number,
   notices: string[],
+  springToken?: string | null,
 ): Promise<ExpectedLedger> {
   const ledger: ExpectedLedger = {
     received: [0, 0, 0, 0],
@@ -191,6 +229,34 @@ async function loadExpectedLedger(
   };
   const from = `${taxYear}-01-01`;
   const to = `${taxYear}-12-31`;
+
+  const candidates = await fetchErp2307Candidates(company, taxYear, springToken);
+  if (candidates !== null) {
+    const groups = new Map<string, { direction: CertificateDirection; quarter: number; amount: number }>();
+    for (const candidate of candidates) {
+      const periodKey = asPeriodKey(String(candidate.periodKey ?? "").toUpperCase());
+      if (periodKey === "ANNUAL") continue;
+      const quarter = QUARTER_KEYS.indexOf(periodKey);
+      if (quarter < 0) continue;
+      const direction: CertificateDirection = candidate.direction === "ISSUED" ? "ISSUED" : "RECEIVED";
+      const key = `${direction}|${periodKey}|${candidateCounterpartyKey(candidate)}`;
+      const amount = asNumber(candidate.taxWithheld);
+      const group = groups.get(key);
+      if (group) group.amount += amount;
+      else groups.set(key, { direction, quarter, amount });
+    }
+    for (const group of groups.values()) {
+      if (group.direction === "RECEIVED") ledger.received[group.quarter] += group.amount;
+      else ledger.issued[group.quarter] += group.amount;
+    }
+    ledger.receivedKnown = true;
+    ledger.issuedKnown = true;
+    for (let index = 0; index < 4; index += 1) {
+      ledger.received[index] = roundMoney(ledger.received[index]);
+      ledger.issued[index] = roundMoney(ledger.issued[index]);
+    }
+    return ledger;
+  }
 
   try {
     const rows = await groupedByDate(
@@ -298,17 +364,13 @@ export async function loadCertificateLedger(
   company: RegistryCompany | null,
   companyId: number,
   taxYear: number,
+  springToken?: string | null,
 ): Promise<CertificateLedger> {
   const notices: string[] = [];
   let base: Array<Omit<CertificateRow, "status">> = [];
 
   try {
-    const { rows } = await listItems<Record<string, unknown>>(COLLECTION, {
-      fields: FIELDS,
-      filter: { _and: [{ company_id: { _eq: companyId } }, { tax_year: { _eq: taxYear } }] },
-      sort: "period_key,direction,counterparty_name",
-      limit: -1,
-    });
+    const { rows } = await readCertificateRows(companyId, taxYear);
     base = rows.map(mapCertificate);
   } catch (error) {
     notices.push(
@@ -329,7 +391,7 @@ export async function loadCertificateLedger(
     return { certificates: base.map((row) => ({ ...row, status: "UNKNOWN" })), expected, notices };
   }
 
-  const ledger = await loadExpectedLedger(company, taxYear, notices);
+  const ledger = await loadExpectedLedger(company, taxYear, notices, springToken);
   const expected = buildExpected(base, ledger, taxYear, phtToday());
   const statusByPeriod = new Map(expected.map((period) => [`${period.direction}|${period.periodKey}`, period.status]));
 
@@ -507,6 +569,13 @@ function counterpartyKey(direction: CertificateDirection, periodKey: string, nam
   return `${direction}|${periodKey}|${name.trim().toLowerCase()}`;
 }
 
+function mergeIncomeType(current: string | null, next: string | null): string | null {
+  if (current === next) return current;
+  if (current === null) return next;
+  if (next === null) return current;
+  return null;
+}
+
 function pushAggregate(
   bag: Map<string, PrefillRow>,
   row: Omit<PrefillRow, "incomeAmount" | "taxWithheld">,
@@ -518,6 +587,7 @@ function pushAggregate(
   if (current) {
     current.incomeAmount = roundMoney(current.incomeAmount + income);
     current.taxWithheld = roundMoney(current.taxWithheld + withheld);
+    current.incomeType = mergeIncomeType(current.incomeType, row.incomeType);
     return;
   }
   bag.set(key, { ...row, incomeAmount: roundMoney(income), taxWithheld: roundMoney(withheld) });
@@ -526,129 +596,156 @@ function pushAggregate(
 /**
  * Reads the year's sales invoices and purchase orders and drafts one certificate per
  * counterparty per quarter. Nothing is invented: income is the VAT-exclusive amount the
- * certificate carries and the withheld figure is the ledger's own column. Income type
- * defaults to "Other" because the ledger does not classify it.
+ * certificate carries, the withheld figure is the ledger's own column and the income type
+ * stays null when the source does not classify it.
  */
 export async function prefillCertificates(
   company: RegistryCompany,
   taxYear: number,
   actor: Actor,
+  springToken?: string | null,
 ): Promise<PrefillResult> {
   const notices: string[] = [];
   const from = `${taxYear}-01-01`;
   const to = `${taxYear}-12-31`;
   const aggregates = new Map<string, PrefillRow>();
 
-  let customers: CustomerRow[] = [];
-  try {
-    customers = await listRows<CustomerRow>(company.baseUrl, company.token, company.code, "customer", {
-      fields: ["customer_code", "customer_name", "customer_tin"],
-      limit: 2000,
-    });
-  } catch (error) {
-    notices.push(`Customer names could not be read, so certificates use the customer code: ${describe(error)}`);
-  }
-  const customerByCode = new Map(customers.map((row) => [asString(row.customer_code), row]));
-
-  try {
-    const sales = await listRows<SalesRow>(company.baseUrl, company.token, company.code, "sales_invoice", {
-      fields: ["invoice_date", "customer_code", "total_amount", "vat_amount", "ewt_amount"],
-      filter: {
-        _and: [
-          { invoice_date: { _gte: from } },
-          { invoice_date: { _lte: to } },
-          { ewt_amount: { _gt: 0 } },
-          { transaction_status: { _nin: CANCELLED_SALES } },
-        ],
-      },
-      sort: "invoice_date",
-      limit: PREFILL_LIMIT,
-    });
-    if (sales.length >= PREFILL_LIMIT) {
-      notices.push(`Only the first ${PREFILL_LIMIT} sales invoices were read; later quarters may be incomplete.`);
-    }
-
-    for (const row of sales) {
-      const index = quarterOf(asString(row.invoice_date));
-      if (index === null) continue;
-      const code = asString(row.customer_code);
-      const customer = customerByCode.get(code);
-      const withheld = asNumber(row.ewt_amount);
-      // `total_amount` is what the customer pays: the VAT-exclusive income plus VAT less the tax
-      // they withheld. Taking total − VAT therefore lands on income × (1 − rate), and a 1% EWT
-      // then reads back as 1.01%. Add the withheld peso back to reach the income the certificate
-      // must carry.
-      const income = asNumber(row.total_amount) - asNumber(row.vat_amount) + withheld;
+  const erpCandidates = await fetchErp2307Candidates(company, taxYear, springToken);
+  if (erpCandidates !== null) {
+    for (const candidate of erpCandidates) {
+      const periodKey = asPeriodKey(candidate.periodKey);
+      if (periodKey === "ANNUAL") continue;
+      const income = asNumber(candidate.incomeAmount);
+      const withheld = asNumber(candidate.taxWithheld);
       if (income <= 0 || withheld <= 0) continue;
-
+      const counterpartyName = (candidate.counterpartyName ?? "").trim() || candidate.sourceRef || "Counterparty";
       pushAggregate(
         aggregates,
         {
-          direction: "RECEIVED",
-          periodKey: QUARTER_KEYS[index],
-          counterpartyName: asString(customer?.customer_name) || code || "Customer",
-          counterpartyTin: asString(customer?.customer_tin) || null,
+          direction: candidate.direction === "ISSUED" ? "ISSUED" : "RECEIVED",
+          periodKey,
+          counterpartyName,
+          counterpartyTin: candidate.counterpartyTin?.trim() || null,
+          incomeType: asIncomeType(candidate.incomeType),
         },
         income,
         withheld,
       );
     }
-  } catch (error) {
-    notices.push(`Sales invoices could not be read for the prefill: ${describe(error)}`);
-  }
-
-  try {
-    const purchases = await listRows<PurchaseRow>(company.baseUrl, company.token, company.code, "purchase_order", {
-      fields: ["date", "supplier_name", "total_amount", "vat_amount", "withholding_tax_amount"],
-      filter: {
-        _and: [
-          { date: { _gte: from } },
-          { date: { _lte: to } },
-          { withholding_tax_amount: { _gt: 0 } },
-        ],
-      },
-      sort: "date",
-      limit: PREFILL_LIMIT,
-    });
-    if (purchases.length >= PREFILL_LIMIT) {
-      notices.push(`Only the first ${PREFILL_LIMIT} purchase orders were read; later quarters may be incomplete.`);
+  } else {
+    let customers: CustomerRow[] = [];
+    try {
+      customers = await listRows<CustomerRow>(company.baseUrl, company.token, company.code, "customer", {
+        fields: ["customer_code", "customer_name", "customer_tin"],
+        limit: 2000,
+      });
+    } catch (error) {
+      notices.push(`Customer names could not be read, so certificates use the customer code: ${describe(error)}`);
     }
+    const customerByCode = new Map(customers.map((row) => [asString(row.customer_code), row]));
 
-    let unnamedSuppliers = 0;
-    for (const row of purchases) {
-      const index = quarterOf(asString(row.date));
-      if (index === null) continue;
-      const withheld = asNumber(row.withholding_tax_amount);
-      const income = asNumber(row.total_amount) - asNumber(row.vat_amount) + withheld;
-      if (income <= 0 || withheld <= 0) continue;
-
-      // Some instances store a supplier number in supplier_name and refuse the supplier register
-      // (403), so a certificate built from it would name its issuer "40".
-      const supplierName = asString(row.supplier_name).trim();
-      if (supplierName === "" || /^\d+$/.test(supplierName)) {
-        unnamedSuppliers += 1;
-        continue;
+    try {
+      const sales = await listRows<SalesRow>(company.baseUrl, company.token, company.code, "sales_invoice", {
+        fields: ["invoice_date", "customer_code", "total_amount", "vat_amount", "ewt_amount"],
+        filter: {
+          _and: [
+            { invoice_date: { _gte: from } },
+            { invoice_date: { _lte: to } },
+            { ewt_amount: { _gt: 0 } },
+            { transaction_status: { _nin: CANCELLED_SALES } },
+          ],
+        },
+        sort: "invoice_date",
+        limit: PREFILL_LIMIT,
+      });
+      if (sales.length >= PREFILL_LIMIT) {
+        notices.push(`Only the first ${PREFILL_LIMIT} sales invoices were read; later quarters may be incomplete.`);
       }
 
-      pushAggregate(
-        aggregates,
-        {
-          direction: "ISSUED",
-          periodKey: QUARTER_KEYS[index],
-          counterpartyName: supplierName,
-          counterpartyTin: null,
+      for (const row of sales) {
+        const index = quarterOf(asString(row.invoice_date));
+        if (index === null) continue;
+        const code = asString(row.customer_code);
+        const customer = customerByCode.get(code);
+        const withheld = asNumber(row.ewt_amount);
+        // `total_amount` is what the customer pays: the VAT-exclusive income plus VAT less the tax
+        // they withheld. Taking total − VAT therefore lands on income × (1 − rate), and a 1% EWT
+        // then reads back as 1.01%. Add the withheld peso back to reach the income the certificate
+        // must carry.
+        const income = asNumber(row.total_amount) - asNumber(row.vat_amount) + withheld;
+        if (income <= 0 || withheld <= 0) continue;
+
+        pushAggregate(
+          aggregates,
+          {
+            direction: "RECEIVED",
+            periodKey: QUARTER_KEYS[index],
+            counterpartyName: asString(customer?.customer_name) || code || "Customer",
+            counterpartyTin: asString(customer?.customer_tin) || null,
+            incomeType: null,
+          },
+          income,
+          withheld,
+        );
+      }
+    } catch (error) {
+      notices.push(`Sales invoices could not be read for the prefill: ${describe(error)}`);
+    }
+
+    try {
+      const purchases = await listRows<PurchaseRow>(company.baseUrl, company.token, company.code, "purchase_order", {
+        fields: ["date", "supplier_name", "total_amount", "vat_amount", "withholding_tax_amount"],
+        filter: {
+          _and: [
+            { date: { _gte: from } },
+            { date: { _lte: to } },
+            { withholding_tax_amount: { _gt: 0 } },
+          ],
         },
-        income,
-        withheld,
-      );
+        sort: "date",
+        limit: PREFILL_LIMIT,
+      });
+      if (purchases.length >= PREFILL_LIMIT) {
+        notices.push(`Only the first ${PREFILL_LIMIT} purchase orders were read; later quarters may be incomplete.`);
+      }
+
+      let unnamedSuppliers = 0;
+      for (const row of purchases) {
+        const index = quarterOf(asString(row.date));
+        if (index === null) continue;
+        const withheld = asNumber(row.withholding_tax_amount);
+        const income = asNumber(row.total_amount) - asNumber(row.vat_amount) + withheld;
+        if (income <= 0 || withheld <= 0) continue;
+
+        // Some instances store a supplier number in supplier_name and refuse the supplier register
+        // (403), so a certificate built from it would name its issuer "40".
+        const supplierName = asString(row.supplier_name).trim();
+        if (supplierName === "" || /^\d+$/.test(supplierName)) {
+          unnamedSuppliers += 1;
+          continue;
+        }
+
+        pushAggregate(
+          aggregates,
+          {
+            direction: "ISSUED",
+            periodKey: QUARTER_KEYS[index],
+            counterpartyName: supplierName,
+            counterpartyTin: null,
+            incomeType: null,
+          },
+          income,
+          withheld,
+        );
+      }
+      if (unnamedSuppliers > 0) {
+        notices.push(
+          `Purchase orders carry a supplier number rather than a supplier name on this instance, and the supplier register cannot be read, so no issued 2307 was prefilled for ${unnamedSuppliers} document(s). Enter those from the suppliers' certificates.`,
+        );
+      }
+    } catch (error) {
+      notices.push(`Purchase orders could not be read for the prefill: ${describe(error)}`);
     }
-    if (unnamedSuppliers > 0) {
-      notices.push(
-        `Purchase orders carry a supplier number rather than a supplier name on this instance, and the supplier register cannot be read, so no issued 2307 was prefilled for ${unnamedSuppliers} document(s). Enter those from the suppliers' certificates.`,
-      );
-    }
-  } catch (error) {
-    notices.push(`Purchase orders could not be read for the prefill: ${describe(error)}`);
   }
 
   if (aggregates.size === 0) {
@@ -717,7 +814,7 @@ export async function prefillCertificates(
         counterparty_company_id: null,
         counterparty_name: draft.counterpartyName,
         counterparty_tin: draft.counterpartyTin,
-        income_type: "OTHER",
+        income_type: draft.incomeType,
         income_amount: draft.incomeAmount,
         tax_rate: rate,
         tax_withheld: draft.taxWithheld,

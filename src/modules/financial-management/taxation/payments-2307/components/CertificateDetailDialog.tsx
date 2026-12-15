@@ -15,9 +15,9 @@ import { cn, formatCurrency, formatNumber } from "@/lib/utils";
 import {
   DIRECTION_LABELS,
   PERIOD_LABELS,
-  WITHHOLDING_LABELS,
   certificateStatusLabel,
   effectiveRatePercent,
+  incomeTypeLabel,
 } from "../constants";
 import { phtDisplayDate, phtDisplayStamp } from "../pht";
 import type { CertificateRow } from "../types";
@@ -79,7 +79,7 @@ export function CertificateDetailDialog({ certificate, onOpenChange }: Props) {
             <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
               <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
                 <Detail label="Period">{PERIOD_LABELS[certificate.periodKey]}</Detail>
-                <Detail label="Income type">{WITHHOLDING_LABELS[certificate.incomeType]}</Detail>
+                <Detail label="Income type">{incomeTypeLabel(certificate.incomeType)}</Detail>
                 <Detail label="Income" className="tabular-nums">
                   {formatCurrency(certificate.incomeAmount)}
                 </Detail>

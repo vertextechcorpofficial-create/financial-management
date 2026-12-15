@@ -2,6 +2,7 @@ import "server-only";
 
 import { CompanyRequestError, groupedByKeyAndDate, listRows, type KeyedDateRow } from "./companyClient";
 import { roundMoney } from "./directus";
+import { fetchErpIntercompanyMonthly } from "./erpTaxation.client";
 import type { PeerFlow, RegistryCompany } from "../types";
 
 /**
@@ -254,7 +255,46 @@ export async function loadCompanyLedger(
   company: RegistryCompany,
   year: number,
   peers: RegistryCompany[],
+  springToken?: string | null,
 ): Promise<CompanyLedger> {
+  const erp = await fetchErpIntercompanyMonthly(company, year, springToken);
+  if (erp) {
+    const peerByCode = new Map(peers.map((peer) => [peer.code.toUpperCase(), peer]));
+    const salesMap = new Map<string, PeerFlow>();
+    const purchasesMap = new Map<string, PeerFlow>();
+    for (const row of erp.monthly) {
+      const peer = peerByCode.get(String(row.counterpartyCode ?? "").toUpperCase());
+      if (!peer) continue;
+      const target = row.direction === "PURCHASE" ? purchasesMap : salesMap;
+      const flow = target.get(peer.code) ?? emptyFlow(peer);
+      let bucket = flow.months.find((entry) => entry.month === row.month);
+      if (!bucket) {
+        bucket = { month: row.month, documents: 0, base: 0, vat: 0, withheld: 0 };
+        flow.months.push(bucket);
+      }
+      bucket.documents += Number(row.documents) || 0;
+      bucket.base += Number(row.base) || 0;
+      bucket.vat += Number(row.vat) || 0;
+      bucket.withheld += Number(row.withheld) || 0;
+      flow.documents += Number(row.documents) || 0;
+      flow.base += Number(row.base) || 0;
+      flow.vat += Number(row.vat) || 0;
+      flow.withheld += Number(row.withheld) || 0;
+      target.set(peer.code, flow);
+    }
+    for (const flow of salesMap.values()) finalise(flow);
+    for (const flow of purchasesMap.values()) finalise(flow);
+    return {
+      company,
+      sales: [...salesMap.values()],
+      purchases: [...purchasesMap.values()],
+      purchaseLinkable: true,
+      reachable: true,
+      unreachableReason: null,
+      notices: [],
+    };
+  }
+
   const notices: string[] = [];
   const codeToPeer = new Map<string, RegistryCompany>();
 

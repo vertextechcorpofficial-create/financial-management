@@ -101,6 +101,41 @@ export const INCOME_TYPE_OPTIONS = (Object.keys(WITHHOLDING_LABELS) as Withholdi
   label: WITHHOLDING_LABELS[value],
 }));
 
+/** Form value for a stored income type; null or an unknown label falls back to the form's default. */
+export function asWithholdingIncomeType(value: string | null | undefined): WithholdingIncomeType {
+  const key = (value ?? "").trim().toUpperCase();
+  return Object.prototype.hasOwnProperty.call(WITHHOLDING_LABELS, key)
+    ? (key as WithholdingIncomeType)
+    : "OTHER";
+}
+
+/** Display label for a stored income type; null uses the form's default label. */
+export function incomeTypeLabel(value: string | null | undefined): string {
+  const trimmed = (value ?? "").trim();
+  if (!trimmed) return WITHHOLDING_LABELS.OTHER;
+  const key = trimmed.toUpperCase();
+  return Object.prototype.hasOwnProperty.call(WITHHOLDING_LABELS, key)
+    ? WITHHOLDING_LABELS[key as WithholdingIncomeType]
+    : trimmed;
+}
+
+const ATC_BY_INCOME_TYPE: Record<WithholdingIncomeType, string> = {
+  RENT: "WC100 / WI100",
+  FEE: "WC010 / WI010",
+  SERVICES: "WC157 / WI157",
+  CONSTRUCTION: "WC120 / WI120",
+  GOODS: "WC158 / WI158",
+  OTHER: "WC160 / WI160",
+};
+
+/** Deterministic ATC sample derived from income type when certificate atc_code is null or absent. */
+export function derivedAtcCodeForIncomeType(incomeType: string | null | undefined): string {
+  const key = (incomeType ?? "").trim().toUpperCase();
+  return Object.prototype.hasOwnProperty.call(ATC_BY_INCOME_TYPE, key)
+    ? ATC_BY_INCOME_TYPE[key as WithholdingIncomeType]
+    : ATC_BY_INCOME_TYPE.OTHER;
+}
+
 /**
  * What a company can owe and remit. A 2307 is a certificate, not a payment, so it is
  * deliberately absent even though the entity-worksheet list carries it.

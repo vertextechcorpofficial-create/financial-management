@@ -27,6 +27,7 @@ import {
   PERIOD_KEYS,
   PERIOD_LABELS,
   WITHHOLDING_RATES,
+  asWithholdingIncomeType,
 } from "../constants";
 import { Payments2307ApiError } from "../providers/payments2307Api";
 import {
@@ -61,7 +62,7 @@ function valuesFrom(certificate: CertificateRow): CertificateFormValues {
   return {
     periodKey: certificate.periodKey,
     direction: certificate.direction,
-    incomeType: certificate.incomeType,
+    incomeType: asWithholdingIncomeType(certificate.incomeType),
     counterpartyName: certificate.counterpartyName,
     counterpartyTin: certificate.counterpartyTin ?? "",
     incomeAmount: certificate.incomeAmount ? String(Number(certificate.incomeAmount.toFixed(2))) : "",

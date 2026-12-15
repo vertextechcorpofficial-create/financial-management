@@ -16,6 +16,8 @@ export interface RegistryCompany {
   tin: string | null;
   baseUrl: string;
   token: string;
+  springUrl?: string | null;
+  springToken?: string | null;
   reachable: boolean;
   unreachableReason: string | null;
 }
