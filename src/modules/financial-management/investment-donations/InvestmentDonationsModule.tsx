@@ -503,9 +503,10 @@ export default function InvestmentDonationsModule({ workspace, canPost, canRever
   }
    const periodRows = Array.from(new Set([...allMonths, ...Object.keys(asOfRegisters.periods)])).sort().reverse()
      .map(key => [key, asOfRegisters.periods[key] ?? { closedAt: null }] as const);
-   const periodAccrued = Boolean(asOfRegisters.periods[month]?.accruedAt);
+    const periodAccrued = Boolean(asOfRegisters.periods[month]?.accruedAt);
     const periodEnd = month ? new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).toISOString().slice(0, 10) : asOf;
     const periodInterestDue = asOfRegisters.debts.some(row => loanInterest(entries, row, periodEnd, policy.dayCount) > 0);
+    const periodAccrualComplete = periodAccrued && !periodInterestDue;
    const reconciledMonths = allMonths.filter(key => key < calendarMonth && monthStatus(key) === "Signed").length;
    const completedMonthTotal = allMonths.filter(key => key < calendarMonth).length;
    const priorMonthUnsigned = allMonths.some(key => key < month && monthStatus(key) !== "Signed");
@@ -1165,7 +1166,7 @@ export default function InvestmentDonationsModule({ workspace, canPost, canRever
                <label>Reopen reason<Input name="reason" required maxLength={500} /></label>
                 <Button value="reopen" type="submit" disabled={saving || !canPost || reconciliationRole !== "approve"} title={!canPost ? "Transactional posting service is unavailable." : reconciliationRole !== "approve" ? "Period-close approval permission is required." : undefined}><RefreshCcw aria-hidden="true" /> Reopen month</Button>
              </> : <>
-                  <Button value="accrue" type="submit" disabled={saving || !canPost || month >= calendarMonth || monthClosed || periodAccrued || !periodInterestDue} title={!canPost ? "Transactional posting service is unavailable." : month >= calendarMonth ? "Month-end accruals are available after the month ends." : periodAccrued ? "Accruals have already been recorded for this month." : !periodInterestDue ? "No loan interest is due for this month." : undefined}><Save aria-hidden="true" /> Post month-end accruals</Button>
+                   <Button value="accrue" type="submit" disabled={saving || !canPost || month >= calendarMonth || monthClosed || periodAccrualComplete || !periodInterestDue} title={!canPost ? "Transactional posting service is unavailable." : month >= calendarMonth ? "Month-end accruals are available after the month ends." : periodAccrualComplete ? "Accruals have already been recorded for this month." : !periodInterestDue ? "No loan interest is due for this month." : undefined}><Save aria-hidden="true" /> Post month-end accruals</Button>
                 <Button value="close" type="submit" disabled={saving || !canPost || monthClosed || reconciliationRole !== "approve" || closeChecklist.some(row => row.required && !row.ok)}
                    title={!canPost ? "Transactional posting service is unavailable." : reconciliationRole !== "approve" ? "Period-close approval permission is required." : undefined}><LockKeyhole aria-hidden="true" /> Close month</Button>
               </>}

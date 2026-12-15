@@ -10,7 +10,7 @@ const detailedTypes = {
   "portfolio-rebalancing": new Set(["buy", "sell", "fee", "expaccrue", "exppay"]),
   "charitable-giving": new Set(["donation", "grant"]),
   "tax-compliance": new Set(["sell", "donation", "taxpay", "taxadj", "taxtrueup", "subscribe", "issue", "shareTransfer", "declareDividend", "payDividend", "divdeclare", "divpay"]),
-  "period-close": new Set(["sell", "donation", "taxpay", "taxadj", "taxtrueup", "subscribe", "issue", "shareTransfer", "declareDividend", "payDividend", "divdeclare", "divpay"]),
+  "period-close": new Set(["sell", "donation", "taxpay", "taxadj", "taxtrueup", "subscribe", "issue", "shareTransfer", "declareDividend", "payDividend", "divdeclare", "divpay", "debt", "debtpay", "accrual"]),
 };
 const safeDataKeys = ["amount", "sym", "acctType", "qty", "price", "fees", "taxClass", "feeBreakdown", "method", "picks",
   "gain", "cost", "stt", "cgt", "tax", "taxForm", "form", "exempt", "deductible", "deductibility", "fmv", "charityId", "orgId", "dafId", "toId", "target",
@@ -163,6 +163,7 @@ export function projectLedger(workspace, journal, registers) {
   else if (analytics) out.charities = registers.charities.map(row => ({ ...pick(row, ["id", "isDAF", "donee", "accredUntil", "expenseRatio", "checks"]), name: "Organization", reg: "", jurisdiction: "", focus: "", notes: "" }));
   if (reconciliation || annual || ["overview", "period-close"].includes(workspace)) {
     copy("periods", "priceHist");
+    if (workspace === "period-close") copy("debts");
     out.periodEvents = (registers.periodEvents ?? []).map(event => ({ ...event, actor: workspace === "period-close" ? event.actor : 0, reason: workspace === "period-close" ? event.reason : null }));
     if (workspace !== "period-close") for (const period of Object.values(out.periods)) { delete period.closedBy; delete period.accruedBy; delete period.reopenReason; }
   }

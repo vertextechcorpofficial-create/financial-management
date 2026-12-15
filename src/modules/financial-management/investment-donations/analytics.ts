@@ -109,7 +109,7 @@ export function periodChecklist(month: string, entries: readonly Entry[], regist
     { label: "The month has ended", required: true, ok: through < today },
     { label: "Previous month is closed", required: true, ok: month === first || Boolean(registers.periods[previous.toISOString().slice(0, 7)]?.closedAt) },
     { label: "Reconciliation signed and unchanged", required: true, ok: unchanged },
-    { label: "Month-end accruals posted (or none needed)", required: true, ok: through < today && (Boolean(registers.periods[month]?.accruedAt) || accrued) },
+     { label: "Month-end accruals posted (or none needed)", required: true, ok: through < today && accrued },
     { label: "Income receivable reviewed", required: false, ok: ["1200", "1210"].every(code => Math.abs(balance(entries, code, undefined, through)) < 0.005) },
       { label: "BIR payments and returns due by month-end settled", required: true, ok: documents != null && Math.abs(balance(entries, "2200", undefined, through)) < 0.005 && !entries.some(entry => {
         const doc = documents[entry.id] ?? documents[`journal:${entry.no}`];
