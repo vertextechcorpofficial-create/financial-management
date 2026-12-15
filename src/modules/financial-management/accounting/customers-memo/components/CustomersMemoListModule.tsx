@@ -83,7 +83,7 @@ export default function CustomersMemoListModule() {
                 fetchSuppliers(),
                 fetchCustomers(),
                 fetchSalesmen(),
-                fetchCOAs()
+                fetchCOAs("credit")
             ]);
             setMemos(memoData);
             setSuppliers(supplierData);
