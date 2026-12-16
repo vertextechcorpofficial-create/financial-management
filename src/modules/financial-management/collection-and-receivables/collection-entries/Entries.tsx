@@ -19,6 +19,7 @@ type Item = {
   kind: string;
   label: string;
   available: number;
+  penaltyOpen?: number;
   gross?: number;
   discount?: number;
   vatIncluded?: number;
@@ -113,9 +114,11 @@ async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> 
 export default function Entries({
   collector,
   date,
+  initialDraftId,
 }: {
   collector: string;
   date: string;
+  initialDraftId?: string;
 }) {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [methods, setMethods] = useState<Method[]>([]);
@@ -141,6 +144,19 @@ export default function Entries({
   const isCash = !method || (method.method_name || "").toLowerCase() === "cash";
   const cwtAmount = cwtOn ? form.withholding.amount || 0 : 0;
   const totals = useMemo(() => totalsOf(form, cwtAmount, adjOn), [form, cwtAmount, adjOn]);
+  const sourceSummary = useMemo(() => {
+    const remainingFor = (items: Item[], lines: Line[]) =>
+      items.reduce((sum, item) => {
+        const openTotal = item.available + (item.penaltyOpen || 0);
+        const applied = lines.find((l) => key(l) === key(item))?.amount || 0;
+        return sum + Math.max(0, openTotal - applied);
+      }, 0);
+    return {
+      invoices: remainingFor(sources.items.filter((i) => i.kind === "invoice"), form.items),
+      debits: remainingFor(sources.items.filter((i) => i.kind === "debit"), form.items),
+      credits: remainingFor(sources.credits, form.credits),
+    };
+  }, [sources, form.items, form.credits]);
   const isPostdated = Boolean(form.payment.checkDate && form.payment.checkDate > date);
 
   function buildPayload(next: Draft = form): Draft {
@@ -183,6 +199,15 @@ export default function Entries({
           setMethods(m);
           setDrafts(d);
         }
+        if (active && initialDraftId) {
+          api<Draft>("drafts/" + initialDraftId)
+            .then((draft) => {
+              if (active) void open(draft);
+            })
+            .catch(() => {
+              if (active) setMessage("Draft " + initialDraftId + " could not be opened.");
+            });
+        }
       })
       .catch((e) => {
         if (active) setMessage(e.message);
@@ -193,7 +218,7 @@ export default function Entries({
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialDraftId]);
 
   useEffect(() => {
     if (!form.customerId) {
@@ -258,7 +283,7 @@ export default function Entries({
     setRemoteMsg("");
     setRemoteQ("");
   }
-  async function save(remove = false) {
+  async function save(remove = false, goToPosting = false) {
     if (
       remove &&
       !window.confirm("Delete " + form.id + " and release its invoices?")
@@ -270,27 +295,40 @@ export default function Entries({
       remove ? "DELETE" : id ? "PATCH" : "POST",
       remove ? { revision: form.revision } : { ...rest, ...(id ? { revision: form.revision } : {}) }
     );
+    if (goToPosting && !remove) {
+      window.location.href =
+        "/fm/collection-and-receivables/collection-posting?draft=" + result.id;
+      return;
+    }
     resetForm();
     setMessage(result.id + (remove ? " deleted." : " saved."));
     setDrafts(await api<Summary[]>("drafts"));
   }
   function autoSelect() {
     if (!customer) return;
-    let left = totals.paid + totals.credits;
     const ordered = [...sources.items]
       .filter((i) => !i.held)
       .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")) || a.id - b.id);
-    const picked: Line[] = [];
+    const picked = new Map<string, Line>();
+    const add = (item: Item, amount: number) => {
+      if (amount <= 0) return;
+      const k = key(item);
+      const prev = picked.get(k);
+      picked.set(k, { kind: item.kind, id: item.id, amount: (prev?.amount || 0) + amount });
+    };
+    let cashLeft = (form.payment.amount || 0) + (form.credits || []).reduce((s, x) => s + (x.amount || 0), 0);
     for (const item of ordered) {
-      if (left <= 0) break;
-      const amount = Math.min(item.available, left);
-      if (amount > 0) {
-        picked.push({ kind: item.kind, id: item.id, amount });
-        left -= amount;
-      }
+      const pen = Math.min(item.penaltyOpen || 0, cashLeft);
+      if (pen > 0) { add(item, pen); cashLeft -= pen; }
     }
-    setForm({ ...form, items: picked });
-    if (!picked.length) setMessage("Enter the payment received first, then auto-select.");
+    let left = cashLeft + (form.withholding?.amount || 0);
+    for (const item of ordered) {
+      const amount = Math.min(item.available, left);
+      if (amount > 0) { add(item, amount); left -= amount; }
+    }
+    const lines = [...picked.values()];
+    setForm({ ...form, items: lines });
+    if (!lines.length) setMessage("Enter the payment received first, then auto-select.");
   }
   function clearSelection() {
     setForm({ ...form, items: [] });
@@ -551,25 +589,41 @@ export default function Entries({
                             type="checkbox"
                             disabled={held}
                             checked={!!selected}
-                            onChange={(e) => change(e.target.checked ? item.available : null)}
+                            onChange={(e) => change(e.target.checked ? item.available + (item.penaltyOpen || 0) : null)}
                           />{" "}
-                          {item.label} · {money(item.available)}
+                          {item.label} · {money(item.available + (item.penaltyOpen || 0))}
                           {item.kind === "debit" ? " · Debit memo" : ""}
                           {held ? " · Held by another draft" : ""}
+                          {Boolean(item.penaltyOpen) && (
+                            <span className="block text-xs text-muted-foreground">
+                              incl. penalty {money(item.penaltyOpen || 0)}
+                            </span>
+                          )}
                         </label>
                         {selected && (
-                          <input
-                            aria-label={"Apply " + item.label}
-                            className="w-32 rounded border p-2"
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            max={item.available / 100}
-                            value={selected.amount / 100}
-                            readOnly={customer.fullPayment}
-                            disabled={customer.fullPayment}
-                            onChange={(e) => change(Math.round(Number(e.target.value) * 100))}
-                          />
+                          <>
+                            <input
+                              aria-label={"Apply " + item.label}
+                              className="w-32 rounded border p-2"
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              max={(item.available + (item.penaltyOpen || 0)) / 100}
+                              value={selected.amount / 100}
+                              readOnly={customer.fullPayment}
+                              disabled={customer.fullPayment}
+                              onChange={(e) => change(Math.round(Number(e.target.value) * 100))}
+                            />
+                            {Boolean(item.penaltyOpen) && (
+                              <span className="text-xs text-muted-foreground">
+                                penalty {money(Math.min(item.penaltyOpen || 0, selected.amount))} · principal{" "}
+                                {money(Math.max(0, selected.amount - Math.min(item.penaltyOpen || 0, selected.amount)))}
+                              </span>
+                            )}
+                            <span className="text-xs text-muted-foreground">
+                              remaining {money(Math.max(0, item.available + (item.penaltyOpen || 0) - selected.amount))}
+                            </span>
+                          </>
                         )}
                       </div>
                     );
@@ -616,16 +670,21 @@ export default function Entries({
                           {item.label} · {money(item.available)} · {item.kind}
                         </label>
                         {selected && (
-                          <input
-                            aria-label={"Apply credit " + item.label}
-                            className="w-32 rounded border p-2"
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            max={item.available / 100}
-                            value={selected.amount / 100}
-                            onChange={(e) => change(Math.round(Number(e.target.value) * 100))}
-                          />
+                          <>
+                            <input
+                              aria-label={"Apply credit " + item.label}
+                              className="w-32 rounded border p-2"
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              max={item.available / 100}
+                              value={selected.amount / 100}
+                              onChange={(e) => change(Math.round(Number(e.target.value) * 100))}
+                            />
+                            <span className="text-xs text-muted-foreground">
+                              remaining {money(Math.max(0, item.available - selected.amount))}
+                            </span>
+                          </>
                         )}
                       </div>
                     );
@@ -789,7 +848,12 @@ export default function Entries({
 
                 {/* Totals bar */}
                 <div className="rounded border bg-muted/20 p-3">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <span>Remaining by source — Invoices <strong>{money(sourceSummary.invoices)}</strong></span>
+                    <span>Debit memos <strong>{money(sourceSummary.debits)}</strong></span>
+                    <span>Credits <strong>{money(sourceSummary.credits)}</strong></span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span>Invoices <strong>{money(totals.items)}</strong></span>
                     <span aria-hidden>+</span>
                     <span>Less credits <strong>{money(totals.credits)}</strong></span>
@@ -817,6 +881,14 @@ export default function Entries({
             <div className="flex flex-wrap gap-2">
               <Button disabled={!customer} type="submit">
                 Save draft
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!customer}
+                onClick={() => void perform(() => save(false, true))}
+              >
+                Save draft &amp; go to posting
               </Button>
               <Button
                 type="button"
