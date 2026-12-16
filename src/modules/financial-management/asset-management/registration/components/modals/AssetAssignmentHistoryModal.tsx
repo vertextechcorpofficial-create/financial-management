@@ -77,16 +77,16 @@ export default function AssetAssignmentHistoryModal({
                       {record.user_name || `User ${record.user_id}`}
                     </TableCell>
                     <TableCell>
-                      {format(new Date(record.assigned_date), "MMM d, yyyy")}
+                      {format(new Date(record.assigned_date), "yyyy-MM-dd")}
                     </TableCell>
                     <TableCell>
                       {record.expected_return_date
-                        ? format(new Date(record.expected_return_date), "MMM d, yyyy")
+                        ? format(new Date(record.expected_return_date), "yyyy-MM-dd")
                         : "---"}
                     </TableCell>
                     <TableCell>
                       {record.actual_return_date
-                        ? format(new Date(record.actual_return_date), "MMM d, yyyy")
+                        ? format(new Date(record.actual_return_date), "yyyy-MM-dd")
                         : "---"}
                     </TableCell>
                     <TableCell>

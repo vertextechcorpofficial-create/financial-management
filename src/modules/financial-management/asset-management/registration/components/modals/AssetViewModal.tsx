@@ -86,10 +86,11 @@ export default function ViewAssetModal({
                   <MetricItem
                     icon={<CalendarDays size={16} />}
                     label="Acquired"
-                    value={new Date(asset.date_acquired).toLocaleDateString(
-                      undefined,
-                      { dateStyle: "medium" },
-                    )}
+                    value={
+                      asset.date_acquired
+                        ? String(asset.date_acquired).split("T")[0]
+                        : "—"
+                    }
                   />
                   <MetricItem
                     icon={

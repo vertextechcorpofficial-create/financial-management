@@ -192,21 +192,26 @@ export async function GET(
       return Boolean(a.department && scopedDeptIds.has(Number(a.department)));
     };
 
-    const formatAssetInfo = (a: DirectusAsset) => ({
-      asset_id: a.id,
-      asset_tag: a.asset_tag || `AST-${String(a.id).padStart(4, "0")}`,
-      item_name: a.item_id ? itemMap.get(a.item_id) || `Asset #${a.id}` : `Asset #${a.id}`,
-      rfid_code: a.rfid_code || "",
-      barcode: a.barcode || "",
-      serial: a.serial || "",
-      brand: a.brand || "",
-      model: a.model || "",
-      department_name: a.department ? deptMap.get(a.department) || "Unassigned" : "Unassigned",
-      holder_name: a.employee ? userMap.get(a.employee) || "Unassigned" : "Unassigned",
-      location: a.location || "",
-      carrying_amount: Number(a.acquisition_cost ?? a.cost_per_item ?? 0),
-      condition_observed: a.condition || "Good",
-    });
+    const formatAssetInfo = (a: DirectusAsset) => {
+      const hasRfid = Boolean(a.rfid_code && a.rfid_code.trim());
+      return {
+        asset_id: a.id,
+        asset_tag: a.asset_tag || `AST-${String(a.id).padStart(4, "0")}`,
+        item_name: a.item_id ? itemMap.get(a.item_id) || `Asset #${a.id}` : `Asset #${a.id}`,
+        rfid_code: a.rfid_code || "",
+        has_rfid: hasRfid,
+        verification_method: (hasRfid ? "RFID" : "Manual") as "RFID" | "Manual",
+        barcode: a.barcode || "",
+        serial: a.serial || "",
+        brand: a.brand || "",
+        model: a.model || "",
+        department_name: a.department ? deptMap.get(a.department) || "Unassigned" : "Unassigned",
+        holder_name: a.employee ? userMap.get(a.employee) || "Unassigned" : "Unassigned",
+        location: a.location || "",
+        carrying_amount: Number(a.acquisition_cost ?? a.cost_per_item ?? 0),
+        condition_observed: a.condition || "Good",
+      };
+    };
 
     // Classify all reads (deduplicated by matched asset_id or epc)
     const foundAssetIds = new Set<number>();
@@ -391,17 +396,58 @@ export async function GET(
 
     // Unknown / untagged items
     for (const ur of unknownReads) {
+      const rawDesc = ur.untagged_description || "";
+      const serialSplit = rawDesc.split(/\s*\|\s*S\/N:\s*/i);
+      const parsedDesc = serialSplit[0]?.trim() || (ur.epc ? "Unknown RFID tag" : "Untagged item");
+      const parsedSerial = serialSplit[1]?.trim() || "";
       items.push({
         id: `unknown-${ur.id}`,
+        read_id: ur.id,
         asset_id: null,
         rfid_code: ur.epc || "",
-        description: ur.untagged_description || "Unknown RFID tag",
+        has_rfid: Boolean(ur.epc && ur.epc.trim()),
+        description: parsedDesc,
+        serial: parsedSerial,
         carrying_amount: 0,
         condition_observed: "Good",
         result_type: "unknown",
         note: "",
       });
     }
+
+    // All active register assets for Link-to-Existing-Asset lookup
+    const countedAssetIds = new Set<number>([
+      ...Array.from(foundMap.keys()),
+      ...Array.from(misplacedMap.keys()),
+      ...Array.from(derecognisedMap.keys()),
+    ]);
+
+    const registerAssets = assets
+      .filter((a) => !isAssetDerecognised(a))
+      .map((a) => {
+        const info = formatAssetInfo(a);
+        return {
+          id: a.id,
+          asset_tag: info.asset_tag,
+          item_name: info.item_name,
+          rfid_code: info.rfid_code,
+          has_rfid: info.has_rfid,
+          barcode: info.barcode,
+          serial: info.serial,
+          brand: info.brand,
+          model: info.model,
+          department_name: info.department_name,
+          holder_name: info.holder_name,
+          carrying_amount: info.carrying_amount,
+          in_scope: isAssetExpected(a),
+          already_counted: countedAssetIds.has(a.id),
+        };
+      });
+
+    const taggedExpectedAssets = expectedAssets.filter((a) => a.has_rfid);
+    const untaggedExpectedAssets = expectedAssets.filter((a) => !a.has_rfid);
+    const taggedFoundCount = taggedExpectedAssets.filter((a) => a.result_type === "found").length;
+    const untaggedFoundCount = untaggedExpectedAssets.filter((a) => a.result_type === "found").length;
 
     const expectedCount = expectedAssets.length;
     const foundCount = foundMap.size;
@@ -466,6 +512,13 @@ export async function GET(
       items,
       expectedAssets,
       recentReads,
+      registerAssets,
+      poolSummary: {
+        taggedExpected: taggedExpectedAssets.length,
+        taggedFound: taggedFoundCount,
+        untaggedExpected: untaggedExpectedAssets.length,
+        untaggedFound: untaggedFoundCount,
+      },
     });
   } catch (error: unknown) {
     console.error("GET Count Session Detail Error:", error);
