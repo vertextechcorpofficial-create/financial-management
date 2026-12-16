@@ -20,7 +20,7 @@ async function handle(
   const url = new URL(request.url);
   const valid =
     method === "GET"
-      ? /^(context|queue)$/.test(path)
+      ? /^(context|queue|recent)$/.test(path) || /^drafts\/CRD-\d{4}-\d{5}\/history$/.test(path)
       : method === "POST" && path === "post";
   if (
     !valid ||

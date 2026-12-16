@@ -3,6 +3,9 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { SearchableSelect } from "@/components/ui/searchable-select";
+import { toast } from "sonner";
+import { Banknote, Clock, TrendingUp, Wallet } from "lucide-react";
 
 type Source = {
   kind: string;
@@ -75,7 +78,7 @@ export default function RefundsCredits({
   const [credits, setCredits] = useState<CreditRow[]>([]);
   const [requests, setRequests] = useState<RequestRow[]>([]);
   const [busy, setBusy] = useState(true);
-  const [message, setMessage] = useState("");
+
   const [expanded, setExpanded] = useState<number | null>(null);
   const [modal, setModal] = useState<CreditRow | null>(null);
   const [reqType, setReqType] = useState<"refund" | "income">("refund");
@@ -97,7 +100,7 @@ export default function RefundsCredits({
 
   useEffect(() => {
     load()
-      .catch((e) => setMessage(e instanceof Error ? e.message : "Unable to load Refunds & Credits."))
+      .catch((e) => toast.error(e instanceof Error ? e.message : "Unable to load Refunds & Credits."))
       .finally(() => setBusy(false));
   }, []);
 
@@ -120,6 +123,16 @@ export default function RefundsCredits({
     return true;
   });
   const reqFiltersActive = Boolean(statusFilter || typeFilter || customerFilter || q || fromDate || toDate);
+  const balanceRows = credits.filter((c) => c.availableCents > 0);
+  const kpiBalances = balanceRows.reduce((s, c) => s + c.availableCents, 0);
+  const pendingReqs = requests.filter((r) => r.status === "Pending");
+  const kpiPending = pendingReqs.reduce((s, r) => s + r.amountCents, 0);
+  const kpiPaid = requests
+    .filter((r) => r.status === "Released" && r.kind === "refund")
+    .reduce((s, r) => s + r.amountCents, 0);
+  const kpiIncome = requests
+    .filter((r) => r.status === "Recognized")
+    .reduce((s, r) => s + r.amountCents, 0);
 
   const modalSource = useMemo(
     () => modal?.sources.find((s) => `${s.kind}:${s.sourceId}` === reqSource) || null,
@@ -132,7 +145,6 @@ export default function RefundsCredits({
   async function submitRequest() {
     if (!modal || !modalSource || !modalValid) return;
     setBusy(true);
-    setMessage("");
     try {
       await api("create-request", "POST", {
         customerId: modal.customerId,
@@ -142,7 +154,7 @@ export default function RefundsCredits({
         amountCents,
         reason: reqReason.trim(),
       });
-      setMessage(
+      toast.success(
         reqType === "refund"
           ? "Refund requested — credit reserved and sent to Approvals."
           : "Income request sent to Approvals (no journal yet).",
@@ -153,24 +165,56 @@ export default function RefundsCredits({
       await load();
       setTab("requests");
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : "Request failed.");
+      toast.error(e instanceof Error ? e.message : "Request failed.");
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <main className="mx-auto max-w-6xl space-y-5 p-5 text-sm">
-      <header>
-        <h1 className="text-2xl font-semibold">Refunds &amp; Credits</h1>
-        <p className="text-muted-foreground">
-          {collector} · {date} · Refunds reserve credit immediately; income requests stay unposted until
-          approved.
-        </p>
-      </header>
-      <p role="status" className="font-medium">
-        {message}
+    <main className="w-full space-y-5 p-5 text-sm">
+      <p className="text-sm text-muted-foreground">
+        {collector} · {date} · Refunds reserve credit immediately; income requests stay unposted until
+        approved.
       </p>
+
+
+      <section className="grid gap-3 sm:grid-cols-4">
+        <div className="relative rounded-xl border bg-card p-4">
+          <div className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700">
+            <Wallet className="size-5" />
+          </div>
+          <p className="text-muted-foreground">Customer credit balances</p>
+          <p className="text-xl font-semibold">{money(kpiBalances)}</p>
+          <p className="text-xs text-muted-foreground">
+            {balanceRows.length} customer(s) · liability
+          </p>
+        </div>
+        <div className="relative rounded-xl border bg-card p-4">
+          <div className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-lg bg-amber-100 text-amber-700">
+            <Clock className="size-5" />
+          </div>
+          <p className="text-muted-foreground">Pending requests</p>
+          <p className="text-xl font-semibold">{money(kpiPending)}</p>
+          <p className="text-xs text-muted-foreground">{pendingReqs.length} awaiting approval</p>
+        </div>
+        <div className="relative rounded-xl border bg-card p-4">
+          <div className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-lg bg-sky-100 text-sky-700">
+            <Banknote className="size-5" />
+          </div>
+          <p className="text-muted-foreground">Refunds paid</p>
+          <p className="text-xl font-semibold">{money(kpiPaid)}</p>
+          <p className="text-xs text-muted-foreground">Released from bank</p>
+        </div>
+        <div className="relative rounded-xl border bg-card p-4">
+          <div className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-lg bg-violet-100 text-violet-700">
+            <TrendingUp className="size-5" />
+          </div>
+          <p className="text-muted-foreground">Overpayments → other income</p>
+          <p className="text-xl font-semibold">{money(kpiIncome)}</p>
+          <p className="text-xs text-muted-foreground">Recognized through Approvals</p>
+        </div>
+      </section>
 
       <div className="flex gap-2">
         <Button type="button" variant={tab === "credits" ? "default" : "outline"} onClick={() => setTab("credits")}>
@@ -184,11 +228,17 @@ export default function RefundsCredits({
       {tab === "credits" ? (
         <section className="space-y-3 rounded-xl border bg-card p-5">
           <h2 className="font-semibold">Customer credits</h2>
-          {busy && !credits.length && <p className="text-muted-foreground">Loading…</p>}
+          {busy && !credits.length && (
+            <div className="space-y-2" aria-label="Loading credits">
+              <div className="h-16 animate-pulse rounded bg-muted" />
+              <div className="h-16 animate-pulse rounded bg-muted" />
+              <div className="h-16 animate-pulse rounded bg-muted" />
+            </div>
+          )}
           {!busy && !credits.length && <p className="text-muted-foreground">No credits.</p>}
           <div className="overflow-x-auto">
-            <table className="w-full text-left">
-              <thead>
+            <table className="w-full text-left tabular-nums">
+              <thead className="sticky top-0 z-10 bg-card">
                 <tr className="border-b text-muted-foreground">
                   <th className="py-2 pr-3">Customer</th>
                   <th className="py-2 pr-3">Policy</th>
@@ -300,17 +350,15 @@ export default function RefundsCredits({
                 <option value="income">Recognize as other income</option>
               </select>
             </label>
-            <label className="block">
+            <div>
               Customer
-              <select className={field} value={customerFilter} onChange={(e) => setCustomerFilter(e.target.value)}>
-                <option value="">All customers</option>
-                {[...customers.entries()].map(([id, label]) => (
-                  <option key={String(id)} value={String(id)}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
+              <SearchableSelect
+                placeholder="All customers"
+                value={customerFilter}
+                options={[...customers.entries()].map(([id, label]) => ({ value: String(id), label }))}
+                onValueChange={setCustomerFilter}
+              />
+            </div>
             <label className="block">
               Search
               <input className={field} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Reference, reason, customer" />
@@ -343,8 +391,8 @@ export default function RefundsCredits({
           <h2 className="font-semibold">Requests ({filteredRequests.length})</h2>
           {!busy && !filteredRequests.length && <p className="text-muted-foreground">No requests match.</p>}
           <div className="overflow-x-auto">
-            <table className="w-full text-left">
-              <thead>
+            <table className="w-full text-left tabular-nums">
+              <thead className="sticky top-0 z-10 bg-card">
                 <tr className="border-b text-muted-foreground">
                   <th className="py-2 pr-3">Request</th>
                   <th className="py-2 pr-3">Type</th>
@@ -371,10 +419,21 @@ export default function RefundsCredits({
                     </td>
                     <td className="py-2 pr-3 text-right">{money(r.amountCents)}</td>
                     <td className="py-2 pr-3">
-                      {r.status}
+                      <span
+                        className={`rounded px-2 py-0.5 ${
+                          r.status === "Pending"
+                            ? "bg-amber-100 text-amber-800"
+                            : r.status === "Declined"
+                              ? "bg-red-100 text-red-800"
+                              : "bg-emerald-100 text-emerald-800"
+                        }`}
+                      >
+                        {r.status}
+                      </span>
                       {r.payoutMethod ? (
                         <span className="block text-xs text-muted-foreground">
                           {r.payoutMethod} · {r.payoutReference}
+                          {r.decidedAt ? ` · ${r.decidedAt.slice(0, 10)}` : ""}
                         </span>
                       ) : null}
                     </td>

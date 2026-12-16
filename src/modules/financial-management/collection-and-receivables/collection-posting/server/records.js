@@ -441,8 +441,21 @@ export async function execute(request, actor, path, method, query, body) {
         customerName: entry.customer.name,
         customerCode: entry.customer.code,
         pouchId: row.pouch_id && typeof row.pouch_id === "object" ? row.pouch_id.id : row.pouch_id,
+        date: (() => {
+          const pouch = row.pouch_id && typeof row.pouch_id === "object" ? row.pouch_id.id : row.pouch_id;
+          const tail = typeof pouch === "string" ? pouch.slice(-10) : "";
+          return /^\d{4}-\d{2}-\d{2}$/.test(tail) ? tail : date;
+        })(),
         mode: paymentMethod?.method_name || null,
         checkType: draftCheckType(draft, date),
+        reference: draft.payment.reference || "",
+        bank: draft.payment.bank || "",
+        checkDate: draft.payment.checkDate || null,
+        itemLabels: draft.items.map((x) => {
+          const item = entry.open.find((o) => o.kind === x.kind && o.id === x.id);
+          return item?.label || String(x.id);
+        }),
+        shortageReason: row.reason || null,
         amounts: {
           payment: draft.payment.amount,
           withholding: draft.withholding.amount,
@@ -457,6 +470,56 @@ export async function execute(request, actor, path, method, query, body) {
       });
     }
     return queue;
+  }
+
+  if (path.startsWith("drafts/") && path.endsWith("/history") && method === "GET") {
+    const draftId = path.split("/")[1];
+    check(/^CRD-\d{4}-\d{5}$/.test(draftId), "Invalid draft.", 422);
+    const owned = await read(prefix + "drafts", "id", {
+      id: { _eq: draftId },
+      pouch_id: { company_id: company, collector_id: actor },
+    });
+    check(owned.length === 1, "Draft unavailable.", 404);
+    const hist = await read(prefix + "draft_history", "actor_id,action,created_at,snapshot", {
+      draft_id: { _eq: draftId },
+    }, { sort: "created_at" });
+    const uids = [...new Set(hist.map((h) => h.actor_id).filter(Boolean))];
+    const users = uids.length
+      ? await read("user", "user_id,user_fname,user_lname", ids("user_id", uids))
+      : [];
+    const uMap = new Map(
+      users.map((u) => [u.user_id, [u.user_fname, u.user_lname].filter(Boolean).join(" ") || String(u.user_id)]),
+    );
+    return hist.map((h) => ({
+      actorName: uMap.get(h.actor_id) || String(h.actor_id),
+      action: h.action,
+      at: h.created_at,
+      snapshot: parse(h.snapshot),
+    }));
+  }
+
+  if (path === "recent" && method === "GET") {
+    const rows = await read(
+      prefix + "receipts",
+      "cr_no,draft_id,business_date,cash_cents,cwt_cents,credit_cents,posted_at,customer_id",
+      { collector_id: { _eq: actor }, status: { _eq: "Posted" } },
+      { sort: "-posted_at", limit: "8" },
+    );
+    const custIds = [...new Set(rows.map((r) => r.customer_id).filter(Boolean))];
+    const custs = custIds.length
+      ? await read("customer", "id,customer_name,customer_code", ids("id", custIds))
+      : [];
+    const cMap = new Map(custs.map((c) => [c.id, c]));
+    return rows.map((r) => ({
+      crNo: r.cr_no,
+      draftId: r.draft_id,
+      date: r.business_date,
+      customerName: cMap.get(r.customer_id)?.customer_name || null,
+      customerCode: cMap.get(r.customer_id)?.customer_code || null,
+      totalCents:
+        (Number(r.cash_cents) || 0) + (Number(r.cwt_cents) || 0) + (Number(r.credit_cents) || 0),
+      postedAt: r.posted_at || null,
+    }));
   }
 
   // ---------- post one draft ----------
@@ -559,6 +622,14 @@ export async function execute(request, actor, path, method, query, body) {
     const cwtAmt = draft.withholding.amount || 0;
     if (problems.length === 0 && cashAmt + cwtAmt + totals.credits !== appliedSum + excessAmt)
       problems.push("Receipt does not balance against the selected items.");
+    // Prototype splitCwt: sequential fill of withholding across allocations'
+    // applied principal, in draft order.
+    let cwtLeft = cwtAmt;
+    for (const a of allocations) {
+      a.cwtCents = Math.min(cwtLeft, a.appliedPrincipal);
+      cwtLeft -= a.cwtCents;
+    }
+    if (cwtLeft > 0) problems.push("CWT withheld exceeds the principal being settled.");
 
     // GL account mapping checks (pre-write)
     const acct = {
@@ -661,6 +732,7 @@ export async function execute(request, actor, path, method, query, body) {
           amount_cents: a.amount,
           penalty_cents: a.appliedPenalty,
           principal_cents: a.appliedPrincipal,
+          cwt_cents: a.cwtCents || 0,
           position: a.position,
         });
         allocRows.push(created.id);
