@@ -50,8 +50,11 @@ export function useAssetSettings() {
   const [effectiveDate, setEffectiveDate] = useState<string>(() => getDefaultEffectiveDate());
   const [revisionReason, setRevisionReason] = useState<string>("");
 
-  const loadData = useCallback(async () => {
-    setIsLoading(true);
+  const loadData = useCallback(async (options?: { silent?: boolean }) => {
+    const silent = Boolean(options?.silent);
+    if (!silent) {
+      setIsLoading(true);
+    }
     setError(null);
     try {
       const res = await fetchAssetSettings();
@@ -63,9 +66,16 @@ export function useAssetSettings() {
       setEffectiveDate(getDefaultEffectiveDate(res.closedThrough));
       setRevisionReason("");
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to load settings");
+      const msg = err instanceof Error ? err.message : "Failed to load settings";
+      if (!silent) {
+        setError(msg);
+      } else {
+        toast.error(msg);
+      }
     } finally {
-      setIsLoading(false);
+      if (!silent) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
@@ -190,8 +200,8 @@ export function useAssetSettings() {
           requires_approval: e.requires_approval,
         })),
       });
+      await loadData({ silent: true });
       toast.success(res.message || "Policies saved successfully");
-      await loadData();
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to save policies");
     } finally {

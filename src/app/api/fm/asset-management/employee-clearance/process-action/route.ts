@@ -8,6 +8,7 @@ import {
   resolveMakerUserId,
   shouldRequireApproval,
 } from "@/app/api/fm/asset-management/_lib/approvalPolicy";
+import { assertEmployeeAssignable } from "@/app/api/fm/asset-management/_lib/clearanceStatus";
 import type { ClearanceActionCode } from "@/modules/financial-management/asset-management/employee-clearance/types";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
@@ -178,20 +179,21 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: "Selected employee was not found." }, { status: 400 });
       }
       // PDF §16: employee in clearance / cleared cannot be selected as holder
-      const crCheckRes = await fetch(
-        `${API_BASE_URL}/items/clearance_request?filter[user_id][_eq]=${targetUserId}&limit=1`,
-        { headers: AUTH_HEADERS, cache: "no-store" }
-      ).catch(() => null);
-      if (crCheckRes && crCheckRes.ok) {
-        const crCheckJson = (await crCheckRes.json()) as { data?: Array<Record<string, unknown>> };
-        if (crCheckJson.data && crCheckJson.data.length > 0) {
-          return NextResponse.json(
-            {
-              error: `Cannot reassign to ${targetUser.user_fname} ${targetUser.user_lname} because they are in clearance or already cleared.`,
-            },
-            { status: 400 }
-          );
-        }
+      try {
+        await assertEmployeeAssignable(
+          targetUserId,
+          `reassign to ${targetUser.user_fname} ${targetUser.user_lname}`
+        );
+      } catch (err: unknown) {
+        return NextResponse.json(
+          {
+            error:
+              err instanceof Error
+                ? err.message
+                : `Cannot reassign to ${targetUser.user_fname} ${targetUser.user_lname} because they are in clearance or already cleared.`,
+          },
+          { status: 400 }
+        );
       }
 
       targetDeptId = Number(body.toDepartmentId || targetUser.department_id || targetDeptId);

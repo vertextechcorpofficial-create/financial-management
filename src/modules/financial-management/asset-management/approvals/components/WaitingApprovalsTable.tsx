@@ -115,8 +115,11 @@ export default function WaitingApprovalsTable({
                         </Button>
 
                         {isSelfMaker ? (
-                          <span className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 px-2 py-1 rounded font-medium">
-                            Awaiting 2nd approver
+                          <span
+                            title="Cannot approve your own request — awaiting review by another authorized user"
+                            className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 px-2 py-1 rounded font-medium"
+                          >
+                            Pending approver
                           </span>
                         ) : (
                           <>

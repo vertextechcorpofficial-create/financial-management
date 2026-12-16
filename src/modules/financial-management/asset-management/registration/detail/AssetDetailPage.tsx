@@ -60,6 +60,22 @@ const formatDateOnly = (d?: string | null) => {
   return d.includes("T") ? d.split("T")[0] : d;
 };
 
+const getDepreciationMethodLabel = (asset: AssetTableData) => {
+  if (asset.depreciation_method?.trim()) return asset.depreciation_method.trim();
+  switch (Number(asset.depreciation_method_id || 1)) {
+    case 2:
+      return "Double-declining balance";
+    case 3:
+      return "Sum-of-the-years' digits";
+    case 4:
+      return "Units of production";
+    case 5:
+      return "Non-depreciable";
+    default:
+      return "Straight-line";
+  }
+};
+
 interface AssetDetailPageProps {
   assetId: string;
 }
@@ -439,8 +455,9 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
             </span>
           </div>
           <p className="text-xs sm:text-sm text-muted-foreground mt-1">
-            {asset.classification_name} · Cost model (IAS 16.30) · Straight-line over{" "}
-            {asset.life_months || asset.life_span * 12} months · Acquired on {asset.date_acquired}
+            {asset.classification_name} · Cost model (IAS 16.30) ·{" "}
+            {getDepreciationMethodLabel(asset)} over{" "}
+            {asset.life_months || asset.life_span * 12} months · Acquired on {formatDateOnly(asset.date_acquired)}
           </p>
         </div>
 
@@ -673,7 +690,7 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
               <span className="text-muted-foreground block text-[10px] uppercase font-bold">
                 Warranty Until
               </span>
-              <span>{asset.warranty_until ? String(asset.warranty_until) : "—"}</span>
+              <span>{formatDateOnly(asset.warranty_until)}</span>
             </div>
           </div>
 
@@ -695,7 +712,7 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
               <span className="text-muted-foreground block text-[10px] uppercase font-bold">
                 Date Acquired
               </span>
-              <span>{asset.date_acquired}</span>
+              <span>{formatDateOnly(asset.date_acquired)}</span>
             </div>
             <div>
               <span className="text-muted-foreground block text-[10px] uppercase font-bold">
@@ -742,7 +759,7 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
               <span className="text-muted-foreground block text-[10px] uppercase font-bold">
                 Available for Use
               </span>
-              <span>{asset.available_for_use_date}</span>
+              <span>{formatDateOnly(asset.available_for_use_date)}</span>
             </div>
             <div>
               <span className="text-muted-foreground block text-[10px] uppercase font-bold">
@@ -879,7 +896,7 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
                     <tbody className="divide-y font-mono">
                       {events.map((ev: AccountingEventRow, idx: number) => (
                         <tr key={ev.id ?? idx}>
-                          <td className="py-2 px-2 font-sans">{ev.event_date}</td>
+                          <td className="py-2 px-2 font-sans">{formatDateOnly(ev.event_date)}</td>
                           <td className="py-2 px-2 font-sans">{ev.event_type || "Event"}</td>
                           <td className="py-2 px-2 font-sans">
                             <span className="px-1.5 py-0.5 rounded text-[10px] bg-muted">
@@ -1475,7 +1492,7 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
                 {journals.length > 0 ? (
                   journals.map((j: JournalEntryRow, idx: number) => (
                     <tr key={j.id ?? idx}>
-                      <td className="py-2.5 px-3 align-top font-sans">{j.entry_date}</td>
+                      <td className="py-2.5 px-3 align-top font-sans">{formatDateOnly(j.entry_date)}</td>
                       <td className="py-2.5 px-3 align-top font-sans">{j.description}</td>
                       <td className="py-2.5 px-3 align-top font-sans">{j.account_name}</td>
                       <td className="py-2.5 px-3 text-right align-top">{j.debit ? formatPHP(j.debit) : "—"}</td>
@@ -1578,7 +1595,7 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
               </div>
               <div className="pt-2 border-t text-xs text-muted-foreground">
                 <span className="font-bold text-foreground">Depreciation inputs:</span>{" "}
-                Straight-line, useful life {asset.life_months || asset.life_span * 12} months, residual {formatPHP(asset.residual_value)}
+                {getDepreciationMethodLabel(asset)}, useful life {asset.life_months || asset.life_span * 12} months, residual {formatPHP(asset.residual_value)}
               </div>
             </div>
           </div>
@@ -1639,10 +1656,16 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
                   className="h-9 text-xs"
                   options={[
                     { value: "unassigned", label: "Unassigned" },
-                    ...users.map((u) => ({
-                      value: String(u.user_id),
-                      label: `${u.user_fname} ${u.user_lname}`.trim(),
-                    })),
+                    ...users
+                      .filter(
+                        (u) =>
+                          u.clearance_status !== "In clearance" &&
+                          u.clearance_status !== "Cleared"
+                      )
+                      .map((u) => ({
+                        value: String(u.user_id),
+                        label: `${u.user_fname} ${u.user_lname}`.trim(),
+                      })),
                   ]}
                 />
               </div>

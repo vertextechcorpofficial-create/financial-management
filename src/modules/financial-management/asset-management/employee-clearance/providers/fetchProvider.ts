@@ -17,8 +17,14 @@ function errMsg(data: unknown): string {
   return String(msg);
 }
 
-export async function fetchEmployeeClearances(): Promise<EmployeeClearanceData> {
-  const res = await fetch(API, { cache: "no-store" });
+export async function fetchEmployeeClearances(
+  employeeId?: string | number
+): Promise<EmployeeClearanceData> {
+  const url =
+    employeeId !== undefined && String(employeeId).trim() !== ""
+      ? `${API}?employeeId=${encodeURIComponent(String(employeeId).trim())}`
+      : API;
+  const res = await fetch(url, { cache: "no-store" });
   const data = await safeJson(res);
   if (!res.ok) throw new Error(errMsg(data));
   return data as EmployeeClearanceData;
@@ -84,4 +90,54 @@ export async function issueClearance(payload: {
   const data = await safeJson(res);
   if (!res.ok) throw new Error(errMsg(data));
   return data as { success: boolean };
+}
+
+export async function cancelClearance(payload: {
+  employeeId: number;
+  clearanceRequestId?: number | null;
+  reason: string;
+}): Promise<{ success: boolean; message?: string }> {
+  const res = await fetch(`${API}/cancel`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await safeJson(res);
+  if (!res.ok) throw new Error(errMsg(data));
+  return data as { success: boolean; message?: string };
+}
+
+export async function reactivateEmployee(payload: {
+  employeeId: number;
+  reason: string;
+  effectiveDate: string;
+  departmentId: number;
+}): Promise<{ success: boolean; message?: string }> {
+  const res = await fetch(`${API}/reactivate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await safeJson(res);
+  if (!res.ok) throw new Error(errMsg(data));
+  return data as { success: boolean; message?: string };
+}
+
+export async function recoverAssetAfterClearance(payload: {
+  employeeId: number;
+  assetId: number;
+  toDepartmentId: number;
+  toLocation?: string;
+  conditionId?: number | null;
+  conditionName?: string;
+  reason?: string;
+}): Promise<{ success: boolean; transfer_id?: number | null; message?: string }> {
+  const res = await fetch(`${API}/recover`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await safeJson(res);
+  if (!res.ok) throw new Error(errMsg(data));
+  return data as { success: boolean; transfer_id?: number | null; message?: string };
 }

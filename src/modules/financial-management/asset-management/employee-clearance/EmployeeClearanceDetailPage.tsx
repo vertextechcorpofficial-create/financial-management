@@ -14,9 +14,16 @@ import {
   UserCheck,
   PlayCircle,
   Lock,
+  RotateCcw,
+  UserPlus,
+  XCircle,
+  PackageCheck,
+  Clock,
+  AlertTriangle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Dialog,
@@ -34,11 +41,14 @@ import type {
   ClearanceLookupDepartment,
   ClearanceLookupUser,
   EmployeeClearanceRecord,
+  ProcessedClearanceLine,
 } from "./types";
 import {
+  cancelClearance,
   fetchEmployeeClearances,
   issueClearance,
   processClearanceAction,
+  recoverAssetAfterClearance,
   startClearance,
 } from "./providers/fetchProvider";
 import { SearchableSelect, type SearchableSelectOption } from "./components/SearchableSelect";
@@ -88,6 +98,7 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
   const [conditions, setConditions] = useState<ClearanceLookupCondition[]>([]);
   const [activeUsers, setActiveUsers] = useState<ClearanceLookupUser[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [issuing, setIssuing] = useState(false);
   const [pdfPreviewOpen, setPdfPreviewOpen] = useState(false);
@@ -99,13 +110,27 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
   const [startOtherDetails, setStartOtherDetails] = useState("");
   const [startingClearance, setStartingClearance] = useState(false);
 
+  // Exception 1: Cancel clearance (resignation withdrawn while In clearance)
+  const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState("");
+  const [cancellingClearance, setCancellingClearance] = useState(false);
+
+  // Exception 2: Recover lost asset after clearance
+  const [recoverTargetLine, setRecoverTargetLine] = useState<ProcessedClearanceLine | null>(null);
+  const [recoverDeptId, setRecoverDeptId] = useState("");
+  const [recoverLocation, setRecoverLocation] = useState("");
+  const [recoverConditionId, setRecoverConditionId] = useState("");
+  const [recoverReason, setRecoverReason] = useState("");
+  const [recovering, setRecovering] = useState(false);
+
   // State per asset item (action & holding dept initialized blank)
   const [itemStates, setItemStates] = useState<Record<number, ItemActionState>>({});
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
-      const res = await fetchEmployeeClearances();
+      const res = await fetchEmployeeClearances(employeeId);
       const deptList = res.departments || [];
       const condList = res.conditions || [];
       const userList = res.activeUsers || [];
@@ -114,9 +139,16 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
       setConditions(condList);
       setActiveUsers(userList);
 
-      const found = res.employees.find(
-        (e: EmployeeClearanceRecord) => String(e.employee_id) === String(employeeId)
-      );
+      const found =
+        res.employees.find(
+          (e: EmployeeClearanceRecord) => String(e.employee_id) === String(employeeId)
+        ) ||
+        res.employees.find(
+          (e: EmployeeClearanceRecord) =>
+            e.clearance_request_id !== null &&
+            e.clearance_request_id !== undefined &&
+            String(e.clearance_request_id) === String(employeeId)
+        );
       if (found) {
         setRecord(found);
         const initialStates: Record<number, ItemActionState> = {};
@@ -140,7 +172,9 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
         setRecord(null);
       }
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to load employee clearance");
+      const msg = err instanceof Error ? err.message : "Failed to load employee clearance";
+      setLoadError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -150,10 +184,30 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
     load();
   }, [load]);
 
+  const defaultAdminDepartmentId = useMemo(() => {
+    const adminDept = departments.find((d) =>
+      d.department_name.toLowerCase().includes("admin")
+    );
+    return adminDept
+      ? String(adminDept.department_id)
+      : departments[0]
+      ? String(departments[0].department_id)
+      : "";
+  }, [departments]);
+
   const holdDepartmentOptions: SearchableSelectOption[] = useMemo(
     () =>
       departments.map((d) => ({
         label: `Hold in: ${d.department_name}`,
+        value: String(d.department_id),
+      })),
+    [departments]
+  );
+
+  const plainDepartmentOptions: SearchableSelectOption[] = useMemo(
+    () =>
+      departments.map((d) => ({
+        label: d.department_name,
         value: String(d.department_id),
       })),
     [departments]
@@ -330,6 +384,82 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
     }
   };
 
+  const handleCancelClearance = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!record) return;
+    if (!cancelReason.trim()) {
+      toast.error("Please enter a reason for cancelling clearance.");
+      return;
+    }
+    setCancellingClearance(true);
+    try {
+      await cancelClearance({
+        employeeId: record.employee_id,
+        clearanceRequestId: record.clearance_request_id ?? null,
+        reason: cancelReason.trim(),
+      });
+      toast.success(`Clearance cancelled. ${record.employee_name} is Active again.`);
+      setCancelModalOpen(false);
+      setCancelReason("");
+      await load();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to cancel clearance.");
+    } finally {
+      setCancellingClearance(false);
+    }
+  };
+
+  const handleOpenRecoverModal = (line: ProcessedClearanceLine) => {
+    setRecoverTargetLine(line);
+    setRecoverDeptId(defaultAdminDepartmentId);
+    setRecoverLocation("");
+    setRecoverConditionId(
+      line.condition_id
+        ? String(line.condition_id)
+        : conditions[0]
+        ? String(conditions[0].id)
+        : ""
+    );
+    setRecoverReason(
+      `Recovered from ${record?.employee_name || "cleared employee"} after clearance`
+    );
+  };
+
+  const handleRecoverAsset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!record || !recoverTargetLine) return;
+    if (!recoverDeptId) {
+      toast.error("Please select the receiving department.");
+      return;
+    }
+    if (!recoverReason.trim()) {
+      toast.error("Please provide a transfer reason.");
+      return;
+    }
+    setRecovering(true);
+    try {
+      const condObj = conditions.find((c) => String(c.id) === recoverConditionId);
+      await recoverAssetAfterClearance({
+        employeeId: record.employee_id,
+        assetId: recoverTargetLine.asset_id,
+        toDepartmentId: Number(recoverDeptId),
+        toLocation: recoverLocation.trim() || undefined,
+        conditionId: recoverConditionId ? Number(recoverConditionId) : null,
+        conditionName: condObj?.condition_name || "Good",
+        reason: recoverReason.trim(),
+      });
+      toast.success(
+        `${recoverTargetLine.asset_tag} recovered and transferred as Unassigned. Closed clearance was not reopened.`
+      );
+      setRecoverTargetLine(null);
+      await load();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to recover asset.");
+    } finally {
+      setRecovering(false);
+    }
+  };
+
   // PDF §19: CSV export (UTF-8 with BOM, 4 header lines)
   const handleExportCsv = () => {
     if (!record) return;
@@ -411,13 +541,20 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
     return (
       <div className="p-8 text-center space-y-4">
         <p className="text-sm font-semibold text-destructive">
-          Employee clearance record not found.
+          {loadError || "Employee clearance record not found."}
         </p>
-        <Link href="/fm/asset-management/employee-clearance">
-          <Button variant="outline" size="sm">
-            <ArrowLeft className="mr-2 h-4 w-4" /> Back to Employee clearance
-          </Button>
-        </Link>
+        <div className="flex items-center justify-center gap-2">
+          {loadError ? (
+            <Button variant="default" size="sm" onClick={() => void load()}>
+              <RotateCcw className="mr-2 h-4 w-4" /> Retry
+            </Button>
+          ) : null}
+          <Link href="/fm/asset-management/employee-clearance">
+            <Button variant="outline" size="sm">
+              <ArrowLeft className="mr-2 h-4 w-4" /> Back to Employee clearance
+            </Button>
+          </Link>
+        </div>
       </div>
     );
   }
@@ -466,7 +603,7 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           {record.status === "Active" && (
             <Button
               size="sm"
@@ -478,11 +615,37 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
             </Button>
           )}
 
+          {record.status === "In clearance" && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setCancelReason("");
+                setCancelModalOpen(true);
+              }}
+              className="text-xs h-9 text-destructive border-destructive/30 hover:bg-destructive/10 hover:text-destructive"
+            >
+              <XCircle className="h-3.5 w-3.5 mr-1.5" />
+              Cancel clearance
+            </Button>
+          )}
+
           {record.status === "In clearance" && record.assets.length === 0 && (
             <Button
               size="sm"
               onClick={handleIssueClearance}
-              disabled={issuing}
+              disabled={
+                issuing ||
+                (record.pending_approvals_count ?? 0) > 0 ||
+                (record.rejected_approvals_count ?? 0) > 0
+              }
+              title={
+                (record.pending_approvals_count ?? 0) > 0
+                  ? `${record.pending_approvals_count} write-off disposition(s) still pending approval`
+                  : (record.rejected_approvals_count ?? 0) > 0
+                  ? `${record.rejected_approvals_count} disposition(s) rejected — must be resolved first`
+                  : undefined
+              }
               className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs h-9"
             >
               {issuing ? (
@@ -516,6 +679,56 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
           )}
         </div>
       </div>
+
+      {/* Reactivation Notice for Rehired Employees */}
+      {record.status === "Active" && record.latest_reactivation && (
+        <div
+          role="status"
+          className="flex items-center gap-2.5 px-4 py-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-200 text-xs"
+        >
+          <UserPlus className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400" />
+          <span>
+            Reactivated on <strong>{record.latest_reactivation.effective_date || "—"}</strong> under{" "}
+            <strong>{record.latest_reactivation.department_name}</strong> ({record.latest_reactivation.reason}).
+            Prior clearance records remain intact below.
+          </span>
+        </div>
+      )}
+
+      {/* Pending / Rejected Write-Off Approval Blocker Notice */}
+      {record.status === "In clearance" &&
+        ((record.pending_approvals_count ?? 0) > 0 ||
+          (record.rejected_approvals_count ?? 0) > 0) && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-3 rounded-lg border border-amber-200 bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-200 text-xs"
+          >
+            <div className="flex items-center gap-2.5">
+              <Clock className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
+              <span>
+                {(record.pending_approvals_count ?? 0) > 0 ? (
+                  <>
+                    <strong>{record.pending_approvals_count}</strong> asset write-off
+                    disposition(s) are still <strong>Pending approval</strong>.{" "}
+                    <strong>Issue clearance</strong> remains disabled until all dispositions are
+                    approved.
+                  </>
+                ) : (
+                  <>
+                    <strong>{record.rejected_approvals_count}</strong> asset disposition(s) were{" "}
+                    <strong>Rejected</strong> and must be resolved before issuing clearance.
+                  </>
+                )}
+              </span>
+            </div>
+            <Link
+              href="/fm/asset-management/approvals"
+              className="font-semibold underline underline-offset-2 hover:text-amber-950 dark:hover:text-amber-100 shrink-0"
+            >
+              Go to Approvals →
+            </Link>
+          </div>
+        )}
 
       {/* Lock Notice when Clearance has not been initiated yet */}
       {!isClearanceInitiated && record.assets.length > 0 && record.status === "Active" && (
@@ -612,11 +825,16 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
                         <SearchableSelect
                           options={ACTION_OPTIONS}
                           value={state.action}
-                          onChange={(val) =>
+                          onChange={(val) => {
+                            const nextAction = val as ClearanceActionCode;
                             updateItemState(asset.id, {
-                              action: val as ClearanceActionCode,
-                            })
-                          }
+                              action: nextAction,
+                              holdDepartmentId:
+                                nextAction === "RETURNED_TO_STOCK" && !state.holdDepartmentId
+                                  ? defaultAdminDepartmentId
+                                  : state.holdDepartmentId,
+                            });
+                          }}
                           placeholder="Select action..."
                           searchPlaceholder="Search action..."
                           disabled={!isClearanceInitiated}
@@ -697,7 +915,9 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
                   <td colSpan={4} className="py-12 text-center text-muted-foreground italic">
                     No active assets held by this employee.
                     {record.status === "In clearance"
-                      ? ' Click "Issue clearance" above to finalize.'
+                      ? (record.pending_approvals_count ?? 0) > 0
+                        ? " Awaiting approval of pending write-off disposition(s) before clearance can be issued."
+                        : ' Click "Issue clearance" above to finalize.'
                       : ""}
                   </td>
                 </tr>
@@ -746,7 +966,11 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
                     <th className="py-2.5 px-4">Action</th>
                     <th className="py-2.5 px-4">Destination</th>
                     <th className="py-2.5 px-4 text-right">Amount Charged</th>
+                    <th className="py-2.5 px-4">Approval Status</th>
                     <th className="py-2.5 px-4">Processed At</th>
+                    {record.status === "Cleared" && (
+                      <th className="py-2.5 px-4 text-right">Recovery</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/60">
@@ -771,15 +995,154 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
                       <td className="py-2.5 px-4 text-right font-mono">
                         {line.amount_charged !== null ? formatCurrency(line.amount_charged) : "—"}
                       </td>
+                      <td className="py-2.5 px-4">
+                        {line.approval_status === "Pending approval" ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30">
+                            <Clock className="h-3 w-3" />
+                            Pending approval
+                          </span>
+                        ) : line.approval_status === "Approved" ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                            <CheckCircle2 className="h-3 w-3" />
+                            Approved
+                          </span>
+                        ) : line.approval_status === "Rejected" ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-100 text-red-800 border border-red-200">
+                            <AlertTriangle className="h-3 w-3" />
+                            Rejected
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </td>
                       <td className="py-2.5 px-4 font-mono text-[11px] text-muted-foreground">
                         {line.processed_at ? line.processed_at.split("T")[0] : "—"}
                       </td>
+                      {record.status === "Cleared" && (
+                        <td className="py-2.5 px-4 text-right">
+                          {line.action_code === "LOST" ? (
+                            line.is_recovered ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                <PackageCheck className="h-3 w-3" />
+                                Recovered
+                              </span>
+                            ) : (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleOpenRecoverModal(line)}
+                                className="h-7 px-2.5 text-[11px] gap-1"
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                                Recover asset
+                              </Button>
+                            )
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Intact Prior Clearance Records (for Rehired / Reactivated employees) */}
+      {record.prior_clearances && record.prior_clearances.length > 0 && (
+        <div className="space-y-3 pt-4">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+            Prior Clearance Records ({record.prior_clearances.length})
+          </h2>
+          {record.prior_clearances.map((prior) => (
+            <div
+              key={prior.clearance_request_id}
+              className="bg-card border rounded-xl shadow-2xs overflow-hidden"
+            >
+              <div className="px-4 py-2.5 bg-muted/30 border-b flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    Cleared (Closed)
+                  </span>
+                  <span className="font-mono text-muted-foreground">
+                    Request #{prior.clearance_request_id}
+                  </span>
+                </div>
+                <span className="text-muted-foreground">
+                  Last day: {prior.last_day || "—"}
+                  {prior.reason ? ` · ${prior.reason}` : ""}
+                  {prior.cleared_at ? ` · Cleared ${prior.cleared_at.split("T")[0]}` : ""}
+                </span>
+              </div>
+              {prior.processed_lines.length > 0 ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="border-b font-semibold text-muted-foreground bg-muted/20">
+                      <tr>
+                        <th className="py-2 px-4">Asset</th>
+                        <th className="py-2 px-4">Condition</th>
+                        <th className="py-2 px-4">Action</th>
+                        <th className="py-2 px-4">Destination</th>
+                        <th className="py-2 px-4 text-right">Amount Charged</th>
+                        <th className="py-2 px-4 text-right">Recovery</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/60">
+                      {prior.processed_lines.map((line) => (
+                        <tr key={line.id}>
+                          <td className="py-2 px-4">
+                            <span className="font-semibold text-foreground">{line.item_name}</span>
+                            <span className="text-muted-foreground"> — </span>
+                            <span className="font-mono text-muted-foreground">{line.asset_tag}</span>
+                          </td>
+                          <td className="py-2 px-4">{line.condition_name}</td>
+                          <td className="py-2 px-4 font-medium">{line.action_label}</td>
+                          <td className="py-2 px-4 text-muted-foreground">
+                            {line.to_department_name}
+                            {line.to_user_name !== "Unassigned" ? ` · ${line.to_user_name}` : ""}
+                          </td>
+                          <td className="py-2 px-4 text-right font-mono">
+                            {line.amount_charged !== null ? formatCurrency(line.amount_charged) : "—"}
+                          </td>
+                          <td className="py-2 px-4 text-right">
+                            {line.action_code === "LOST" ? (
+                              line.is_recovered ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                  <PackageCheck className="h-3 w-3" />
+                                  Recovered
+                                </span>
+                              ) : (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => handleOpenRecoverModal(line)}
+                                  className="h-7 px-2.5 text-[11px] gap-1"
+                                >
+                                  <RotateCcw className="h-3 w-3" />
+                                  Recover asset
+                                </Button>
+                              )
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="px-4 py-3 text-xs text-muted-foreground italic">
+                  Cleared with zero assets held.
+                </p>
+              )}
+            </div>
+          ))}
         </div>
       )}
 
@@ -859,6 +1222,151 @@ export default function EmployeeClearanceDetailPage({ employeeId }: { employeeId
               >
                 {startingClearance && <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />}
                 Start clearance
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Cancel Clearance Dialog (Resignation Withdrawn while In clearance) */}
+      <Dialog open={cancelModalOpen} onOpenChange={setCancelModalOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold">
+              Cancel clearance — {record.employee_name}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Reverts status from <strong>In clearance</strong> back to <strong>Active</strong>.
+              Any assets already returned to stock or reassigned will remain in their updated
+              locations/custody.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleCancelClearance} className="space-y-4 pt-2">
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-foreground">
+                Cancellation reason <span className="text-destructive">*</span>
+              </label>
+              <Textarea
+                rows={3}
+                placeholder="e.g. Resignation withdrawn by employee"
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                className="text-xs"
+                required
+              />
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setCancelModalOpen(false)}
+                disabled={cancellingClearance}
+                className="text-xs"
+              >
+                Back
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                variant="destructive"
+                disabled={cancellingClearance || !cancelReason.trim()}
+                className="text-xs"
+              >
+                {cancellingClearance && <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />}
+                Confirm cancellation
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Post-Clearance Asset Recovery Dialog */}
+      <Dialog
+        open={Boolean(recoverTargetLine)}
+        onOpenChange={(open) => {
+          if (!open) setRecoverTargetLine(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold">
+              Recover asset — {recoverTargetLine?.asset_tag}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Transfers <strong>{recoverTargetLine?.item_name}</strong> directly to the receiving
+              department as <strong>Unassigned</strong>. Does not reassign to the cleared employee
+              and does not reopen the closed clearance.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleRecoverAsset} className="space-y-4 pt-2">
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-foreground">
+                Receiving department <span className="text-destructive">*</span>
+              </label>
+              <SearchableSelect
+                options={plainDepartmentOptions}
+                value={recoverDeptId}
+                onChange={setRecoverDeptId}
+                placeholder="Select receiving department..."
+                searchPlaceholder="Search department..."
+                className="h-9 text-xs"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-foreground">
+                Storage location (optional)
+              </label>
+              <Input
+                placeholder="e.g. Admin stockroom"
+                value={recoverLocation}
+                onChange={(e) => setRecoverLocation(e.target.value)}
+                className="h-9 text-xs"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-foreground">
+                Condition on recovery
+              </label>
+              <SearchableSelect
+                options={conditionOptions}
+                value={recoverConditionId}
+                onChange={setRecoverConditionId}
+                placeholder="Select condition..."
+                searchPlaceholder="Search condition..."
+                className="h-9 text-xs"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-foreground">
+                Transfer reason <span className="text-destructive">*</span>
+              </label>
+              <Input
+                value={recoverReason}
+                onChange={(e) => setRecoverReason(e.target.value)}
+                className="h-9 text-xs"
+                required
+              />
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setRecoverTargetLine(null)}
+                disabled={recovering}
+                className="text-xs"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={recovering || !recoverDeptId || !recoverReason.trim()}
+                className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs"
+              >
+                {recovering && <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />}
+                Transfer as Unassigned
               </Button>
             </DialogFooter>
           </form>

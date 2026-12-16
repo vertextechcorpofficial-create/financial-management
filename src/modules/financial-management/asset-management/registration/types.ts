@@ -13,6 +13,7 @@ export const userSchema = z.object({
   user_mname: z.string().optional().nullable(),
   user_lname: z.string(),
   department_id: z.number().optional().nullable(),
+  clearance_status: z.enum(["Active", "In clearance", "Cleared"]).optional(),
 });
 
 export const itemTypeSchema = z.object({
