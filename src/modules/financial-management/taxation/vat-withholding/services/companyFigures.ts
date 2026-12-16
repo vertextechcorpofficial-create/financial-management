@@ -4,6 +4,7 @@ import type { IntercompanyMatch, QuarterFigures, RegistryCompany } from "../type
 import { VAT_RATE } from "../constants";
 import { listRows, sumFields, groupedByDate } from "./companyClient";
 import { loadSttSales, loadSpringExpenses, loadSpringSales } from "./stt.client";
+import { fetchErpQuarterlyFigures } from "./erpTaxation.client";
 import { loadPurchaseVat } from "./purchases";
 
 /**
@@ -228,6 +229,19 @@ export async function loadFigures(
   peers: RegistryCompany[],
   options: { intercompany?: boolean; vatRate?: number; springToken?: string | null } = {},
 ): Promise<FigureResult> {
+  if (!options.intercompany || peers.length === 0) {
+    const erp = await fetchErpQuarterlyFigures(company, taxYear, options.springToken);
+    if (erp) {
+      return {
+        figures: erp.figures,
+        matches: [],
+        notices: [...erp.notices],
+        failed: [],
+        salesSource: erp.salesSource,
+      };
+    }
+  }
+
   const notices: string[] = [];
   const failed: string[] = [];
   const figures = [0, 1, 2, 3].map(emptyQuarter);
@@ -327,7 +341,7 @@ export async function loadFigures(
       { _and: [{ vat_amount: { _eq: 0 } }, { transaction_status: { _nin: CANCELLED_SALES } }] },
     );
     bucket(figures, free, (quarter, sums) => {
-      quarter.vatFreeSales += sums.total_amount ?? 0;
+      quarter.vatFreeSales = (quarter.vatFreeSales ?? 0) + (sums.total_amount ?? 0);
     });
   } catch {
     // No vat_amount column on this instance: stays zero.

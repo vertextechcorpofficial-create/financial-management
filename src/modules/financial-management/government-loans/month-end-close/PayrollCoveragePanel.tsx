@@ -179,14 +179,13 @@ export function PayrollCoveragePanel({ data, onChanged }: { data: PeriodSetupVie
           <TableHeader><TableRow>
             <TableHead className="w-10"><Checkbox aria-label="Include all posted Payroll runs" checked={allSelected}
               onCheckedChange={value => { setSelected(value === true ? new Set(allRuns.map(run => run.id)) : new Set()); setPreview(undefined); }} /></TableHead>
-            <TableHead>Cutoff</TableHead><TableHead>Payroll run</TableHead><TableHead>Posted</TableHead>
+            <TableHead>Cutoff</TableHead><TableHead>Posted</TableHead>
             <TableHead className="text-right">Deductions</TableHead><TableHead className="text-right">Employees</TableHead>
           </TableRow></TableHeader>
           <TableBody>{data.runs.cutoffs.flatMap(cutoff => cutoff.runs.map(run => <TableRow key={run.id}>
             <TableCell><Checkbox aria-label={"Include Payroll run " + run.id} checked={selected.has(run.id)}
               onCheckedChange={() => toggleRun(run.id)} /></TableCell>
             <TableCell>{date(run.cutoff)}</TableCell>
-            <TableCell>#{run.id}</TableCell>
             <TableCell>{run.postedAt ? dateTime(run.postedAt) : "—"}</TableCell>
             <TableCell className="text-right tabular-nums">{peso(run.total)}</TableCell>
             <TableCell className="text-right tabular-nums">{run.employees}</TableCell>

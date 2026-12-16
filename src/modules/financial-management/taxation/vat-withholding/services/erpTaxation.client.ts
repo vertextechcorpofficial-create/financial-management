@@ -1,0 +1,181 @@
+import "server-only";
+
+import type { QuarterFigures, RegistryCompany } from "../types";
+
+interface ErpQuarterRow {
+  quarter?: string;
+  sales?: number | null;
+  salesVat?: number | null;
+  zeroRatedSales?: number | null;
+  vatExemptSales?: number | null;
+  discounts?: number | null;
+  returns?: number | null;
+  returnsVat?: number | null;
+  costOfSales?: number | null;
+  costOfServices?: number | null;
+  productStandardCost?: number | null;
+  operatingExpenses?: number | null;
+  financeCosts?: number | null;
+  purchases?: number | null;
+  purchasesVat?: number | null;
+  invoiceCwt?: number | null;
+  icSales?: number | null;
+  icPurchases?: number | null;
+  icSalesByCompany?: Record<string, number | null> | null;
+  icPurchasesByCompany?: Record<string, number | null> | null;
+}
+
+interface ErpQuarterlyCompanyData {
+  salesSource?: string;
+  intercompanySource?: string | null;
+  quarters?: ErpQuarterRow[];
+  notices?: string[];
+}
+
+export interface ErpMonthlyWithholdingRow {
+  month: number;
+  purchaseBase: number;
+  ewtWithheld: number | null;
+  ewtUnknown: boolean;
+  ewtDocumentCount: number;
+}
+
+interface ErpMonthlyWithholdingData {
+  months?: ErpMonthlyWithholdingRow[];
+}
+
+function resolveSpringBase(company: RegistryCompany): string | null {
+  const base = (company.springUrl || process.env.SPRING_API_BASE_URL || "").trim().replace(/\/+$/, "");
+  return base || null;
+}
+
+function buildHeaders(company: RegistryCompany, springToken?: string | null): Record<string, string> | null {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  const bearer = springToken?.trim();
+  const serviceToken = (company.springToken || process.env.ERP_SERVICE_TOKEN || "").trim();
+  if (bearer) headers.Authorization = `Bearer ${bearer}`;
+  if (serviceToken) headers["X-Service-Token"] = serviceToken;
+  if (!bearer && !serviceToken) return null;
+  return headers;
+}
+
+async function fetchErpJson<T>(
+  company: RegistryCompany,
+  path: string,
+  springToken?: string | null,
+): Promise<T | null> {
+  const base = resolveSpringBase(company);
+  const headers = buildHeaders(company, springToken);
+  if (!base || !headers) return null;
+
+  try {
+    const res = await fetch(`${base}${path}`, {
+      method: "GET",
+      headers,
+      cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!res.ok) return null;
+    const body = (await res.json().catch(() => null)) as { success?: boolean; data?: T } | null;
+    if (!body?.success || !body.data) return null;
+    return body.data;
+  } catch {
+    return null;
+  }
+}
+
+function num(value: unknown): number {
+  const n = Number(value ?? 0);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function roundMoney(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function nullableNum(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function sumNullable(left: number | null, right: number | null): number | null {
+  if (left === null && right === null) return null;
+  return roundMoney((left ?? 0) + (right ?? 0));
+}
+
+function numMap(value: unknown): Record<string, number> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: Record<string, number> = {};
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!key) continue;
+    const parsed = Number(raw);
+    if (raw != null && Number.isFinite(parsed)) out[key] = roundMoney(parsed);
+  }
+  return out;
+}
+
+/**
+ * Reads quarterly VAT & income source figures from ERP_SERVER (`/api/taxation/quarterly-figures`).
+ */
+export async function fetchErpQuarterlyFigures(
+  company: RegistryCompany,
+  taxYear: number,
+  springToken?: string | null,
+): Promise<{ figures: QuarterFigures[]; notices: string[]; salesSource: "STT_VIEW" | "INVOICE_HEADERS" } | null> {
+  const params = new URLSearchParams({ year: String(taxYear), companyCode: company.code });
+  const data = await fetchErpJson<ErpQuarterlyCompanyData>(
+    company,
+    `/api/taxation/quarterly-figures?${params.toString()}`,
+    springToken,
+  );
+  if (!data || !Array.isArray(data.quarters) || data.quarters.length < 4) return null;
+
+  const byQuarter = new Map<string, ErpQuarterRow>();
+  for (const row of data.quarters) {
+    if (row.quarter) byQuarter.set(row.quarter.toUpperCase(), row);
+  }
+
+  const figures: QuarterFigures[] = ["Q1", "Q2", "Q3", "Q4"].map((q) => {
+    const row = byQuarter.get(q);
+    return {
+      sales: roundMoney(num(row?.sales)),
+      salesVat: roundMoney(num(row?.salesVat)),
+      vatFreeSales: sumNullable(nullableNum(row?.zeroRatedSales), nullableNum(row?.vatExemptSales)),
+      discounts: roundMoney(num(row?.discounts)),
+      returns: roundMoney(num(row?.returns)),
+      returnsVat: roundMoney(num(row?.returnsVat)),
+      purchases: roundMoney(num(row?.purchases)),
+      purchasesVat: roundMoney(num(row?.purchasesVat)),
+      cogsProductCost: roundMoney(num(row?.productStandardCost)),
+      expenses: roundMoney(num(row?.operatingExpenses) + num(row?.financeCosts)),
+      cwt: roundMoney(num(row?.invoiceCwt)),
+      icSales: roundMoney(num(row?.icSales)),
+      icPurchases: roundMoney(num(row?.icPurchases)),
+      icSalesByCompany: numMap(row?.icSalesByCompany),
+      icPurchasesByCompany: numMap(row?.icPurchasesByCompany),
+    };
+  });
+
+  const salesSource = data.salesSource === "ITEMIZED_SALES_VIEW" ? "STT_VIEW" : "INVOICE_HEADERS";
+  const notices = Array.isArray(data.notices) ? data.notices.filter((n): n is string => typeof n === "string") : [];
+  return { figures, notices, salesSource };
+}
+
+/**
+ * Reads monthly EWT summary from ERP_SERVER (`/api/taxation/withholding/monthly`).
+ */
+export async function fetchErpMonthlyWithholding(
+  company: RegistryCompany,
+  taxYear: number,
+  springToken?: string | null,
+): Promise<ErpMonthlyWithholdingRow[] | null> {
+  const params = new URLSearchParams({ year: String(taxYear), companyCode: company.code });
+  const data = await fetchErpJson<ErpMonthlyWithholdingData>(
+    company,
+    `/api/taxation/withholding/monthly?${params.toString()}`,
+    springToken,
+  );
+  if (!data || !Array.isArray(data.months) || data.months.length < 12) return null;
+  return data.months;
+}

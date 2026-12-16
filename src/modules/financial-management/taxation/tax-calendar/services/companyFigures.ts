@@ -4,6 +4,7 @@ import type { IntercompanyMatch, QuarterFigures, RegistryCompany } from "../type
 import { VAT_RATE } from "../constants";
 import { listRows, sumFields, CompanyRequestError, groupedByDate } from "./companyClient";
 import { loadSttSales, loadSpringExpenses, loadSpringSales } from "./stt.client";
+import { fetchErpQuarterlyFigures } from "./erpTaxation.client";
 
 /**
  * Where every tax figure comes from.
@@ -227,6 +228,19 @@ export async function loadFigures(
   peers: RegistryCompany[],
   options: { intercompany?: boolean; vatRate?: number; springToken?: string | null } = {},
 ): Promise<FigureResult> {
+  if (!options.intercompany || peers.length === 0) {
+    const erp = await fetchErpQuarterlyFigures(company, taxYear, options.springToken);
+    if (erp) {
+      return {
+        figures: erp.figures,
+        matches: [],
+        notices: [...erp.notices],
+        failed: [],
+        salesSource: erp.salesSource,
+      };
+    }
+  }
+
   const notices: string[] = [];
   const failed: string[] = [];
   const figures = [0, 1, 2, 3].map(emptyQuarter);

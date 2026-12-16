@@ -131,20 +131,24 @@ const ledgerCache = new Map<string, { at: number; data: IntercompanyPayload }>()
 
 export async function loadIntercompanyLedger(
   { companyId, year }: LedgerRequest,
-  options: { fresh?: boolean } = {},
+  options: { fresh?: boolean; springToken?: string | null } = {},
 ): Promise<IntercompanyPayload> {
   const key = `${companyId ?? "all"}:${year}`;
   const hit = ledgerCache.get(key);
   if (!options.fresh && hit && Date.now() - hit.at < LEDGER_CACHE_TTL_MS) return hit.data;
 
   // A throw above or inside the build never reaches the cache, so a failed read is never served.
-  const data = await buildIntercompanyLedger(companyId, year);
+  const data = await buildIntercompanyLedger(companyId, year, options.springToken ?? null);
   // A payload carrying notices may be missing an unreachable instance; cache only a clean read.
   if (data.notices.length === 0) ledgerCache.set(key, { at: Date.now(), data });
   return data;
 }
 
-async function buildIntercompanyLedger(companyId: number | undefined, year: number): Promise<IntercompanyPayload> {
+async function buildIntercompanyLedger(
+  companyId: number | undefined,
+  year: number,
+  springToken: string | null = null,
+): Promise<IntercompanyPayload> {
   const registry = await listRegistryCompanies();
   if (companyId !== undefined && !registry.find((company) => company.companyId === companyId)) {
     throw new IntercompanyLookupError(`Company ${companyId} is not an active entry in the company registry.`, 404);
@@ -166,6 +170,7 @@ async function buildIntercompanyLedger(companyId: number | undefined, year: numb
         company,
         year,
         registry.filter((peer) => peer.companyId !== company.companyId),
+        springToken,
       ),
     );
     for (const ledger of loaded) ledgers.set(ledger.company.code, ledger);
