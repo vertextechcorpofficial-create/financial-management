@@ -115,6 +115,7 @@ export function draftProblems(draft, context) {
   const isCheck = isCheckPayment(draft, context);
   const isCash = !context.paymentMethod || methodName === "cash";
   const amount = draft.payment?.amount || 0;
+  if (amount > 0 && !draft.payment?.methodId) p.push("Select a payment mode.");
   if (isCheck && amount > 0 && (!draft.payment?.reference || !draft.payment?.bank || !draft.payment?.checkDate)) {
     p.push("Check no., drawee bank and check date are required.");
   }
