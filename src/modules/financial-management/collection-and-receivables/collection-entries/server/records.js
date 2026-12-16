@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { deriveAdjustment, draftProblems, SHORT_REASONS, EXCESS_DISPOSITIONS, SHORTAGE_TREATMENTS, draftCheckType } from "./draft-rules.js";
 
 export function check(ok, message, status = 409) {
   if (!ok) throw Object.assign(new Error(message), { status });
@@ -15,20 +16,6 @@ const cents = (v) => {
 const parse = (x) => (typeof x === "string" ? JSON.parse(x) : x);
 const prefix = "ar_collection_";
 const ids = (field, values) => ({ [field]: { _in: values } });
-function validate(lines, options) {
-  const available = new Map(
-    options.map((x) => [x.kind + ":" + x.id, x.available]),
-  );
-  for (const line of lines) {
-    const k = line.kind + ":" + line.id;
-    check(
-      available.has(k) && line.amount <= available.get(k),
-      "Item is unavailable, already reserved or exceeds its balance.",
-    );
-    available.delete(k);
-  }
-}
-
 export async function execute(request, actor, path, method, query, body) {
   const read = async (table, fields, filter = {}, options = {}) => {
     const params = new URLSearchParams({
@@ -220,7 +207,7 @@ export async function execute(request, actor, path, method, query, body) {
           });
       }
     }
-    return result.map((item) => ({ ...item, customerCode: c.code }));
+    return result.map((item) => ({ ...item, customerId: c.id, customerCode: c.code }));
   }
   async function open(c, draftId) {
     const result = await memos(c, 2);
@@ -230,7 +217,7 @@ export async function execute(request, actor, path, method, query, body) {
     const [rows, reserved, links, details, ...deductions] = await Promise.all([
       read(
         "sales_invoice",
-        "invoice_id,invoice_no,gross_amount,discount_amount,payment_status,transaction_status,isPosted,invoice_date",
+        "invoice_id,invoice_no,gross_amount,discount_amount,vat_amount,net_amount,payment_status,transaction_status,isPosted,invoice_date",
         { ...filter, customer_code: c.code },
         { sort: "invoice_date" },
       ),
@@ -274,8 +261,10 @@ export async function execute(request, actor, path, method, query, body) {
         .flat()
         .filter((x) => (x.invoice_id ?? x.invoice_no) === id)
         .map((x) => cents(x.paid_amount ?? x.amount));
+      const heldByOther = reserved.some((r) => r.invoice_id === id && r.draft_id !== draftId);
+      const legacyClaimed = claims.some((x) => x.invoice_id === id) && blocked.has(id);
       if (
-        blocked.has(id) ||
+        legacyClaimed ||
         !flag(row.isPosted) ||
         row.transaction_status !== "Posted" ||
         !["unpaid", "partial", "partially paid"].includes(
@@ -287,13 +276,17 @@ export async function execute(request, actor, path, method, query, body) {
       )
         continue;
       const available = gross - discount - used.reduce((a, b) => a + b, 0);
-      if (available > 0)
+      if (available > 0 && !legacyClaimed)
         result.push({
           id,
           kind: "invoice",
           label: row.invoice_no,
           available,
+          gross,
+          discount,
+          vatIncluded: cents(row.vat_amount || 0) || 0,
           date: row.invoice_date,
+          held: heldByOther,
         });
     }
     return result;
@@ -317,6 +310,59 @@ export async function execute(request, actor, path, method, query, body) {
     read("payment_methods", "method_id,method_name,coa_id", { isActive: 1 });
   const [resource, id] = path.split("/");
   const search = query.q?.toLowerCase() || "";
+  if (resource === "draft-check") {
+    const draft = body || {};
+    const c = draft.customerId ? await customer(draft.customerId) : null;
+    const allMethods = await methods();
+    const paymentMethod = draft.payment?.methodId ? allMethods.find((x) => x.method_id === draft.payment.methodId) || null : null;
+    let problems = ["No customer selected."];
+    let openOptions = [];
+    let creditOptions = [];
+    let suggested = 0;
+    let ratePercent = null;
+    if (c) {
+      openOptions = await open(c, draft.id || undefined);
+      creditOptions = await credits(c);
+      const derived = deriveAdjustment(draft);
+      const draftForCheck = { ...draft, excess: derived.excess, shortage: derived.shortage };
+      problems = draftProblems(draftForCheck, {
+        customer: c,
+        openItems: openOptions,
+        heldItems: new Set(openOptions.filter((x) => x.held).map((x) => `${x.kind}:${x.id}`)),
+        credits: creditOptions,
+        paymentMethod,
+      });
+      if (c.atc) {
+        const rates = await read("tax_withholding_rates", "rate_id,atc_code,rate,effective_from", {
+          company_id: company, atc_code: c.atc, effective_from: { _lte: date },
+        }, { sort: "-effective_from" });
+        const row = rates[0];
+        if (row) {
+          const rawRate = Number(row.rate);
+          if (Number.isFinite(rawRate)) {
+            ratePercent = rawRate <= 1 ? rawRate * 100 : rawRate;
+            const openByKey = new Map(openOptions.map((x) => [`${x.kind}:${x.id}`, x]));
+            let total = 0;
+            for (const line of draft.items || []) {
+              const item = openByKey.get(`${line.kind}:${line.id}`);
+              if (!item) continue;
+              const gross = Number(item.gross || item.available || 0);
+              const discount = Number(item.discount || 0);
+              const base = Math.max(0, Math.round((gross - discount) * (line.amount || 0) / Math.max(1, item.available || 1)));
+              total += Math.round(base * ratePercent / 100);
+            }
+            suggested = total;
+          }
+        }
+      }
+    }
+    return {
+      problems,
+      checkType: draftCheckType(draft, date),
+      suggestedCwt: suggested,
+      suggestedRate: ratePercent,
+    };
+  }
   switch (resource) {
     case "customers":
       return (await customers(Number(id)))
@@ -450,14 +496,31 @@ export async function execute(request, actor, path, method, query, body) {
   if (!deleting) {
     const c = await customer(body.customerId);
     const { payment, withholding } = body;
-    if (payment.methodId)
-      check(
-        (await methods()).some((x) => x.method_id === payment.methodId),
-        "Invalid payment method.",
-        422,
-      );
-    validate(body.credits, await credits(c));
-    validate(body.items, await open(c, id));
+    const allMethods = await methods();
+    const paymentMethod = payment.methodId ? allMethods.find((x) => x.method_id === payment.methodId) || null : null;
+    if (payment.methodId) check(paymentMethod, "Invalid payment method.", 422);
+    const creditOptions = await credits(c);
+    const openOptions = await open(c, id);
+    const heldItems = new Set(openOptions.filter((x) => x.held).map((x) => `${x.kind}:${x.id}`));
+    const rawDraft = { ...(body || {}), payment, withholding };
+    if (rawDraft.excess?.disposition) check(EXCESS_DISPOSITIONS.includes(rawDraft.excess.disposition), "Invalid excess disposition.", 422);
+    if (rawDraft.shortage?.reason) check(SHORT_REASONS.includes(rawDraft.shortage.reason), "Invalid shortage reason.", 422);
+    if (rawDraft.shortage?.treatment) check(SHORTAGE_TREATMENTS.includes(rawDraft.shortage.treatment), "Invalid shortage treatment.", 422);
+    const derived = deriveAdjustment(rawDraft);
+    const draftForCheck = { ...(body || {}), payment, withholding, excess: derived.excess, shortage: derived.shortage };
+    const problems = draftProblems(draftForCheck, {
+      customer: c,
+      openItems: openOptions,
+      heldItems,
+      credits: creditOptions,
+      paymentMethod,
+    });
+    check(problems.length === 0, problems[0] || "Draft is not valid.", problems.length ? 409 : 200);
+    changes.excess_cents = derived.excess?.amount || 0;
+    changes.shortage_cents = derived.shortage?.amount || 0;
+    changes.disposition = derived.excess?.disposition || null;
+    changes.treatment = derived.shortage?.treatment || null;
+    changes.reason = derived.shortage?.reason || null;
     changes.customer_id = c.id;
     changes.remarks = body.remarks;
     const replace = (name, rows) => {

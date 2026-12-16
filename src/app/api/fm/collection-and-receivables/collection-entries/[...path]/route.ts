@@ -9,6 +9,7 @@ const line = z
   .strict();
 const draft = z
   .object({
+    id: z.string().trim().max(30).optional(),
     customerId: id,
     remarks: z.string().trim().max(1000).default(""),
     items: z.array(line).max(500).default([]),
@@ -30,6 +31,24 @@ const draft = z
       .object({ amount, certificate: text })
       .strict()
       .default({ amount: 0 }),
+    excess: z
+      .object({
+        amount,
+        disposition: z.enum(["customer_credit", "refund_request", "other_income"]).nullable().optional(),
+      })
+      .strict()
+      .nullable()
+      .optional(),
+    shortage: z
+      .object({
+        amount,
+        reason: z.string().trim().max(120).nullable().optional(),
+        remarks: text,
+        treatment: z.enum(["open", "absorb"]).nullable().optional(),
+      })
+      .strict()
+      .nullable()
+      .optional(),
   })
   .strict();
 const revision = z.object({ revision: id }).strict();
@@ -53,7 +72,7 @@ async function handle(
         path,
       )
     : method === "POST"
-      ? path === "drafts"
+      ? path === "drafts" || path === "draft-check"
       : isDraft;
   if (
     !valid ||
