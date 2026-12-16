@@ -1,5 +1,4 @@
 import React from "react";
-import Link from "next/link";
 import { Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { SearchableSelect } from "./SearchableSelect";
@@ -81,7 +80,7 @@ export default function ActivityLogTab({
             <Input
               value={search}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Search tag, details, field changes..."
+              placeholder="Search asset, tag, details, field changes..."
               className="h-8 pl-8 text-xs bg-background"
             />
           </div>
@@ -155,14 +154,17 @@ export default function ActivityLogTab({
                         {r.actionName}
                       </span>
                     </td>
-                    <td className="py-2.5 px-4 font-mono whitespace-nowrap">
-                      {r.assetId && r.assetTag ? (
-                        <Link
-                          href={`/fm/asset-management/registration/${r.assetId}`}
-                          className="text-primary hover:underline font-medium"
-                        >
-                          {r.assetTag}
-                        </Link>
+                    <td className="py-2.5 px-4 whitespace-nowrap">
+                      {r.assetName && r.assetTag ? (
+                        <span className="text-foreground">
+                          <span className="font-medium">{r.assetName}</span>{" "}
+                          <span className="text-muted-foreground">&mdash;</span>{" "}
+                          <span className="font-mono text-muted-foreground">{r.assetTag}</span>
+                        </span>
+                      ) : r.assetTag ? (
+                        <span className="font-mono font-medium text-foreground">{r.assetTag}</span>
+                      ) : r.assetName ? (
+                        <span className="font-medium text-foreground">{r.assetName}</span>
                       ) : (
                         <span className="text-muted-foreground">—</span>
                       )}

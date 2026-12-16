@@ -23,6 +23,8 @@ export function useWorksheet(initialYear: number) {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Manual input mode is a server read too: the empty manual table returns sample rows only in this mode. */
+  const [manualMode, setManualModeState] = useState(false);
   /** Bumped whenever the stored profile changes, so the profile form remounts with fresh values. */
   const [profileRev, setProfileRev] = useState(0);
 
@@ -34,11 +36,20 @@ export function useWorksheet(initialYear: number) {
   const lastGood = useRef(new Map<string, { snapshot: EntitySnapshot; at: number }>());
 
   const load = useCallback(
-    async (nextCompanyId: number, nextYear: number, options?: { quiet?: boolean; fresh?: boolean }) => {
+    async (
+      nextCompanyId: number,
+      nextYear: number,
+      options?: { quiet?: boolean; fresh?: boolean; manualMode?: boolean },
+    ) => {
       if (!options?.quiet) setIsLoading(true);
       setError(null);
       try {
-        const payload = await fetchWorksheet(nextCompanyId, nextYear, options?.fresh === true);
+        const payload = await fetchWorksheet(
+          nextCompanyId,
+          nextYear,
+          options?.fresh === true,
+          options?.manualMode ?? manualMode,
+        );
         setCompanies(payload.companies);
         if (payload.snapshot.figuresAvailable) {
           lastGood.current.set(`${nextCompanyId}:${nextYear}`, { snapshot: payload.snapshot, at: Date.now() });
@@ -52,14 +63,14 @@ export function useWorksheet(initialYear: number) {
         setIsLoading(false);
       }
     },
-    [],
+    [manualMode],
   );
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const payload = await fetchWorksheet(1, initialYear);
+        const payload = await fetchWorksheet(1, initialYear, false, false);
         if (cancelled) return;
         setCompanies(payload.companies);
         if (payload.snapshot.figuresAvailable) {
@@ -96,6 +107,14 @@ export function useWorksheet(initialYear: number) {
       if (companyId) void load(companyId, nextYear);
     },
     [companyId, load],
+  );
+
+  const setManualMode = useCallback(
+    (next: boolean) => {
+      setManualModeState(next);
+      if (companyId != null) void load(companyId, year, { quiet: true, fresh: true, manualMode: next });
+    },
+    [companyId, year, load],
   );
 
   /** Saves the whole profile once. Returns false so the form can keep the draft on failure. */
@@ -233,6 +252,8 @@ export function useWorksheet(initialYear: number) {
     isLoading,
     isSaving,
     error,
+    manualMode,
+    setManualMode,
     profileRev,
     selectCompany,
     selectYear,

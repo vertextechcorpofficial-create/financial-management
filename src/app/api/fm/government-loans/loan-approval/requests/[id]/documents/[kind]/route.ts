@@ -1,7 +1,7 @@
-import { documentKind, requestId } from "@/modules/financial-management/government-loans/server/loan-requests";
-import { downloadRequestDocument } from "@/modules/financial-management/government-loans/server/request-documents";
-import { LoanRequestError } from "@/modules/financial-management/government-loans/server/request-input";
-import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/server/request-response";
+import { documentKind, requestId } from "@/modules/financial-management/government-loans/loan-approval/server/loan-requests";
+import { downloadRequestDocument } from "@/modules/financial-management/government-loans/loan-approval/server/request-documents";
+import { LoanRequestError } from "@/modules/financial-management/government-loans/loan-approval/server/request-input";
+import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/loan-approval/server/request-response";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

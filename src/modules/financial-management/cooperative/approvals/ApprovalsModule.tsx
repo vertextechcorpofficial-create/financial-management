@@ -2,17 +2,17 @@
 
 import { useEffect, useState } from "react";
 import {
-  AlertTriangle, ChevronLeft, ChevronRight, HandCoins, Landmark, RefreshCw, Search, SearchX, ShieldCheck, UserPlus, X,
+  AlertTriangle, ChevronLeft, ChevronRight, HandCoins, Landmark, PieChart, RefreshCw, Search, SearchX, ShieldCheck, UserPlus, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
-import { Panel } from "../console/components/ui";
-import { MetricCard } from "../members/components";
-import { requestStatusLabel } from "../status-labels";
-import type { ApprovalQueue } from "../server/approvals";
+import { Panel } from "./components/ui";
+import { MetricCard } from "./components/index";
+import { requestStatusLabel } from "../shared/status-labels";
+import type { ApprovalQueue } from "./server/approvals";
 import { ApprovalDialog } from "./ApprovalDialog";
 import { approvalStatuses, approvalTypes, type ApprovalStatusFilter, type ApprovalType } from "./filters";
 import { ApprovalQueueSkeleton, ApprovalRow } from "./components";
@@ -24,6 +24,7 @@ const sourceCards = [
   { type: "membership" as const, label: "Membership", icon: UserPlus, tone: "slate" as const },
   { type: "loan" as const, label: "Loan", icon: HandCoins, tone: "emerald" as const },
   { type: "withdrawal" as const, label: "Withdrawal", icon: Landmark, tone: "sky" as const },
+  { type: "dividend" as const, label: "Dividend", icon: PieChart, tone: "amber" as const },
 ];
 
 async function loadRequest<T>(url: string, signal: AbortSignal, message: string): Promise<T> {
@@ -144,7 +145,7 @@ export default function ApprovalsModule() {
               <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">Cooperative</p>
               <h1 className="mt-1 text-2xl font-semibold tracking-tight">Approvals</h1>
               <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-                Review loan and savings withdrawal requests, document compliance, and release decisions.
+                Review loan, savings withdrawal, and dividend submissions, document compliance, and approval decisions.
               </p>
             </div>
           </div>
@@ -155,13 +156,13 @@ export default function ApprovalsModule() {
       </section>
 
       {!data && loading && (
-        <div className="grid gap-3 sm:grid-cols-3" aria-hidden="true">
-          {Array.from({ length: 3 }, (_, index) => <div key={index} className="h-28 animate-pulse rounded-xl border bg-muted/30" />)}
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-hidden="true">
+          {Array.from({ length: 4 }, (_, index) => <div key={index} className="h-28 animate-pulse rounded-xl border bg-muted/30" />)}
         </div>
       )}
 
       {data && (
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {sourceCards.map(card => {
             const tile = data.tiles[card.type];
             const unavailable = tile?.state === "unavailable";

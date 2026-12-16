@@ -14,7 +14,11 @@ import DepreciationByDeptTab from "./components/DepreciationByDeptTab";
 import DepreciationForecastTab from "./components/DepreciationForecastTab";
 import MaintenanceLogTab from "./components/MaintenanceLogTab";
 import ActivityLogTab from "./components/ActivityLogTab";
-import PdfPreviewModal from "./components/PdfPreviewModal";
+import dynamic from "next/dynamic";
+
+const PdfPreviewModal = dynamic(() => import("./components/PdfPreviewModal"), {
+  ssr: false,
+});
 import { exportReportCSV } from "./utils/exportReports";
 import type { ReportTabKey } from "./types";
 
@@ -89,7 +93,7 @@ export default function ReportsModule() {
   const yearOptions = data.availableYears.map((y) => ({ label: y, value: y }));
 
   return (
-    <div className="p-6 md:p-8 space-y-6 max-w-[1440px] mx-auto min-h-screen">
+    <div className="w-full px-4 sm:px-6 lg:px-8 py-6 space-y-6 min-h-screen">
       {/* Page Title, Subtitle & Controls */}
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
         <div>
@@ -200,13 +204,15 @@ export default function ReportsModule() {
       </Tabs>
 
       {/* PDF Preview Modal with PDF Layout Template header */}
-      <PdfPreviewModal
-        open={pdfPreviewOpen}
-        onOpenChange={setPdfPreviewOpen}
-        activeTab={activeTab}
-        data={data}
-        filteredActivityRows={filteredActivityRows}
-      />
+      {pdfPreviewOpen && (
+        <PdfPreviewModal
+          open={pdfPreviewOpen}
+          onOpenChange={setPdfPreviewOpen}
+          activeTab={activeTab}
+          data={data}
+          filteredActivityRows={filteredActivityRows}
+        />
+      )}
     </div>
   );
 }

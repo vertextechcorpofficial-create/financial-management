@@ -1,5 +1,5 @@
 import { requireCooperativeWorkspace } from "@/modules/financial-management/cooperative/server/access";
-import { getDashboard } from "@/modules/financial-management/cooperative/server/dashboard";
+import { getDashboard } from "@/modules/financial-management/cooperative/dashboard/server/dashboard";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

@@ -6,7 +6,6 @@ export const GOVERNMENT_LOAN_REQUESTS = "government_loan_requests";
 export const GOVERNMENT_LOAN_REQUEST_HISTORY = "government_loan_request_history";
 export const GOVERNMENT_LOAN_REQUEST_DOCUMENTS = "government_loan_request_documents";
 export const GOVERNMENT_LOAN_SETTINGS = "government_loan_settings";
-export const GOVERNMENT_LOAN_IMPORT_BATCHES = "government_loan_import_batches";
 export const GOVERNMENT_LOAN_PAYROLL_HANDOFFS = "government_loan_payroll_handoffs";
 export const GOVERNMENT_LOAN_AGENCY_STATEMENTS = "government_loan_agency_statements";
 export const GOVERNMENT_LOAN_PAYROLL_RECEIPTS = "government_loan_payroll_receipts";
@@ -26,7 +25,7 @@ export type GovernmentLoansCollection = "user" | "modules" | "user_access_module
   | "payroll_run" | "payroll_run_employee" | "payroll_run_employee_item"
   | typeof GOVERNMENT_LOAN_AGENCIES | typeof GOVERNMENT_LOAN_AGENCY_HISTORY
   | typeof GOVERNMENT_LOAN_REQUESTS | typeof GOVERNMENT_LOAN_REQUEST_HISTORY | typeof GOVERNMENT_LOAN_REQUEST_DOCUMENTS
-  | typeof GOVERNMENT_LOAN_SETTINGS | typeof GOVERNMENT_LOAN_IMPORT_BATCHES | typeof GOVERNMENT_LOAN_PAYROLL_HANDOFFS
+  | typeof GOVERNMENT_LOAN_SETTINGS | typeof GOVERNMENT_LOAN_PAYROLL_HANDOFFS
   | typeof GOVERNMENT_LOAN_AGENCY_STATEMENTS | typeof GOVERNMENT_LOAN_PAYROLL_RECEIPTS | typeof GOVERNMENT_LOAN_PAYROLL_RESULTS
   | typeof GOVERNMENT_LOAN_PERIOD_COMMANDS | typeof GOVERNMENT_LOAN_CHANGE_INSTRUCTIONS | typeof GOVERNMENT_LOAN_STAFF_EVENTS
   | typeof GOVERNMENT_LOAN_BILLING_REVISIONS | typeof GOVERNMENT_LOAN_REMITTANCE_BATCHES | typeof GOVERNMENT_LOAN_REMITTANCES

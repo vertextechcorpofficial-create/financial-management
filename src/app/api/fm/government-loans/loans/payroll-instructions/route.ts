@@ -1,5 +1,5 @@
-import { listPayrollInstructions } from "@/modules/financial-management/government-loans/server/payroll-handoff-store";
-import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/server/request-response";
+import { listPayrollInstructions } from "@/modules/financial-management/government-loans/loans/server/payroll-handoff-store";
+import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/loans/server/request-response";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

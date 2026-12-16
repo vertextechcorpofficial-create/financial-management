@@ -1,6 +1,6 @@
-import { readPeriodSetup, runPeriodSetup } from "@/modules/financial-management/government-loans/server/period-setup";
-import { LoanRequestError } from "@/modules/financial-management/government-loans/server/request-input";
-import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/server/request-response";
+import { readPeriodSetup, runPeriodSetup } from "@/modules/financial-management/government-loans/month-end-close/server/period-setup";
+import { LoanRequestError } from "@/modules/financial-management/government-loans/month-end-close/server/request-input";
+import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/month-end-close/server/request-response";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

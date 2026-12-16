@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createLoanTermsSnapshot } from "../policies/loan-terms";
-import type { Product } from "../policies/policy-types";
+import { createLoanTermsSnapshot } from "./policies/loan-terms";
+import type { Product } from "./policies/policy-types";
 import {
   allocatePayment,
   amountToCents,

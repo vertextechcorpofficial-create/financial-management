@@ -2,9 +2,11 @@ import { NextResponse } from "next/server";
 import {
   appendAuditLog,
   fetchConditions,
-  fetchGeneralSetting,
-  getDefaultUserId,
 } from "@/modules/financial-management/asset-management/registration/services/asset";
+import {
+  resolveMakerUserId,
+  shouldRequireApproval,
+} from "@/app/api/fm/asset-management/_lib/approvalPolicy";
 import { fetchAssetById } from "@/modules/financial-management/asset-management/registration/services/assetDetailService";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
@@ -41,7 +43,7 @@ export async function POST(req: Request) {
     const [asset, conditions, userId] = await Promise.all([
       fetchAssetById(assetId),
       fetchConditions(),
-      getDefaultUserId(),
+      resolveMakerUserId(),
     ]);
     if (!asset) {
       return NextResponse.json({ error: "Asset not found in database." }, { status: 404 });
@@ -68,13 +70,8 @@ export async function POST(req: Request) {
 
     // Per DOCX & IAS 16.13: if capitalised, create a SUBSEQUENT event in asset_events (source = MAINTENANCE)
     if (treatmentId === 4 && cost > 0) {
-      const [approvalEnabledStr, approvalThresholdStr] = await Promise.all([
-        fetchGeneralSetting("approval_enabled"),
-        fetchGeneralSetting("approval_threshold"),
-      ]);
-      const approvalEnabled = Number(approvalEnabledStr ?? 1) === 1;
-      const approvalThreshold = Number(approvalThresholdStr ?? 50000);
-      const statusId = approvalEnabled && cost >= approvalThreshold ? 1 : 2;
+      const needsApproval = await shouldRequireApproval(4, cost);
+      const statusId = needsApproval ? 1 : 2;
 
       const evRes = await fetch(`${API_BASE_URL}/items/asset_events`, {
         method: "POST",

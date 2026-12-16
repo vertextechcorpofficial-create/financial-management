@@ -1,5 +1,5 @@
-import { declineLoanEnrollment } from "@/modules/financial-management/government-loans/server/loan-enrollment";
-import { requestId } from "@/modules/financial-management/government-loans/server/loan-requests";
+import { declineLoanEnrollment } from "@/modules/financial-management/government-loans/loan-applications/server/loan-enrollment";
+import { requestId } from "@/modules/financial-management/government-loans/loan-applications/server/loan-requests";
 import { withRequestAccess } from "../../../requests/_response";
 
 export const runtime = "nodejs";

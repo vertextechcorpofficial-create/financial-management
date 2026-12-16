@@ -1,4 +1,4 @@
-import { getWithdrawalDetail } from "@/modules/financial-management/cooperative/server/withdrawals";
+import { getWithdrawalDetail } from "@/modules/financial-management/cooperative/transactions/withdrawals/server/withdrawals";
 import { withLoans } from "../../../loans/_response";
 
 export const runtime = "nodejs";

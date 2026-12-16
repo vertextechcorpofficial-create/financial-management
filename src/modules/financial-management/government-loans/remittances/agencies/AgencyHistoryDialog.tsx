@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ListRowsSkeleton } from "../../components/ui";
+import { ListRowsSkeleton } from "../components/ui";
 import { fetchAgencyHistory } from "./agencies-api";
 import {
   AGENCY_HISTORY_ACTIONS, AGENCY_HISTORY_FIELDS, AGENCY_TYPES, DEADLINE_RULES, PENALTY_BASES,
@@ -23,6 +23,8 @@ const historyTimestamp = new Intl.DateTimeFormat("en-PH", {
 
 function displayValue(field: AgencyHistoryField, value: AgencyHistoryValue | undefined) {
   if (value == null) return "—";
+  if (field === "programPolicies" && Array.isArray(value))
+    return value.map(row => typeof row === "string" ? row : row.program).join(", ") || "—";
   if (Array.isArray(value)) return value.join(", ") || "—";
   if (typeof value === "boolean") return field === "isActive" ? (value ? "Active" : "Inactive") : (value ? "Yes" : "No");
   if (field === "penaltyRatePercent") return `${value}%`;

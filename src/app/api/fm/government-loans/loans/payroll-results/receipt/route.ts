@@ -1,5 +1,5 @@
-import { confirmPayrollReceipt, previewPayrollReceipt } from "@/modules/financial-management/government-loans/server/payroll-month";
-import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/server/request-response";
+import { confirmPayrollReceipt, previewPayrollReceipt } from "@/modules/financial-management/government-loans/loans/server/payroll-month";
+import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/loans/server/request-response";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

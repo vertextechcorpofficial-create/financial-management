@@ -84,7 +84,9 @@ export function createLoanTermsSnapshot(
   const documents = product.documentRules.map(rule => {
     const type = documentTypes.find(doc => doc.id === rule.documentTypeId && doc.isActive);
     if (!type) throw new Error("A required document type is unavailable.");
-    return { documentTypeId: type.id, name: type.name, enforcement: rule.enforcement };
+    // Loan documents are mandatory for submission; the enforcement choice is
+    // retired, and legacy WARN snapshots are treated as blocking.
+    return { documentTypeId: type.id, name: type.name, enforcement: "BLOCK" as const };
   });
   return {
     policyRevision, productId: product.id, productCode: product.code, productName: product.name,

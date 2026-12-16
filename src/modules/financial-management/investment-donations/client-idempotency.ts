@@ -1,5 +1,5 @@
 export type LedgerCommandResult = { ok: false; message: string; state?: "unknown" | "failed" } |
-  { ok: true; number?: number | null; revision?: number; id?: string };
+  { ok: true; number?: number | null; revision?: number; id?: string; projection?: "complete" | "pending"; projectionMessage?: string };
 export type LedgerCommandStatus = { ok: boolean; state: "completed" | "failed" | "not-found" | "unknown";
   commandId: string; number?: number | null; revision?: number; id?: string; message?: string };
 export type PendingLedgerCommand = { commandId: string; operation: string };

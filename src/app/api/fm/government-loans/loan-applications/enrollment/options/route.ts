@@ -1,4 +1,4 @@
-import { listPriorLoans } from "@/modules/financial-management/government-loans/server/loan-enrollment";
+import { listPriorLoans } from "@/modules/financial-management/government-loans/loan-applications/server/loan-enrollment";
 import { withRequestAccess } from "../../requests/_response";
 
 export const runtime = "nodejs";

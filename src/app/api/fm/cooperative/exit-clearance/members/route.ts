@@ -1,4 +1,4 @@
-import { getClearanceMemberChoices } from "@/modules/financial-management/cooperative/server/clearance-store";
+import { getClearanceMemberChoices } from "@/modules/financial-management/cooperative/exit-clearance/server/clearance-store";
 import { withClearance } from "../_response";
 
 export const runtime = "nodejs";

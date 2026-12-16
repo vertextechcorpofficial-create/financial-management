@@ -79,6 +79,77 @@ async function safeList<T>(path: string): Promise<T[]> {
   }
 }
 
+function formatTransactionNo(year: string, seq: number): string {
+  return `CNT-${year}-${String(seq).padStart(4, "0")}`;
+}
+
+function getSessionYear(countDate?: string | null, startedAt?: string | null): string {
+  const raw = (countDate || startedAt || "").trim();
+  const match = raw.match(/^(\d{4})/);
+  return match ? match[1] : String(new Date().getFullYear());
+}
+
+function extractStoredTransactionNo(remarks?: string | null): string | null {
+  if (!remarks) return null;
+  try {
+    const parsed = JSON.parse(remarks) as { transaction_no?: unknown };
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      typeof parsed.transaction_no === "string" &&
+      parsed.transaction_no.trim()
+    ) {
+      return parsed.transaction_no.trim();
+    }
+  } catch {
+    // Plain text remarks
+  }
+  return null;
+}
+
+function buildTransactionNumbers(rawSessions: DirectusSession[]): {
+  bySessionId: Map<number, string>;
+  nextSequenceByYear: Record<string, number>;
+} {
+  const bySessionId = new Map<number, string>();
+  const maxSeqByYear: Record<string, number> = {};
+
+  // First pass: register all persisted transaction numbers and track highest sequence per year
+  for (const s of rawSessions) {
+    const stored = extractStoredTransactionNo(s.remarks);
+    if (stored) {
+      bySessionId.set(s.id, stored);
+      const match = stored.match(/^CNT-(\d{4})-(\d+)$/i);
+      if (match) {
+        const yr = match[1];
+        const num = Number(match[2]);
+        if (Number.isFinite(num)) {
+          maxSeqByYear[yr] = Math.max(maxSeqByYear[yr] || 0, num);
+        }
+      }
+    }
+  }
+
+  // Second pass: deterministically assign sequential numbers to legacy sessions (ascending by id)
+  const legacySessions = [...rawSessions]
+    .filter((s) => !bySessionId.has(s.id))
+    .sort((a, b) => a.id - b.id);
+
+  for (const s of legacySessions) {
+    const yr = getSessionYear(s.count_date, s.started_at);
+    const nextSeq = (maxSeqByYear[yr] || 0) + 1;
+    maxSeqByYear[yr] = nextSeq;
+    bySessionId.set(s.id, formatTransactionNo(yr, nextSeq));
+  }
+
+  const nextSequenceByYear: Record<string, number> = {};
+  for (const [yr, maxSeq] of Object.entries(maxSeqByYear)) {
+    nextSequenceByYear[yr] = maxSeq + 1;
+  }
+
+  return { bySessionId, nextSequenceByYear };
+}
+
 export async function GET() {
   try {
     const [rawSessions, sessionDepts, depts, users, assets, results] = await Promise.all([
@@ -108,10 +179,20 @@ export async function GET() {
       deptsBySession.set(sd.session_id, list);
     }
 
+    const { bySessionId: txNoMap, nextSequenceByYear } = buildTransactionNumbers(rawSessions);
+    const currentYear = String(new Date().getFullYear());
+    const nextTransactionNo = formatTransactionNo(
+      currentYear,
+      nextSequenceByYear[currentYear] || 1
+    );
+
     const sessions: CountSession[] = rawSessions.map((s) => {
       const sDepts = deptsBySession.get(s.id) || [];
       return {
         id: s.id,
+        transaction_no:
+          txNoMap.get(s.id) ||
+          formatTransactionNo(getSessionYear(s.count_date, s.started_at), s.id),
         name: s.name || `Count - ${s.count_date}`,
         count_date: s.count_date ? s.count_date.slice(0, 10) : "",
         method_id: Number(s.method_id || 1),
@@ -171,12 +252,14 @@ export async function GET() {
       lastCompletedDate,
       notVerifiedCount: notVerifiedAssets.length,
       notVerifiedAssets,
+      nextTransactionNo,
+      nextSequenceByYear,
       sessions,
     };
 
     return NextResponse.json(responseData);
   } catch (error: unknown) {
-    console.error("GET Physical Count Error:", error);
+    console.error("GET Asset Count Error:", error);
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Internal server error" },
       { status: 500 }
@@ -208,8 +291,9 @@ export async function POST(req: Request) {
       ? department_ids.map(Number).filter((n) => Number.isFinite(n) && n > 0)
       : [];
 
-    // Compute real expected_count from active assets in selected departments (or all active assets)
-    const [assets, depts, users] = await Promise.all([
+    // Compute real expected_count and next sequential transaction_no
+    const [existingSessions, assets, depts, users] = await Promise.all([
+      safeList<DirectusSession>("/items/asset_count_sessions?sort=-id&limit=500"),
       safeList<DirectusAsset>("/items/assets_and_equipment?limit=500"),
       safeList<DirectusDept>("/items/department?limit=200"),
       safeList<DirectusUser>("/items/user?limit=20"),
@@ -231,6 +315,17 @@ export async function POST(req: Request) {
     const nowIso = new Date().toISOString();
     const countDateVal = count_date || nowIso.slice(0, 10);
 
+    const { nextSequenceByYear } = buildTransactionNumbers(existingSessions);
+    const sessionYear = getSessionYear(countDateVal, nowIso);
+    const transactionNo = formatTransactionNo(
+      sessionYear,
+      nextSequenceByYear[sessionYear] || 1
+    );
+    const initialRemarks = JSON.stringify({
+      transaction_no: transactionNo,
+      resolutions: {},
+    });
+
     const payload = {
       name: name.trim(),
       count_date: countDateVal,
@@ -247,6 +342,7 @@ export async function POST(req: Request) {
       unknown_count: 0,
       untagged_count: 0,
       accuracy_percent: expectedCount > 0 ? 0 : 100,
+      remarks: initialRemarks,
       row_version: 0,
     };
 
@@ -287,6 +383,7 @@ export async function POST(req: Request) {
 
     const newSession: CountSession = {
       id: createdId,
+      transaction_no: transactionNo,
       name: name.trim(),
       count_date: countDateVal,
       method_id,
@@ -309,7 +406,7 @@ export async function POST(req: Request) {
         deptIds.length > 0
           ? deptIds.map((id) => deptMap.get(id) || `Dept #${id}`)
           : ["All Departments"],
-      remarks: null,
+      remarks: initialRemarks,
     };
 
     return NextResponse.json({ success: true, session: newSession }, { status: 201 });

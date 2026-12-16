@@ -1,12 +1,17 @@
 "use client";
 
 import { useState } from "react";
+import { Search, SearchX } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { CooperativeFilterBar, CooperativeFilterField, CooperativeFilterSummary } from "./filter-bar";
+import { CooperativePager } from "./pager";
+import { Panel, StatusChip } from "./ui";
 import { type PolicyContext, usePolicyEditor } from "../policy-client";
 import { policyValue } from "../policy-labels";
 import { accountPurposes, type PolicyAccount } from "../policy-types";
-import { PolicyDialog, PolicyInput, PolicyPager, PolicySelect } from "./PolicyForm";
+import { PolicyDialog, PolicyInput, PolicySelect } from "./PolicyForm";
 
 const classes = ["ASSET", "LIABILITY", "EQUITY", "INCOME", "EXPENSE"] as const;
 type Purpose = typeof accountPurposes[number];
@@ -86,55 +91,99 @@ export function PolicyAccounts({ context }: { context: PolicyContext }) {
   const visible = accounts.filter(row => accountLabel(row).toLowerCase().includes(search.trim().toLowerCase()));
   const visiblePurposes = accountPurposes.filter(([, , title]) => title.toLowerCase().includes(mappingSearch.trim().toLowerCase()));
   const currentPage = Math.min(page, Math.max(1, Math.ceil(visible.length / 50)));
+  const hasSearch = Boolean(search.trim());
+  const hasMappingSearch = Boolean(mappingSearch.trim());
 
   return <div className="space-y-4">
-    <section className="space-y-3 rounded-lg border bg-card p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-semibold">Cooperative chart of accounts</h2>
-        <Button size="sm" onClick={() => setAccount(null)}>Add account</Button>
-      </div>
-      <div className="max-w-sm"><PolicyInput label="Search by code or name" value={search}
-        onChange={event => { setSearch(event.target.value); setPage(1); }} /></div>
-      {visible.length ? <div className="rounded-md border"><Table>
-        <TableHeader><TableRow>
-          <TableHead>Code</TableHead><TableHead>Account</TableHead><TableHead>Classification</TableHead>
-          <TableHead>Status</TableHead><TableHead className="text-right">Action</TableHead>
-        </TableRow></TableHeader>
-        <TableBody>{visible.slice((currentPage - 1) * 50, currentPage * 50).map(row => <TableRow key={row.id}>
-          <TableCell className="font-medium">{row.code}</TableCell>
-          <TableCell className="whitespace-normal">{row.name}</TableCell>
-          <TableCell>{row.isContra && "Contra "}{policyValue("classification", row.classification)}</TableCell>
-          <TableCell>{row.isActive ? "Active" : "Inactive"}</TableCell>
-          <TableCell className="text-right"><Button variant="outline" size="sm" onClick={() => setAccount(row)}>Edit</Button></TableCell>
-        </TableRow>)}</TableBody>
-      </Table></div> : <p className="text-sm text-muted-foreground">{search ? "No accounts match your search." : "No accounts configured."}</p>}
-      <PolicyPager page={currentPage} more={currentPage * 50 < visible.length} onPage={setPage} />
-    </section>
-    <section className="space-y-3 rounded-lg border bg-card p-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="font-semibold">Transaction account mappings</h2>
-        <p className="text-sm text-muted-foreground">{mappings.length} of {accountPurposes.length} mapped</p>
-      </div>
-      <div className="max-w-sm"><PolicyInput label="Search mapping purposes" value={mappingSearch}
-        onChange={event => setMappingSearch(event.target.value)} /></div>
-      {visiblePurposes.length ? <div className="rounded-md border"><Table>
-        <TableHeader><TableRow>
-          <TableHead>Purpose</TableHead><TableHead>Required classification</TableHead><TableHead>Account</TableHead>
-          <TableHead className="text-right">Action</TableHead>
-        </TableRow></TableHeader>
-        <TableBody>{visiblePurposes.map(definition => {
-          const [purpose, , title, classification, contra] = definition;
-          const id = mappings.find(row => row.purpose === purpose)?.accountId;
-          const assigned = accounts.find(row => row.id === id);
-          return <TableRow key={purpose}>
-            <TableCell className="whitespace-normal font-medium">{title}</TableCell>
-            <TableCell>{contra && "Contra "}{policyValue("classification", classification)}</TableCell>
-            <TableCell className="whitespace-normal">{assigned ? accountLabel(assigned) : "Unmapped"}</TableCell>
-            <TableCell className="text-right"><Button variant="outline" size="sm" onClick={() => setMapping(definition)}>Configure</Button></TableCell>
-          </TableRow>;
-        })}</TableBody>
-      </Table></div> : <p className="text-sm text-muted-foreground">No mapping purposes match your search.</p>}
-    </section>
+    <Panel
+      title="Cooperative chart of accounts"
+      description="Accounts available for Cooperative transactions, savings, loans, and dividends."
+      actions={<Button size="sm" onClick={() => setAccount(null)}>Add account</Button>}
+    >
+      <CooperativeFilterBar>
+        <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+          <CooperativeFilterField label="Search by code or name">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input value={search} onChange={event => { setSearch(event.target.value); setPage(1); }}
+                placeholder="Code or account name" className="h-9 pl-8" />
+            </div>
+          </CooperativeFilterField>
+        </div>
+        <CooperativeFilterSummary count={visible.length} noun="accounts" hasFilters={hasSearch}
+          onClear={() => { setSearch(""); setPage(1); }} />
+      </CooperativeFilterBar>
+
+      {visible.length ? <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+        <Table className="min-w-[640px]">
+          <TableHeader><TableRow className="bg-muted/40 hover:bg-muted/40">
+            <TableHead>Code</TableHead><TableHead>Account</TableHead><TableHead>Classification</TableHead>
+            <TableHead>Status</TableHead><TableHead className="text-right">Action</TableHead>
+          </TableRow></TableHeader>
+          <TableBody>{visible.slice((currentPage - 1) * 50, currentPage * 50).map(row => <TableRow key={row.id}>
+            <TableCell className="font-mono font-medium">{row.code}</TableCell>
+            <TableCell className="whitespace-normal">{row.name}</TableCell>
+            <TableCell>{row.isContra && "Contra "}{policyValue("classification", row.classification)}</TableCell>
+            <TableCell><StatusChip status={row.isActive ? "ACTIVE" : "INACTIVE"} label={row.isActive ? "Active" : "Inactive"} /></TableCell>
+            <TableCell className="text-right"><Button variant="outline" size="sm" onClick={() => setAccount(row)}>Edit</Button></TableCell>
+          </TableRow>)}</TableBody>
+        </Table>
+      </div> : <div className="flex flex-col items-center gap-2 py-10 text-center">
+        <span className="grid size-11 place-items-center rounded-full bg-muted text-muted-foreground"><SearchX className="size-5" /></span>
+        <p className="text-sm font-medium">{hasSearch ? "No accounts match your search" : "No accounts configured"}</p>
+        <p className="max-w-sm text-xs text-muted-foreground">{hasSearch ? "Try a different code or account name." : "Add an account to begin."}</p>
+        {hasSearch && <Button type="button" variant="outline" size="sm" className="mt-1" onClick={() => { setSearch(""); setPage(1); }}>Clear search</Button>}
+      </div>}
+
+      <CooperativePager page={currentPage} pageSize={50} total={visible.length}
+        hasMore={currentPage * 50 < visible.length} onPage={setPage} />
+    </Panel>
+
+    <Panel
+      title="Transaction account mappings"
+      description="Map each Cooperative transaction purpose to an eligible GL account."
+      actions={<p className="text-sm text-muted-foreground">{mappings.length} of {accountPurposes.length} mapped</p>}
+    >
+      <CooperativeFilterBar>
+        <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+          <CooperativeFilterField label="Search mapping purposes">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input value={mappingSearch} onChange={event => setMappingSearch(event.target.value)}
+                placeholder="Purpose" className="h-9 pl-8" />
+            </div>
+          </CooperativeFilterField>
+        </div>
+        <CooperativeFilterSummary count={visiblePurposes.length} noun="purposes" hasFilters={hasMappingSearch}
+          onClear={() => setMappingSearch("")} />
+      </CooperativeFilterBar>
+
+      {visiblePurposes.length ? <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+        <Table className="min-w-[720px]">
+          <TableHeader><TableRow className="bg-muted/40 hover:bg-muted/40">
+            <TableHead>Purpose</TableHead><TableHead>Required classification</TableHead><TableHead>Account</TableHead>
+            <TableHead className="text-right">Action</TableHead>
+          </TableRow></TableHeader>
+          <TableBody>{visiblePurposes.map(definition => {
+            const [purpose, , title, classification, contra] = definition;
+            const id = mappings.find(row => row.purpose === purpose)?.accountId;
+            const assigned = accounts.find(row => row.id === id);
+            return <TableRow key={purpose}>
+              <TableCell className="whitespace-normal font-medium">{title}</TableCell>
+              <TableCell>{contra && "Contra "}{policyValue("classification", classification)}</TableCell>
+              <TableCell className="whitespace-normal">{assigned ? accountLabel(assigned) : <StatusChip status="UNMAPPED" label="Unmapped" />}</TableCell>
+              <TableCell className="text-right"><Button variant="outline" size="sm" onClick={() => setMapping(definition)}>Configure</Button></TableCell>
+            </TableRow>;
+          })}</TableBody>
+        </Table>
+      </div> : <div className="flex flex-col items-center gap-2 py-10 text-center">
+        <span className="grid size-11 place-items-center rounded-full bg-muted text-muted-foreground"><SearchX className="size-5" /></span>
+        <p className="text-sm font-medium">No mapping purposes match your search</p>
+        <p className="max-w-sm text-xs text-muted-foreground">Try a different purpose.</p>
+        {hasMappingSearch && <Button type="button" variant="outline" size="sm" className="mt-1" onClick={() => setMappingSearch("")}>Clear search</Button>}
+      </div>}
+    </Panel>
+
     {account !== undefined && <AccountEditor context={context} account={account} close={() => setAccount(undefined)} />}
     {mapping && <MappingEditor context={context} definition={mapping} close={() => setMapping(undefined)} />}
   </div>;

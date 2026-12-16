@@ -1,4 +1,4 @@
-import { centavos } from "../payroll-handoff/contract";
+import { centavos } from "./components/contract";
 import type { AgencyStatement, ConfirmedDeduction, LoanChange, LoanPosition, RegisterStatus } from "./types";
 
 type PositionInput = {

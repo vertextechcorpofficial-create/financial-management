@@ -21,6 +21,8 @@ export interface ReviewLineItem {
   conclusion_id: number | null;
   conclusion_code?: string | null;
   conclusion_name?: string | null;
+  event_id?: number | null;
+  is_concluded?: boolean;
   fvlcd?: number | null;
   viu?: number | null;
   fvlcts?: number | null;

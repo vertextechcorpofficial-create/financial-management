@@ -1,8 +1,8 @@
-import { getPaymentReceipt } from "@/modules/financial-management/cooperative/server/loan-payment-register";
-import { getLoanPaymentPreview, getLoanPaymentSummary, postLoanPayment } from "@/modules/financial-management/cooperative/server/loan-payments";
-import { LoanError } from "@/modules/financial-management/cooperative/server/loans";
-import { listRemittanceRuns } from "@/modules/financial-management/cooperative/server/payroll-remittance-store";
-import { postIndividualRemittance, previewIndividualRemittance } from "@/modules/financial-management/cooperative/server/payroll-remittances";
+import { getPaymentReceipt } from "@/modules/financial-management/cooperative/loans/server/loan-payment-register";
+import { getLoanPaymentPreview, getLoanPaymentSummary, postLoanPayment } from "@/modules/financial-management/cooperative/loans/server/loan-payments";
+import { LoanError } from "@/modules/financial-management/cooperative/loans/server/loans";
+import { listRemittanceRuns } from "../../../../../modules/financial-management/cooperative/loans/transactions/server/payroll-remittance-store";
+import { postIndividualRemittance, previewIndividualRemittance } from "../../../../../modules/financial-management/cooperative/loans/transactions/server/payroll-remittances";
 import { cooperativeReceiptPdf } from "../_receipt-pdf";
 import { withLoans } from "./_response";
 

@@ -9,6 +9,7 @@ export const EquityComponentKeySchema = z.enum([
   "oci",
   "treasuryShares",
   "totalEquity",
+  "pendingSecDeposits",
 ]);
 
 export type EquityComponentKey = z.infer<typeof EquityComponentKeySchema>;
@@ -21,6 +22,7 @@ export interface ComponentAmounts {
   oci: number;
   treasuryShares: number;
   totalEquity: number;
+  pendingSecDeposits?: number;
 }
 
 // ─── Movement Tag Schema ───
@@ -65,6 +67,7 @@ export const SCEStatementRowSchema = z.object({
     oci: z.number(),
     treasuryShares: z.number(),
     totalEquity: z.number(),
+    pendingSecDeposits: z.number().optional(),
   }),
   comparisonAmounts: z
     .object({
@@ -193,7 +196,7 @@ export const SCETrendPointSchema = z.object({
 export type SCETrendPoint = z.infer<typeof SCETrendPointSchema>;
 
 // ─── Filter State ───
-export type SCEViewBy = "Monthly" | "Quarterly" | "Annually";
+export type SCEViewBy = "Monthly" | "Quarterly" | "Annually" | "Custom";
 export type SCEPriorPeriodBasis = "restated" | "reported";
 export type SCECompareMode = "none" | "previous_period" | "same_period_last_year";
 

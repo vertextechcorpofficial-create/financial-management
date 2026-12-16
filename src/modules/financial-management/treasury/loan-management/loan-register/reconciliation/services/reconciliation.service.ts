@@ -156,9 +156,10 @@ export async function currentLock(): Promise<RawLock | null> {
 }
 
 async function loadEntriesThrough(asOf: string): Promise<RawEntry[]> {
+  // Include REVERSED originals alongside their POSTED reversal entries so pairs net to zero.
   const { rows } = await listItems<RawEntry>("loan_journal_entry", {
     fields: ["id", "entry_date", "entry_type", "status", "loan_id"],
-    filter: { _and: [{ entry_date: { _lte: asOf } }, { status: { _eq: "POSTED" } }] },
+    filter: { _and: [{ entry_date: { _lte: asOf } }, { status: { _in: ["POSTED", "REVERSED"] } }] },
     sort: "entry_date,id",
     limit: 5000,
   });

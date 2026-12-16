@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { decideRemittanceApproval, downloadApprovalProof, reviewRemittanceApproval } from "@/modules/financial-management/government-loans/server/remittance-approval";
-import { listRemittanceDeductions } from "@/modules/financial-management/government-loans/server/remittance-preparation";
-import { LoanRequestError } from "@/modules/financial-management/government-loans/server/request-input";
-import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/server/request-response";
+import { decideRemittanceApproval, downloadApprovalProof, reviewRemittanceApproval } from "@/modules/financial-management/government-loans/remittance-approval/server/remittance-approval";
+import { listRemittanceDeductions } from "@/modules/financial-management/government-loans/remittance-approval/server/remittance-preparation";
+import { LoanRequestError } from "@/modules/financial-management/government-loans/remittance-approval/server/request-input";
+import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/remittance-approval/server/request-response";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

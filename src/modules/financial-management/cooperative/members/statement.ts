@@ -1,4 +1,4 @@
-import { savingsKindLabel, statusText } from "./format";
+import { savingsKindLabel, statusText } from "../shared/format";
 import type { MemberStatement, StatementPeriod } from "./types";
 
 export function statementPeriods(today: string) {

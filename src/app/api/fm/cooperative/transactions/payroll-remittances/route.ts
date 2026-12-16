@@ -1,7 +1,7 @@
-import { remittanceTemplate } from "@/modules/financial-management/cooperative/server/payroll-remittance-file";
-import { listRemittanceBatches, listRemittanceRuns, requireRemittanceRollout } from "@/modules/financial-management/cooperative/server/payroll-remittance-store";
-import { previewRemittanceFile } from "@/modules/financial-management/cooperative/server/payroll-remittances";
-import { LoanError } from "@/modules/financial-management/cooperative/server/loans";
+import { remittanceTemplate } from "@/modules/financial-management/cooperative/transactions/server/payroll-remittance-file";
+import { listRemittanceBatches, listRemittanceRuns, requireRemittanceRollout } from "@/modules/financial-management/cooperative/transactions/server/payroll-remittance-store";
+import { previewRemittanceFile } from "@/modules/financial-management/cooperative/transactions/server/payroll-remittances";
+import { LoanError } from "../../../../../../modules/financial-management/cooperative/transactions/loans/server/loans";
 import { withLoans } from "../../loans/_response";
 
 export const runtime = "nodejs";

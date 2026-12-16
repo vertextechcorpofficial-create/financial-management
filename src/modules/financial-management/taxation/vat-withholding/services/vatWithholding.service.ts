@@ -132,7 +132,7 @@ async function buildVatWithholding(
   const [{ profile, stored }, figureResult, monthlyResult] = await Promise.all([
     loadProfile(companyId, taxYear),
     loadFigures(company, taxYear, [], { springToken }),
-    loadMonthlyWithholding(company, taxYear),
+    loadMonthlyWithholding(company, taxYear, springToken),
   ]);
 
   const certificates = await loadCertificates(company, taxYear, figureResult.figures);

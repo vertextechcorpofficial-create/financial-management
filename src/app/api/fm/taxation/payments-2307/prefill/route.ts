@@ -1,5 +1,7 @@
+import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
+import { COOKIE_NAME } from "@/lib/auth-utils";
 import { prefillBodySchema } from "@/modules/financial-management/taxation/payments-2307/schemas";
 import { currentActor } from "@/modules/financial-management/taxation/payments-2307/services/actor";
 import { prefillCertificates } from "@/modules/financial-management/taxation/payments-2307/services/certificates.service";
@@ -26,7 +28,8 @@ export async function POST(request: Request): Promise<NextResponse> {
     }
 
     const actor = await currentActor();
-    const data = await prefillCertificates(company, parsed.data.year, actor);
+    const springToken = (await cookies()).get(COOKIE_NAME)?.value ?? null;
+    const data = await prefillCertificates(company, parsed.data.year, actor, springToken);
     clearDeskCache(parsed.data.companyId);
     return ok(data);
   } catch (error) {

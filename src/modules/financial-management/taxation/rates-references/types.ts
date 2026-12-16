@@ -161,6 +161,8 @@ export interface WithholdingRateRow {
   rateId: number | null;
   incomeType: WithholdingIncomeType;
   rateTier: "LARGE" | "MEDIUM" | "SMALL" | null;
+  /** Stored BIR ATC when tax_withholding_rates.atc_code is populated; otherwise the derived label. */
+  atcCode: string;
   rate: number;
   requiresTopWithholdingAgent: boolean;
   effectiveFrom: string;

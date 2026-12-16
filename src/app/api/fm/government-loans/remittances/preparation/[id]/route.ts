@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { listRemittanceDeductions, readPreparedRemittance } from "@/modules/financial-management/government-loans/server/remittance-preparation";
-import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/server/request-response";
-import { LoanRequestError } from "@/modules/financial-management/government-loans/server/request-input";
+import { listRemittanceDeductions, readPreparedRemittance } from "@/modules/financial-management/government-loans/remittances/server/remittance-preparation";
+import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/remittances/server/request-response";
+import { LoanRequestError } from "@/modules/financial-management/government-loans/remittances/server/request-input";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

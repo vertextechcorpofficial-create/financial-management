@@ -15,13 +15,15 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const viewBy = (searchParams.get("viewBy") as SCEViewBy) || "Monthly";
     const periodDate = searchParams.get("periodDate") || "2026-10-31";
+    const customStartDate = searchParams.get("startDate") || undefined;
+    const customEndDate = searchParams.get("endDate") || undefined;
     const divisionId = searchParams.get("divisionId") || "all";
     const departmentId = searchParams.get("departmentId") || "all";
     const basis = (searchParams.get("basis") as SCEPriorPeriodBasis) || "restated";
     const compare = searchParams.get("compare") === "true";
     const compareMode = (searchParams.get("compareMode") as SCECompareMode) || "previous_period";
 
-    const range = computeDateRange(viewBy, periodDate);
+    const range = computeDateRange(viewBy, periodDate, customStartDate, customEndDate);
 
     const filters: SCEFilterState = {
       viewBy,
@@ -59,10 +61,25 @@ export async function GET(request: NextRequest) {
     // Instead of firing 4 separate queries across 26 years sequentially,
     // determine the maximum end date and execute 1 single master query from 2000-01-01.
     const maxEndDate = compEndDate && compEndDate > range.endDate ? compEndDate : range.endDate;
-    const allInceptionEntries = await fetchAllEquityLedgerEntries("2000-01-01", maxEndDate, token);
+    let allInceptionEntries: MasterLedgerEntry[];
+    if (divisionId === "all") {
+      const [companyEntries, cglEntries] = await Promise.all([
+        fetchAllEquityLedgerEntries("2000-01-01", maxEndDate, token, undefined, "company"),
+        fetchAllEquityLedgerEntries("2000-01-01", maxEndDate, token, undefined, "cgl"),
+      ]);
+      allInceptionEntries = [...companyEntries, ...cglEntries];
+    } else {
+      allInceptionEntries = await fetchAllEquityLedgerEntries(
+        "2000-01-01",
+        maxEndDate,
+        token,
+        divisionId,
+        "company"
+      );
+    }
 
-    // In-memory partitioning (fast, sub-millisecond)
-    const getDate = (e: MasterLedgerEntry) => e.transactionDate || e.postingDate || "";
+    // In-memory partitioning (fast, sub-millisecond) — slice to YYYY-MM-DD so timestamps on endDate are included
+    const getDate = (e: MasterLedgerEntry) => (e.transactionDate || e.postingDate || "").slice(0, 10);
 
     const livePeriodEntries = allInceptionEntries.filter((e) => {
       const d = getDate(e);

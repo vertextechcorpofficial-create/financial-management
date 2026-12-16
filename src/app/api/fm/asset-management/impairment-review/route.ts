@@ -35,6 +35,7 @@ interface DirectusReviewLine {
   asset_id: number;
   carrying_amount?: number | string | null;
   conclusion_id?: number | null;
+  event_id?: number | null;
   note?: string | null;
   is_obsolete?: number | boolean | null;
   fvlcd?: number | string | null;
@@ -68,10 +69,100 @@ interface DirectusConclusionType {
 interface DirectusAssetEventItem {
   id: number;
   asset_id: number;
+  event_type_id?: number;
   status_id: number;
+  impact?: number | string | null;
   event_date?: string | null;
   made_at?: string | null;
   maker_id?: number | null;
+}
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+function isPoorOrDamagedCondition(condition?: string | null): boolean {
+  const c = String(condition || "").toLowerCase();
+  return c.includes("poor") || c.includes("damaged") || c.includes("for repair");
+}
+
+function firstDepYm(dateStr?: string | null): string | null {
+  if (!dateStr) return null;
+  const parts = dateStr.slice(0, 10).split("-").map(Number);
+  if (parts.length < 3 || parts.some((n) => Number.isNaN(n))) return null;
+  const [y, m, d] = parts;
+  if (d <= 15) return `${y}-${String(m).padStart(2, "0")}`;
+  const next = new Date(y, m, 1);
+  return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function ymDiffInclusive(startYm: string, endYm: string): number {
+  const [sy, sm] = startYm.split("-").map(Number);
+  const [ey, em] = endYm.split("-").map(Number);
+  return (ey - sy) * 12 + (em - sm) + 1;
+}
+
+function computeDepreciatedCarryingAmount(
+  asset: AssetTableData | undefined,
+  asOfDate: string,
+  approvedImpairment: number
+): number {
+  if (!asset) return 0;
+  const cost = r2(Number(asset.acquisition_cost ?? asset.cost_per_item ?? 0));
+  const residual = r2(Number(asset.residual_value ?? 0));
+  const lifeMonths =
+    Number(asset.life_months) > 0
+      ? Number(asset.life_months)
+      : Math.max(12, Number(asset.life_span || 5) * 12);
+  const methodId = Number(asset.depreciation_method_id || 1);
+  const depreciable = Math.max(0, cost - residual);
+  const endYm = asOfDate.slice(0, 7);
+  const startYm = firstDepYm(asset.available_for_use_date || asset.date_acquired);
+
+  let accumDep = 0;
+  if (startYm && startYm <= endYm && depreciable > 0 && lifeMonths > 0 && methodId !== 5) {
+    const elapsed = Math.min(lifeMonths, ymDiffInclusive(startYm, endYm));
+    if (methodId === 2) {
+      const monthlyRate = 2 / Math.max(1, lifeMonths / 12) / 12;
+      let bv = cost;
+      for (let m = 0; m < elapsed; m++) {
+        const rem = Math.max(0, bv - residual);
+        if (rem <= 0) break;
+        const chg = Math.min(rem, bv * monthlyRate);
+        accumDep += chg;
+        bv -= chg;
+      }
+      accumDep = r2(Math.min(depreciable, accumDep));
+    } else if (methodId === 3) {
+      const yrs = Math.max(1, Math.round(lifeMonths / 12));
+      const syd = (yrs * (yrs + 1)) / 2;
+      for (let m = 0; m < elapsed; m++) {
+        const yIdx = Math.min(yrs - 1, Math.floor(m / 12));
+        accumDep += (((yrs - yIdx) / syd) * depreciable) / 12;
+      }
+      accumDep = r2(Math.min(depreciable, accumDep));
+    } else {
+      accumDep = r2(Math.min(depreciable, elapsed * (depreciable / lifeMonths)));
+    }
+  }
+
+  return Math.max(0, r2(cost - accumDep - Math.max(0, approvedImpairment)));
+}
+
+function isSpec19Concluded(line: {
+  conclusion_id?: number | null;
+  conclusion_code?: string | null;
+  event_id?: number | null;
+  cgu_name?: string | null;
+  notes?: string | null;
+}): boolean {
+  if (!line.conclusion_id) return false;
+  const code = line.conclusion_code || "";
+  if (["TEST", "REVISE_ESTIMATE", "HELD_FOR_SALE", "WRITE_OFF"].includes(code)) {
+    return Boolean(line.event_id);
+  }
+  if (code === "CGU_NO_IMPAIRMENT") {
+    return Boolean(line.cgu_name?.trim()) && Boolean(line.notes?.trim());
+  }
+  return Boolean(line.notes?.trim());
 }
 
 export async function GET() {
@@ -235,28 +326,36 @@ export async function GET() {
       lineIndicatorsMap.set(li.line_id, arr);
     });
 
-    // 5. Query pending approvals to check if any asset has a pending impairment test in Approvals
+    // 5. Query pending approvals & approved impairments from asset_events
     const pendingAssetApprovals = new Map<number, string>();
+    const approvedImpairmentByAsset = new Map<number, number>();
     if (API_BASE_URL) {
       try {
         const evRes = await fetch(
-          `${API_BASE_URL}/items/asset_events?filter[status_id][_eq]=1&limit=50`,
+          `${API_BASE_URL}/items/asset_events?fields=id,asset_id,event_type_id,status_id,impact,event_date&limit=1000`,
           { headers: AUTH_HEADERS, cache: "no-store" }
         );
         if (evRes.ok) {
           const evJson = (await evRes.json()) as { data?: DirectusAssetEventItem[] };
           if (Array.isArray(evJson.data)) {
             evJson.data.forEach((ev) => {
-              const dt = ev.event_date ? ev.event_date.split("T")[0] : "recently";
-              pendingAssetApprovals.set(
-                ev.asset_id,
-                `An impairment test dated ${dt} is waiting in Approvals — decide that first, or conclude "not significant" referencing it.`
-              );
+              if (ev.status_id === 1) {
+                const dt = ev.event_date ? ev.event_date.split("T")[0] : "recently";
+                pendingAssetApprovals.set(
+                  ev.asset_id,
+                  `An impairment test dated ${dt} is waiting in Approvals — decide that first, or conclude "not significant" referencing it.`
+                );
+              } else if (ev.status_id === 2 && ev.event_type_id === 1) {
+                approvedImpairmentByAsset.set(
+                  ev.asset_id,
+                  r2((approvedImpairmentByAsset.get(ev.asset_id) || 0) + Math.abs(Number(ev.impact || 0)))
+                );
+              }
             });
           }
         }
       } catch (err) {
-        console.warn("Directus pending asset_events fetch failed:", err);
+        console.warn("Directus asset_events fetch failed:", err);
       }
     }
 
@@ -265,13 +364,32 @@ export async function GET() {
     const assetMap = new Map<number, AssetTableData>();
     assets.forEach((a) => assetMap.set(a.id, a));
 
+    const reviewDateStr = latestReview.review_date
+      ? latestReview.review_date.split("T")[0]
+      : `${new Date().getFullYear()}-12-31`;
+
     const lines: ReviewLineItem[] = directusLines.map((l) => {
       const asset = assetMap.get(l.asset_id);
-      const inds = lineIndicatorsMap.get(l.id) || [];
+      const condName = asset?.condition || "Good";
+      // Filter out false "Physical condition" indicator when asset's recorded condition is Good/New
+      const rawInds = lineIndicatorsMap.get(l.id) || [];
+      const inds = rawInds.filter((ind) => {
+        if (ind.type === "condition" || ind.code === "CONDITION") {
+          return isPoorOrDamagedCondition(condName);
+        }
+        return true;
+      });
       const isObsolete = Boolean(l.is_obsolete) || inds.some((i) => i.code === "OBSOLETE");
       const matchedConclusion = conclusionsList.find((c) => c.id === l.conclusion_id);
+      const depreciatedCarrying = asset
+        ? computeDepreciatedCarryingAmount(
+            asset,
+            reviewDateStr,
+            approvedImpairmentByAsset.get(l.asset_id) || 0
+          )
+        : Number(l.carrying_amount ?? 0);
 
-      return {
+      const lineItem: ReviewLineItem = {
         id: l.id,
         review_id: l.review_id,
         asset_id: l.asset_id,
@@ -279,14 +397,15 @@ export async function GET() {
         item_name: asset?.item_name || "Asset Item",
         classification_name: asset?.classification_name || "General PPE",
         department_name: asset?.department_name || "Unassigned",
-        condition_name: asset?.condition || "Good",
-        carrying_amount: Number(l.carrying_amount ?? asset?.projected_value ?? asset?.cost_per_item ?? 0),
+        condition_name: condName,
+        carrying_amount: depreciatedCarrying,
         indicators: inds,
         is_obsolete: isObsolete,
         pending_approval_notice: pendingAssetApprovals.get(l.asset_id) || null,
         conclusion_id: l.conclusion_id || null,
         conclusion_code: matchedConclusion?.code || null,
         conclusion_name: matchedConclusion?.name || null,
+        event_id: l.event_id ? Number(l.event_id) : null,
         fvlcd: l.fvlcd !== null && l.fvlcd !== undefined ? Number(l.fvlcd) : null,
         viu: l.viu !== null && l.viu !== undefined ? Number(l.viu) : null,
         fvlcts: l.fvlcts !== null && l.fvlcts !== undefined ? Number(l.fvlcts) : null,
@@ -303,13 +422,15 @@ export async function GET() {
           l.loss_amount !== null && l.loss_amount !== undefined ? Number(l.loss_amount) : null,
         notes: l.note || null,
       };
+      lineItem.is_concluded = isSpec19Concluded(lineItem);
+      return lineItem;
     });
 
+    // Spec §19: Scope Concluded counter strictly to assets with active impairment indicators
     const linesWithIndicators = lines.filter((l) => l.indicators.length > 0 || l.is_obsolete);
-    const concludedCount = lines.filter((l) => !!l.conclusion_id).length;
-    const carryingAmountFlagged = linesWithIndicators.reduce(
-      (sum, l) => sum + l.carrying_amount,
-      0
+    const concludedCount = linesWithIndicators.filter((l) => Boolean(l.is_concluded)).length;
+    const carryingAmountFlagged = r2(
+      linesWithIndicators.reduce((sum, l) => sum + l.carrying_amount, 0)
     );
 
     // 7. Fetch asset_settings thresholds & review market classes from Directus
@@ -383,7 +504,7 @@ export async function GET() {
         reviewName,
         assetsWithIndicators: linesWithIndicators.length,
         concludedCount,
-        totalCount: lines.length,
+        totalCount: linesWithIndicators.length,
         carryingAmountFlagged,
       },
       lines,
@@ -458,13 +579,12 @@ export async function POST(req: Request) {
         const idleId = 2; // Idle
 
         for (const asset of assets) {
-          const isPoor =
-            asset.condition?.toLowerCase().includes("poor") ||
-            asset.condition?.toLowerCase().includes("damaged");
+          const isPoor = isPoorOrDamagedCondition(asset.condition);
           const isIdle =
             !asset.assigned_to_name ||
             asset.assigned_to_name.trim() === "" ||
             asset.assigned_to_name.toLowerCase() === "unassigned";
+          const depreciatedCarrying = computeDepreciatedCarryingAmount(asset, reviewDate, 0);
 
           const lineRes = await fetch(`${API_BASE_URL}/items/asset_impairment_review_lines`, {
             method: "POST",
@@ -472,7 +592,7 @@ export async function POST(req: Request) {
             body: JSON.stringify({
               review_id: newReviewId,
               asset_id: asset.id,
-              carrying_amount: asset.projected_value ?? asset.cost_per_item ?? 0,
+              carrying_amount: depreciatedCarrying,
               is_obsolete: 0,
               conclusion_id: null,
             }),

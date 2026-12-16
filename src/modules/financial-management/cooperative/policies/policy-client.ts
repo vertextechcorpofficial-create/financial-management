@@ -47,11 +47,16 @@ export function usePolicyEditor(context: PolicyContext, current: (state: PolicyS
     }
     setBusy(true);
     try {
-      const result = await policyRequest<{ revision: number; saved: boolean }>(policiesApi, {
+      const result = await policyRequest<{
+        revision: number; saved: boolean;
+        version?: { label: string } | null; versionWarning?: string;
+      }>(policiesApi, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(parsed.data),
       });
       setExpectedRevision(result.revision);
-      setMessage(result.saved ? "Changes saved." : "Your settings are up to date.");
+      setMessage(!result.saved
+        ? "Your settings are up to date."
+        : result.version ? `Published ${result.version.label}.` : result.versionWarning ?? "Changes saved.");
       if (result.saved) await context.refresh().catch(() => undefined);
       return true;
     } catch (error) {

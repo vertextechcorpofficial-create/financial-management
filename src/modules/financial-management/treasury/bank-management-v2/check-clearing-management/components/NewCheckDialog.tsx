@@ -27,7 +27,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { phtDate } from "../pht";
 import { DateField } from "./DateField";
 import { OptionCombobox } from "./OptionCombobox";
-import type { IssueCheckPayload, ReceiveCheckPayload, DraweeBank } from "../providers/checksApi";
+import { PartyPicker } from "./PartyPicker";
+import { fetchNextCheckNo } from "../providers/checksApi";
+import type { IssueCheckPayload, ReceiveCheckPayload, DraweeBank, NextCheckNo } from "../providers/checksApi";
 import { fetchDraweeBanks } from "../providers/checksApi";
 
 type Props = {
@@ -39,7 +41,7 @@ type Props = {
   onReceive: (payload: ReceiveCheckPayload) => Promise<unknown>;
 };
 
-const emptyIssue = { bankAccountId: "", checkDate: phtDate(), amount: "", payee: "", remarks: "", controlKey: "AP_CONTROL" };
+const emptyIssue = { bankAccountId: "", checkNo: "", checkDate: phtDate(), amount: "", payee: "", remarks: "", controlKey: "AP_CONTROL" };
 const emptyReceive = { bankAccountId: "", checkNo: "", checkDate: phtDate(), amount: "", draweeBank: "", payor: "", remarks: "" };
 
 /** FSD 1.4 — issue a check from the active checkbook, or record one received. */
@@ -52,6 +54,9 @@ export function NewCheckDialog({ open, onOpenChange, accounts, isSaving, onIssue
   // break the duplicate-number check that is keyed on drawee + number.
   const [banks, setBanks] = useState<DraweeBank[] | null>(null);
   const [banksError, setBanksError] = useState(false);
+  // The series leaf shown as the suggestion, tagged with the account it belongs to so a stale
+  // answer for a previously picked account can never be displayed or saved.
+  const [seriesHint, setSeriesHint] = useState<{ accountId: number; hint: NextCheckNo | null } | null>(null);
   // The registry holds the same bank name more than once (two MayBank rows, for instance), and a
   // duplicate option value collides as a React key and prints the bank twice in the list.
   const bankOptions = Array.from(
@@ -76,6 +81,28 @@ export function NewCheckDialog({ open, onOpenChange, accounts, isSaving, onIssue
     };
   }, [open, banks]);
 
+  useEffect(() => {
+    if (!open || tab !== "issue" || !issue.bankAccountId) return;
+    const accountId = Number(issue.bankAccountId);
+    let cancelled = false;
+    void fetchNextCheckNo(accountId)
+      .then((hint) => {
+        if (cancelled) return;
+        setSeriesHint({ accountId, hint });
+        // Prefill only while this account is still picked; the field stays editable. An account with
+        // no free leaf clears the number, because a number from the previous account cannot be valid here.
+        setIssue((prev) =>
+          prev.bankAccountId === String(accountId) ? { ...prev, checkNo: hint ? hint.checkNo : "" } : prev,
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setSeriesHint({ accountId, hint: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, tab, issue.bankAccountId]);
+
   function handleOpenChange(next: boolean) {
     if (!next) {
       setIssue(emptyIssue);
@@ -86,11 +113,12 @@ export function NewCheckDialog({ open, onOpenChange, accounts, isSaving, onIssue
   }
 
   const today = phtDate();
+  const nextNo = open && tab === "issue" && seriesHint?.accountId === Number(issue.bankAccountId) ? seriesHint.hint : null;
   const issueErrors = {
     bankAccountId: issue.bankAccountId ? "" : "Choose the account the check is drawn on.",
     checkDate: issue.checkDate ? "" : "Pick the check date.",
     amount: Number(issue.amount) > 0 ? "" : "Enter an amount greater than zero.",
-    payee: issue.payee.trim() ? "" : "Enter the payee.",
+    payee: issue.payee.trim() ? "" : "Pick the supplier that gets the check.",
   };
   const receiveErrors = {
     bankAccountId: receive.bankAccountId ? "" : "Choose the deposit account.",
@@ -98,6 +126,7 @@ export function NewCheckDialog({ open, onOpenChange, accounts, isSaving, onIssue
     checkDate: receive.checkDate ? "" : "Pick the check date.",
     amount: Number(receive.amount) > 0 ? "" : "Enter an amount greater than zero.",
     draweeBank: receive.draweeBank.trim() ? "" : "Enter the drawee bank.",
+    payor: receive.payor.trim() ? "" : "Pick the customer that issued the check.",
   };
 
   const issueBlocked = Object.values(issueErrors).some(Boolean);
@@ -114,6 +143,7 @@ export function NewCheckDialog({ open, onOpenChange, accounts, isSaving, onIssue
       payee: issue.payee.trim(),
       remarks: issue.remarks.trim() || null,
       controlKey: issue.controlKey === "NTP_CONTROL" ? "NTP_CONTROL" : "AP_CONTROL",
+      checkNo: issue.checkNo.trim() || null,
     });
     if (saved) onOpenChange(false);
   }
@@ -139,6 +169,8 @@ export function NewCheckDialog({ open, onOpenChange, accounts, isSaving, onIssue
     value: String(account.bankId),
     label: account.accountNumber ?? account.bankName ?? account.label,
     description: account.accountNumber ? (account.bankName ?? undefined) : undefined,
+  // Typing a bank name has to find its accounts too, not only typing the number.
+  searchText: [account.accountNumber, account.bankName, account.label].filter(Boolean).join(" "),
   }));
 
   const accountSelect = (
@@ -187,6 +219,24 @@ export function NewCheckDialog({ open, onOpenChange, accounts, isSaving, onIssue
             <TabsContent value="issue" className="mt-0 min-h-0 flex-1 overflow-y-auto px-6 py-4">
               <form id="issue-check-form" onSubmit={submitIssue} className="space-y-4">
                 {accountSelect(issue.bankAccountId, (next) => setIssue({ ...issue, bankAccountId: next }), "issue-account", "Account drawn on", issueErrors.bankAccountId)}
+                <div className="space-y-1.5">
+                  <Label htmlFor="issue-check-no">Check no.</Label>
+                  <Input
+                    id="issue-check-no"
+                    value={issue.checkNo}
+                    maxLength={40}
+                    className="font-mono"
+                    placeholder={nextNo ? nextNo.checkNo : "Allocated when saved"}
+                    onChange={(event) => setIssue({ ...issue, checkNo: event.target.value })}
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    {nextNo?.series
+                      ? `Next free number in series ${nextNo.series}. Editable.`
+                      : issue.bankAccountId
+                        ? "No active series has a free number — this check cannot be issued until one is registered."
+                        : "Pick the account to load its next number."}
+                  </p>
+                </div>
                 <div className="grid items-start gap-4 sm:grid-cols-2">
                   <div className="space-y-2">
                     <Label htmlFor="issue-date">
@@ -217,18 +267,15 @@ export function NewCheckDialog({ open, onOpenChange, accounts, isSaving, onIssue
                     {touched && issueErrors.amount && <p className="text-xs text-destructive">{issueErrors.amount}</p>}
                   </div>
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="issue-payee">
-                    Payee <span className="text-destructive">*</span>
-                  </Label>
-                  <Input
-                    id="issue-payee"
-                    value={issue.payee}
-                    maxLength={120}
-                    onChange={(event) => setIssue({ ...issue, payee: event.target.value })}
-                  />
-                  {touched && issueErrors.payee && <p className="text-xs text-destructive">{issueErrors.payee}</p>}
-                </div>
+                <PartyPicker
+                  id="issue-payee"
+                  kind="supplier"
+                  label="Payee"
+                  required
+                  value={issue.payee}
+                  onChange={(name) => setIssue({ ...issue, payee: name })}
+                  error={touched ? issueErrors.payee : ""}
+                />
                 <div className="grid items-start gap-4 sm:grid-cols-2">
                   <div className="space-y-2">
                     <Label htmlFor="issue-payable">
@@ -341,15 +388,15 @@ export function NewCheckDialog({ open, onOpenChange, accounts, isSaving, onIssue
                     )}
                   </div>
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="receive-payor">Payor</Label>
-                  <Input
-                    id="receive-payor"
-                    value={receive.payor}
-                    maxLength={120}
-                    onChange={(event) => setReceive({ ...receive, payor: event.target.value })}
-                  />
-                </div>
+                <PartyPicker
+                  id="receive-payor"
+                  kind="customer"
+                  label="Payor"
+                  required
+                  value={receive.payor}
+                  onChange={(name) => setReceive({ ...receive, payor: name })}
+                  error={touched ? receiveErrors.payor : ""}
+                />
                 <div className="space-y-2">
                   <Label htmlFor="receive-remarks">Remarks</Label>
                   <Textarea

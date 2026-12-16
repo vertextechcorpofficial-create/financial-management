@@ -1,7 +1,7 @@
 import {
   discardCooperativeDocumentParts, listCooperativeDocuments, stageCooperativeDocumentPart, uploadCooperativeDocuments,
-} from "@/modules/financial-management/cooperative/server/documents";
-import { loanDocumentScope } from "@/modules/financial-management/cooperative/server/loan-documents";
+} from "@/modules/financial-management/cooperative/shared/documents/server/documents";
+import { loanDocumentScope } from "@/modules/financial-management/cooperative/loans/server/loan-documents";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

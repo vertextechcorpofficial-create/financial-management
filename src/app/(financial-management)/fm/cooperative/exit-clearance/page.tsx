@@ -1,4 +1,4 @@
-import ClearanceModule from "@/modules/financial-management/cooperative/console/clearance/ClearanceModule";
+import ClearanceModule from "@/modules/financial-management/cooperative/exit-clearance/ClearanceModule";
 import { CooperativePageHeader } from "@/modules/financial-management/cooperative/components/CooperativePageHeader";
 import { requireCooperativePage } from "@/modules/financial-management/cooperative/server/page-access";
 

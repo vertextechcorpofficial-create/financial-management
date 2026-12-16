@@ -1,12 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import { Badge } from "@/components/ui/badge";
+import { Search, SearchX } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { CooperativeFilterBar, CooperativeFilterField, CooperativeFilterSummary } from "./filter-bar";
+import { CooperativePager } from "./pager";
+import { Panel, StatusChip } from "./ui";
 import { type PolicyContext, usePolicyEditor } from "../policy-client";
 import type { DocumentRule, DocumentType } from "../policy-types";
-import { PolicyDialog, PolicyInput, PolicyPager, PolicySelect } from "./PolicyForm";
+import { PolicyDialog, PolicyInput, PolicySelect } from "./PolicyForm";
 
 const scopes = { MEMBERSHIP: "Membership", CLEARANCE: "Exit clearance" } as const;
 
@@ -76,44 +80,83 @@ export function RequiredDocuments({ context }: { context: PolicyContext }) {
   const { documentTypes, documentRules } = context.state;
   const visible = documentTypes.filter(type => type.name.toLowerCase().includes(search.trim().toLowerCase()));
   const currentPage = Math.min(page, Math.max(1, Math.ceil(visible.length / 25)));
+  const hasSearch = Boolean(search.trim());
+
   return <div className="space-y-4">
     <div className="grid items-start gap-4 lg:grid-cols-2">
       {(Object.keys(scopes) as DocumentRule["scope"][]).map(scope => {
         const requirements = documentRules.filter(rule => rule.scope === scope && rule.isActive);
-        return <section className="space-y-3 rounded-lg border bg-card p-4" key={scope}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-semibold">{scopes[scope]} requirements</h2>
-            <Button variant="outline" size="sm" onClick={() => setEditing({ scope })}>Add requirement</Button>
-          </div>
-          {requirements.length ? <ul className="divide-y rounded-md border">
-            {requirements.map(rule => <li key={rule.id} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
-              <span className="mr-auto break-words">{documentTypes.find(type => type.id === rule.documentTypeId)?.name ?? "Unavailable document type"}</span>
-              <Badge variant="secondary">{rule.enforcement === "BLOCK" ? "Block" : rule.enforcement === "WARN" ? "Warn" : "Checklist"}</Badge>
-              <Button variant="ghost" size="sm" onClick={() => setEditing({ scope, rule })}>Edit</Button>
-            </li>)}
-          </ul> : <p className="text-sm text-muted-foreground">No required documents configured.</p>}
-        </section>;
+        return <Panel
+          key={scope}
+          title={`${scopes[scope]} requirements`}
+          description={scope === "MEMBERSHIP"
+            ? "Documents checked when an employee enrolls as a member."
+            : "Documents checked before an exit clearance can be completed."}
+          actions={<Button variant="outline" size="sm" onClick={() => setEditing({ scope })}>Add requirement</Button>}
+        >
+          {requirements.length ? <div className="overflow-x-auto rounded-lg border">
+            <Table>
+              <TableHeader><TableRow className="bg-muted/40 hover:bg-muted/40">
+                <TableHead>Document</TableHead><TableHead>Enforcement</TableHead><TableHead className="text-right">Action</TableHead>
+              </TableRow></TableHeader>
+              <TableBody>
+                {requirements.map(rule => {
+                  const enforcement = rule.enforcement === "BLOCK" ? "BLOCK" : rule.enforcement === "WARN" ? "WARN" : "CHECK";
+                  const label = rule.enforcement === "BLOCK" ? "Block" : rule.enforcement === "WARN" ? "Warn" : "Checklist";
+                  return <TableRow key={rule.id}>
+                    <TableCell className="whitespace-normal">{documentTypes.find(type => type.id === rule.documentTypeId)?.name ?? "Unavailable document type"}</TableCell>
+                    <TableCell><StatusChip status={enforcement} label={label} /></TableCell>
+                    <TableCell className="text-right"><Button variant="outline" size="sm" onClick={() => setEditing({ scope, rule })}>Edit</Button></TableCell>
+                  </TableRow>;
+                })}
+              </TableBody>
+            </Table>
+          </div> : <p className="py-6 text-center text-sm text-muted-foreground">No required documents configured.</p>}
+        </Panel>;
       })}
     </div>
-    <section className="space-y-3 rounded-lg border bg-card p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-semibold">Document types</h2>
-        <Button size="sm" onClick={() => setDocumentType(null)}>Add document type</Button>
-      </div>
-      <div className="max-w-sm"><PolicyInput label="Search document types" value={search}
-        onChange={event => { setSearch(event.target.value); setPage(1); }} /></div>
-      {visible.length ? <div className="rounded-md border">
-        <Table>
-          <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Action</TableHead></TableRow></TableHeader>
+
+    <Panel
+      title="Document types"
+      description="Shared catalog of documents used by membership, loan products, and exit clearance."
+      actions={<Button size="sm" onClick={() => setDocumentType(null)}>Add document type</Button>}
+    >
+      <CooperativeFilterBar>
+        <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+          <CooperativeFilterField label="Search document types">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input value={search} onChange={event => { setSearch(event.target.value); setPage(1); }}
+                placeholder="Name" className="h-9 pl-8" />
+            </div>
+          </CooperativeFilterField>
+        </div>
+        <CooperativeFilterSummary count={visible.length} noun="document types" hasFilters={hasSearch}
+          onClear={() => { setSearch(""); setPage(1); }} />
+      </CooperativeFilterBar>
+
+      {visible.length ? <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+        <Table className="min-w-[560px]">
+          <TableHeader><TableRow className="bg-muted/40 hover:bg-muted/40">
+            <TableHead>Name</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Action</TableHead>
+          </TableRow></TableHeader>
           <TableBody>{visible.slice((currentPage - 1) * 25, currentPage * 25).map(type => <TableRow key={type.id}>
             <TableCell className="whitespace-normal">{type.name}</TableCell>
-            <TableCell>{type.isActive ? "Active" : "Archived"}</TableCell>
+            <TableCell><StatusChip status={type.isActive ? "ACTIVE" : "ARCHIVED"} label={type.isActive ? "Active" : "Archived"} /></TableCell>
             <TableCell className="text-right"><Button variant="outline" size="sm" onClick={() => setDocumentType(type)}>Edit</Button></TableCell>
           </TableRow>)}</TableBody>
         </Table>
-      </div> : <p className="text-sm text-muted-foreground">{search ? "No document types match your search." : "No document types configured."}</p>}
-      <PolicyPager page={currentPage} more={currentPage * 25 < visible.length} onPage={setPage} />
-    </section>
+      </div> : <div className="flex flex-col items-center gap-2 py-10 text-center">
+        <span className="grid size-11 place-items-center rounded-full bg-muted text-muted-foreground"><SearchX className="size-5" /></span>
+        <p className="text-sm font-medium">{hasSearch ? "No document types match your search" : "No document types configured"}</p>
+        <p className="max-w-sm text-xs text-muted-foreground">{hasSearch ? "Try a different name." : "Add a document type to begin."}</p>
+        {hasSearch && <Button type="button" variant="outline" size="sm" className="mt-1" onClick={() => { setSearch(""); setPage(1); }}>Clear search</Button>}
+      </div>}
+
+      <CooperativePager page={currentPage} pageSize={25} total={visible.length}
+        hasMore={currentPage * 25 < visible.length} onPage={setPage} />
+    </Panel>
+
     {documentType !== undefined && <DocumentTypeEditor context={context} type={documentType} close={() => setDocumentType(undefined)} />}
     {editing && <DocumentRuleEditor context={context} {...editing} close={() => setEditing(undefined)} />}
   </div>;

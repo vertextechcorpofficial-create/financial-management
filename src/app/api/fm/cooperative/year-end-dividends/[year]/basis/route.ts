@@ -1,5 +1,5 @@
-import { getDividendBasis } from "@/modules/financial-management/cooperative/server/dividend-basis";
-import { parseDividendYear } from "@/modules/financial-management/cooperative/server/dividend-drafts";
+import { getDividendBasis } from "@/modules/financial-management/cooperative/year-end-dividends/server/dividend-basis";
+import { parseDividendYear } from "@/modules/financial-management/cooperative/year-end-dividends/server/dividend-drafts";
 import { withDividends } from "../../_response";
 
 export const runtime = "nodejs";

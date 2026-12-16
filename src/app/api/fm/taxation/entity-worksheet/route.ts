@@ -34,6 +34,9 @@ const ProfileSchema = z.object({
   taxAgentFeeRate: z.coerce.number().min(0).max(100),
   priorYearExcessCredit: z.coerce.number().min(0).max(1_000_000_000_000),
   notes: z.string().max(500).nullable().optional(),
+  rdoCode: z.string().trim().max(40).nullable().default(null),
+  dateOfIncorporation: z.string().trim().max(40).nullable().default(null),
+  assetClassification: z.string().trim().max(40).nullable().default(null),
 });
 
 export async function GET(request: NextRequest) {
@@ -54,8 +57,10 @@ export async function GET(request: NextRequest) {
     const cookieStore = await cookies();
     const springToken = cookieStore.get(COOKIE_NAME)?.value ?? null;
     const fresh = request.nextUrl.searchParams.get("refresh") === "1";
+    const manualMode = request.nextUrl.searchParams.get("manual") === "1";
     const snapshot = await loadEntitySnapshot(parsed.data.companyId, parsed.data.year, companies, springToken, {
       fresh,
+      manualMode,
     });
     return NextResponse.json({
       success: true,

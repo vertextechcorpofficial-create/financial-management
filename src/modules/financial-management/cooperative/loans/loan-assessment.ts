@@ -1,4 +1,4 @@
-import type { Product } from "../policies/policy-types";
+import type { Product } from "./policies/policy-types";
 import { amountToCents, centsToAmount, lastDayOfMonth, type LoanFrequency, type LoanInstallment } from "./loan-schedule";
 
 export type LoanAssessmentCheck = {

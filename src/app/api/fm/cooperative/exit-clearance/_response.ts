@@ -1,7 +1,7 @@
 import { requireCooperativeWorkspace } from "@/modules/financial-management/cooperative/server/access";
-import { ClearanceError } from "@/modules/financial-management/cooperative/server/clearance-store";
-import { LoanError } from "@/modules/financial-management/cooperative/server/loans";
-import { SavingsCommandError } from "@/modules/financial-management/cooperative/server/savings-commands";
+import { ClearanceError } from "@/modules/financial-management/cooperative/exit-clearance/server/clearance-store";
+import { LoanError } from "../../../../../modules/financial-management/cooperative/exit-clearance/loans/server/loans";
+import { SavingsCommandError } from "../../../../../modules/financial-management/cooperative/exit-clearance/members/server/savings-commands";
 
 type Actor = Extract<Awaited<ReturnType<typeof requireCooperativeWorkspace>>, { ok: true }>;
 
@@ -14,12 +14,15 @@ export async function withClearance(run: (actor: Actor) => Promise<unknown>, wor
     try {
       response = Response.json(await run(access));
     } catch (error) {
-      response = error instanceof ClearanceError || error instanceof LoanError || error instanceof SavingsCommandError
+      const shaped = error as { status?: unknown; message?: unknown; code?: unknown; fieldErrors?: unknown };
+      const clientError = error instanceof ClearanceError || error instanceof LoanError || error instanceof SavingsCommandError
+        || (typeof shaped?.status === "number" && shaped.status >= 400 && shaped.status < 500 && typeof shaped.message === "string");
+      response = clientError
         ? Response.json({
-          message: error.message, code: error.code,
-          fieldErrors: error instanceof SavingsCommandError ? undefined : error.fieldErrors,
-          preview: error instanceof ClearanceError ? error.preview : undefined,
-        }, { status: error.status })
+          message: String(shaped.message), code: typeof shaped.code === "string" ? shaped.code : undefined,
+          fieldErrors: error instanceof SavingsCommandError ? undefined : shaped.fieldErrors,
+          preview: (shaped as { preview?: unknown }).preview,
+        }, { status: shaped.status as number })
         : Response.json({ message: "Exit clearance is temporarily unavailable. Try again." }, { status: 503 });
     }
   }

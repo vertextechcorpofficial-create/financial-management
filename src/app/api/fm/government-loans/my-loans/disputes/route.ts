@@ -1,5 +1,5 @@
-import { fileDispute, readDisputes } from "@/modules/financial-management/government-loans/server/posting-disputes";
-import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/server/request-response";
+import { fileDispute, readDisputes } from "@/modules/financial-management/government-loans/my-loans/server/posting-disputes";
+import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/my-loans/server/request-response";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export function GET(request: Request) {

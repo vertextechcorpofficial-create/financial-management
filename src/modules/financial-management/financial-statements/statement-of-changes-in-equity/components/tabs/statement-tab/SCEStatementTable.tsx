@@ -68,6 +68,7 @@ export function SCEStatementTable() {
     const contributingAccounts = accounts
       .filter((acc) => {
         if (colKey === "totalEquity") {
+          if (acc.glCode === "3150") return false;
           return isMovementRow
             ? acc.netMovement !== 0
             : row.tag === "beginning_balance" || row.tag === "balance_restated"

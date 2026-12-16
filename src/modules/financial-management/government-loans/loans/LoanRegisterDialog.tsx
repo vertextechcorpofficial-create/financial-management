@@ -15,11 +15,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { consignmentRequestId } from "@/modules/financial-management/consignment/utils/request-id";
 import { date, dateTime, peso } from "@/modules/financial-management/cooperative/members/format";
-import { DetailSkeleton, PanelSkeleton, PersonAvatar, StatusChip, tabTriggerClass } from "../components/ui";
-import { TabIcon } from "../components/tab-icons";
-import { deductionMonthLabel } from "../enrollment/rules";
-import type { getLoanChanges } from "../server/loan-changes";
-import { RequestApiError } from "../requests/request-api";
+import { DetailSkeleton, PanelSkeleton, PersonAvatar, StatusChip, tabTriggerClass } from "./components/ui";
+import { TabIcon } from "./components/tab-icons";
+import { deductionMonthLabel } from "./components/rules-enrollment";
+import type { getLoanChanges } from "./server/loan-changes";
+import { RequestApiError } from "./components/request-api";
 import { agencyStatementDocumentUrl, readRegisterDetail, saveAgencyBalance } from "./api";
 import { loansApi } from "./lifecycle-client";
 import type { LoanPanel } from "./loan-panels";
@@ -220,6 +220,7 @@ export function LoanRegisterDialog({ id, startRecording, panel, onPanelChange, o
   const reload = () => setRefresh(value => value + 1);
   const changes = useLoanChanges(id, true);
   const loan = detail?.loan;
+  const canRecord = loan?.active || (loan?.status === "SEPARATED" && loan.finalPay?.cutoff && loan.finalPay.unpaid !== "0.00");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -288,7 +289,14 @@ export function LoanRegisterDialog({ id, startRecording, panel, onPanelChange, o
             </dl>
             {loan.renewal && <p className="text-sm">Replacement loan #{loan.renewal.replacementId} starts in {deductionMonthLabel(loan.renewal.month)}.</p>}
 
-            {loan.active && (recording ? <RecordBalanceForm detail={detail} busy={busy} setBusy={setBusy}
+            {loan.finalPay && loan.finalPay.shortfall !== "0.00" && <p className="text-sm">
+              Final-pay shortfall {peso(loan.finalPay.shortfall)}. {loan.finalPay.settledOn
+                ? "Settled by agency statement dated " + date(loan.finalPay.settledOn) + "."
+                : loan.finalPay.cutoff
+                  ? "Record a zero-balance agency statement dated after " + date(loan.finalPay.cutoff) + " to clear this loan."
+                  : "Payroll cutoff evidence is missing. Verify the final deduction before clearance."}
+            </p>}
+            {canRecord && (recording ? <RecordBalanceForm detail={detail} busy={busy} setBusy={setBusy}
               onCancel={() => setRecording(false)} reload={reload}
               onSaved={() => {
                 toast.success("Agency balance recorded."); setRecording(false); setPage(1); reload(); onSaved();
@@ -302,7 +310,7 @@ export function LoanRegisterDialog({ id, startRecording, panel, onPanelChange, o
                 <h3 className="text-sm font-semibold">Statement history</h3>
                 <p className="text-xs text-muted-foreground">Agency statements recorded for this loan, newest first.</p>
               </div>
-              {loan.active && !recording && <Button type="button" size="sm" variant="outline"
+              {canRecord && !recording && <Button type="button" size="sm" variant="outline"
                 onClick={() => { setRecording(true); onPanelChange("overview"); }}>Record balance</Button>}
             </div>
             {detail.statements.items.length ? <div className="rounded-md border"><Table>
@@ -326,7 +334,7 @@ export function LoanRegisterDialog({ id, startRecording, panel, onPanelChange, o
                 <EmptyTitle>No agency statements yet</EmptyTitle>
                 <EmptyDescription>Record the agency statement of account to compare it with the system estimate.</EmptyDescription>
               </EmptyHeader>
-              {loan.active && <EmptyContent>
+              {canRecord && <EmptyContent>
                 <Button type="button" size="sm"
                   onClick={() => { setRecording(true); onPanelChange("overview"); }}>Record balance</Button>
               </EmptyContent>}

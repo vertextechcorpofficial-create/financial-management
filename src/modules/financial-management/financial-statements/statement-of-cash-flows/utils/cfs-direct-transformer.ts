@@ -129,22 +129,7 @@ export function createEmptyCFSData(entity: CFSEntity, periodEndDate: string = ""
         isBold: true,
       },
     ],
-    reviewChecks: [
-      {
-        id: "chk-direct-recon",
-        name: "Direct method reconciles to net change",
-        description: "Operating + Investing + Financing + Unclassified equals Net Change",
-        status: "pass",
-        message: "Direct cash movements add up exactly to net change in cash.",
-      },
-      {
-        id: "chk-closing-recon",
-        name: "Opening cash + Net change equals Closing cash",
-        description: "Verified roll-forward across selected period",
-        status: "pass",
-        message: "Closing cash reconciles without variance.",
-      },
-    ],
+    reviewChecks: [],
     ratios: [],
     financingLiabilities: [],
     supplierFinance: [],
@@ -436,22 +421,49 @@ export function transformSummaryToDirectCFSData(
         isBold: true,
       },
     ],
-    reviewChecks: [
-      {
-        id: "chk-direct-recon",
-        name: "Direct method reconciles to net change",
-        description: "Operating + Investing + Financing + Unclassified equals Net Change",
-        status: "pass",
-        message: "Direct cash movements add up exactly to net change in cash.",
-      },
-      {
-        id: "chk-closing-recon",
-        name: "Opening cash + Net change equals Closing cash",
-        description: "Verified roll-forward across selected period",
-        status: "pass",
-        message: "Closing cash reconciles without variance.",
-      },
-    ],
+    reviewChecks: (() => {
+      const sumActivities =
+        operatingAct.net + investingAct.net + financingAct.net + unclassifiedAct.net;
+      const directVariance = Math.abs(sumActivities - currentSummary.netChange);
+      const directPassed = directVariance < 0.01;
+
+      const expectedClosing = currentSummary.openingCash + currentSummary.netChange;
+      const closingVariance = Math.abs(expectedClosing - currentSummary.closingCash);
+      const closingPassed = closingVariance < 0.01;
+
+      const unmappedCount = unclassifiedAct.lines.length;
+      const allMapped = unmappedCount === 0;
+
+      return [
+        {
+          id: "chk-direct-recon",
+          name: "Direct method reconciles to net change",
+          description: "Operating + Investing + Financing + Unclassified equals Net Change",
+          status: directPassed ? "pass" : "fail",
+          message: directPassed
+            ? "Direct cash movements add up exactly to net change in cash."
+            : `Variance of ₱${directVariance.toLocaleString("en-PH", { minimumFractionDigits: 2 })} between activity sum and net change.`,
+        },
+        {
+          id: "chk-closing-recon",
+          name: "Opening cash + Net change equals Closing cash",
+          description: "Verified roll-forward across selected period",
+          status: closingPassed ? "pass" : "fail",
+          message: closingPassed
+            ? "Closing cash reconciles without variance."
+            : `Variance of ₱${closingVariance.toLocaleString("en-PH", { minimumFractionDigits: 2 })} between roll-forward and closing cash.`,
+        },
+        {
+          id: "chk-all-mapped",
+          name: "All GL accounts are classified",
+          description: "No unclassified cash movements in the selected period",
+          status: allMapped ? "pass" : "fail",
+          message: allMapped
+            ? "All cash movements are classified under Operating, Investing, or Financing."
+            : `${unmappedCount} unclassified cash movement${unmappedCount > 1 ? "s" : ""} found. Review Account mapping tab.`,
+        },
+      ];
+    })(),
     ratios: [],
     financingLiabilities: [],
     supplierFinance: [],

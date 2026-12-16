@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { useCashFlowStudio } from "../../../providers/CashFlowStudioProvider";
 import { formatPHP } from "../../../utils/cfs-format";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import {
   Table,
   TableBody,
@@ -12,18 +13,36 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { AlertCircle, CheckCircle2, FileQuestion, Scale, HelpCircle } from "lucide-react";
+import { AlertCircle, FileQuestion, Scale, HelpCircle, Search } from "lucide-react";
 import { getLiveCashFlowEntries } from "../../../services/cash-flow-direct.service";
 import { CFSEntryItem } from "../../../types";
 
+const SECTION_LABELS: Record<string, string> = {
+  OPERATING: "Operating activities",
+  INVESTING: "Investing activities",
+  FINANCING: "Financing activities",
+  UNCLASSIFIED: "Unclassified",
+};
+
 export function CFSAccountMappingTab() {
-  const { data, filters } = useCashFlowStudio();
+  const { data, filters, liveSummaryData } = useCashFlowStudio();
   const unmapped = data.unmappedAccounts;
-  const [unclassifiedEntries, setUnclassifiedEntries] = useState<CFSEntryItem[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const fetchKey =
+    unmapped.length > 0 ? `${filters.entity}|${filters.startDate}|${filters.endDate}` : null;
+  const [fetchResult, setFetchResult] = useState<{
+    key: string;
+    entries: CFSEntryItem[];
+  } | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const isLoading = fetchKey !== null && fetchResult?.key !== fetchKey;
+  const unclassifiedEntries = useMemo(
+    () => (fetchKey !== null && fetchResult?.key === fetchKey ? fetchResult.entries : []),
+    [fetchKey, fetchResult]
+  );
 
   useEffect(() => {
-    if (unmapped.length === 0) {
+    if (!fetchKey) {
       return;
     }
 
@@ -39,30 +58,24 @@ export function CFSAccountMappingTab() {
     })
       .then((res) => {
         if (!controller.signal.aborted) {
-          setUnclassifiedEntries(res.items || []);
+          setFetchResult({ key: fetchKey, entries: res.items || [] });
         }
       })
       .catch(() => {
         if (!controller.signal.aborted) {
-          setUnclassifiedEntries([]);
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setIsLoading(false);
+          setFetchResult({ key: fetchKey, entries: [] });
         }
       });
 
     return () => controller.abort();
-  }, [filters.startDate, filters.endDate, filters.entity, unmapped.length]);
+  }, [fetchKey, filters.startDate, filters.endDate, filters.entity]);
 
   // Aggregate document references per unclassified category
-  const exceptions = React.useMemo(() => {
+  const exceptions = useMemo(() => {
     return unmapped.map((item) => {
       const isMissingAccount = item.accountTitle.toLowerCase().includes("no account");
       const isImbalanced = item.accountTitle.toLowerCase().includes("unbalanced");
 
-      // Find matching vouchers from entries
       const matchingVouchers = unclassifiedEntries.filter((v) => {
         if (isMissingAccount) {
           return !v.glCode || v.accountTitle.toLowerCase().includes("no account");
@@ -73,7 +86,6 @@ export function CFSAccountMappingTab() {
         return v.glCode === item.accountNumber || v.accountTitle === item.accountTitle;
       });
 
-      // Collect unique reference document numbers and modules
       const refs = Array.from(
         new Set(matchingVouchers.map((v) => v.transactionRef || v.jeNo).filter(Boolean))
       );
@@ -86,14 +98,16 @@ export function CFSAccountMappingTab() {
 
       if (isMissingAccount) {
         issueType = "Missing GL Account Line";
-        remediation = refs.length > 0
-          ? `Open voucher(s) ${refs.join(", ")} in ${modules.join(" / ") || "Disbursement"} and select a valid expense/payable GL account for the undefined line.`
-          : "Edit the affected disbursement or journal voucher and assign a valid GL account to the line.";
+        remediation =
+          refs.length > 0
+            ? `Open voucher(s) ${refs.join(", ")} in ${modules.join(" / ") || "Disbursement"} and select a valid expense/payable GL account for the undefined line.`
+            : "Edit the affected disbursement or journal voucher and assign a valid GL account to the line.";
       } else if (isImbalanced) {
         issueType = "Imbalanced Voucher (Debit ≠ Credit)";
-        remediation = refs.length > 0
-          ? `Review voucher(s) ${refs.join(", ")} in ${modules.join(" / ") || "Disbursement"}. Rebalance the debit and credit lines so total debits equal total credits before posting.`
-          : "Review the unbalanced journal entries and adjust debit or credit amounts so the entry totals balance.";
+        remediation =
+          refs.length > 0
+            ? `Review voucher(s) ${refs.join(", ")} in ${modules.join(" / ") || "Disbursement"}. Rebalance the debit and credit lines so total debits equal total credits before posting.`
+            : "Review the unbalanced journal entries and adjust debit or credit amounts so the entry totals balance.";
       }
 
       return {
@@ -108,31 +122,54 @@ export function CFSAccountMappingTab() {
     });
   }, [unmapped, unclassifiedEntries]);
 
+  // Flatten live summary activities into the 3-column GL account mapping rows
+  const mappingRows = useMemo(() => {
+    const activities = liveSummaryData?.activities ?? [];
+    const rows: {
+      key: string;
+      lineLabel: string;
+      sectionLabel: string;
+      glCode: string | null;
+      accountTitle: string;
+    }[] = [];
+
+    for (const act of activities) {
+      const sectionLabel = SECTION_LABELS[act.code] || act.label || act.code;
+      for (let i = 0; i < act.lines.length; i++) {
+        const line = act.lines[i];
+        rows.push({
+          key: `${act.code}-${line.coaId ?? line.glCode ?? i}`,
+          lineLabel: line.accountTitle,
+          sectionLabel,
+          glCode: line.glCode,
+          accountTitle: line.accountTitle,
+        });
+      }
+    }
+
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return rows;
+
+    return rows.filter(
+      (r) =>
+        r.lineLabel.toLowerCase().includes(q) ||
+        r.sectionLabel.toLowerCase().includes(q) ||
+        (r.glCode && r.glCode.toLowerCase().includes(q))
+    );
+  }, [liveSummaryData?.activities, searchQuery]);
+
   return (
     <div className="flex flex-col gap-6">
-      {/* Simulation status banner */}
-      {unmapped.length > 0 ? (
-        <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 flex flex-col gap-2">
-          <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400 text-xs font-bold">
-            <AlertCircle className="h-4 w-4" />
-            <span>{unmapped.length} Ledger Exception{unmapped.length > 1 ? "s" : ""} Identified</span>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            The transactions below created cash movements that lack proper account attribution or balance in the general ledger. Review the reference documents and apply the recommended solutions to resolve the variances.
-          </p>
-        </div>
-      ) : (
-        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4 flex items-center gap-2 text-emerald-600 text-xs font-semibold">
-          <CheckCircle2 className="h-4 w-4" />
-          <span>All general ledger entries are fully classified and balanced. The Statement of Cash Flows reconciles with zero variance.</span>
-        </div>
-      )}
-
-      {/* Ledger Exceptions Table */}
+      {/* Ledger Exceptions Table (shown when unmapped/unclassified items exist) */}
       {exceptions.length > 0 && (
-        <div className="rounded-xl border bg-card p-6 shadow-sm overflow-hidden">
+        <div className="rounded-xl border border-amber-500/30 bg-card p-6 shadow-sm overflow-hidden">
           <div className="flex items-center justify-between mb-1">
-            <h3 className="text-sm font-bold text-foreground">Ledger Exceptions & Remediation Actions</h3>
+            <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400">
+              <AlertCircle className="h-4 w-4" />
+              <h3 className="text-sm font-bold">
+                Ledger Exceptions & Remediation Actions ({exceptions.length})
+              </h3>
+            </div>
             {isLoading && (
               <span className="text-xs text-muted-foreground animate-pulse">
                 Fetching document references...
@@ -158,7 +195,6 @@ export function CFSAccountMappingTab() {
               <TableBody>
                 {exceptions.map((exc, idx) => (
                   <TableRow key={`${exc.accountNumber}-${idx}`} className="border-b border-border/40 text-xs hover:bg-muted/10 transition-colors">
-                    {/* ISSUE TYPE BADGE */}
                     <TableCell className="py-3 font-medium">
                       <div className="flex items-center gap-1.5">
                         {exc.isMissingAccount ? (
@@ -182,13 +218,9 @@ export function CFSAccountMappingTab() {
                         </Badge>
                       </div>
                     </TableCell>
-
-                    {/* DESCRIPTION */}
                     <TableCell className="py-3 font-semibold text-foreground">
                       {exc.accountTitle}
                     </TableCell>
-
-                    {/* REFERENCE DOCUMENTS */}
                     <TableCell className="py-3">
                       <div className="flex flex-wrap gap-1">
                         {exc.references.map((ref) => (
@@ -201,8 +233,6 @@ export function CFSAccountMappingTab() {
                         ))}
                       </div>
                     </TableCell>
-
-                    {/* SOURCE MODULE */}
                     <TableCell className="py-3">
                       <div className="flex flex-wrap gap-1">
                         {exc.modules.map((mod) => (
@@ -212,13 +242,9 @@ export function CFSAccountMappingTab() {
                         ))}
                       </div>
                     </TableCell>
-
-                    {/* VARIANCE AMOUNT */}
                     <TableCell className="text-right font-mono py-3 font-bold text-rose-500 tabular-nums">
                       {formatPHP(exc.movement)}
                     </TableCell>
-
-                    {/* POSSIBLE SOLUTION & ACTION */}
                     <TableCell className="py-3 text-muted-foreground leading-relaxed">
                       {exc.remediation}
                     </TableCell>
@@ -230,31 +256,95 @@ export function CFSAccountMappingTab() {
         </div>
       )}
 
-      {/* Current mapping reference */}
-      <div className="rounded-xl border bg-card p-6 shadow-sm overflow-hidden">
-        <h3 className="text-sm font-bold text-foreground mb-1">Current mapping</h3>
-        <p className="text-xs text-muted-foreground mb-4">
-          Read-only reference of active chart-of-accounts mapping feeding the statement lines.
+      {/* GL Account Mapping — 3-Column Table matching reference design */}
+      <div className="rounded-xl border border-border/80 bg-card p-6 shadow-sm overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-muted">
+          <h3 className="text-sm font-bold text-foreground">GL account mapping</h3>
+          {unmapped.length === 0 ? (
+            <Badge
+              variant="outline"
+              className="text-[11px] font-semibold text-emerald-500 border-emerald-500/30 bg-emerald-500/10"
+            >
+              All accounts mapped
+            </Badge>
+          ) : (
+            <Badge variant="destructive" className="text-[11px] font-semibold">
+              {unmapped.length} unmapped
+            </Badge>
+          )}
+        </div>
+
+        <p className="text-xs text-muted-foreground mt-3">
+          {unmapped.length === 0
+            ? "Every GL account received from the system for this period is mapped to a cash flow activity."
+            : "Review the ledger exceptions above to resolve unclassified accounts."}
         </p>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-          <div className="rounded-lg border bg-muted/10 p-3">
-            <span className="font-bold text-foreground">Trade Receivables</span>
-            <p className="text-muted-foreground mt-0.5">GL: 1200 Accounts Receivable Trade, 1210 Allowance for Impairment</p>
-          </div>
-          <div className="rounded-lg border bg-muted/10 p-3">
-            <span className="font-bold text-foreground">Inventories</span>
-            <p className="text-muted-foreground mt-0.5">GL: 1300 Merchandise Inventory, 1350 Goods in Transit</p>
-          </div>
-          <div className="rounded-lg border bg-muted/10 p-3">
-            <span className="font-bold text-foreground">Trade Payables</span>
-            <p className="text-muted-foreground mt-0.5">GL: 2000 Accounts Payable Trade, 2010 Accrued Purchases</p>
-          </div>
-          <div className="rounded-lg border bg-muted/10 p-3">
-            <span className="font-bold text-foreground">Cash on Hand and in Banks</span>
-            <p className="text-muted-foreground mt-0.5">GL: 1010 Petty Cash, 1020 Cash in Bank BDO, 1030 Cash in Bank BPI</p>
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+            CURRENT MAPPING — FROM YOUR SYSTEM
+          </span>
+
+          <div className="relative w-full sm:w-[260px]">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Filter by GL code, account, or section..."
+              className="h-8 pl-8 text-xs bg-background"
+            />
           </div>
         </div>
+
+        {mappingRows.length > 0 ? (
+          <div className="overflow-x-auto mt-3">
+            <Table>
+              <TableHeader>
+                <TableRow className="border-b border-border/80 hover:bg-transparent">
+                  <TableHead className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground w-[34%]">
+                    CASH FLOW LINE / FIGURE
+                  </TableHead>
+                  <TableHead className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground w-[24%]">
+                    SECTION
+                  </TableHead>
+                  <TableHead className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground w-[42%]">
+                    GL ACCOUNTS
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {mappingRows.map((row) => (
+                  <TableRow
+                    key={row.key}
+                    className="border-b border-border/40 text-xs hover:bg-muted/15 transition-colors"
+                  >
+                    <TableCell className="py-3 font-medium text-foreground">
+                      {row.lineLabel}
+                    </TableCell>
+                    <TableCell className="py-3 text-muted-foreground">
+                      {row.sectionLabel}
+                    </TableCell>
+                    <TableCell className="py-3 text-foreground">
+                      {row.glCode ? (
+                        <span className="font-mono text-muted-foreground mr-2">
+                          {row.glCode}
+                        </span>
+                      ) : null}
+                      <span>{row.accountTitle}</span>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        ) : (
+          <div className="py-10 text-center text-xs text-muted-foreground">
+            {searchQuery.trim()
+              ? "No mapped GL accounts match your filter."
+              : "No active account mapping data returned for the selected period."}
+          </div>
+        )}
       </div>
     </div>
   );

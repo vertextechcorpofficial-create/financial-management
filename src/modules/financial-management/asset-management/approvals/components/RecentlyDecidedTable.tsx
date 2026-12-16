@@ -1,5 +1,4 @@
 import React from "react";
-import Link from "next/link";
 import type { ApprovalEventItem } from "../types";
 
 const formatCurrency = (val?: number | null) => {
@@ -12,9 +11,13 @@ const formatCurrency = (val?: number | null) => {
 
 interface RecentlyDecidedTableProps {
   items: ApprovalEventItem[];
+  onSelectItem: (item: ApprovalEventItem) => void;
 }
 
-export default function RecentlyDecidedTable({ items }: RecentlyDecidedTableProps) {
+export default function RecentlyDecidedTable({
+  items,
+  onSelectItem,
+}: RecentlyDecidedTableProps) {
   return (
     <div className="space-y-3">
       <h2 className="text-base font-serif font-bold tracking-tight text-foreground">
@@ -36,24 +39,34 @@ export default function RecentlyDecidedTable({ items }: RecentlyDecidedTableProp
             <tbody className="divide-y divide-border/60 font-mono">
               {items.length > 0 ? (
                 items.map((item) => (
-                  <tr key={item.id} className="hover:bg-muted/15 transition-colors font-sans">
-                    <td className="py-3.5 px-4">
-                      <Link
-                        href={`/fm/asset-management/registration/${item.asset_id}`}
-                        className="font-mono font-bold text-primary hover:underline"
+                  <tr
+                    key={item.id}
+                    onClick={() => onSelectItem(item)}
+                    className="hover:bg-muted/15 transition-colors font-sans cursor-pointer"
+                  >
+                    <td className="py-3.5 px-4 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectItem(item);
+                        }}
+                        className="font-mono font-bold text-primary hover:underline cursor-pointer text-left"
                       >
                         {item.asset_tag}
-                      </Link>{" "}
-                      &bull; {item.item_name}
+                      </button>{" "}
+                      <span className="text-muted-foreground">&bull;</span>{" "}
+                      <span className="font-medium text-foreground">{item.item_name}</span>
                     </td>
                     <td className="py-3.5 px-4">
-                      {item.event_type} &bull; {item.notes}
+                      {item.event_type}
+                      {item.notes ? ` · ${item.notes}` : ""}
                     </td>
-                    <td className="py-3.5 px-4 text-right font-mono font-bold text-foreground">
+                    <td className="py-3.5 px-4 text-right font-mono font-bold text-foreground whitespace-nowrap">
                       {formatCurrency(item.impact_amount)}
                     </td>
-                    <td className="py-3.5 px-4">{item.requested_by_name}</td>
-                    <td className="py-3.5 px-4 text-right">
+                    <td className="py-3.5 px-4 whitespace-nowrap">{item.requested_by_name}</td>
+                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
                       {item.status === "approved" ? (
                         <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800">
                           Approved by {item.decision_by_name || "Admin"}

@@ -40,18 +40,7 @@ export async function GET(request: NextRequest) {
     ]);
 
     const serviceKeys = getCompanyServiceKeys();
-    const effectiveCompanies = companies.length > 0 ? companies : [
-      { company_id: 1, company_code: "MEN2", company_name: "MEN2 (Dummy ERP)", springboot: "http://goatedcodoer:8076" },
-      { company_id: 2, company_code: "VTC", company_name: "VTC Company" },
-      { company_id: 3, company_code: "HC", company_name: "HC Company" },
-      { company_id: 4, company_code: "RC2", company_name: "RC2 Company" },
-      { company_id: 5, company_code: "C", company_name: "C Company" },
-      { company_id: 6, company_code: "MFTG", company_name: "MFTG Company" },
-      { company_id: 7, company_code: "RSM", company_name: "RSM Company" },
-      { company_id: 8, company_code: "HR", company_name: "HR Company" },
-      { company_id: 9, company_code: "ACE", company_name: "ACE Company" },
-      { company_id: 10, company_code: "MENZA", company_name: "MENZA Company" },
-    ];
+    const effectiveCompanies = companies;
 
     const includedCompanies: string[] = [];
     const missingCompanies: { code: string; name: string; reason: string }[] = [];
@@ -73,10 +62,10 @@ export async function GET(request: NextRequest) {
           companyCode: code,
           companyName: c.company_name || code,
         });
-      } else if (key) {
+      } else if (key && c.springboot) {
         eligibleRoutings.push({
           type: "service_token",
-          baseUrl: (c.springboot || (code === "MEN2" ? "http://goatedcodoer:8076" : "")).replace(/\/+$/, ""),
+          baseUrl: c.springboot.replace(/\/+$/, ""),
           token: key,
           companyCode: code,
           companyName: c.company_name || code,

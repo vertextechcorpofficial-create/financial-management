@@ -9,8 +9,8 @@ import {
   Command, CommandGroup, CommandInput, CommandItem, CommandList,
 } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { PersonAvatar } from "../members/components";
-import type { LoanEnrollmentChoices } from "../server/loan-enrollment";
+import { PersonAvatar } from "./components/index";
+import type { LoanEnrollmentChoices } from "./server/loan-enrollment";
 
 type Member = LoanEnrollmentChoices["members"][number];
 const pageSize = 10;

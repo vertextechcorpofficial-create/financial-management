@@ -1,4 +1,4 @@
-import { saveCloseEvidence } from "@/modules/financial-management/cooperative/server/reconciliation-evidence";
+import { saveCloseEvidence } from "@/modules/financial-management/cooperative/reports/server/reconciliation-evidence";
 import { withMembers } from "../../members/_response";
 
 export const runtime = "nodejs";

@@ -1,7 +1,7 @@
-import { closeGovernmentLoanMonth, viewMonthEndClose } from "@/modules/financial-management/government-loans/server/month-end-close";
-import { exportMonthEndClose } from "@/modules/financial-management/government-loans/server/month-end-close-csv";
-import { LoanRequestError } from "@/modules/financial-management/government-loans/server/request-input";
-import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/server/request-response";
+import { closeGovernmentLoanMonth, viewMonthEndClose } from "@/modules/financial-management/government-loans/month-end-close/server/month-end-close";
+import { exportMonthEndClose } from "@/modules/financial-management/government-loans/month-end-close/server/month-end-close-csv";
+import { LoanRequestError } from "@/modules/financial-management/government-loans/month-end-close/server/request-input";
+import { withLoanRequestAccess } from "@/modules/financial-management/government-loans/month-end-close/server/request-response";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

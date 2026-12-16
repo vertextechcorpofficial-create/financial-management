@@ -1,7 +1,7 @@
 import { jsPDF } from "jspdf";
-import { heading, table, finish, printMoney } from "../disbursement/_print";
-import type { VoucherOperations } from "@/modules/financial-management/petty-cash/voucher-types";
-import type { VoucherDecision } from "@/modules/financial-management/petty-cash/voucher-approval-types";
+import { heading, table, finish, printMoney } from "./_print-kernel";
+import type { VoucherOperations } from "../../../../../modules/financial-management/petty-cash/disbursement-approval/voucher-types";
+import type { VoucherDecision } from "../../../../../modules/financial-management/petty-cash/disbursement-approval/voucher-approval-types";
 
 export function approvalPdf(value: VoucherOperations, decision?: VoucherDecision) {
   const doc = new jsPDF({ format: "a4", compress: true }), revision = value.proposed || value.effective, p = revision.saved;

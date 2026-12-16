@@ -41,7 +41,8 @@ export async function createPosting({ commandId, stateRevision, actor, operation
       !snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) throw new Error("The complete validated posting snapshot is required.");
   const { base, headers } = client();
   const payload = { command_id: commandId.toLowerCase(), state_revision: stateRevision, actor, operation,
-    payload_hash: postingHash(operation, input), posting_date: postingDate, status: "posted", snapshot };
+    payload_hash: postingHash(operation, input), posting_date: postingDate, status: "posted",
+    snapshot: { ...snapshot, projectionRecordedAtUtc: new Date().toISOString() } };
   const response = await fetch(`${base}/items/cgl_postings`, { method: "POST", headers, body: JSON.stringify(payload),
     redirect: "error", cache: "no-store", signal: AbortSignal.timeout(30000) });
   const body = await response.json().catch(() => null);

@@ -2,10 +2,12 @@ import { NextResponse } from "next/server";
 import {
   appendAuditLog,
   fetchConditions,
-  fetchGeneralSetting,
   fetchUsers,
-  getDefaultUserId,
 } from "@/modules/financial-management/asset-management/registration/services/asset";
+import {
+  resolveMakerUserId,
+  shouldRequireApproval,
+} from "@/app/api/fm/asset-management/_lib/approvalPolicy";
 import type { ClearanceActionCode } from "@/modules/financial-management/asset-management/employee-clearance/types";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
@@ -66,8 +68,28 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid clearance action." }, { status: 400 });
     }
 
-    // 1. Fetch existing asset, lookups, latest transfer, and settings in parallel
-    const [assetRes, latestTransferRes, conditions, users, recorderId, thresholdStr, approvalOnStr] =
+    // 0. Enforce that clearance has been initiated (status = in_clearance or pending) before processing assets
+    const activeCrRes = await fetch(
+      `${API_BASE_URL}/items/clearance_request?filter[user_id][_eq]=${employeeId}&sort=-id&limit=1`,
+      { headers: AUTH_HEADERS, cache: "no-store" }
+    );
+    const activeCrJson = activeCrRes.ok
+      ? ((await activeCrRes.json()) as { data?: Array<{ id?: number; status?: string }> })
+      : { data: [] };
+    const latestCr = activeCrJson.data?.[0];
+    const latestCrStatus = String(latestCr?.status || "").toLowerCase();
+    if (!latestCr || !["in_clearance", "pending", "in clearance", "ongoing"].includes(latestCrStatus)) {
+      return NextResponse.json(
+        {
+          error:
+            "Clearance must be started with a recorded Clearance Date before processing asset items.",
+        },
+        { status: 400 }
+      );
+    }
+
+    // 1. Fetch existing asset, lookups, and latest transfer in parallel
+    const [assetRes, latestTransferRes, conditions, users, recorderId] =
       await Promise.all([
         fetch(`${API_BASE_URL}/items/assets_and_equipment/${assetId}`, {
           headers: AUTH_HEADERS,
@@ -79,9 +101,7 @@ export async function POST(req: Request) {
         ),
         fetchConditions(),
         fetchUsers(),
-        getDefaultUserId(),
-        fetchGeneralSetting("approval_threshold"),
-        fetchGeneralSetting("approval_enabled"),
+        resolveMakerUserId(),
       ]);
 
     if (!assetRes.ok) {
@@ -159,7 +179,7 @@ export async function POST(req: Request) {
       }
       // PDF §16: employee in clearance / cleared cannot be selected as holder
       const crCheckRes = await fetch(
-        `${API_BASE_URL}/items/clearance_request?filter[employee_id][_eq]=${targetUserId}&limit=1`,
+        `${API_BASE_URL}/items/clearance_request?filter[user_id][_eq]=${targetUserId}&limit=1`,
         { headers: AUTH_HEADERS, cache: "no-store" }
       ).catch(() => null);
       if (crCheckRes && crCheckRes.ok) {
@@ -247,11 +267,13 @@ export async function POST(req: Request) {
       const carryingAmount = Number(
         existing.carrying_amount ?? existing.projected_value ?? existing.acquisition_cost ?? existing.cost_per_item ?? 0
       );
-      const approvalThreshold = Number(thresholdStr || 50000);
-      const approvalEnabled = approvalOnStr !== "0";
-      // Disposal impact = CA; status_id: 1 = PENDING, 2 = APPROVED
-      const needsApproval = approvalEnabled && carryingAmount >= approvalThreshold;
+      // Disposal impact = CA; status_id: 1 = PENDING, 2 = APPROVED (evaluated against live Settings policy)
+      const needsApproval = await shouldRequireApproval(6, carryingAmount);
       const statusId = needsApproval ? 1 : 2;
+      const formattedCharged = (amountCharged ?? 0).toLocaleString("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
 
       const eventPayload = {
         asset_id: assetId,
@@ -263,7 +285,7 @@ export async function POST(req: Request) {
         impact: carryingAmount,
         proceeds: amountCharged ?? 0,
         costs_of_disposal: 0,
-        remarks: `${transferReason}. Amount charged to employee: ₱${(amountCharged ?? 0).toFixed(2)}`,
+        remarks: `${transferReason}. Amount charged to employee: ₱${formattedCharged}`,
         maker_id: recorderId,
       };
 
@@ -293,10 +315,10 @@ export async function POST(req: Request) {
     }
 
     // 5. Find or ensure clearance_request_id and insert into asset_clearance_lines
-    let clearanceRequestId = body.clearanceRequestId ? Number(body.clearanceRequestId) : null;
+    let clearanceRequestId = body.clearanceRequestId ? Number(body.clearanceRequestId) : Number(latestCr.id || 0) || null;
     if (!clearanceRequestId) {
       const crFindRes = await fetch(
-        `${API_BASE_URL}/items/clearance_request?filter[employee_id][_eq]=${employeeId}&sort=-id&limit=1`,
+        `${API_BASE_URL}/items/clearance_request?filter[user_id][_eq]=${employeeId}&sort=-id&limit=1`,
         { headers: AUTH_HEADERS, cache: "no-store" }
       ).catch(() => null);
       if (crFindRes && crFindRes.ok) {

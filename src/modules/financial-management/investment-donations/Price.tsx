@@ -53,13 +53,13 @@ export function Price({ registers, defaultDate, revision = 0, hideLauncher = fal
     } catch (error) { mutationError(error instanceof Error ? error.message : "Save could not be confirmed. Refresh before retrying."); setFeedback(undefined); }
     finally { setSaving(false); }
   }
-  return <Card>
-    <CardHeader><CardTitle>Prices and history</CardTitle></CardHeader>
-    <CardContent className="space-y-3">
+  return <Card className={hideLauncher ? "contents" : undefined}>
+    {!hideLauncher && <CardHeader><CardTitle>Prices and history</CardTitle></CardHeader>}
+    <CardContent className={hideLauncher ? "contents" : "space-y-3"}>
       {!open && !hideLauncher && <Button type="button" variant="outline" disabled={!editable.length || !canEdit} title={!canEdit ? "Preparation permission or posting service is unavailable." : undefined} onClick={() => { setOpen(true); setFeedback(undefined); }}>Update prices</Button>}
       {open && <LedgerDialog open onOpenChange={openState => { if (!openState) close(); }} title="Update security prices" wide><form onSubmit={submit} className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-2"><label>Prices as of<Input type="date" required value={date} onChange={event => setDate(event.target.value)} /></label>
-          <label className="grid gap-1">Entry method<select className="h-9 rounded-md border bg-background px-2" value={mode} onChange={event => { setMode(event.target.value as "manual" | "csv"); setSource(event.target.value === "manual" ? "manual" : "paste"); }}>
+          <label className="grid gap-1">Entry method<select required className="h-9 rounded-md border bg-background px-2" value={mode} onChange={event => { setMode(event.target.value as "manual" | "csv"); setSource(event.target.value === "manual" ? "manual" : "paste"); }}>
             <option value="manual">Manual prices</option><option value="csv">Paste / import CSV</option></select></label></div>
         <label className="grid gap-1">Price source / observation reference<Input required maxLength={200} value={source} onChange={event => setSource(event.target.value)} placeholder="Broker confirmation / exchange closing price" /></label>
         {mode === "manual" ? <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left">
@@ -85,15 +85,15 @@ export function Price({ registers, defaultDate, revision = 0, hideLauncher = fal
           <Button type="button" variant="outline" disabled={saving} onClick={close}>Cancel</Button></div>
        </form></LedgerDialog>}
       {feedback && <p role={feedback.ok ? "status" : "alert"}>{feedback.text}</p>}
-      <details><summary className="cursor-pointer font-medium">Price history</summary>
+      {!hideLauncher && <details><summary className="cursor-pointer font-medium">Price history</summary>
         <label className="mt-3 grid gap-1">Security<select className="h-9 rounded-md border bg-background px-2" value={history} onChange={event => setHistory(event.target.value)}>
           {securities.map(row => <option key={row.sym}>{row.sym}</option>)}</select></label>
         <div className="max-h-80 overflow-auto"><table className="mt-3 w-full text-sm"><thead><tr className="border-b text-left"><th className="p-2">Date</th><th className="p-2">Price</th><th className="p-2">Source</th></tr></thead>
           <tbody>{[...(registers.priceHist[history as keyof typeof registers.priceHist] ?? [])].sort((a, b) => b.date.localeCompare(a.date)).map((row, index) =>
-            <tr key={`${row.date}:${index}`} className="border-b"><td className="p-2">{row.date}</td><td className="p-2">{peso(row.price)}</td><td className="p-2">{row.src}</td></tr>)}</tbody></table>
+             <tr key={`${row.date}:${index}`} className="border-b"><td className="p-2">{row.date}</td><td className="p-2">{peso(row.price)}</td><td className="p-2">{row.source ?? row.src ?? "—"}</td></tr>)}</tbody></table>
           {!(registers.priceHist[history as keyof typeof registers.priceHist] ?? []).length && <p className="py-3 text-sm text-muted-foreground">No prices recorded.</p>}
         </div>
-      </details>
+      </details>}
     </CardContent>
   </Card>;
 }

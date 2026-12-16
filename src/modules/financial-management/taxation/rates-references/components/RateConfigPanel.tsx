@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { formatNumber } from "@/lib/utils";
 import { cn } from "@/lib/utils";
 
-import { percentText } from "../constants";
+import { derivedAtcCode, percentText } from "../constants";
 import { phtDisplayDate } from "../pht";
 import { useRateConfig } from "../hooks/useRateConfig";
 import type { RateSettingRow, WithholdingRateRow } from "../types";
@@ -122,26 +122,6 @@ function isDirty(row: WithholdingRateRow, draft: WithholdingDraft): boolean {
   return draft.topAgent !== row.requiresTopWithholdingAgent || Math.abs(parsed / 100 - row.rate) > 1e-6;
 }
 
-function atcCodeFor(row: WithholdingRateRow): string {
-  switch (row.incomeType) {
-    case "RENT":
-      return "WC100 / WI100";
-    case "SERVICES":
-      return "WC157 / WI157";
-    case "CONSTRUCTION":
-      return "WC120 / WI120";
-    case "GOODS":
-      return "WC158 / WI158";
-    case "FEE":
-      if (row.rateTier === "LARGE") return "WC011 (15% corp.)";
-      if (row.rateTier === "MEDIUM") return "WC010 / WI011 (10%)";
-      if (row.rateTier === "SMALL") return "WI010 (5% ind.)";
-      return "WI010 / WC010";
-    default:
-      return "WC160 / WI160";
-  }
-}
-
 function tierDisplayLabel(row: WithholdingRateRow): string {
   if (row.incomeType === "FEE") {
     if (row.rateTier === "LARGE") return "Corporation (>₱720k)";
@@ -174,7 +154,9 @@ function WithholdingRowEditor({
   return (
     <tr className={dirty || nonStatutoryFee ? "bg-amber-500/5" : undefined}>
       <td className="whitespace-nowrap px-4 py-2.5 capitalize">{row.incomeType.toLowerCase()}</td>
-      <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs text-muted-foreground">{atcCodeFor(row)}</td>
+      <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs text-muted-foreground">
+        {row.atcCode || derivedAtcCode(row)}
+      </td>
       <td className="px-3 py-2.5 text-muted-foreground">{tierDisplayLabel(row)}</td>
       <td className="px-3 py-2.5 text-right">
         <Input

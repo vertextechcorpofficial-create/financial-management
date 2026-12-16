@@ -125,6 +125,7 @@ export interface ActivityLogRow {
   actionName: string;
   assetId: number | null;
   assetTag: string | null;
+  assetName: string | null;
   details: string;
   changes: ActivityLogChange[];
 }

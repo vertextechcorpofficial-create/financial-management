@@ -1,21 +1,45 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState, useMemo } from "react";
 import { useStatementOfChangesInEquity } from "../hooks/useStatementOfChangesInEquity";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Button } from "@/components/ui/button";
 import { Loader2 } from "lucide-react";
 
+interface DivisionItem {
+  divisionId: number;
+  divisionName: string;
+}
+
 export function SCECoverageBanner() {
   const { filters, setDivision, setDepartment, setBasis, data, isLoading } = useStatementOfChangesInEquity();
+  const [divisions, setDivisions] = useState<DivisionItem[]>([]);
 
-  const divisionOptions = [
-    { value: "all", label: "All Divisions" },
-    { value: "corporate", label: "Head Office / Corporate" },
-    { value: "mfg", label: "Manufacturing" },
-    { value: "dist", label: "Distribution" },
-    { value: "intl", label: "International (SG)" },
-  ];
+  useEffect(() => {
+    let active = true;
+    fetch("/api/fm/setup/divisions")
+      .then((res) => (res.ok ? res.json() : []))
+      .then((rows) => {
+        if (active && Array.isArray(rows)) {
+          setDivisions(rows);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const divisionOptions = useMemo(
+    () => [
+      { value: "all", label: "All Divisions" },
+      ...divisions.map((d) => ({
+        value: String(d.divisionId),
+        label: d.divisionName,
+      })),
+    ],
+    [divisions],
+  );
 
   const departmentOptions = [
     { value: "all", label: "All Departments" },

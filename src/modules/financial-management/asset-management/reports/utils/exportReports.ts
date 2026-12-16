@@ -270,16 +270,26 @@ export function buildExportSpec(
           { header: "Asset" },
           { header: "Details" },
         ],
-        rows: filteredActivityRows.map((r) => ({
-          cells: [
-            r.whenFormatted,
-            r.userName,
-            r.roleName || "—",
-            r.actionName,
-            r.assetTag || "—",
-            r.details,
-          ],
-        })),
+        rows: filteredActivityRows.map((r) => {
+          const assetLabel =
+            r.assetName && r.assetTag
+              ? `${r.assetName} — ${r.assetTag}`
+              : r.assetTag || r.assetName || "—";
+          const changesSuffix =
+            r.changes.length > 0
+              ? ` | ${r.changes.map((c) => `${c.field}: ${c.from} -> ${c.to}`).join("; ")}`
+              : "";
+          return {
+            cells: [
+              r.whenFormatted,
+              r.userName,
+              r.roleName || "—",
+              r.actionName,
+              assetLabel,
+              `${r.details}${changesSuffix}`,
+            ],
+          };
+        }),
       };
   }
 }

@@ -1,7 +1,7 @@
-import { monthAfter } from "../../loans/monthly-payroll";
-import { amountFromCentavos } from "../../loans/position";
-import { centavos } from "../../payroll-handoff/contract";
-import type { AgencySettings } from "../agencies/types";
+import { monthAfter } from "../components/monthly-payroll";
+import { amountFromCentavos } from "../components/position";
+import { centavos } from "../components/contract";
+import type { AgencySettings } from "../components/types-agencies";
 
 export const remittanceChannels = {
   AGENCY_PORTAL: "Online agency portal / PRN",

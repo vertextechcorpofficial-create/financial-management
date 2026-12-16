@@ -6,7 +6,6 @@ import React, { useEffect, useState, useMemo } from "react";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import {
-  CalendarIcon,
   ChevronDown,
   ChevronRight,
   Loader2,
@@ -18,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -27,13 +27,9 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
-import { Calendar } from "@/components/ui/calendar";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
 import { SearchableSelect } from "../SearchableSelect";
+import { DualDateInput } from "../DualDateInput";
+import { CurrencyInput } from "../CurrencyInput";
 import { assetService } from "../../services/assetService";
 import {
   AssetTableData,
@@ -42,6 +38,7 @@ import {
   ItemType,
   User,
   AssetCondition,
+  DepreciationMethodOption,
 } from "../../types";
 
 interface EditAssetModalProps {
@@ -65,6 +62,13 @@ export default function EditAssetModal({
   const [types, setTypes] = useState<ItemType[]>([]);
   const [classifications, setClassifications] = useState<ItemClassification[]>([]);
   const [conditions, setConditions] = useState<AssetCondition[]>([]);
+  const [depreciationMethods, setDepreciationMethods] = useState<DepreciationMethodOption[]>([
+    { id: 1, code: "SL", name: "Straight-line" },
+    { id: 2, code: "DDB", name: "Double-declining balance" },
+    { id: 3, code: "SYD", name: "Sum-of-the-years' digits" },
+    { id: 4, code: "UOP", name: "Units of production" },
+    { id: 5, code: "NONE", name: "Non-depreciable" },
+  ]);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -73,11 +77,6 @@ export default function EditAssetModal({
   const [purchaseDetailsOpen, setPurchaseDetailsOpen] = useState(false);
   const [depreciationOpen, setDepreciationOpen] = useState(false);
   const [journalOpen, setJournalOpen] = useState(false);
-
-  // Popover calendar states
-  const [dateAcquiredOpen, setDateAcquiredOpen] = useState(false);
-  const [availDateOpen, setAvailDateOpen] = useState(false);
-  const [warrantyOpen, setWarrantyOpen] = useState(false);
 
   // Form Fields State matching AddAssetModal
   const [formData, setFormData] = useState({
@@ -142,7 +141,17 @@ export default function EditAssetModal({
         invoice_no: asset.invoice_no || "",
         po_no: asset.po_no || "",
         remarks: asset.remarks || "",
-        depreciation_method: "Straight-line",
+        depreciation_method:
+          asset.depreciation_method ||
+          (asset.depreciation_method_id === 2
+            ? "Double-declining balance"
+            : asset.depreciation_method_id === 3
+            ? "Sum-of-the-years' digits"
+            : asset.depreciation_method_id === 4
+            ? "Units of production"
+            : asset.depreciation_method_id === 5
+            ? "Non-depreciable"
+            : "Straight-line"),
         residual_value: Number(asset.residual_value || 0),
         total_units: asset.total_units ? Number(asset.total_units) : null,
         units_per_year: asset.units_per_year ? Number(asset.units_per_year) : null,
@@ -155,22 +164,18 @@ export default function EditAssetModal({
       );
       setSelectedFile(null);
 
-      // Fetch options
+      // Fetch options in a single cached call
       const fetchOptions = async () => {
         try {
-          const [depData, userData, typeData, classData, condData] =
-            await Promise.all([
-              assetService.getDepartments(),
-              assetService.getUsers(),
-              assetService.getItemTypes(),
-              assetService.getItemClassifications(),
-              assetService.getConditions(),
-            ]);
-          setDepartments(Array.isArray(depData) ? depData : []);
-          setUsers(Array.isArray(userData) ? userData : []);
-          setTypes(Array.isArray(typeData) ? typeData : []);
-          setClassifications(Array.isArray(classData) ? classData : []);
-          setConditions(Array.isArray(condData) ? condData : []);
+          const res = await assetService.getLookups();
+          setDepartments(Array.isArray(res.departments) ? res.departments : []);
+          setUsers(Array.isArray(res.users) ? res.users : []);
+          setTypes(Array.isArray(res.itemTypes) ? res.itemTypes : []);
+          setClassifications(Array.isArray(res.classifications) ? res.classifications : []);
+          setConditions(Array.isArray(res.conditions) ? res.conditions : []);
+          if (Array.isArray(res.depreciationMethods) && res.depreciationMethods.length > 0) {
+            setDepreciationMethods(res.depreciationMethods);
+          }
         } catch (err) {
           console.warn("Failed loading options:", err);
         }
@@ -199,7 +204,6 @@ export default function EditAssetModal({
     if (!formData.item_name?.trim()) missing++;
     if (!formData.item_type?.trim()) missing++;
     if (!formData.item_classification?.trim()) missing++;
-    if (!formData.rfid_code?.trim()) missing++;
     if (!formData.department || Number(formData.department) === 0) missing++;
     if (!formData.date_acquired) missing++;
     if (!formData.available_for_use_date) missing++;
@@ -207,6 +211,30 @@ export default function EditAssetModal({
     if (!formData.life_span || Number(formData.life_span) <= 0) missing++;
     return missing;
   }, [formData]);
+
+  const methodOptions = useMemo(
+    () =>
+      depreciationMethods.map((m) => ({
+        label: m.code === "NONE" ? "Non-depreciable" : m.name,
+        value: m.code === "NONE" ? "Non-depreciable" : m.name,
+      })),
+    [depreciationMethods]
+  );
+
+  const departmentUserOptions = useMemo(() => {
+    const base = [{ label: "Unassigned", value: "unassigned" }];
+    const deptId = Number(formData.department || 0);
+    if (!deptId) return base;
+    return [
+      ...base,
+      ...users
+        .filter((u) => Number(u.department_id) === deptId)
+        .map((u) => ({
+          label: `${u.user_fname} ${u.user_lname}`.trim(),
+          value: String(u.user_id),
+        })),
+    ];
+  }, [users, formData.department]);
 
   const handleGenBarcode = () => {
     if (formData.asset_tag && formData.asset_tag.trim()) {
@@ -293,11 +321,6 @@ export default function EditAssetModal({
       return;
     }
 
-    if (!formData.rfid_code.trim()) {
-      toast.error("RFID Tag (EPC) is required");
-      return;
-    }
-
     // 1. Check Land / Building rejection rule
     const nameLower = formData.item_name.toLowerCase();
     const classLower = formData.item_classification.toLowerCase();
@@ -340,6 +363,7 @@ export default function EditAssetModal({
         id: asset.id,
         item_id: asset.item_id,
         ...formData,
+        rfid_code: formData.rfid_code?.trim() || null,
         date_acquired: format(formData.date_acquired, "yyyy-MM-dd"),
         available_for_use_date: format(formData.available_for_use_date, "yyyy-MM-dd"),
         warranty_until: formData.warranty_until
@@ -358,6 +382,11 @@ export default function EditAssetModal({
       if (!res.ok) throw new Error(json.error || "Failed to update asset");
 
       toast.success("Asset updated successfully");
+      const matchedMethod = depreciationMethods.find(
+        (m) =>
+          (m.code === "NONE" ? "Non-depreciable" : m.name).toLowerCase() ===
+          formData.depreciation_method.toLowerCase()
+      );
       onLocalUpdate({
         ...payload,
         id: asset.id,
@@ -366,6 +395,8 @@ export default function EditAssetModal({
         condition: formData.condition,
         cost_per_item: formData.cost_per_item,
         total: formData.cost_per_item,
+        depreciation_method: formData.depreciation_method,
+        depreciation_method_id: matchedMethod?.id ?? asset.depreciation_method_id,
         item_image: finalImageId,
       });
 
@@ -386,9 +417,9 @@ export default function EditAssetModal({
           <DialogTitle className="text-xl font-bold flex items-center gap-2">
             Edit Asset · {asset?.asset_tag || "ITE-0007"}
           </DialogTitle>
-          <p className="text-xs text-muted-foreground">
+          <DialogDescription className="text-xs text-muted-foreground">
             Changes recalculate the depreciation schedule and journal entries.
-          </p>
+          </DialogDescription>
         </DialogHeader>
 
         {/* Upload Container */}
@@ -484,7 +515,7 @@ export default function EditAssetModal({
                 searchPlaceholder="Search classification..."
               />
               <p className="text-[10px] text-muted-foreground mt-0.5">
-                Straight-line · {formData.life_span} yrs · residual {cost > 0 ? Math.round((residual / cost) * 100) : 0}%
+                {formData.depreciation_method} · {formData.life_span} yrs · residual {cost > 0 ? Math.round((residual / cost) * 100) : 0}%
               </p>
             </div>
           </div>
@@ -503,18 +534,19 @@ export default function EditAssetModal({
 
             <div className="space-y-1">
               <label className="text-xs font-semibold text-foreground">
-                RFID Tag (EPC) <span className="text-destructive">*</span>
+                RFID Tag (EPC)
               </label>
               <Input
                 value={formData.rfid_code}
                 onChange={(e) =>
                   setFormData((prev) => ({ ...prev, rfid_code: e.target.value }))
                 }
-                placeholder="Scan or type tag ID"
+                placeholder="Optional — scan or type tag ID"
                 className="h-10 text-sm font-mono"
-                required
               />
-              <p className="text-[10px] text-muted-foreground h-4 leading-4">One tag per asset</p>
+              <p className="text-[10px] text-muted-foreground h-4 leading-4">
+                Optional · one tag per asset
+              </p>
             </div>
 
             <div className="space-y-1">
@@ -592,9 +624,19 @@ export default function EditAssetModal({
                   value: String(d.department_id),
                 }))}
                 value={formData.department ? String(formData.department) : ""}
-                onChange={(val) =>
-                  setFormData((prev) => ({ ...prev, department: Number(val) }))
-                }
+                onChange={(val) => {
+                  const nextDeptId = Number(val);
+                  setFormData((prev) => {
+                    let nextEmployee = prev.employee;
+                    if (nextEmployee) {
+                      const matchedUser = users.find((u) => u.user_id === Number(nextEmployee));
+                      if (!matchedUser || Number(matchedUser.department_id) !== nextDeptId) {
+                        nextEmployee = null;
+                      }
+                    }
+                    return { ...prev, department: nextDeptId, employee: nextEmployee };
+                  });
+                }}
                 placeholder="Select department"
                 searchPlaceholder="Search department..."
               />
@@ -603,13 +645,7 @@ export default function EditAssetModal({
             <div className="space-y-1">
               <label className="text-xs font-semibold text-foreground">Assigned To</label>
               <SearchableSelect
-                options={[
-                  { label: "Unassigned", value: "unassigned" },
-                  ...users.map((u) => ({
-                    label: `${u.user_fname} ${u.user_lname}`.trim(),
-                    value: String(u.user_id),
-                  })),
-                ]}
+                options={departmentUserOptions}
                 value={formData.employee ? String(formData.employee) : "unassigned"}
                 onChange={(val) =>
                   setFormData((prev) => ({
@@ -641,28 +677,13 @@ export default function EditAssetModal({
               <label className="text-xs font-semibold text-foreground">
                 Date Acquired <span className="text-destructive">*</span>
               </label>
-              <Popover open={dateAcquiredOpen} onOpenChange={setDateAcquiredOpen}>
-                <PopoverTrigger asChild>
-                  <Button
-                    variant="outline"
-                    className="w-full h-10 px-3 justify-between text-left font-normal text-sm"
-                  >
-                    {formData.date_acquired ? format(formData.date_acquired, "MM/dd/yyyy") : "mm/dd/yyyy"}
-                    <CalendarIcon className="h-4 w-4 opacity-50" />
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-auto p-0" align="start">
-                  <Calendar
-                    mode="single"
-                    selected={formData.date_acquired}
-                    onSelect={(d) => {
-                      if (d) setFormData((prev) => ({ ...prev, date_acquired: d }));
-                      setDateAcquiredOpen(false);
-                    }}
-                    initialFocus
-                  />
-                </PopoverContent>
-              </Popover>
+              <DualDateInput
+                value={formData.date_acquired}
+                onChange={(d) => {
+                  if (d) setFormData((prev) => ({ ...prev, date_acquired: d }));
+                }}
+                placeholder="mm/dd/yyyy"
+              />
               <div className="h-4" />
             </div>
 
@@ -670,30 +691,13 @@ export default function EditAssetModal({
               <label className="text-xs font-semibold text-foreground">
                 Available for Use <span className="text-destructive">*</span>
               </label>
-              <Popover open={availDateOpen} onOpenChange={setAvailDateOpen}>
-                <PopoverTrigger asChild>
-                  <Button
-                    variant="outline"
-                    className="w-full h-10 px-3 justify-between text-left font-normal text-sm"
-                  >
-                    {formData.available_for_use_date
-                      ? format(formData.available_for_use_date, "MM/dd/yyyy")
-                      : "mm/dd/yyyy"}
-                    <CalendarIcon className="h-4 w-4 opacity-50" />
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-auto p-0" align="start">
-                  <Calendar
-                    mode="single"
-                    selected={formData.available_for_use_date}
-                    onSelect={(d) => {
-                      if (d) setFormData((prev) => ({ ...prev, available_for_use_date: d }));
-                      setAvailDateOpen(false);
-                    }}
-                    initialFocus
-                  />
-                </PopoverContent>
-              </Popover>
+              <DualDateInput
+                value={formData.available_for_use_date}
+                onChange={(d) => {
+                  if (d) setFormData((prev) => ({ ...prev, available_for_use_date: d }));
+                }}
+                placeholder="mm/dd/yyyy"
+              />
               <p className="text-[10px] text-muted-foreground h-4 leading-4">
                 Depreciation starts here (IAS 16.55)
               </p>
@@ -701,30 +705,14 @@ export default function EditAssetModal({
 
             <div className="space-y-1">
               <label className="text-xs font-semibold text-foreground">Warranty Until</label>
-              <Popover open={warrantyOpen} onOpenChange={setWarrantyOpen}>
-                <PopoverTrigger asChild>
-                  <Button
-                    variant="outline"
-                    className="w-full h-10 px-3 justify-between text-left font-normal text-sm"
-                  >
-                    {formData.warranty_until
-                      ? format(formData.warranty_until, "MM/dd/yyyy")
-                      : "mm/dd/yyyy"}
-                    <CalendarIcon className="h-4 w-4 opacity-50" />
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-auto p-0" align="start">
-                  <Calendar
-                    mode="single"
-                    selected={formData.warranty_until || undefined}
-                    onSelect={(d) => {
-                      setFormData((prev) => ({ ...prev, warranty_until: d || null }));
-                      setWarrantyOpen(false);
-                    }}
-                    initialFocus
-                  />
-                </PopoverContent>
-              </Popover>
+              <DualDateInput
+                value={formData.warranty_until}
+                onChange={(d) =>
+                  setFormData((prev) => ({ ...prev, warranty_until: d ?? null }))
+                }
+                placeholder="mm/dd/yyyy"
+                nullable
+              />
               <div className="h-4" />
             </div>
           </div>
@@ -735,15 +723,13 @@ export default function EditAssetModal({
               <label className="text-xs font-semibold text-foreground">
                 Acquisition Cost <span className="text-destructive">*</span>
               </label>
-              <Input
-                type="number"
-                step="0.01"
+              <CurrencyInput
                 value={formData.cost_per_item}
-                onChange={(e) =>
-                  setFormData((prev) => ({ ...prev, cost_per_item: Number(e.target.value) }))
+                onChange={(val) =>
+                  setFormData((prev) => ({ ...prev, cost_per_item: val ?? 0 }))
                 }
                 disabled={isAcquiredInClosedPeriod}
-                className="h-10 text-sm font-mono"
+                className="h-10 text-sm"
               />
               <p className="text-[10px] text-muted-foreground h-4 leading-4">
                 Invoice price, net of VAT
@@ -909,12 +895,7 @@ export default function EditAssetModal({
                 <div className="space-y-1">
                   <label className="text-xs text-foreground">Depreciation Method</label>
                   <SearchableSelect
-                    options={[
-                      { label: "Straight-line", value: "Straight-line" },
-                      { label: "Double-declining", value: "Double-declining" },
-                      { label: "Sum-of-years digits", value: "Sum-of-years digits" },
-                      { label: "Units of production", value: "Units of production" },
-                    ]}
+                    options={methodOptions}
                     value={formData.depreciation_method}
                     onChange={(val) =>
                       setFormData((prev) => ({ ...prev, depreciation_method: val }))
@@ -926,17 +907,15 @@ export default function EditAssetModal({
 
                 <div className="space-y-1">
                   <label className="text-xs text-foreground">Residual Value (total)</label>
-                  <Input
-                    type="number"
-                    step="0.01"
+                  <CurrencyInput
                     value={formData.residual_value}
-                    onChange={(e) =>
+                    onChange={(val) =>
                       setFormData((prev) => ({
                         ...prev,
-                        residual_value: Number(e.target.value),
+                        residual_value: val ?? 0,
                       }))
                     }
-                    className="h-9 text-xs font-mono"
+                    className="h-9 text-xs"
                   />
                   <p className="text-[10px] text-muted-foreground">
                     Expected net disposal amount at end of life (IAS 16.6)

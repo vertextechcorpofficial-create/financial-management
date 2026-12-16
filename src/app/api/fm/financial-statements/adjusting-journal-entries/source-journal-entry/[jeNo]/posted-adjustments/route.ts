@@ -1,5 +1,9 @@
-import { NextRequest } from "next/server";
-import { buildSpringPostedAdjustmentHistoryPath, proxySpring } from "../../../_spring";
+import { NextRequest, NextResponse } from "next/server";
+import {
+  ajeErrorResponse,
+  requireAjeAccess,
+} from "@/modules/financial-management/financial-statements/adjusting-journal-entries/server/access";
+import { postedAdjustmentHistory } from "@/modules/financial-management/financial-statements/adjusting-journal-entries/server/query";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -8,8 +12,16 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ jeNo: string }> },
 ) {
-  const { jeNo } = await params;
-  return proxySpring(buildSpringPostedAdjustmentHistoryPath(jeNo, request.nextUrl.searchParams), {
-    method: "GET",
-  });
+  try {
+    await requireAjeAccess();
+    const { jeNo } = await params;
+    const excludeRaw = request.nextUrl.searchParams.get("excludeId");
+    const excludeId =
+      excludeRaw !== null && /^\d+$/.test(excludeRaw) && Number.isSafeInteger(Number(excludeRaw))
+        ? Number(excludeRaw)
+        : null;
+    return NextResponse.json(await postedAdjustmentHistory(jeNo, excludeId));
+  } catch (error) {
+    return ajeErrorResponse(error);
+  }
 }

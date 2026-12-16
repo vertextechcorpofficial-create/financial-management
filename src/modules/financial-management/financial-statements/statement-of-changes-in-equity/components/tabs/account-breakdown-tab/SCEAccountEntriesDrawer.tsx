@@ -54,7 +54,7 @@ export function SCEAccountEntriesDrawer() {
     <Sheet open={isOpen} onOpenChange={(open) => !open && closeDrillDown()}>
       <SheetContent
         side="right"
-        className="w-full sm:!max-w-2xl md:!max-w-3xl flex flex-col p-6 sm:p-8 overflow-y-auto"
+        className="w-full sm:!max-w-3xl lg:!max-w-5xl flex flex-col p-6 sm:p-8 overflow-y-auto"
       >
         <SheetHeader className="border-b pb-4 text-left">
           <div className="text-xs uppercase font-semibold text-muted-foreground tracking-wider">
@@ -103,26 +103,26 @@ export function SCEAccountEntriesDrawer() {
               Loading entries...
             </div>
           ) : (
-            <table className="w-full min-w-[560px] border-collapse text-left text-xs">
+            <table className="w-full min-w-[780px] border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b bg-muted/40 font-semibold text-muted-foreground">
-                  <th className="py-2.5 px-3">DATE</th>
-                  <th className="py-2.5 px-3">JE NO.</th>
-                  <th className="py-2.5 px-3">DESCRIPTION</th>
-                  <th className="py-2.5 px-3 text-right">DEBIT</th>
-                  <th className="py-2.5 px-3 text-right">CREDIT</th>
-                  <th className="py-2.5 px-3 text-right">BALANCE</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">DATE</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">JE NO.</th>
+                  <th className="py-2.5 px-3 min-w-[240px]">DESCRIPTION</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">DEBIT</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">CREDIT</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">BALANCE</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border font-mono">
                 {/* Row 1: Beginning Balance */}
                 <tr className="bg-muted/10 font-sans">
-                  <td className="py-2 px-3 text-muted-foreground">{filters.startDate}</td>
-                  <td className="py-2 px-3 text-muted-foreground">—</td>
+                  <td className="py-2 px-3 text-muted-foreground whitespace-nowrap">{filters.startDate}</td>
+                  <td className="py-2 px-3 text-muted-foreground whitespace-nowrap">—</td>
                   <td className="py-2 px-3 font-medium text-foreground">Beginning balance</td>
-                  <td className="py-2 px-3 text-right text-muted-foreground">—</td>
-                  <td className="py-2 px-3 text-right text-muted-foreground">—</td>
-                  <td className="py-2 px-3 text-right font-mono font-medium text-foreground">
+                  <td className="py-2 px-3 text-right text-muted-foreground whitespace-nowrap">—</td>
+                  <td className="py-2 px-3 text-right text-muted-foreground whitespace-nowrap">—</td>
+                  <td className="py-2 px-3 text-right font-mono font-medium text-foreground whitespace-nowrap">
                     {formatCurrency(beginningBalance)}
                   </td>
                 </tr>
@@ -130,16 +130,20 @@ export function SCEAccountEntriesDrawer() {
                 {/* In-period transaction rows */}
                 {linesWithBalance.map((line) => (
                   <tr key={line.id} className="hover:bg-muted/20">
-                    <td className="py-2 px-3 text-muted-foreground">{line.date}</td>
-                    <td className="py-2 px-3 font-medium text-foreground">{line.jeNo}</td>
+                    <td className="py-2 px-3 text-muted-foreground whitespace-nowrap">
+                      {line.date.slice(0, 10)}
+                    </td>
+                    <td className="py-2 px-3 font-medium text-foreground whitespace-nowrap">
+                      {line.jeNo}
+                    </td>
                     <td className="py-2 px-3 font-sans text-foreground">{line.description}</td>
-                    <td className="py-2 px-3 text-right">
+                    <td className="py-2 px-3 text-right whitespace-nowrap">
                       {line.debit > 0 ? formatCurrency(line.debit) : "—"}
                     </td>
-                    <td className="py-2 px-3 text-right">
+                    <td className="py-2 px-3 text-right whitespace-nowrap">
                       {line.credit > 0 ? formatCurrency(line.credit) : "—"}
                     </td>
-                    <td className="py-2 px-3 text-right font-medium text-foreground">
+                    <td className="py-2 px-3 text-right font-medium text-foreground whitespace-nowrap">
                       {formatCurrency(line.runningBalance)}
                     </td>
                   </tr>
@@ -148,17 +152,17 @@ export function SCEAccountEntriesDrawer() {
               <tfoot>
                 {/* Final Row: Total Activity / Ending */}
                 <tr className="border-t-2 font-bold bg-muted/30 font-sans">
-                  <td className="py-2.5 px-3 text-muted-foreground">{filters.endDate}</td>
-                  <td className="py-2.5 px-3" colSpan={2}>
+                  <td className="py-2.5 px-3 text-muted-foreground whitespace-nowrap">{filters.endDate}</td>
+                  <td className="py-2.5 px-3 whitespace-nowrap" colSpan={2}>
                     Total activity / ending
                   </td>
-                  <td className="py-2.5 px-3 text-right font-mono">
+                  <td className="py-2.5 px-3 text-right font-mono whitespace-nowrap">
                     {totalDebit > 0 ? formatCurrency(totalDebit) : "₱0.00"}
                   </td>
-                  <td className="py-2.5 px-3 text-right font-mono">
+                  <td className="py-2.5 px-3 text-right font-mono whitespace-nowrap">
                     {totalCredit > 0 ? formatCurrency(totalCredit) : "₱0.00"}
                   </td>
-                  <td className="py-2.5 px-3 text-right font-mono text-foreground">
+                  <td className="py-2.5 px-3 text-right font-mono text-foreground whitespace-nowrap">
                     {formatCurrency(endingBalance)}
                   </td>
                 </tr>

@@ -8,9 +8,10 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { exportFinancialStatements, exportFullJournal, exportLedgerBackup, loadLedgerSample, restoreLedgerBackup, readLedgerActivity } from "./server/commands";
 import { mutationError, mutationToast } from "./mutation-toast";
+import { actorLabel } from "./actor-label";
 
-export function DataTools({ maintenanceEnabled = false, canExport = true, onExportJournal }: {
-  maintenanceEnabled?: boolean; canExport?: boolean; onExportJournal?: () => void;
+export function DataTools({ maintenanceEnabled = false, canExport = true, onExportJournal, unmappedAccounts = 0 }: {
+  maintenanceEnabled?: boolean; canExport?: boolean; onExportJournal?: () => void; unmappedAccounts?: number;
 }) {
   const actionLabels: Record<string, string> = { create: "Created", update: "Updated", delete: "Removed", restore: "Restored", export: "Exported" };
   const router = useRouter();
@@ -22,7 +23,7 @@ export function DataTools({ maintenanceEnabled = false, canExport = true, onExpo
   const [afterEntry, setAfterEntry] = useState(0);
   const [includeClosing, setIncludeClosing] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string }>();
-  const [activity, setActivity] = useState<{ id: string; at: string; actor: number; action: string; entity: string; before: unknown; after: unknown }[]>();
+   const [activity, setActivity] = useState<{ id: string; at: string; actor: number; actorName?: string; action: string; entity: string; before: unknown; after: unknown }[]>();
   const maintenanceAllowed = maintenanceEnabled && process.env.NODE_ENV !== "production";
   const phrase = mode === "restore" ? "RESTORE EMPTY LEDGER" : "LOAD SAMPLE INTO EMPTY LEDGER";
   async function exportCsv(financial: boolean) {
@@ -84,10 +85,11 @@ export function DataTools({ maintenanceEnabled = false, canExport = true, onExpo
       <h4 className="font-medium sm:col-span-2">Mapped financial-statement export</h4>
       <label>After JE number (0 = all entries)<Input type="number" min="0" step="1" value={afterEntry} disabled={saving} onChange={event => setAfterEntry(Number(event.target.value))} /></label>
       <label className="flex items-center gap-2"><input type="checkbox" checked={includeClosing} disabled={saving} onChange={event => setIncludeClosing(event.target.checked)} />Include year-end closing entries</label>
-       <Button type="button" variant="outline" disabled={saving || !Number.isSafeInteger(afterEntry) || afterEntry < 0} onClick={() => exportCsv(true)}><Download className="h-4 w-4" aria-hidden="true" />Export mapped financial statements CSV</Button>
+        <Button type="button" variant="outline" disabled={saving || unmappedAccounts > 0 || !Number.isSafeInteger(afterEntry) || afterEntry < 0} onClick={() => exportCsv(true)}><Download className="h-4 w-4" aria-hidden="true" />Export mapped financial statements CSV</Button>
+        {unmappedAccounts > 0 && <p role="alert" className="text-sm text-amber-700">{unmappedAccounts} accounts with ledger activity are not mapped. Complete their mappings before exporting.</p>}
       <p className="text-sm text-muted-foreground sm:col-span-2">Maintain all required main-COA mappings below. Use the checkpoint to avoid exporting entries already imported into the main ledger. Exporting never records an import or changes the journal.</p>
     </div>}
-    <p className="text-sm text-muted-foreground">Full-ledger exports require permission to view all workspaces. Restore and sample loading are disabled in production, require server configuration and full administrator approval permissions, and only accept an empty ledger. Existing records are never replaced or cleared.</p>
+    <p className="text-sm text-muted-foreground">Restore and sample data are turned off in production.</p>
     {mode && maintenanceAllowed && <form onSubmit={submit} className="max-w-2xl space-y-3 rounded-md border p-3">
       <h4 className="font-medium">{mode === "restore" ? "Restore a verified backup" : "Load sample records"}</h4>
       {mode === "restore" && <label className="grid gap-1">Backup JSON<Input type="file" accept=".json,application/json" required disabled={saving} onChange={async event => {
@@ -109,7 +111,7 @@ export function DataTools({ maintenanceEnabled = false, canExport = true, onExpo
     {activity && <div className="space-y-2"><h4 className="font-medium">Latest activity</h4>
       {activity.length === 0 && <p className="text-sm text-muted-foreground">No activity records.</p>}
        {activity.map(event => <details className="rounded-md border p-3 text-sm" key={event.id}>
-         <summary className="flex cursor-pointer flex-wrap items-center gap-2"><span>{new Date(event.at).toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" })}</span><Badge variant="outline">Finance team member</Badge><span>{actionLabels[event.action] ?? "Activity recorded"}</span><span className="text-muted-foreground">{event.entity}</span></summary>
+          <summary className="flex cursor-pointer flex-wrap items-center gap-2"><span>{new Date(event.at).toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" })}</span><Badge variant="outline">{actorLabel(event.actor, 0, "", event.actorName)}</Badge><span>{actionLabels[event.action] ?? "Activity recorded"}</span><span className="text-muted-foreground">{event.entity}</span></summary>
         <div className="mt-2 grid gap-3 md:grid-cols-2"><div>Before<pre className="overflow-x-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(event.before, null, 2)}</pre></div>
           <div>After<pre className="overflow-x-auto whitespace-pre-wrap break-words text-xs">{JSON.stringify(event.after, null, 2)}</pre></div></div>
       </details>)}

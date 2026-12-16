@@ -1,5 +1,5 @@
-import { enrollmentCsvMaxBytes, readEnrollmentCsv } from "../../enrollment/import-csv";
-import { exactMoney, normalizedReference } from "../../enrollment/rules";
+import { enrollmentCsvMaxBytes, readEnrollmentCsv } from "../components/import-csv";
+import { exactMoney, normalizedReference } from "../components/rules-enrollment";
 
 export const billingHeaders = ["Loan reference", "Name", "Amount"] as const;
 export const billingMaxBytes = enrollmentCsvMaxBytes;

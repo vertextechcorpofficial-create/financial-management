@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
+import { appendAuditLog } from "@/modules/financial-management/asset-management/registration/services/asset";
 import {
-  appendAuditLog,
-  fetchGeneralSetting,
-  getDefaultUserId,
-} from "@/modules/financial-management/asset-management/registration/services/asset";
+  resolveMakerUserId,
+  shouldRequireApproval,
+} from "@/app/api/fm/asset-management/_lib/approvalPolicy";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
 const AUTH_HEADERS = {
@@ -40,14 +40,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "review_id is required" }, { status: 400 });
     }
 
-    const [validUserId, approvalEnabledStr, approvalThresholdStr] = await Promise.all([
-      getDefaultUserId(),
-      fetchGeneralSetting("approval_enabled"),
-      fetchGeneralSetting("approval_threshold"),
-    ]);
-
-    const approvalEnabled = Number(approvalEnabledStr ?? 1) === 1;
-    const approvalThreshold = Number(approvalThresholdStr ?? 50000);
+    const validUserId = await resolveMakerUserId();
 
     let postedCount = 0;
 
@@ -95,6 +88,26 @@ export async function POST(req: Request) {
           const viu = line.viu !== null && line.viu !== undefined ? Number(line.viu) : null;
           const fvlcts = line.fvlcts !== null && line.fvlcts !== undefined ? Number(line.fvlcts) : null;
 
+          // PAS 16.54: Reject new residual value >= carrying amount on Change in Estimate
+          if (
+            eventTypeId === 3 &&
+            line.new_residual_value !== null &&
+            line.new_residual_value !== undefined &&
+            Number(line.new_residual_value) >= carryingAmount
+          ) {
+            return NextResponse.json(
+              {
+                error: `PAS 16.54 violation on asset #${line.asset_id}: New residual value (₱${Number(
+                  line.new_residual_value
+                ).toLocaleString("en-US", { minimumFractionDigits: 2 })}) must be less than Carrying amount (₱${carryingAmount.toLocaleString(
+                  "en-US",
+                  { minimumFractionDigits: 2 }
+                )}).`,
+              },
+              { status: 400 }
+            );
+          }
+
           // Compute actual IAS 36 / IAS 16 financial impact
           let impact = 0;
           if (eventTypeId === 1) {
@@ -106,8 +119,7 @@ export async function POST(req: Request) {
             impact = Number((-carryingAmount).toFixed(2));
           }
 
-          const needsApproval =
-            approvalEnabled && eventTypeId !== 3 && Math.abs(impact) >= approvalThreshold;
+          const needsApproval = await shouldRequireApproval(eventTypeId, impact);
           const statusId = needsApproval ? 1 : 2; // 1 = PENDING, 2 = APPROVED
 
           const evBody: Record<string, unknown> = {

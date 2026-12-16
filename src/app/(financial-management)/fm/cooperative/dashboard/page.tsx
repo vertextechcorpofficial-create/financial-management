@@ -1,4 +1,4 @@
-import DashboardModule from "@/modules/financial-management/cooperative/console/dashboard/DashboardModule";
+import DashboardModule from "@/modules/financial-management/cooperative/dashboard/DashboardModule";
 import { CooperativePageHeader } from "@/modules/financial-management/cooperative/components/CooperativePageHeader";
 import { requireCooperativePage } from "@/modules/financial-management/cooperative/server/page-access";
 

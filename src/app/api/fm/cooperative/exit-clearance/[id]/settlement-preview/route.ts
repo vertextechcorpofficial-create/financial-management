@@ -1,4 +1,4 @@
-import { getSettlementPreview } from "@/modules/financial-management/cooperative/server/clearance-settlement";
+import { getSettlementPreview } from "@/modules/financial-management/cooperative/exit-clearance/server/clearance-settlement";
 import { withClearance } from "../../_response";
 
 export const runtime = "nodejs";

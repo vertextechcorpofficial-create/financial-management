@@ -9,7 +9,13 @@ import StartReviewCard from "./components/StartReviewCard";
 import ImpairmentKPICards from "./components/ImpairmentKPICards";
 import ExternalIndicatorsSection from "./components/ExternalIndicatorsSection";
 import ImpairmentReviewTable from "./components/ImpairmentReviewTable";
-import AssetPdfPreviewModal, { type AssetPdfSpec } from "./components/PdfPreviewModal";
+import dynamic from "next/dynamic";
+import type { AssetPdfSpec } from "./components/PdfPreviewModal";
+
+const AssetPdfPreviewModal = dynamic(
+  () => import("./components/PdfPreviewModal"),
+  { ssr: false }
+);
 
 export default function ImpairmentReviewModule() {
   const {
@@ -239,11 +245,13 @@ export default function ImpairmentReviewModule() {
         </>
       )}
 
-      <AssetPdfPreviewModal
-        open={pdfPreviewOpen}
-        onOpenChange={setPdfPreviewOpen}
-        spec={pdfSpec}
-      />
+      {pdfPreviewOpen && (
+        <AssetPdfPreviewModal
+          open={pdfPreviewOpen}
+          onOpenChange={setPdfPreviewOpen}
+          spec={pdfSpec}
+        />
+      )}
     </div>
   );
 }

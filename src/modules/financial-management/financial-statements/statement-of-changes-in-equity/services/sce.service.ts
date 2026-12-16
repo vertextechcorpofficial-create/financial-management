@@ -11,6 +11,11 @@ export async function fetchSCEStatement(filters: SCEFilterState): Promise<SCESta
     compareMode: filters.compareMode,
   });
 
+  if (filters.viewBy === "Custom") {
+    params.set("startDate", filters.startDate);
+    params.set("endDate", filters.endDate);
+  }
+
   const res = await fetch(`/api/fm/financial-statements/statement-of-changes-in-equity?${params.toString()}`, {
     cache: "no-store",
   });

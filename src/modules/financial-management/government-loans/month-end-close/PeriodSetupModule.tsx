@@ -14,8 +14,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { date } from "@/modules/financial-management/cooperative/members/format";
-import { StatusChip } from "../components/ui";
-import { useLifecycleCommand, useRetainedLifecycleRead } from "../loans/lifecycle-client";
+import { StatusChip } from "./components/ui";
+import { useLifecycleCommand, useRetainedLifecycleRead } from "./components/lifecycle-client";
 import { PayrollCoveragePanel } from "./PayrollCoveragePanel";
 import type { PeriodSetupView } from "./setup-types";
 

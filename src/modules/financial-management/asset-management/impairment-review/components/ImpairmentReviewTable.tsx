@@ -2,11 +2,34 @@
 
 import React from "react";
 import Link from "next/link";
-import { Loader2 } from "lucide-react";
+import { Loader2, CheckCircle2, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { CurrencyInput } from "../../registration/components/CurrencyInput";
 import type { ReviewLineItem, UpdateLinePayload } from "../types";
 import { SearchableSelect, type SearchableSelectOption } from "./SearchableSelect";
+
+function isEntryPostingCode(code?: string | null): boolean {
+  return Boolean(code && ["TEST", "REVISE_ESTIMATE", "HELD_FOR_SALE", "WRITE_OFF"].includes(code));
+}
+
+function isLineConcludedSpec19(line: ReviewLineItem, code?: string | null): boolean {
+  if (!line.conclusion_id) return false;
+  if (isEntryPostingCode(code)) return Boolean(line.event_id);
+  if (code === "CGU_NO_IMPAIRMENT") {
+    return Boolean(line.cgu_name?.trim()) && Boolean(line.notes?.trim());
+  }
+  return Boolean(line.notes?.trim());
+}
+
+function hasPas1654Violation(line: ReviewLineItem, code?: string | null): boolean {
+  return (
+    code === "REVISE_ESTIMATE" &&
+    line.new_residual_value !== null &&
+    line.new_residual_value !== undefined &&
+    Number(line.new_residual_value) >= Number(line.carrying_amount || 0)
+  );
+}
 
 const formatCurrency = (val?: number | null) => {
   if (val === null || val === undefined) return "—";
@@ -46,7 +69,22 @@ export default function ImpairmentReviewTable({
     value: String(c.id),
   }));
 
-  const unconcludedCount = lines.filter((l) => !l.conclusion_id).length;
+  const flaggedLines = lines.filter((l) => l.indicators.length > 0 || l.is_obsolete);
+  const unconcludedCount = flaggedLines.filter((l) => {
+    const matched = conclusions.find((c) => c.id === l.conclusion_id);
+    return !isLineConcludedSpec19(l, matched?.code || l.conclusion_code);
+  }).length;
+
+  const residualViolationCount = lines.filter((l) => {
+    const matched = conclusions.find((c) => c.id === l.conclusion_id);
+    return hasPas1654Violation(l, matched?.code || l.conclusion_code);
+  }).length;
+
+  const postableEntriesCount = lines.filter((l) => {
+    const matched = conclusions.find((c) => c.id === l.conclusion_id);
+    const c = matched?.code || l.conclusion_code;
+    return isEntryPostingCode(c) && !l.event_id;
+  }).length;
 
   return (
     <div className="space-y-4">
@@ -196,58 +234,91 @@ export default function ImpairmentReviewTable({
                           className="h-8 w-full"
                         />
 
-                        {/* 1. TEST: estimate recoverable amount (Image 2) */}
-                        {code === "TEST" && (
-                          <div className="space-y-1.5 pt-1 text-[11px]">
-                            <div className="text-muted-foreground font-mono">IAS 36.18&ndash;59</div>
-                            <div className="grid grid-cols-2 gap-2">
-                              <div>
-                                <span className="text-[10px] text-muted-foreground block mb-0.5">
-                                  Fair value less costs of disposal
-                                </span>
-                                <div className="relative">
-                                  <span className="absolute left-2.5 top-2 text-muted-foreground">₱</span>
-                                  <Input
-                                    type="number"
-                                    placeholder="0.00"
-                                    value={line.fvlcd ?? ""}
-                                    onChange={(e) =>
-                                      onUpdateLine(line.id, {
-                                        fvlcd: e.target.value ? Number(e.target.value) : null,
-                                      })
-                                    }
-                                    disabled={isSignedOff}
-                                    className="h-8 pl-6 text-xs bg-background"
-                                  />
+                        {/* 1. TEST: estimate recoverable amount */}
+                        {code === "TEST" && (() => {
+                          const hasAmount =
+                            (line.fvlcd !== null && line.fvlcd !== undefined) ||
+                            (line.viu !== null && line.viu !== undefined);
+                          const recoverable = Math.max(
+                            Number(line.fvlcd ?? 0),
+                            Number(line.viu ?? 0)
+                          );
+                          const loss = Math.max(0, line.carrying_amount - recoverable);
+
+                          return (
+                            <div className="space-y-1.5 pt-1 text-[11px]">
+                              <div className="flex items-center justify-between">
+                                <span className="text-muted-foreground font-mono">IAS 36.18&ndash;59</span>
+                                {line.event_id && (
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                                    <CheckCircle2 className="h-3 w-3" /> Entry posted
+                                  </span>
+                                )}
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                  <span className="text-[10px] text-muted-foreground block mb-0.5">
+                                    Fair value less costs of disposal
+                                  </span>
+                                  <div className="relative">
+                                    <span className="absolute left-2.5 top-2 text-muted-foreground z-10">₱</span>
+                                    <CurrencyInput
+                                      placeholder="0.00"
+                                      value={line.fvlcd}
+                                      onChange={(val) =>
+                                        onUpdateLine(line.id, {
+                                          fvlcd: val !== undefined ? val : null,
+                                        })
+                                      }
+                                      disabled={isSignedOff || Boolean(line.event_id)}
+                                      className="h-8 pl-6 text-xs bg-background placeholder:text-muted-foreground/50"
+                                    />
+                                  </div>
+                                </div>
+                                <div>
+                                  <span className="text-[10px] text-muted-foreground block mb-0.5">
+                                    Value in use
+                                  </span>
+                                  <div className="relative">
+                                    <span className="absolute left-2.5 top-2 text-muted-foreground z-10">₱</span>
+                                    <CurrencyInput
+                                      placeholder="0.00"
+                                      value={line.viu}
+                                      onChange={(val) =>
+                                        onUpdateLine(line.id, {
+                                          viu: val !== undefined ? val : null,
+                                        })
+                                      }
+                                      disabled={isSignedOff || Boolean(line.event_id)}
+                                      className="h-8 pl-6 text-xs bg-background placeholder:text-muted-foreground/50"
+                                    />
+                                  </div>
                                 </div>
                               </div>
-                              <div>
-                                <span className="text-[10px] text-muted-foreground block mb-0.5">
-                                  Value in use
-                                </span>
-                                <div className="relative">
-                                  <span className="absolute left-2.5 top-2 text-muted-foreground">₱</span>
-                                  <Input
-                                    type="number"
-                                    placeholder="0.00"
-                                    value={line.viu ?? ""}
-                                    onChange={(e) =>
-                                      onUpdateLine(line.id, {
-                                        viu: e.target.value ? Number(e.target.value) : null,
-                                      })
-                                    }
-                                    disabled={isSignedOff}
-                                    className="h-8 pl-6 text-xs bg-background"
-                                  />
+                              {!hasAmount ? (
+                                <div className="text-[10px] text-muted-foreground">
+                                  Enter at least one amount
+                                  <br />
+                                  Posts when you click &quot;Post entries&quot;
                                 </div>
-                              </div>
+                              ) : (
+                                <div className="text-[10px] space-y-0.5">
+                                  <div className={loss > 0 ? "text-red-600 font-medium" : "text-emerald-700 font-medium"}>
+                                    Recoverable amount: {formatCurrency(recoverable)} &mdash;{" "}
+                                    {loss > 0
+                                      ? `Impairment loss of ${formatCurrency(loss)}`
+                                      : "No impairment loss"}
+                                  </div>
+                                  {!line.event_id && (
+                                    <div className="text-muted-foreground">
+                                      Ready &mdash; posts when you click &quot;Post entries&quot;
+                                    </div>
+                                  )}
+                                </div>
+                              )}
                             </div>
-                            <div className="text-[10px] text-muted-foreground">
-                              Enter at least one amount<br />
-                              Posts when you click &quot;Post entries&quot;
-                            </div>
-                          </div>
-                        )}
+                          );
+                        })()}
 
                         {/* 2. NOT_SIGNIFICANT (Image 3) */}
                         {code === "NOT_SIGNIFICANT" && (
@@ -312,86 +383,165 @@ export default function ImpairmentReviewTable({
                           </div>
                         )}
 
-                        {/* 6. REVISE_ESTIMATE (Image 6) */}
-                        {code === "REVISE_ESTIMATE" && (
-                          <div className="space-y-1.5 pt-1 text-[11px]">
-                            <div className="text-muted-foreground font-mono">IAS 36.17 &bull; IAS 8.36</div>
-                            <div className="grid grid-cols-2 gap-2">
-                              <div>
-                                <span className="text-[10px] text-muted-foreground block mb-0.5">
-                                  New remaining life (months)
+                        {/* 6. REVISE_ESTIMATE */}
+                        {code === "REVISE_ESTIMATE" && (() => {
+                          const hasLife =
+                            line.new_remaining_months !== null &&
+                            line.new_remaining_months !== undefined &&
+                            Number(line.new_remaining_months) > 0;
+                          const residualViolation = hasPas1654Violation(line, code);
+
+                          return (
+                            <div className="space-y-1.5 pt-1 text-[11px]">
+                              <div className="flex items-center justify-between">
+                                <span className="text-muted-foreground font-mono">
+                                  IAS 36.17 &bull; IAS 8.36
                                 </span>
-                                <Input
-                                  type="number"
-                                  placeholder="months"
-                                  value={line.new_remaining_months ?? ""}
-                                  onChange={(e) =>
-                                    onUpdateLine(line.id, {
-                                      new_remaining_months: e.target.value ? Number(e.target.value) : null,
-                                    })
-                                  }
-                                  disabled={isSignedOff}
-                                  className="h-8 text-xs bg-background"
-                                />
+                                {line.event_id && (
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                                    <CheckCircle2 className="h-3 w-3" /> Entry posted
+                                  </span>
+                                )}
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                  <span className="text-[10px] text-muted-foreground block mb-0.5">
+                                    New remaining life (months)
+                                  </span>
+                                  <Input
+                                    type="number"
+                                    min={1}
+                                    placeholder="e.g. 24"
+                                    value={line.new_remaining_months ?? ""}
+                                    onChange={(e) =>
+                                      onUpdateLine(line.id, {
+                                        new_remaining_months: e.target.value
+                                          ? Number(e.target.value)
+                                          : null,
+                                      })
+                                    }
+                                    disabled={isSignedOff || Boolean(line.event_id)}
+                                    className="h-8 text-xs font-mono bg-background placeholder:text-muted-foreground/50"
+                                  />
+                                </div>
+                                <div>
+                                  <span className="text-[10px] text-muted-foreground block mb-0.5">
+                                    New residual value (optional)
+                                  </span>
+                                  <div className="relative">
+                                    <span className="absolute left-2.5 top-2 text-muted-foreground z-10">₱</span>
+                                    <CurrencyInput
+                                      placeholder="0.00"
+                                      value={line.new_residual_value}
+                                      onChange={(val) =>
+                                        onUpdateLine(line.id, {
+                                          new_residual_value: val !== undefined ? val : null,
+                                        })
+                                      }
+                                      disabled={isSignedOff || Boolean(line.event_id)}
+                                      className={`h-8 pl-6 text-xs bg-background placeholder:text-muted-foreground/50 ${
+                                        residualViolation
+                                          ? "border-destructive focus-visible:ring-destructive"
+                                          : ""
+                                      }`}
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+
+                              {residualViolation && (
+                                <div className="flex items-start gap-1.5 text-[10px] text-destructive font-medium bg-destructive/10 border border-destructive/20 rounded px-2 py-1.5">
+                                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                                  <span>
+                                    PAS 16.54: New residual value (
+                                    {formatCurrency(line.new_residual_value)}) must be less than
+                                    Carrying amount ({formatCurrency(line.carrying_amount)}).
+                                  </span>
+                                </div>
+                              )}
+
+                              {!hasLife ? (
+                                <div className="text-[10px] text-muted-foreground">
+                                  Enter the new remaining life
+                                  <br />
+                                  Posts when you click &quot;Post entries&quot;
+                                </div>
+                              ) : (
+                                <div className="text-[10px] text-muted-foreground">
+                                  <span className="text-foreground font-medium">
+                                    New remaining life: {line.new_remaining_months} months
+                                    {line.new_residual_value !== null &&
+                                    line.new_residual_value !== undefined
+                                      ? ` · Residual: ${formatCurrency(line.new_residual_value)}`
+                                      : ""}
+                                  </span>
+                                  {!line.event_id && !residualViolation && (
+                                    <div>Ready &mdash; posts when you click &quot;Post entries&quot;</div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
+
+                        {/* 7. HELD_FOR_SALE */}
+                        {code === "HELD_FOR_SALE" && (() => {
+                          const hasFvlcts = line.fvlcts !== null && line.fvlcts !== undefined;
+                          const writeDown = hasFvlcts
+                            ? Math.max(0, line.carrying_amount - Number(line.fvlcts))
+                            : 0;
+                          return (
+                            <div className="space-y-1.5 pt-1 text-[11px]">
+                              <div className="flex items-center justify-between">
+                                <span className="text-muted-foreground font-mono">IFRS 5.6&ndash;15</span>
+                                {line.event_id && (
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                                    <CheckCircle2 className="h-3 w-3" /> Entry posted
+                                  </span>
+                                )}
                               </div>
                               <div>
                                 <span className="text-[10px] text-muted-foreground block mb-0.5">
-                                  New residual value (optional)
+                                  Fair value less costs to sell
                                 </span>
                                 <div className="relative">
-                                  <span className="absolute left-2.5 top-2 text-muted-foreground">₱</span>
-                                  <Input
-                                    type="number"
+                                  <span className="absolute left-2.5 top-2 text-muted-foreground z-10">₱</span>
+                                  <CurrencyInput
                                     placeholder="0.00"
-                                    value={line.new_residual_value ?? ""}
-                                    onChange={(e) =>
+                                    value={line.fvlcts}
+                                    onChange={(val) =>
                                       onUpdateLine(line.id, {
-                                        new_residual_value: e.target.value ? Number(e.target.value) : null,
+                                        fvlcts: val !== undefined ? val : null,
                                       })
                                     }
-                                    disabled={isSignedOff}
-                                    className="h-8 pl-6 text-xs bg-background"
+                                    disabled={isSignedOff || Boolean(line.event_id)}
+                                    className="h-8 pl-6 text-xs bg-background placeholder:text-muted-foreground/50"
                                   />
                                 </div>
                               </div>
+                              {!hasFvlcts ? (
+                                <div className="text-[10px] text-muted-foreground">
+                                  Enter fair value less costs to sell
+                                  <br />
+                                  Posts when you click &quot;Post entries&quot;
+                                </div>
+                              ) : (
+                                <div className="text-[10px] space-y-0.5">
+                                  <div className={writeDown > 0 ? "text-red-600 font-medium" : "text-emerald-700 font-medium"}>
+                                    {writeDown > 0
+                                      ? `Write-down of ${formatCurrency(writeDown)} on reclassification`
+                                      : "No write-down required"}
+                                  </div>
+                                  {!line.event_id && (
+                                    <div className="text-muted-foreground">
+                                      Ready &mdash; posts when you click &quot;Post entries&quot;
+                                    </div>
+                                  )}
+                                </div>
+                              )}
                             </div>
-                            <div className="text-[10px] text-muted-foreground">
-                              Enter the new remaining life<br />
-                              Posts when you click &quot;Post entries&quot;
-                            </div>
-                          </div>
-                        )}
-
-                        {/* 7. HELD_FOR_SALE (Image 7) */}
-                        {code === "HELD_FOR_SALE" && (
-                          <div className="space-y-1.5 pt-1 text-[11px]">
-                            <div className="text-muted-foreground font-mono">IFRS 5.6&ndash;15</div>
-                            <div>
-                              <span className="text-[10px] text-muted-foreground block mb-0.5">
-                                Fair value less costs to sell
-                              </span>
-                              <div className="relative">
-                                <span className="absolute left-2.5 top-2 text-muted-foreground">₱</span>
-                                <Input
-                                  type="number"
-                                  placeholder="0.00"
-                                  value={line.fvlcts ?? ""}
-                                  onChange={(e) =>
-                                    onUpdateLine(line.id, {
-                                      fvlcts: e.target.value ? Number(e.target.value) : null,
-                                    })
-                                  }
-                                  disabled={isSignedOff}
-                                  className="h-8 pl-6 text-xs bg-background"
-                                />
-                              </div>
-                            </div>
-                            <div className="text-[10px] text-muted-foreground">
-                              Enter fair value less costs to sell<br />
-                              Posts when you click &quot;Post entries&quot;
-                            </div>
-                          </div>
-                        )}
+                          );
+                        })()}
 
                         {/* 8. WRITE_OFF (Image 8) */}
                         {code === "WRITE_OFF" && (
@@ -448,18 +598,28 @@ export default function ImpairmentReviewTable({
             variant="outline"
             size="sm"
             onClick={onPostEntries}
-            disabled={isPosting || isSignedOff || unconcludedCount > 0}
+            disabled={
+              isPosting ||
+              isSignedOff ||
+              postableEntriesCount === 0 ||
+              residualViolationCount > 0
+            }
             className="h-8 text-xs font-medium shadow-2xs"
           >
             {isPosting ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}
-            Post entries
+            Post entries{postableEntriesCount > 0 ? ` (${postableEntriesCount})` : ""}
           </Button>
 
           <Button
             type="button"
             size="sm"
             onClick={onSignOff}
-            disabled={isSigningOff || isSignedOff || unconcludedCount > 0}
+            disabled={
+              isSigningOff ||
+              isSignedOff ||
+              unconcludedCount > 0 ||
+              residualViolationCount > 0
+            }
             className="h-8 text-xs font-medium bg-primary hover:bg-primary/90 text-primary-foreground shadow-2xs"
           >
             {isSigningOff ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}

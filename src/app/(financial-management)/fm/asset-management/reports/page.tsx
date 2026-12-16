@@ -101,7 +101,7 @@ export default async function AssetReportsPage() {
         </div>
       </header>
 
-      <div className="flex-1 overflow-y-auto">
+      <div className="flex-1 min-w-0 w-full overflow-y-auto">
         <ReportsModule />
       </div>
     </div>

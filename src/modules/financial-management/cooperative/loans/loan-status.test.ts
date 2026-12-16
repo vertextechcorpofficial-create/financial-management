@@ -8,6 +8,7 @@ test("rejected loans read For revision", () => {
 });
 
 test("other loan statuses keep their working labels", () => {
+  assert.equal(loanStatusLabel("DRAFT"), "Draft");
   assert.equal(loanStatusLabel("PENDING"), "For approval");
   assert.equal(loanStatusLabel("APPROVED"), "For release");
   assert.equal(loanStatusLabel("PAST_DUE"), "Past due");

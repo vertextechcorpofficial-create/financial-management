@@ -18,8 +18,14 @@ export async function GET(request: NextRequest) {
     const cookieStore = await cookies();
     const token = cookieStore.get(COOKIE_NAME)?.value;
 
-    // Fetch live entries for this sceCode (or glCode fallback)
-    const liveEntries = await fetchEntriesForAccount(glCode, startDate, endDate, token);
+    // Fetch live entries from both Company and CGL in parallel and merge
+    const [companyEntries, cglEntries] = await Promise.all([
+      fetchEntriesForAccount(glCode, startDate, endDate, token, "company"),
+      fetchEntriesForAccount(glCode, startDate, endDate, token, "cgl"),
+    ]);
+    const liveEntries = [...(companyEntries || []), ...(cglEntries || [])].sort((a, b) =>
+      (a.transactionDate || a.postingDate || "").localeCompare(b.transactionDate || b.postingDate || "")
+    );
 
     const lines: SCEJournalLine[] = (liveEntries || []).map((e, index) => ({
       id: `jl-live-${index}`,

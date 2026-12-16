@@ -32,6 +32,13 @@ type OptionComboboxProps = Omit<React.ComponentProps<typeof Button>, "onChange" 
   emptyLabel: string;
   /** Lets the user pick a name that is not in the list yet, e.g. a new bank. */
   allowCustom?: boolean;
+  /** Fires on every keystroke so a caller can search its source server-side. */
+  onSearchChange?: (value: string) => void;
+  /** Shows a spinner in the empty slot while the server search is in flight. */
+  loading?: boolean;
+  /** Adds a `+ New …` row that opens the caller's create dialog, e.g. a new supplier. */
+  createLabel?: string;
+  onCreate?: () => void;
 };
 
 /** Searchable list picker over DB-sourced options, per QA.md's combobox rules. */
@@ -43,6 +50,10 @@ export function OptionCombobox({
   searchPlaceholder,
   emptyLabel,
   allowCustom = false,
+  onSearchChange,
+  loading = false,
+  createLabel,
+  onCreate,
   className,
   ...buttonProps
 }: OptionComboboxProps) {
@@ -114,13 +125,14 @@ export function OptionCombobox({
             onValueChange={(next) => {
               setSearch(next);
               if (next.trim() !== "") setCustomLabel(next);
+              onSearchChange?.(next);
             }}
           />
           <CommandList
             className="max-h-64 overflow-y-auto overscroll-contain"
             onWheelCapture={(event) => event.stopPropagation()}
           >
-            <CommandEmpty>{emptyLabel}</CommandEmpty>
+            <CommandEmpty>{loading ? "Searching…" : emptyLabel}</CommandEmpty>
             <CommandGroup>
               {options.map((option, index) => (
                 <CommandItem
@@ -148,6 +160,20 @@ export function OptionCombobox({
                 <CommandItem value={customLabel.trim()} onSelect={() => choose(customLabel.trim())}>
                   <Plus className="mr-2 size-4 shrink-0" />
                   <span className="min-w-0 flex-1 truncate">Use “{query}”</span>
+                </CommandItem>
+              ) : null}
+              {onCreate && createLabel ? (
+                <CommandItem
+                  value={`__create__ ${createLabel}`}
+                  onSelect={() => {
+                    setOpen(false);
+                    setSearch("");
+                    onCreate();
+                  }}
+                  className="text-primary"
+                >
+                  <Plus className="mr-2 size-4 shrink-0" />
+                  <span className="min-w-0 flex-1 truncate">{createLabel}</span>
                 </CommandItem>
               ) : null}
             </CommandGroup>

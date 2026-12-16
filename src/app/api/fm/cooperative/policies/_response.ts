@@ -1,5 +1,5 @@
 import { requireCooperativeWorkspace } from "@/modules/financial-management/cooperative/server/access";
-import { PolicyError } from "@/modules/financial-management/cooperative/server/policies";
+import { PolicyError } from "@/modules/financial-management/cooperative/policies/server/policies";
 
 type Access = Extract<Awaited<ReturnType<typeof requireCooperativeWorkspace>>, { ok: true }>;
 
@@ -12,8 +12,11 @@ export async function withPolicies(handler: (actor: Access) => Promise<unknown>)
     try {
       response = Response.json(await handler(access));
     } catch (error) {
-      response = error instanceof PolicyError
-        ? Response.json({ message: error.message, field: error.field, code: error.code }, { status: error.status })
+      const shaped = error as { status?: unknown; message?: unknown; code?: unknown; field?: unknown };
+      const clientError = error instanceof PolicyError
+        || (typeof shaped?.status === "number" && shaped.status >= 400 && shaped.status < 500 && typeof shaped.message === "string");
+      response = clientError
+        ? Response.json({ message: String(shaped.message), field: typeof shaped.field === "string" ? shaped.field : undefined, code: typeof shaped.code === "string" ? shaped.code : undefined }, { status: shaped.status as number })
         : Response.json({ message: "Policies are temporarily unavailable. Please try again." }, { status: 503 });
     }
   }
