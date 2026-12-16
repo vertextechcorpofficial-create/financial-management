@@ -292,7 +292,7 @@ export function SCEHistoricalTrendTab() {
                 </td>
                 {trend.map((t: SCETrendPoint) => (
                   <td key={t.periodKey} className="py-2.5 px-3 text-right whitespace-nowrap">
-                    {formatCurrency(t.issuance)}
+                    {formatCurrency(t.shareIssuance)}
                   </td>
                 ))}
               </tr>
@@ -312,7 +312,7 @@ export function SCEHistoricalTrendTab() {
                 </td>
                 {trend.map((t: SCETrendPoint) => (
                   <td key={t.periodKey} className="py-2.5 px-3 text-right whitespace-nowrap">
-                    {formatCurrency(t.treasury ? -t.treasury : 0)}
+                    {formatCurrency(t.treasuryNet ? -t.treasuryNet : 0)}
                   </td>
                 ))}
               </tr>
@@ -335,9 +335,9 @@ export function SCEHistoricalTrendTab() {
                     t.beginningEquity +
                     t.profit +
                     t.oci +
-                    t.issuance +
+                    t.shareIssuance +
                     t.dividends -
-                    t.treasury;
+                    t.treasuryNet;
                   const isBalanced = Math.abs(expectedEnd - t.endingEquity) < 0.01;
                   return (
                     <td key={t.periodKey} className="py-2.5 px-3 text-right font-sans whitespace-nowrap">
