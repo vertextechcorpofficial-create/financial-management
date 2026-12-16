@@ -113,6 +113,7 @@ export function aggregateLiveSCEData(
     net_income: initComponentAmounts(),
     oci_revaluation: initComponentAmounts(),
     share_issuance: initComponentAmounts(),
+    dffs_received: initComponentAmounts(),
     dividends_cash: initComponentAmounts(),
     appropriation_transfer: initComponentAmounts(),
     treasury_acquisition: initComponentAmounts(),
@@ -199,6 +200,7 @@ export function aggregateLiveSCEData(
     net_income: initComponentAmounts(),
     oci_revaluation: initComponentAmounts(),
     share_issuance: initComponentAmounts(),
+    dffs_received: initComponentAmounts(),
     dividends_cash: initComponentAmounts(),
     appropriation_transfer: initComponentAmounts(),
     treasury_acquisition: initComponentAmounts(),
@@ -389,6 +391,17 @@ export function aggregateLiveSCEData(
       ),
     },
     {
+      id: "row-dffs",
+      label: "Deposits for future stock subscriptions received",
+      tag: "dffs_received",
+      indent: 1,
+      amounts: movementRowsMap.dffs_received,
+      comparisonAmounts: makeCompAmounts(
+        movementRowsMap.dffs_received.totalEquity,
+        compMovementRowsMap.dffs_received.totalEquity
+      ),
+    },
+    {
       id: "row-div",
       label: "Dividends declared",
       tag: "dividends_cash",
@@ -473,15 +486,34 @@ export function aggregateLiveSCEData(
   ];
 
   // Build Account Breakdown strictly from live data
+  // Close prior-period Current Net Income (GL 3900) into Retained Earnings - Unappropriated (GL 3210)
+  // so GL 3900 starts the new period at ₱0.00.
+  const priorNetIncomeCarryover = priorAccountMovements["3900"]?.net || 0;
+  const compPriorNetIncomeCarryover = compPriorMovements["3900"]?.net || 0;
+
   const accounts: SCEAccountBreakdownItem[] = EQUITY_GL_ACCOUNTS.map((acc) => {
     const mov = accountMovements[acc.glCode]?.net || 0;
-    const beg = isSegment ? 0 : (priorAccountMovements[acc.glCode]?.net || 0);
+    let rawBeg = priorAccountMovements[acc.glCode]?.net || 0;
+    if (acc.glCode === "3900") {
+      rawBeg = 0;
+    } else if (acc.glCode === "3210") {
+      rawBeg += priorNetIncomeCarryover;
+    }
+    const beg = isSegment ? 0 : rawBeg;
     const end = beg + mov;
 
     // Comparison ending balance
-    const compBeg = isSegment ? 0 : (compPriorMovements[acc.glCode]?.net || 0);
+    let rawCompBeg = compPriorMovements[acc.glCode]?.net || 0;
+    if (acc.glCode === "3900") {
+      rawCompBeg = 0;
+    } else if (acc.glCode === "3210") {
+      rawCompBeg += compPriorNetIncomeCarryover;
+    }
+    const compBeg = isSegment ? 0 : rawCompBeg;
     const compMov = compAccountMovements[acc.glCode]?.net || 0;
     const compEnd = compBeg + compMov;
+
+    const movementPercent = Math.abs(beg) < 0.005 ? null : (mov / Math.abs(beg)) * 100;
 
     return {
       coaId: acc.coaId,
@@ -492,7 +524,7 @@ export function aggregateLiveSCEData(
       beginningBalance: beg,
       netMovement: mov,
       endingBalance: end,
-      movementPercent: beg !== 0 ? (mov / beg) * 100 : 0,
+      movementPercent,
       comparisonBalance: hasComparison ? compEnd : undefined,
       comparisonChange: hasComparison ? end - compEnd : undefined,
     };
@@ -543,6 +575,10 @@ export function aggregateLiveSCEData(
     let mTreasury = 0;
 
     for (const acc of EQUITY_GL_ACCOUNTS) {
+      if (acc.componentKey === "pendingSecDeposits") {
+        // Excluded from Total Equity until SEC approval
+        continue;
+      }
       const pNet = mPriorMov[acc.glCode]?.net || 0;
       const cNet = mPeriodMov[acc.glCode]?.net || 0;
 
@@ -595,6 +631,9 @@ export function aggregateLiveSCEData(
       let cEnd = 0;
       let cProf = 0;
       for (const acc of EQUITY_GL_ACCOUNTS) {
+        if (acc.componentKey === "pendingSecDeposits") {
+          continue;
+        }
         const pNet = cPriorMov[acc.glCode]?.net || 0;
         const cNet = cPeriodMov[acc.glCode]?.net || 0;
         if (acc.componentKey === "treasuryShares") {

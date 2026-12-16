@@ -3,7 +3,8 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import imageCompression from "browser-image-compression";
 import Image from "next/image";
-import React, { useEffect, useState, useMemo, useCallback } from "react";
+import { useSearchParams } from "next/navigation";
+import React, { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import { useForm, type Resolver } from "react-hook-form";
 import { toast } from "sonner";
 import { format } from "date-fns";
@@ -124,6 +125,8 @@ export default function AddAssetModal({
   onSuccess,
   onLocalAppend,
 }: AddAssetModalProps) {
+  const searchParams = useSearchParams();
+  const hasAppliedQueryPrefillRef = useRef(false);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [lookupsLoading, setLookupsLoading] = useState(false);
@@ -173,6 +176,25 @@ export default function AddAssetModal({
     },
     [resetModalState]
   );
+
+  // Auto-open & pre-populate when navigated from Asset Count (Register asset / Register new asset)
+  useEffect(() => {
+    if (hasAppliedQueryPrefillRef.current) return;
+    const shouldCreate = searchParams.get("create");
+    const rfidParam = searchParams.get("rfid")?.trim() || "";
+    const descParam = searchParams.get("description")?.trim() || "";
+    const serialParam = searchParams.get("serial")?.trim() || "";
+
+    if (shouldCreate === "1" || rfidParam || descParam || serialParam) {
+      hasAppliedQueryPrefillRef.current = true;
+      const initial = getInitialFormValues();
+      if (rfidParam) initial.rfid_code = rfidParam;
+      if (descParam) initial.item_name = descParam;
+      if (serialParam) initial.serial = serialParam;
+      form.reset(initial);
+      setOpen(true);
+    }
+  }, [searchParams, form]);
 
   const watchValues = form.watch();
   const cost = Number(watchValues.cost_per_item || 0);
@@ -270,7 +292,12 @@ export default function AddAssetModal({
     return [
       ...base,
       ...users
-        .filter((u) => Number(u.department_id) === selectedDepartmentId)
+        .filter(
+          (u) =>
+            Number(u.department_id) === selectedDepartmentId &&
+            u.clearance_status !== "In clearance" &&
+            u.clearance_status !== "Cleared"
+        )
         .map((u) => ({
           label: `${u.user_fname} ${u.user_lname}`.trim(),
           value: String(u.user_id),

@@ -1,5 +1,6 @@
 "use client";
 
+import { format } from "date-fns";
 import { Table } from "@tanstack/react-table";
 import { Search, X } from "lucide-react";
 import React from "react";
@@ -168,7 +169,7 @@ export function DataTableToolbar<TData>({
       </div>
 
       <div className="text-right text-xs text-muted-foreground whitespace-nowrap font-mono self-end sm:self-center">
-        {totalCount} assets · values as of {new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
+        {totalCount} assets · values as of {format(new Date(), "yyyy-MM-dd")}
       </div>
     </div>
   );

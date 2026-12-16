@@ -50,11 +50,19 @@ export function SCEAccountBreakdownTable() {
     }
   };
 
-  const totalBeg = accounts.reduce((acc: number, a: SCEAccountBreakdownItem) => acc + a.beginningBalance, 0);
-  const totalMov = accounts.reduce((acc: number, a: SCEAccountBreakdownItem) => acc + a.netMovement, 0);
-  const totalEnd = accounts.reduce((acc: number, a: SCEAccountBreakdownItem) => acc + a.endingBalance, 0);
-  const totalCompEnd = accounts.reduce((acc: number, a: SCEAccountBreakdownItem) => acc + (a.comparisonBalance ?? 0), 0);
-  const totalCompChange = accounts.reduce((acc: number, a: SCEAccountBreakdownItem) => acc + (a.comparisonChange ?? 0), 0);
+  // Exclude Deposits for Future Stock Subscriptions (pending SEC / GL 3150) from Total Equity
+  const equityAccounts = useMemo(
+    () => accounts.filter((a: SCEAccountBreakdownItem) => a.componentKey !== "pendingSecDeposits"),
+    [accounts]
+  );
+
+  const equitySign = (a: SCEAccountBreakdownItem) => (a.componentKey === "treasuryShares" ? -1 : 1);
+
+  const totalBeg = equityAccounts.reduce((acc: number, a: SCEAccountBreakdownItem) => acc + equitySign(a) * a.beginningBalance, 0);
+  const totalMov = equityAccounts.reduce((acc: number, a: SCEAccountBreakdownItem) => acc + equitySign(a) * a.netMovement, 0);
+  const totalEnd = equityAccounts.reduce((acc: number, a: SCEAccountBreakdownItem) => acc + equitySign(a) * a.endingBalance, 0);
+  const totalCompEnd = equityAccounts.reduce((acc: number, a: SCEAccountBreakdownItem) => acc + equitySign(a) * (a.comparisonBalance ?? 0), 0);
+  const totalCompChange = equityAccounts.reduce((acc: number, a: SCEAccountBreakdownItem) => acc + equitySign(a) * (a.comparisonChange ?? 0), 0);
 
   return (
     <div className="relative flex flex-col gap-3 rounded-lg border bg-card p-3 shadow-sm sm:p-4">
@@ -170,7 +178,9 @@ export function SCEAccountBreakdownTable() {
                       <div>
                         <span className="text-foreground">{formatCurrency(acc.netMovement)}</span>
                         <div className="text-[10px] text-muted-foreground">
-                          {formatPercent(acc.movementPercent)} vs beginning
+                          {acc.movementPercent === null
+                            ? "N/A vs beginning"
+                            : `${formatPercent(acc.movementPercent)} vs beginning`}
                         </div>
                       </div>
                     )}
@@ -232,7 +242,7 @@ export function SCEAccountBreakdownTable() {
           <tfoot>
             <tr className="border-t-2 font-bold bg-muted/20">
               <td className="py-3 px-3" colSpan={2}>
-                Total equity – all {accounts.length} accounts in the applied report
+                Total equity – {equityAccounts.length} equity accounts (excl. DFFS pending SEC)
               </td>
               <td className="py-3 px-3 text-right font-mono">{formatCurrency(totalBeg)}</td>
               <td className="py-3 px-3 text-right font-mono">{formatCurrency(totalMov)}</td>

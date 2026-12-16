@@ -176,8 +176,9 @@ export default function PolicyHistoryCard({
                 </DialogDescription>
               </DialogHeader>
 
-              <ScrollArea className="flex-1 px-6 py-4">
-                <div className="space-y-5">
+              <div className="min-h-0 flex-1 overflow-hidden">
+                <ScrollArea className="h-full w-full">
+                  <div className="space-y-5 px-6 py-4">
                   {selected.reason && (
                     <div className="rounded-lg bg-muted/40 border px-3.5 py-2.5">
                       <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block mb-0.5">
@@ -312,8 +313,9 @@ export default function PolicyHistoryCard({
                       )}
                     </div>
                   )}
-                </div>
-              </ScrollArea>
+                  </div>
+                </ScrollArea>
+              </div>
             </>
           )}
         </DialogContent>

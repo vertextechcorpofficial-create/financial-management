@@ -15,7 +15,7 @@ export function AssetValueChart({ asset, portfolio, month, through, onChangeMont
       <ResponsiveContainer width="100%" height="100%"><LineChart data={rows} onClick={state => { const selected = (state as { activeLabel?: string } | null)?.activeLabel; if (selected && onChangeMonth) onChangeMonth(selected); }}>
         <CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="month" ticks={yearTicks} tickFormatter={v => String(v).slice(0, 4)} />
         <YAxis width={70} tickFormatter={v => new Intl.NumberFormat("en", { notation: "compact" }).format(v)} />
-        <Tooltip labelFormatter={v => formatMonth(String(v))} formatter={v => formatMoney(Number(v), portfolio.policies.currency)} /><Legend />
+         <Tooltip labelFormatter={v => formatMonth(String(v))} formatter={v => formatMoney(Number(v), portfolio.policies.currency)} /><Legend iconType="plainline" />
         <ReferenceLine x={month} strokeDasharray="4 4" />
         <Line dataKey={building ? "book" : "market"} name={building ? "Book value" : "Market value"} stroke="hsl(var(--primary))" dot={false} isAnimationActive={false} />
         <Line dataKey={building ? "accumulated" : "cost"} name={building ? "Accumulated depreciation" : "Cost"} stroke="hsl(var(--warning))" dot={false} isAnimationActive={false} />
