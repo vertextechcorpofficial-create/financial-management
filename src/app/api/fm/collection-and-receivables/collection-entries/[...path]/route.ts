@@ -49,6 +49,7 @@ const draft = z
       .strict()
       .nullable()
       .optional(),
+    shortageCr: z.string().regex(/^CR-\d{4}-\d{5}$/).optional(),
   })
   .strict();
 const revision = z.object({ revision: id }).strict();

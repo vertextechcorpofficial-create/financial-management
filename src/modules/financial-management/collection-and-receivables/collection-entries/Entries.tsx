@@ -59,6 +59,7 @@ type Draft = {
   withholding: { amount: number; certificate?: string };
   excess?: Excess;
   shortage?: Shortage;
+  shortageCr?: string | null;
   remarks: string;
 };
 const blank: Draft = {
@@ -115,10 +116,16 @@ export default function Entries({
   collector,
   date,
   initialDraftId,
+  initialCustomerId,
+  initialInvoiceId,
+  shortageCr,
 }: {
   collector: string;
   date: string;
   initialDraftId?: string;
+  initialCustomerId?: number;
+  initialInvoiceId?: number;
+  shortageCr?: string;
 }) {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [methods, setMethods] = useState<Method[]>([]);
@@ -207,6 +214,32 @@ export default function Entries({
             .catch(() => {
               if (active) setMessage("Draft " + initialDraftId + " could not be opened.");
             });
+        } else if (active && initialCustomerId) {
+          const query = "?customerId=" + initialCustomerId;
+          Promise.all([
+            api<Item[]>("open-items" + query),
+            api<Item[]>("credits" + query),
+          ])
+            .then(([items, credits]) => {
+              if (!active) return;
+              setSources({ items, credits });
+              const item = initialInvoiceId
+                ? items.find((x) => x.kind === "invoice" && x.id === initialInvoiceId)
+                : undefined;
+              setForm({
+                ...blank,
+                customerId: initialCustomerId,
+                shortageCr: shortageCr || null,
+                items: item
+                  ? [{ kind: item.kind, id: item.id, amount: item.available + (item.penaltyOpen || 0) }]
+                  : [],
+              });
+              if (initialInvoiceId && !item)
+                setMessage("The shortage invoice is no longer open for this customer.");
+            })
+            .catch(() => {
+              if (active) setMessage("Shortage pre-selection could not be loaded.");
+            });
         }
       })
       .catch((e) => {
@@ -218,7 +251,7 @@ export default function Entries({
     return () => {
       active = false;
     };
-  }, [initialDraftId]);
+  }, [initialDraftId, initialCustomerId, initialInvoiceId, shortageCr]);
 
   useEffect(() => {
     if (!form.customerId) {

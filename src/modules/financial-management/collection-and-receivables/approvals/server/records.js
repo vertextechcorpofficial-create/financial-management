@@ -16,6 +16,7 @@ const cents = (v) => {
     ? Math.round(n)
     : null;
 };
+const parse = (x) => (typeof x === "string" ? JSON.parse(x) : x);
 const prefix = "ar_collection_";
 const ids = (field, values) => ({ [field]: { _in: values } });
 const pesos = (c) => `${Math.trunc(c / 100)}.${String(Math.abs(c % 100)).padStart(2, "0")}`;
@@ -160,11 +161,359 @@ export async function execute(request, actor, path, method, query, body) {
       const [done] = await enrich([approval]);
       return { ...done, duplicate: true };
     }
+    const now = new Date().toISOString();
+    const decisionReason = (body.reason || "").trim().slice(0, 500);
+
+    async function decideCreditDecision() {
+      const req = await single(prefix + "credit_requests", "*", {
+        id: { _eq: approval.source_request_id },
+      });
+      check(req, "Credit request unavailable.", 404);
+      if (req.status !== "Pending") {
+        const [done] = await enrich([approval]);
+        return { ...done, duplicate: true };
+      }
+      const amount = Number(req.amount_cents) || 0;
+      const accounts = await single(
+        prefix + "posting_settings",
+        "ar_coa_id,advances_coa_id,refunds_payable_coa_id,other_income_coa_id,payout_coa_id",
+        { id: "pilot" },
+      );
+      async function assertAccounts(needed) {
+        check(
+          accounts && needed.every((v) => Number.isInteger(v)),
+          "Collection Posting GL account mapping is incomplete.",
+        );
+        const found = await read("chart_of_accounts", "coa_id", ids("coa_id", [...new Set(needed)]));
+        check(found.length === new Set(needed).size, "A mapped GL account no longer exists.");
+      }
+      const undo = [];
+      async function createJournal(lines, keySuffix, description, reference) {
+        const hash = createHash("sha256")
+          .update(JSON.stringify({ reference, keySuffix, lines, date }))
+          .digest("hex");
+        const header = await write("items/adjusting_entries", {
+          je_no: null,
+          transaction_date: date,
+          description,
+          reference,
+          status: "Posted",
+          entry_origin: "MANUAL",
+          entry_kind: "ADJUSTMENT",
+          source_module: "Collection Approvals",
+          source_transaction_ref: reference,
+          source_transaction_date: date,
+          creator: actor,
+          prepared_by: actor,
+          posted_by: actor,
+          date_posted: now,
+          version: 0,
+          creation_request_key: keySuffix,
+          creation_request_hash: hash,
+        });
+        const jeId = header.id;
+        check(jeId, "Journal could not be created.");
+        const jeNo = `AJE-${String(jeId).padStart(5, "0")}`;
+        const detailIds = [];
+        try {
+          await patchOne("adjusting_entries", jeId, { je_no: jeNo });
+          for (const line of lines) {
+            const det = await write("items/adjusting_entry_details", {
+              aje_id: jeId,
+              coa_id: line.coa_id,
+              debit: pesos(line.debit),
+              credit: pesos(line.credit),
+              department_id: null,
+              line_description: line.description || null,
+            });
+            detailIds.push(det.id);
+          }
+        } catch (e) {
+          for (const did of detailIds) await deleteOne("adjusting_entry_details", did).catch(() => {});
+          await deleteOne("adjusting_entries", jeId).catch(() => {});
+          throw e;
+        }
+        undo.push(async () => {
+          for (const did of detailIds) await deleteOne("adjusting_entry_details", did);
+          await deleteOne("adjusting_entries", jeId);
+        });
+        return { id: jeId, jeNo };
+      }
+      async function sourceAvailable() {
+        if (req.source_kind === "memo") {
+          const rows = await read("customers_memo", "amount,applied_amount", { id: { _eq: req.source_id } });
+          check(rows.length === 1, "Credit memo source unavailable.");
+          return (cents(rows[0].amount) || 0) - (cents(rows[0].applied_amount || 0) || 0);
+        }
+        if (req.source_kind === "return") {
+          const rows = await read("sales_return", "total_amount", { return_id: { _eq: req.source_id } });
+          check(rows.length === 1, "Return source unavailable.");
+          const links = await read("sales_invoice_sales_return", "amount", {
+            return_no: { _eq: req.source_id },
+          });
+          return (cents(rows[0].total_amount) || 0) - links.reduce((s, x) => s + (cents(x.amount) || 0), 0);
+        }
+        return amount;
+      }
+      async function consumeSource() {
+        if (req.source_kind === "memo") {
+          const rows = await read("customers_memo", "applied_amount", { id: { _eq: req.source_id } });
+          const before = cents(rows[0].applied_amount || 0) || 0;
+          await patchOne("customers_memo", req.source_id, { applied_amount: (before + amount) / 100 });
+          undo.push(async () => patchOne("customers_memo", req.source_id, { applied_amount: before / 100 }));
+          return null;
+        }
+        if (req.source_kind === "return") {
+          let link = null;
+          try {
+            link = await write("items/sales_invoice_sales_return", {
+              return_no: req.source_id,
+              invoice_no: null,
+              amount: amount / 100,
+              linked_by: actor,
+            });
+          } catch {
+            const custRows = await read("customer", "customer_code", { id: { _eq: req.customer_id } });
+            const invRows = custRows.length
+              ? await read("sales_invoice", "invoice_id", { customer_code: { _eq: custRows[0].customer_code } }, { sort: "invoice_date", limit: "1" })
+              : [];
+            link = await write("items/sales_invoice_sales_return", {
+              return_no: req.source_id,
+              invoice_no: invRows[0]?.invoice_id ?? null,
+              amount: amount / 100,
+              linked_by: actor,
+            });
+          }
+          const linkId = link.id;
+          undo.push(async () => deleteOne("sales_invoice_sales_return", linkId));
+          return linkId;
+        }
+        return null;
+      }
+      async function unconsumeSource() {
+        if (req.source_kind === "memo") {
+          const rows = await read("customers_memo", "applied_amount", { id: { _eq: req.source_id } });
+          const before = cents(rows[0].applied_amount || 0) || 0;
+          await patchOne("customers_memo", req.source_id, { applied_amount: (before - amount) / 100 });
+          undo.push(async () => patchOne("customers_memo", req.source_id, { applied_amount: before / 100 }));
+        } else if (req.source_kind === "return" && req.reserved_link_id) {
+          await deleteOne("sales_invoice_sales_return", req.reserved_link_id);
+        }
+      }
+      async function addCreditHistory(action, snapshot) {
+        if (!req.receipt_id) return;
+        await write("items/" + prefix + "receipt_history", {
+          id: randomUUID(),
+          receipt_id: req.receipt_id,
+          cr_no: req.cr_no,
+          actor_id: actor,
+          action,
+          created_at: now,
+          snapshot: JSON.stringify(snapshot),
+        });
+      }
+
+      const reference = req.cr_no || req.id;
+      let step = "validate credit decision";
+      let decisionJe = null;
+      let linkId = null;
+      try {
+        if (approval.kind === "refund" && decision === "approve") {
+          const payoutMethod = (body.payoutMethod || "").trim();
+          const payoutReference = (body.payoutReference || "").trim();
+          check(payoutMethod && payoutReference, "Payout method and reference are required to release a refund.");
+          check((await periodClosed()) === false, `Posting period ${date.slice(0, 7)} is closed.`);
+          await assertAccounts([accounts.refunds_payable_coa_id, accounts.payout_coa_id]);
+          step = "release refund journal";
+          decisionJe = await createJournal(
+            [
+              { coa_id: accounts.refunds_payable_coa_id, debit: amount, credit: 0, description: `Refund release ${req.id}` },
+              { coa_id: accounts.payout_coa_id, debit: 0, credit: amount, description: payoutMethod },
+            ],
+            `RC-RELEASE:${req.id}`,
+            `Refund ${req.id} released – ${payoutMethod}${payoutReference ? " " + payoutReference : ""}`,
+            reference,
+          );
+          step = "record decision";
+          await patchOne(prefix + "credit_requests", req.id, {
+            status: "Released",
+            payout_method: payoutMethod,
+            payout_reference: payoutReference,
+            release_je_id: decisionJe.id,
+            release_je_no: decisionJe.jeNo,
+            decided_by: actor,
+            decided_at: now,
+            decision_reason: decisionReason || null,
+          });
+          await patchOne(prefix + "approvals", approval.id, {
+            status: "Approved",
+            decided_by: actor,
+            decided_at: now,
+            decision_reason: decisionReason || null,
+            je_id: decisionJe.id,
+            je_no: decisionJe.jeNo,
+          });
+          step = "record history";
+          await addCreditHistory("REFUND_RELEASED", { requestId: req.id, je: decisionJe.jeNo, payoutMethod, payoutReference });
+        } else if (approval.kind === "refund" && decision === "decline") {
+          check((await periodClosed()) === false, `Posting period ${date.slice(0, 7)} is closed.`);
+          await assertAccounts([accounts.refunds_payable_coa_id, accounts.advances_coa_id]);
+          step = "reverse refund reservation";
+          decisionJe = await createJournal(
+            [
+              { coa_id: accounts.refunds_payable_coa_id, debit: amount, credit: 0, description: `Refund declined ${req.id}` },
+              { coa_id: accounts.advances_coa_id, debit: 0, credit: amount, description: "Returned to customer credit" },
+            ],
+            `RC-DECLINE:${req.id}`,
+            `Refund ${req.id} declined – returned to customer credit`,
+            reference,
+          );
+          if (req.source_kind === "excess_receipt") {
+            step = "materialize retained credit";
+            const memo = await write("items/customers_memo", {
+              customer_id: req.customer_id,
+              type: 1,
+              status: "APPROVED",
+              salesman_id: FEE_SALESMAN_ID,
+              supplier_id: FEE_SUPPLIER_ID,
+              chart_of_account: accounts.advances_coa_id,
+              reason: `Retained overpayment on ${req.cr_no}`,
+              memo_number: `CM-${req.cr_no}`,
+              amount: amount / 100,
+              applied_amount: 0,
+              deleted_at: null,
+            });
+            const mid = memo.id;
+            undo.push(async () => deleteOne("customers_memo", mid));
+            const policyRows = await read(prefix + "customer_policies", "id,pilot_sources", {
+              company_id: company,
+              customer_id: { _eq: req.customer_id },
+            });
+            check(policyRows.length === 1, "Customer policy unavailable for retained credit.");
+            const policyBefore = parse(policyRows[0].pilot_sources);
+            if (!(policyBefore?.memos || []).includes(mid)) {
+              await patchOne(prefix + "customer_policies", policyRows[0].id, {
+                pilot_sources: { ...policyBefore, memos: [...(policyBefore?.memos || []), mid] },
+              });
+              undo.push(async () =>
+                patchOne(prefix + "customer_policies", policyRows[0].id, { pilot_sources: policyBefore }),
+              );
+            }
+          } else {
+            step = "restore reserved credit";
+            await unconsumeSource();
+          }
+          step = "record decision";
+          await patchOne(prefix + "credit_requests", req.id, {
+            status: "Declined",
+            release_je_id: decisionJe.id,
+            release_je_no: decisionJe.jeNo,
+            decided_by: actor,
+            decided_at: now,
+            decision_reason: decisionReason || null,
+          });
+          await patchOne(prefix + "approvals", approval.id, {
+            status: "Declined",
+            decided_by: actor,
+            decided_at: now,
+            decision_reason: decisionReason || null,
+            je_id: decisionJe.id,
+            je_no: decisionJe.jeNo,
+          });
+          step = "record history";
+          await addCreditHistory("REFUND_DECLINED", { requestId: req.id, je: decisionJe.jeNo });
+        } else if (approval.kind === "income" && decision === "approve") {
+          check((await periodClosed()) === false, `Posting period ${date.slice(0, 7)} is closed.`);
+          await assertAccounts([accounts.advances_coa_id, accounts.other_income_coa_id]);
+          step = "recheck credit availability";
+          const availableNow = await sourceAvailable();
+          check(
+            availableNow >= amount,
+            "The customer credit has since been used; not enough balance left.",
+          );
+          step = "recognize income journal";
+          decisionJe = await createJournal(
+            [
+              { coa_id: accounts.advances_coa_id, debit: amount, credit: 0, description: `Credit recognized as other income ${req.id}` },
+              { coa_id: accounts.other_income_coa_id, debit: 0, credit: amount, description: req.reason || "" },
+            ],
+            `RC-INCOME:${req.id}`,
+            `${req.id} – customer credit recognized as other income (${req.reason || ""})`,
+            reference,
+          );
+          step = "consume credit source";
+          linkId = await consumeSource();
+          step = "record decision";
+          await patchOne(prefix + "credit_requests", req.id, {
+            status: "Recognized",
+            release_je_id: decisionJe.id,
+            release_je_no: decisionJe.jeNo,
+            reserved_link_id: linkId,
+            decided_by: actor,
+            decided_at: now,
+            decision_reason: decisionReason || null,
+          });
+          await patchOne(prefix + "approvals", approval.id, {
+            status: "Approved",
+            decided_by: actor,
+            decided_at: now,
+            decision_reason: decisionReason || null,
+            je_id: decisionJe.id,
+            je_no: decisionJe.jeNo,
+          });
+          step = "record history";
+          await addCreditHistory("INCOME_RECOGNIZED", { requestId: req.id, je: decisionJe.jeNo });
+        } else {
+          // income decline: no journal, no reservation to restore
+          step = "record decision";
+          await patchOne(prefix + "credit_requests", req.id, {
+            status: "Declined",
+            decided_by: actor,
+            decided_at: now,
+            decision_reason: decisionReason || null,
+          });
+          await patchOne(prefix + "approvals", approval.id, {
+            status: "Declined",
+            decided_by: actor,
+            decided_at: now,
+            decision_reason: decisionReason || null,
+          });
+          step = "record history";
+          await addCreditHistory("INCOME_DECLINED", { requestId: req.id });
+        }
+      } catch (e) {
+        const stepMsg = e instanceof Error ? e.message : "Decision failed.";
+        const errors = [];
+        for (const fn of undo.slice().reverse()) {
+          try {
+            await fn();
+          } catch (err) {
+            errors.push(err instanceof Error ? err.message : "compensation failed");
+          }
+        }
+        check(
+          false,
+          `Decision failed during "${step}" and was rolled back. ${stepMsg}` +
+            (errors.length ? ` Compensation incomplete: ${errors.join("; ")}` : ""),
+        );
+      }
+      const [done] = await enrich([
+        {
+          ...approval,
+          status: decision === "approve" ? "Approved" : "Declined",
+          decided_by: actor,
+          decided_at: now,
+          decision_reason: decisionReason,
+          je_no: decisionJe?.jeNo || null,
+        },
+      ]);
+      return { ...done, duplicate: false };
+    }
+
+    if (["refund", "income"].includes(approval.kind)) return decideCreditDecision();
     check(["void", "dishonor"].includes(approval.kind), "This request type cannot be decided yet.");
     const receipt = await single(prefix + "receipts", "*", { id: { _eq: approval.receipt_id } });
     check(receipt, "Receipt unavailable.", 404);
-    const now = new Date().toISOString();
-    const decisionReason = (body.reason || "").trim().slice(0, 500);
 
     async function addHistory(action, snapshot) {
       await write("items/" + prefix + "receipt_history", {
@@ -231,6 +580,13 @@ export async function execute(request, actor, path, method, query, body) {
       kind: { _in: ["refund", "income"] },
     });
     check(blockers.length === 0, "A refund or income request is pending for this receipt.");
+    const settlements = await read(prefix + "shortage_settlements", "id", {
+      receipt_id: { _eq: receipt.id },
+    });
+    check(
+      settlements.length === 0,
+      "Shortage settlements exist for this receipt; resolve them before voiding.",
+    );
 
     const undo = [];
     let step = "create reversal journal";
