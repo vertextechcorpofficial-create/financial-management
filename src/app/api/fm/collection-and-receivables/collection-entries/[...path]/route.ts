@@ -69,7 +69,7 @@ async function handle(
   const read = method === "GET";
   const valid = read
     ? isDraft ||
-      /^(context|customers(\/[1-9]\d{0,9})?|open-items|credits(\/search)?|payment-methods|withholding-rates|drafts)$/.test(
+      /^(context|customers(\/[1-9]\d{0,9})?|open-items|credits(\/search)?|pending-memos|payment-methods|withholding-rates|drafts)$/.test(
         path,
       )
     : method === "POST"
@@ -89,7 +89,7 @@ async function handle(
             draftId: z.string().regex(reference).optional(),
           })
           .strict()
-      : path === "credits"
+      : path === "credits" || path === "pending-memos"
         ? z.object({ customerId }).strict()
         : path === "credits/search"
           ? z.object({ q: queryText.min(2) }).strict()

@@ -4,6 +4,8 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { toast } from "sonner";
+import { CheckCircle2, Clock, DollarSign } from "lucide-react";
 
 type Settlement = {
   id: string;
@@ -73,7 +75,7 @@ export default function ShortPayments({
 }) {
   const [rows, setRows] = useState<Segment[]>([]);
   const [busy, setBusy] = useState(true);
-  const [message, setMessage] = useState("");
+
   const [q, setQ] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [reasonFilter, setReasonFilter] = useState("");
@@ -92,7 +94,7 @@ export default function ShortPayments({
 
   useEffect(() => {
     load()
-      .catch((e) => setMessage(e instanceof Error ? e.message : "Unable to load short payments."))
+      .catch((e) => toast.error(e instanceof Error ? e.message : "Unable to load short payments."))
       .finally(() => setBusy(false));
   }, []);
 
@@ -139,7 +141,6 @@ export default function ShortPayments({
   async function confirmAbsorb() {
     if (!absorbing || !absorbValid) return;
     setBusy(true);
-    setMessage("");
     try {
       const result = await api<{ jeNo: string; outstandingCents: number; status: string }>("absorb", "POST", {
         crNo: absorbing.crNo,
@@ -148,7 +149,7 @@ export default function ShortPayments({
         reason: absorbReason,
         remarks: absorbRemarks.trim() || undefined,
       });
-      setMessage(
+      toast.success(
         `${money(absorbCents)} absorbed · JE ${result.jeNo} · outstanding now ${money(result.outstandingCents)} (${result.status})`,
       );
       setAbsorbing(null);
@@ -157,7 +158,7 @@ export default function ShortPayments({
       setAbsorbRemarks("");
       await load();
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : "Absorption failed.");
+      toast.error(e instanceof Error ? e.message : "Absorption failed.");
     } finally {
       setBusy(false);
     }
@@ -166,30 +167,34 @@ export default function ShortPayments({
   const keyOf = (r: Segment) => `${r.crNo}:${r.invoiceId}`;
 
   return (
-    <main className="mx-auto max-w-6xl space-y-5 p-5 text-sm">
-      <header>
-        <h1 className="text-2xl font-semibold">Short Payments</h1>
-        <p className="text-muted-foreground">
-          {collector} · {date} · Open shortages left on posted receipts. Shortages absorbed at posting do
-          not appear here.
-        </p>
-      </header>
-      <p role="status" className="font-medium">
-        {message}
+    <main className="w-full space-y-5 p-5 text-sm">
+      <p className="text-sm text-muted-foreground">
+        {collector} · {date} · Open shortages left on posted receipts. Shortages absorbed at posting do
+        not appear here.
       </p>
 
+
       <section className="grid gap-3 sm:grid-cols-3">
-        <div className="rounded-xl border bg-card p-4">
+        <div className="relative rounded-xl border bg-card p-4">
+          <div className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-lg bg-sky-100 text-sky-700">
+            <Clock className="size-5" />
+          </div>
           <p className="text-muted-foreground">Open shortages</p>
           <p className="text-xl font-semibold">{money(totalOutstanding)}</p>
           <p className="text-xs text-muted-foreground">{openRows.length} invoice(s) still short</p>
         </div>
-        <div className="rounded-xl border bg-card p-4">
+        <div className="relative rounded-xl border bg-card p-4">
+          <div className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700">
+            <CheckCircle2 className="size-5" />
+          </div>
           <p className="text-muted-foreground">Collected later</p>
           <p className="text-xl font-semibold">{money(totalCollected)}</p>
           <p className="text-xs text-muted-foreground">Shortages paid by the customer afterwards</p>
         </div>
-        <div className="rounded-xl border bg-card p-4">
+        <div className="relative rounded-xl border bg-card p-4">
+          <div className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-lg bg-amber-100 text-amber-700">
+            <DollarSign className="size-5" />
+          </div>
           <p className="text-muted-foreground">Absorbed</p>
           <p className="text-xl font-semibold">{money(totalAbsorbed)}</p>
           <p className="text-xs text-muted-foreground">Posted to bank charges &amp; short payments absorbed</p>
@@ -269,11 +274,17 @@ export default function ShortPayments({
 
       <section className="space-y-3 rounded-xl border bg-card p-5">
         <h2 className="font-semibold">Shortages ({filtered.length})</h2>
-        {busy && !rows.length && <p className="text-muted-foreground">Loading…</p>}
+        {busy && !rows.length && (
+          <div className="space-y-2" aria-label="Loading short payments">
+            <div className="h-16 animate-pulse rounded bg-muted" />
+            <div className="h-16 animate-pulse rounded bg-muted" />
+            <div className="h-16 animate-pulse rounded bg-muted" />
+          </div>
+        )}
         {!busy && !filtered.length && <p className="text-muted-foreground">No short payments match.</p>}
         <div className="overflow-x-auto">
-          <table className="w-full text-left">
-            <thead>
+          <table className="w-full text-left tabular-nums">
+            <thead className="sticky top-0 z-10 bg-card">
               <tr className="border-b text-muted-foreground">
                 <th className="py-2 pr-3">Receipt / customer</th>
                 <th className="py-2 pr-3">Invoice</th>
@@ -289,7 +300,12 @@ export default function ShortPayments({
                 <Fragment key={keyOf(r)}>
                   <tr className="border-b align-top">
                     <td className="py-2 pr-3">
-                      <span className="font-medium">{r.crNo}</span>{" "}
+                      <Link
+                          className="font-medium underline"
+                          href={`/fm/collection-and-receivables/receipt-register?cr=${r.crNo}`}
+                        >
+                          {r.crNo}
+                        </Link>{" "}
                       <span className="text-muted-foreground">{r.date}</span>
                       <span className="block">
                         {r.customerCode} · {r.customerName}
@@ -313,7 +329,17 @@ export default function ShortPayments({
                     </td>
                     <td className="py-2 pr-3 text-right">
                       <strong>{money(r.outstandingCents)}</strong>
-                      <span className="block text-xs">{r.status}</span>
+                      <span
+                        className={`mt-1 inline-block rounded px-2 py-0.5 text-xs ${
+                          r.status === "Open"
+                            ? "bg-sky-100 text-sky-800"
+                            : r.status === "Partly settled"
+                              ? "bg-amber-100 text-amber-800"
+                              : "bg-emerald-100 text-emerald-800"
+                        }`}
+                      >
+                        {r.status}
+                      </span>
                       {r.outstandingCents > 0 ? (
                         <span className="block text-xs text-muted-foreground">
                           {r.ageDays} day{r.ageDays === 1 ? "" : "s"} old
