@@ -48,8 +48,13 @@ export function classifyJournalLine(input: ClassifierInput): SCEMovementTag {
     return "dividends_stock";
   }
 
-  // 6. Share Capital Activity (GL 3010, 3020, 3110, 3120, 3150 Pending SEC)
-  if (glCode === "3010" || glCode === "3020" || glCode === "3110" || glCode === "3120" || glCode === "3150") {
+  // 6. Deposits for Future Stock Subscriptions (GL 3150 Pending SEC)
+  if (glCode === "3150") {
+    return "dffs_received";
+  }
+
+  // 7. Share Capital Activity (GL 3010, 3020, 3110, 3120)
+  if (glCode === "3010" || glCode === "3020" || glCode === "3110" || glCode === "3120") {
     return "share_issuance";
   }
 

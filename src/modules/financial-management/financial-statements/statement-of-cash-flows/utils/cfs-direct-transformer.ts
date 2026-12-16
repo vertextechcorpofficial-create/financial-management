@@ -3,6 +3,7 @@ import {
   CFSEntity,
   CFSSummaryResponse,
   CFSStatementLine,
+  CFSFinancingLiabilitiesResponse,
 } from "../types";
 
 /**
@@ -144,6 +145,7 @@ export function transformSummaryToDirectCFSData(
   currentSummary: CFSSummaryResponse,
   comparisonSummary: CFSSummaryResponse | null,
   entity: CFSEntity,
+  financingLiabilitiesData?: CFSFinancingLiabilitiesResponse | null,
 ): CFSData {
   const operatingAct = currentSummary.activities.find((a) => a.code === "OPERATING") || {
     inflow: 0,
@@ -465,8 +467,8 @@ export function transformSummaryToDirectCFSData(
       ];
     })(),
     ratios: [],
-    financingLiabilities: [],
-    supplierFinance: [],
+    financingLiabilities: financingLiabilitiesData?.financingLiabilities ?? [],
+    supplierFinance: financingLiabilitiesData?.supplierFinance ?? [],
     unmappedAccounts: unclassifiedAct.lines.map((l, i) => ({
       accountNumber: l.glCode || `UNMAP-${i}`,
       accountTitle: l.accountTitle,

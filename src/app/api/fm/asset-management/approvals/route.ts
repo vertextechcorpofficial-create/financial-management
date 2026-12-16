@@ -5,8 +5,8 @@ import type { AssetTableData } from "@/modules/financial-management/asset-manage
 import type { ApprovalsData, ApprovalEventItem } from "@/modules/financial-management/asset-management/approvals/types";
 
 function formatPesoAmountsInText(text: string): string {
-  return text.replace(/₱(\d+(?:\.\d+)?)/g, (_m, rawNum: string) => {
-    const num = Number(rawNum);
+  return text.replace(/₱([\d,]+(?:\.\d+)?)/g, (_m, rawNum: string) => {
+    const num = Number(rawNum.replace(/,/g, ""));
     if (!Number.isFinite(num)) return `₱${rawNum}`;
     return `₱${num.toLocaleString("en-US", {
       minimumFractionDigits: 2,

@@ -172,6 +172,7 @@ export interface CFSRatioCard {
 }
 
 export interface CFSFinancingLiabilityRow {
+  liabilityType?: "BORROWINGS" | "LEASE_LIABILITIES" | "DIVIDENDS_PAYABLE" | "INTEREST_PAYABLE" | string;
   liabilityName: string;
   openingBalance: number;
   financingCashFlows: number;
@@ -184,6 +185,18 @@ export interface CFSFinancingLiabilityRow {
   otherChanges?: number;
   closingBalance: number;
   reconciles: boolean;
+}
+
+export interface CFSFinancingLiabilitiesResponse {
+  success: boolean;
+  period?: {
+    startDate: string;
+    endDate: string;
+  };
+  financingLiabilities: CFSFinancingLiabilityRow[];
+  supplierFinance: CFSSupplierFinanceItem[];
+  companyCode?: string;
+  companyName?: string;
 }
 
 export interface CFSSupplierFinanceItem {

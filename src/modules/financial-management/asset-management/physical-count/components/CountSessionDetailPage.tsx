@@ -14,6 +14,8 @@ import {
   ChevronDown,
   ChevronRight,
   Package,
+  Link2,
+  Plus,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -22,6 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SearchableSelect } from "./SearchableSelect";
+import { LinkAssetModal, type LinkAssetContext } from "./LinkAssetModal";
 import dynamic from "next/dynamic";
 import type { AssetPdfSpec } from "./PdfPreviewModal";
 
@@ -38,6 +41,8 @@ import {
   CountSession,
   CountItemResult,
   CountResultType,
+  RegisterAssetCandidate,
+  CountPoolSummary,
 } from "../types";
 
 interface CountSessionDetailPageProps {
@@ -60,17 +65,23 @@ export default function CountSessionDetailPage({
   const [session, setSession] = useState<CountSession | null>(null);
   const [items, setItems] = useState<CountItemResult[]>([]);
   const [expectedAssets, setExpectedAssets] = useState<CountItemResult[]>([]);
+  const [registerAssets, setRegisterAssets] = useState<RegisterAssetCandidate[]>([]);
+  const [poolSummary, setPoolSummary] = useState<CountPoolSummary | null>(null);
   const [recentReads, setRecentReads] = useState<
     { epc: string; matched_tag?: string; item_name?: string; is_unknown?: boolean }[]
   >([]);
 
   // Scan modes: "RFID reader" | "Manual checklist"
   const [scanMode, setScanMode] = useState<"rfid" | "manual">("rfid");
+  const [checklistPool, setChecklistPool] = useState<"untagged" | "all">("untagged");
+
+  // Link to existing asset modal
+  const [linkModalOpen, setLinkModalOpen] = useState(false);
+  const [linkModalContext, setLinkModalContext] = useState<LinkAssetContext | null>(null);
 
   // RFID inputs
   const [activeTab, setActiveTab] = useState<CountResultType>("missing");
   const [tagInput, setTagInput] = useState("");
-  const [pasteInput, setPasteInput] = useState("");
 
   // Manual checklist filter
   const [checklistSearch, setChecklistSearch] = useState("");
@@ -130,8 +141,16 @@ export default function CountSessionDetailPage({
   }, [session, items]);
 
   const tagInputRef = useRef<HTMLInputElement | null>(null);
+  const scanQueueRef = useRef<string[]>([]);
+  const isProcessingQueueRef = useRef(false);
   const hasInitializedModeRef = useRef(false);
   const [isRecordingRead, setIsRecordingRead] = useState(false);
+
+  const focusTagInput = useCallback(() => {
+    requestAnimationFrame(() => {
+      tagInputRef.current?.focus();
+    });
+  }, []);
 
   const loadSession = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -147,6 +166,8 @@ export default function CountSessionDetailPage({
       }
       setItems(res.items);
       setExpectedAssets(res.expectedAssets);
+      setRegisterAssets(res.registerAssets || []);
+      setPoolSummary(res.poolSummary || null);
       setRecentReads(res.recentReads);
       const foundIds = res.items
         .filter((i) => i.result_type === "found")
@@ -165,29 +186,54 @@ export default function CountSessionDetailPage({
     loadSession(false);
   }, [loadSession]);
 
-  // Enter-to-scan single RFID EPC
-  const handleScanSingleTag = async () => {
-    const epc = tagInput.trim();
-    if (!epc || isRecordingRead) return;
+  useEffect(() => {
+    if (!loading && scanMode === "rfid") {
+      focusTagInput();
+    }
+  }, [loading, scanMode, focusTagInput]);
+
+  const processScanQueue = useCallback(async () => {
+    if (isProcessingQueueRef.current) return;
+    isProcessingQueueRef.current = true;
     setIsRecordingRead(true);
-    setTagInput("");
+
     try {
-      const res = await recordReadApi(sessionId, { epc, source: "RFID" });
-      const firstMatch = res.matches?.[0];
-      if (firstMatch?.matched) {
-        toast.success(
-          `Matched ${firstMatch.tag}${firstMatch.itemName ? ` · ${firstMatch.itemName}` : ""}`
-        );
-      } else {
-        toast.warning(`Unknown RFID tag logged: ${epc}`);
+      while (scanQueueRef.current.length > 0) {
+        const nextEpc = scanQueueRef.current.shift();
+        if (!nextEpc) continue;
+        try {
+          const res = await recordReadApi(sessionId, { epc: nextEpc, source: "RFID" });
+          const firstMatch = res.matches?.[0];
+          if (firstMatch?.matched) {
+            toast.success(
+              `Matched ${firstMatch.tag}${firstMatch.itemName ? ` · ${firstMatch.itemName}` : ""}`
+            );
+          } else {
+            toast.warning(`Unknown RFID tag logged: ${nextEpc}`);
+          }
+        } catch (err: unknown) {
+          toast.error(err instanceof Error ? err.message : "Failed to record RFID scan");
+        }
       }
       await loadSession(true);
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to record RFID scan");
     } finally {
+      isProcessingQueueRef.current = false;
       setIsRecordingRead(false);
-      tagInputRef.current?.focus();
+      focusTagInput();
     }
+  }, [sessionId, loadSession, focusTagInput]);
+
+  // Enter-to-scan single RFID EPC (queued & non-blocking so continuous scans never drop focus)
+  const handleScanSingleTag = () => {
+    const epc = tagInput.trim();
+    if (!epc) {
+      focusTagInput();
+      return;
+    }
+    setTagInput("");
+    scanQueueRef.current.push(epc);
+    focusTagInput();
+    void processScanQueue();
   };
 
   // Simulate sweep using real RFIDs from this session's expected assets
@@ -209,31 +255,6 @@ export default function CountSessionDetailPage({
       await loadSession(true);
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to simulate sweep");
-    } finally {
-      setIsRecordingRead(false);
-    }
-  };
-
-  const handleAddPastedReads = async () => {
-    if (!pasteInput.trim() || isRecordingRead) return;
-    const lines = pasteInput
-      .split("\n")
-      .map((l) => l.trim())
-      .filter(Boolean);
-    if (lines.length === 0) return;
-
-    setIsRecordingRead(true);
-    try {
-      const res = await recordReadApi(sessionId, { epcs: lines, source: "RFID" });
-      const matchedCount = (res.matches || []).filter((m) => m.matched).length;
-      const unknownCount = lines.length - matchedCount;
-      toast.success(
-        `Processed ${lines.length} read(s): ${matchedCount} matched, ${unknownCount} unknown`
-      );
-      setPasteInput("");
-      await loadSession(true);
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to process pasted reads");
     } finally {
       setIsRecordingRead(false);
     }
@@ -372,20 +393,39 @@ export default function CountSessionDetailPage({
     }
     setIsRecordingRead(true);
     try {
-      const desc = untaggedSerial.trim()
-        ? `${untaggedDesc.trim()} (S/N: ${untaggedSerial.trim()})`
-        : untaggedDesc.trim();
-      await recordReadApi(sessionId, { source: "Manual", untagged_description: desc });
+      await recordReadApi(sessionId, {
+        source: "Manual",
+        untagged_description: untaggedDesc.trim(),
+        serial: untaggedSerial.trim() || undefined,
+      });
       setUntaggedDesc("");
       setUntaggedSerial("");
       setUntaggedOpen(false);
-      toast.success("Untagged item logged");
+      toast.success("Untagged item logged in Unknown / untagged tab");
       await loadSession(true);
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to add untagged item");
     } finally {
       setIsRecordingRead(false);
     }
+  };
+
+  const openLinkModal = (ctx: LinkAssetContext) => {
+    setLinkModalContext(ctx);
+    setLinkModalOpen(true);
+  };
+
+  const buildRegisterUrl = (params: {
+    rfid?: string;
+    description?: string;
+    serial?: string;
+  }) => {
+    const sp = new URLSearchParams();
+    sp.set("create", "1");
+    if (params.rfid?.trim()) sp.set("rfid", params.rfid.trim());
+    if (params.description?.trim()) sp.set("description", params.description.trim());
+    if (params.serial?.trim()) sp.set("serial", params.serial.trim());
+    return `/fm/asset-management/registration?${sp.toString()}`;
   };
 
   // Complete Count -> writes asset_count_results & marks session completed in Directus
@@ -400,8 +440,17 @@ export default function CountSessionDetailPage({
     }
   };
 
-  // Tab counts
-  const missingItems = items.filter((i) => i.result_type === "missing");
+  // Separated expected pools: Tagged (RFID) vs Untagged (Manual checklist)
+  const taggedExpected = expectedAssets.filter((a) => a.has_rfid ?? Boolean(a.rfid_code?.trim()));
+  const untaggedExpected = expectedAssets.filter((a) => !(a.has_rfid ?? Boolean(a.rfid_code?.trim())));
+  const allMissingItems = items.filter((i) => i.result_type === "missing");
+  const missingTaggedItems = allMissingItems.filter((i) => i.has_rfid ?? Boolean(i.rfid_code?.trim()));
+  const missingUntaggedItems = allMissingItems.filter((i) => !(i.has_rfid ?? Boolean(i.rfid_code?.trim())));
+  // In RFID reader mode, untagged assets are verified via Manual checklist — never falsely flagged as RFID-missing
+  const missingItems =
+    scanMode === "rfid" && taggedExpected.length > 0
+      ? missingTaggedItems
+      : allMissingItems;
   const foundItems = items.filter((i) => i.result_type === "found");
   const misplacedItems = items.filter((i) => i.result_type === "misplaced");
   const unknownItems = items.filter((i) => i.result_type === "unknown");
@@ -576,15 +625,51 @@ export default function CountSessionDetailPage({
 
         {scanMode === "rfid" ? (
           /* RFID Reader View matching Image 3 & 4 */
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="space-y-4">
+            {/* Separated pool summary bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="font-medium text-foreground">
+                  RFID Pool:{" "}
+                  <span className="font-mono font-bold text-primary">
+                    {poolSummary?.taggedFound ??
+                      taggedExpected.filter((a) => a.result_type === "found").length}
+                    /{poolSummary?.taggedExpected ?? taggedExpected.length}
+                  </span>{" "}
+                  tagged asset(s) scanned
+                </span>
+                {untaggedExpected.length > 0 ? (
+                  <span className="text-muted-foreground">
+                    · {untaggedExpected.length} untagged asset(s) excluded from RFID sweep (verify in Manual checklist)
+                  </span>
+                ) : null}
+              </div>
+              {missingUntaggedItems.length > 0 ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setChecklistPool("untagged");
+                    setScanMode("manual");
+                  }}
+                  className="h-7 cursor-pointer text-[11px]"
+                >
+                  Verify {missingUntaggedItems.length} untagged in Manual checklist
+                </Button>
+              ) : null}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="space-y-3">
               <p className="text-xs text-muted-foreground">
-                Click in the box and pull the reader trigger — a USB/Bluetooth reader types each EPC followed by Enter. Or paste a reader export (one EPC per line).
+                Click in the box and pull the reader trigger — a USB/Bluetooth reader types each EPC followed by Enter.
               </p>
 
               <div className="flex gap-2">
                 <Input
                   ref={tagInputRef}
+                  autoFocus
                   placeholder="Waiting for tag... (press Enter to scan)"
                   value={tagInput}
                   onChange={(e) => setTagInput(e.target.value)}
@@ -594,7 +679,6 @@ export default function CountSessionDetailPage({
                       handleScanSingleTag();
                     }
                   }}
-                  disabled={isRecordingRead}
                   className="h-10 text-xs font-mono"
                 />
                 <Button
@@ -608,36 +692,16 @@ export default function CountSessionDetailPage({
                 </Button>
               </div>
 
-              <textarea
-                rows={3}
-                placeholder="...or paste EPCs here"
-                value={pasteInput}
-                onChange={(e) => setPasteInput(e.target.value)}
-                disabled={isRecordingRead}
-                className="w-full text-xs font-mono p-3 rounded-lg border bg-background"
-              />
-
               <div className="flex items-center justify-between">
-                <div className="flex gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={handleAddPastedReads}
-                    disabled={isRecordingRead || !pasteInput.trim()}
-                    className="h-8 text-xs px-3"
-                  >
-                    Add pasted reads
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={handleClearAllReads}
-                    disabled={isRecordingRead || recentReads.length === 0}
-                    className="h-8 text-xs text-rose-600 hover:text-rose-700"
-                  >
-                    Clear all reads
-                  </Button>
-                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={handleClearAllReads}
+                  disabled={isRecordingRead || recentReads.length === 0}
+                  className="h-8 px-2 text-xs text-rose-600 hover:text-rose-700"
+                >
+                  Clear all reads
+                </Button>
                 <span className="text-[11px] text-muted-foreground font-mono">
                   {recentReads.length} reads · {new Set(recentReads.map((r) => r.epc)).size} unique
                 </span>
@@ -670,12 +734,39 @@ export default function CountSessionDetailPage({
               </div>
             </div>
           </div>
+          </div>
         ) : (
           /* Manual Checklist View matching Image 9 & 10 */
           <div className="space-y-4">
-            <p className="text-xs text-muted-foreground">
-              For when the reader is down. See each item physically, confirm against the serial number or barcode (not just the name), then tick it. Every tick records who verified it and when.
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-muted-foreground">
+                Verify untagged assets (no RFID) or manually confirm items when the reader is down. Confirm against serial number or barcode before ticking.
+              </p>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setChecklistPool("untagged")}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    checklistPool === "untagged"
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-background text-muted-foreground hover:bg-accent"
+                  }`}
+                >
+                  Untagged ({untaggedExpected.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChecklistPool("all")}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    checklistPool === "all"
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-background text-muted-foreground hover:bg-accent"
+                  }`}
+                >
+                  All expected ({expectedAssets.length})
+                </button>
+              </div>
+            </div>
 
             <div className="flex items-center justify-between gap-4">
               <div className="relative flex-1">
@@ -687,15 +778,24 @@ export default function CountSessionDetailPage({
                   className="pl-9 h-9 text-xs"
                 />
               </div>
-              <span className="text-xs font-mono text-muted-foreground shrink-0">
-                {checkedIds.length} of {expectedAssets.length} verified ·{" "}
-                {expectedAssets.length - checkedIds.length} to go
-              </span>
+              {(() => {
+                const poolList =
+                  checklistPool === "untagged" ? untaggedExpected : expectedAssets;
+                const poolChecked = poolList.filter((a) =>
+                  checkedIds.includes(String(a.id))
+                ).length;
+                return (
+                  <span className="text-xs font-mono text-muted-foreground shrink-0">
+                    {poolChecked} of {poolList.length} verified ·{" "}
+                    {Math.max(0, poolList.length - poolChecked)} to go
+                  </span>
+                );
+              })()}
             </div>
 
             {/* Checklist Table */}
             <div className="max-h-[300px] overflow-y-auto border rounded-xl divide-y">
-              {expectedAssets
+              {(checklistPool === "untagged" ? untaggedExpected : expectedAssets)
                 .filter((a) => {
                   if (!checklistSearch.trim()) return true;
                   const q = checklistSearch.toLowerCase();
@@ -703,6 +803,7 @@ export default function CountSessionDetailPage({
                     a.asset_tag?.toLowerCase().includes(q) ||
                     a.item_name?.toLowerCase().includes(q) ||
                     a.serial?.toLowerCase().includes(q) ||
+                    a.barcode?.toLowerCase().includes(q) ||
                     a.holder_name?.toLowerCase().includes(q)
                   );
                 })
@@ -726,12 +827,23 @@ export default function CountSessionDetailPage({
                           className="h-4 w-4 rounded border-muted-foreground/30 accent-primary focus:ring-primary"
                         />
                         <div>
-                          <div className="text-xs font-bold text-foreground">
-                            {item.asset_tag} · {item.item_name}
+                          <div className="flex items-center gap-1.5 text-xs font-bold text-foreground">
+                            <span>
+                              {item.asset_tag} · {item.item_name}
+                            </span>
+                            {item.has_rfid ? (
+                              <Badge variant="secondary" className="h-4 px-1.5 font-mono text-[10px] font-normal">
+                                RFID
+                              </Badge>
+                            ) : (
+                              <Badge variant="outline" className="h-4 px-1.5 text-[10px] font-normal">
+                                No RFID
+                              </Badge>
+                            )}
                           </div>
                           <div className="text-[11px] font-mono text-muted-foreground mt-0.5">
                             {item.serial ? `S/N ${item.serial} · ` : ""}
-                            BC {item.asset_tag?.replace("-", "")}
+                            BC {item.barcode || item.asset_tag?.replace("-", "")}
                             {item.brand ? ` · ${item.brand} ${item.model || ""}` : ""}
                           </div>
                         </div>
@@ -766,26 +878,80 @@ export default function CountSessionDetailPage({
               </button>
 
               {untaggedOpen && (
-                <form onSubmit={handleAddUntagged} className="pt-2 flex gap-3">
-                  <Input
-                    placeholder="Description, e.g. Black office chair, no tag"
-                    value={untaggedDesc}
-                    onChange={(e) => setUntaggedDesc(e.target.value)}
-                    className="flex-1 h-9 text-xs"
-                    required
-                  />
-                  <Input
-                    placeholder="Serial no. (if any)"
-                    value={untaggedSerial}
-                    onChange={(e) => setUntaggedSerial(e.target.value)}
-                    className="w-48 h-9 text-xs font-mono"
-                  />
-                  <Button
-                    type="submit"
-                    className="h-9 px-4 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium"
-                  >
-                    Add
-                  </Button>
+                <form onSubmit={handleAddUntagged} className="pt-2 space-y-2.5">
+                  <div className="flex flex-wrap gap-2.5">
+                    <Input
+                      placeholder="Description, e.g. Black office chair, no tag"
+                      value={untaggedDesc}
+                      onChange={(e) => setUntaggedDesc(e.target.value)}
+                      className="flex-1 min-w-[220px] h-9 text-xs"
+                      required
+                    />
+                    <Input
+                      placeholder="Serial no. (if any)"
+                      value={untaggedSerial}
+                      onChange={(e) => setUntaggedSerial(e.target.value)}
+                      className="w-48 h-9 text-xs font-mono"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="submit"
+                      size="sm"
+                      className="h-8 px-3 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium"
+                    >
+                      Add to untagged list
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        openLinkModal({
+                          mode: "link_untagged",
+                          itemDescription: untaggedDesc.trim() || "Untagged physical item",
+                          itemSerial: untaggedSerial.trim() || undefined,
+                        })
+                      }
+                      className="h-8 px-3 text-xs gap-1.5"
+                    >
+                      <Link2 className="h-3.5 w-3.5" />
+                      Link to existing asset
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        openLinkModal({
+                          mode: "link_and_assign_rfid",
+                          itemDescription: untaggedDesc.trim() || "Untagged physical item",
+                          itemSerial: untaggedSerial.trim() || undefined,
+                        })
+                      }
+                      className="h-8 px-3 text-xs gap-1.5"
+                    >
+                      <Radio className="h-3.5 w-3.5" />
+                      Link &amp; assign RFID
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        router.push(
+                          buildRegisterUrl({
+                            description: untaggedDesc.trim(),
+                            serial: untaggedSerial.trim(),
+                          })
+                        )
+                      }
+                      className="h-8 px-3 text-xs gap-1.5"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Register new asset
+                    </Button>
+                  </div>
                 </form>
               )}
             </div>
@@ -1094,45 +1260,145 @@ export default function CountSessionDetailPage({
             <table className="w-full text-xs text-left">
               <thead className="bg-muted/40 border-b font-semibold text-muted-foreground">
                 <tr>
-                  <th className="py-3 px-4">RFID (EPC)</th>
-                  <th className="py-3 px-3">Meaning</th>
+                  <th className="py-3 px-4">RFID (EPC) / Type</th>
+                  <th className="py-3 px-3">Meaning / Details</th>
                   <th className="py-3 px-4 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {unknownItems.map((item) => (
-                  <tr key={item.id} className="hover:bg-muted/20">
-                    <td className="py-3 px-4 font-mono font-bold text-foreground">
-                      {item.rfid_code || "Untagged"}
-                    </td>
-                    <td className="py-3 px-3 text-muted-foreground">
-                      {item.description ||
-                        "Tag not in the register — an unregistered asset, a tag from another site, or a misread."}
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      <div className="flex items-center justify-end gap-2">
-                        <Button
-                          variant="outline"
-                          onClick={() =>
-                            router.push(
-                              `/fm/asset-management/registration?rfid=${item.rfid_code}`
-                            )
-                          }
-                          className="h-8 text-xs font-semibold"
-                        >
-                          Register asset
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          onClick={() => handleIgnoreUnknown(item)}
-                          className="h-8 text-xs text-muted-foreground hover:text-foreground"
-                        >
-                          Ignore
-                        </Button>
-                      </div>
+                {unknownItems.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={3}
+                      className="py-10 text-center text-muted-foreground"
+                    >
+                      No unrecognized RFID tags or untagged items recorded.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  unknownItems.map((item) => {
+                    const isUnknownRfid = Boolean(item.rfid_code && item.rfid_code.trim());
+                    return (
+                      <tr key={item.id} className="hover:bg-muted/20">
+                        <td className="py-3 px-4 font-mono font-bold text-foreground">
+                          {isUnknownRfid ? (
+                            item.rfid_code
+                          ) : (
+                            <Badge variant="outline" className="font-sans text-[11px]">
+                              Untagged
+                            </Badge>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-muted-foreground">
+                          <div className="font-medium text-foreground">
+                            {item.description ||
+                              (isUnknownRfid
+                                ? "Unknown RFID tag"
+                                : "Untagged physical item")}
+                          </div>
+                          {item.serial ? (
+                            <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                              S/N {item.serial}
+                            </div>
+                          ) : null}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <div className="flex flex-wrap items-center justify-end gap-2">
+                            {isUnknownRfid ? (
+                              <>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  onClick={() =>
+                                    openLinkModal({
+                                      mode: "link_unknown_epc",
+                                      readId: item.read_id ?? null,
+                                      sourceEpc: item.rfid_code || null,
+                                    })
+                                  }
+                                  className="h-8 cursor-pointer gap-1.5 text-xs font-semibold"
+                                >
+                                  <Link2 className="h-3.5 w-3.5" />
+                                  Link to existing asset
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  onClick={() =>
+                                    router.push(
+                                      buildRegisterUrl({ rfid: item.rfid_code })
+                                    )
+                                  }
+                                  className="h-8 cursor-pointer text-xs font-semibold"
+                                >
+                                  Register asset
+                                </Button>
+                              </>
+                            ) : (
+                              <>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  onClick={() =>
+                                    openLinkModal({
+                                      mode: "link_untagged",
+                                      readId: item.read_id ?? null,
+                                      itemDescription: item.description,
+                                      itemSerial: item.serial,
+                                    })
+                                  }
+                                  className="h-8 cursor-pointer gap-1.5 text-xs font-semibold"
+                                >
+                                  <Link2 className="h-3.5 w-3.5" />
+                                  Link to existing asset
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  onClick={() =>
+                                    openLinkModal({
+                                      mode: "link_and_assign_rfid",
+                                      readId: item.read_id ?? null,
+                                      itemDescription: item.description,
+                                      itemSerial: item.serial,
+                                    })
+                                  }
+                                  className="h-8 cursor-pointer gap-1.5 text-xs font-semibold"
+                                >
+                                  <Radio className="h-3.5 w-3.5" />
+                                  Link &amp; assign RFID
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  onClick={() =>
+                                    router.push(
+                                      buildRegisterUrl({
+                                        description: item.description,
+                                        serial: item.serial,
+                                      })
+                                    )
+                                  }
+                                  className="h-8 cursor-pointer text-xs font-semibold"
+                                >
+                                  Register new asset
+                                </Button>
+                              </>
+                            )}
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              onClick={() => handleIgnoreUnknown(item)}
+                              className="h-8 cursor-pointer text-xs text-muted-foreground hover:text-foreground"
+                            >
+                              Ignore
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>
@@ -1193,6 +1459,15 @@ export default function CountSessionDetailPage({
           spec={pdfSpec}
         />
       )}
+
+      <LinkAssetModal
+        open={linkModalOpen}
+        onOpenChange={setLinkModalOpen}
+        sessionId={sessionId}
+        context={linkModalContext}
+        registerAssets={registerAssets}
+        onLinked={() => loadSession(true)}
+      />
     </div>
   );
 }

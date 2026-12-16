@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { cachedDirectusList } from "../_lib/lookupCache";
@@ -59,6 +60,8 @@ interface DirectusAssetRef {
 interface DirectusAuditLogRow {
   id: number;
   logged_at?: string | null;
+  created_at?: string | null;
+  date_created?: string | null;
   user_id?: number | null;
   user_name?: string | null;
   role_name?: string | null;
@@ -251,10 +254,11 @@ function extractPolicyHistory(
   const mapped: PolicyRevisionEntry[] = asc.map((log, idx) => {
     const det = parseJsonSafe(log.details) || {};
     const version = Number(det.version) > 0 ? Number(det.version) : idx + 1;
+    const timestamp = log.logged_at || log.created_at || log.date_created || "";
     const effectiveDate =
       typeof det.effective_date === "string" && det.effective_date
         ? det.effective_date
-        : (log.logged_at || "").slice(0, 10) || "—";
+        : timestamp.slice(0, 10) || "—";
     const updatedBy =
       log.user_name || (log.user_id ? userMap.get(log.user_id) : undefined) || "System";
     const snapshot =
@@ -266,8 +270,8 @@ function extractPolicyHistory(
       id: log.id,
       version,
       effective_date: effectiveDate,
-      logged_at: log.logged_at || "",
-      logged_at_pht: formatPhtTimestamp(log.logged_at),
+      logged_at: timestamp,
+      logged_at_pht: formatPhtTimestamp(timestamp),
       updated_by: updatedBy,
       role_name: log.role_name || undefined,
       reason: typeof det.reason === "string" ? det.reason : null,
@@ -316,11 +320,11 @@ export async function GET() {
         "/items/asset_depreciation_methods?sort=sort_order,id&limit=20"
       ),
       safeList<DirectusPeriodClose>(
-        "/items/asset_period_closes?filter[reopened_at][_null]=true&sort=-closed_through&limit=1"
+        "/items/asset_period_closes?sort=-id&limit=1"
       ),
       safeList<DirectusAssetRef>("/items/assets_and_equipment?fields=id,asset_class_id&limit=1000"),
       safeList<DirectusAuditLogRow>(
-        "/items/asset_audit_log?filter[asset_id][_null]=true&sort=-id&limit=100"
+        "/items/asset_audit_log?filter[asset_id][_null]=true&sort=-id&limit=500"
       ),
       cachedDirectusList<DirectusUserRow>(
         API_BASE_URL,
@@ -421,7 +425,7 @@ export async function POST(req: Request) {
       existingAuditLogs,
     ] = await Promise.all([
       safeList<DirectusPeriodClose>(
-        "/items/asset_period_closes?filter[reopened_at][_null]=true&sort=-closed_through&limit=1"
+        "/items/asset_period_closes?sort=-id&limit=1"
       ),
       safeList<DirectusAssetSettings>("/items/asset_settings?limit=1"),
       safeList<DirectusAssetClass>("/items/asset_classes?filter[is_active][_eq]=1&sort=id&limit=200"),
@@ -448,7 +452,7 @@ export async function POST(req: Request) {
         "/items/asset_audit_actions?fields=id,code,name&limit=100"
       ),
       safeList<DirectusAuditLogRow>(
-        "/items/asset_audit_log?filter[asset_id][_null]=true&sort=-id&limit=100"
+        "/items/asset_audit_log?filter[asset_id][_null]=true&sort=-id&limit=500"
       ),
     ]);
 
@@ -788,7 +792,7 @@ export async function POST(req: Request) {
       }
     }
 
-    // 5. Append immutable versioned Policy Revision record to asset_audit_log
+    // 5. Append immutable versioned Policy Revision record to asset_audit_log (hash-chained)
     const existingPolicyCount = existingAuditLogs.filter((log) => {
       const det = parseJsonSafe(log.details);
       return det?.kind === "POLICY_REVISION";
@@ -810,40 +814,78 @@ export async function POST(req: Request) {
       classes: afterClassesSnapshot,
     };
 
+    // Fetch latest row_hash for immutable hash-chain continuity
+    let prevHash: string | null = null;
+    const latestHashRes = await fetch(
+      `${API_BASE_URL}/items/asset_audit_log?sort=-id&limit=1&fields=row_hash`,
+      { headers: AUTH_HEADERS, cache: "no-store" }
+    ).catch(() => null);
+    if (latestHashRes && latestHashRes.ok) {
+      const latestHashJson = (await latestHashRes.json()) as {
+        data?: Array<{ row_hash?: string | null }>;
+      };
+      prevHash = latestHashJson.data?.[0]?.row_hash || null;
+    }
+
+    const detailsJsonString = JSON.stringify({
+      kind: "POLICY_REVISION",
+      version: nextVersion,
+      effective_date: effectiveDate,
+      closed_through: closedThrough,
+      reason: (body.revision_reason || "").trim() || null,
+      after: afterSnapshot,
+    });
+
+    const recordedChanges =
+      changes.length > 0
+        ? changes
+        : [
+            {
+              field: "Policy review confirmation",
+              from: "Current active policy",
+              to: `Confirmed v${nextVersion} (effective ${effectiveDate})`,
+            },
+          ];
+
+    const rowHash = crypto
+      .createHash("sha256")
+      .update(
+        JSON.stringify({
+          prev: prevHash,
+          ts: Date.now(),
+          user_id: actor.userId,
+          action_id: settingsAction?.id || 1,
+          asset_id: null,
+          details: detailsJsonString,
+        })
+      )
+      .digest("hex");
+
     const auditPayload = {
-      logged_at: nowIso,
       user_id: actor.userId,
       user_name: actor.userName,
       role_name: actor.roleName,
       action_id: settingsAction?.id || 1,
       asset_id: null,
-      details: {
-        kind: "POLICY_REVISION",
-        version: nextVersion,
-        effective_date: effectiveDate,
-        closed_through: closedThrough,
-        reason: (body.revision_reason || "").trim() || null,
-        after: afterSnapshot,
-      },
-      changes:
-        changes.length > 0
-          ? changes
-          : [
-              {
-                field: "Policy review confirmation",
-                from: "Current active policy",
-                to: `Confirmed v${nextVersion} (effective ${effectiveDate})`,
-              },
-            ],
+      details: detailsJsonString,
+      changes: recordedChanges,
+      prev_hash: prevHash,
+      row_hash: rowHash,
     };
 
-    await fetch(`${API_BASE_URL}/items/asset_audit_log`, {
+    const auditRes = await fetch(`${API_BASE_URL}/items/asset_audit_log`, {
       method: "POST",
       headers: AUTH_HEADERS,
       body: JSON.stringify(auditPayload),
-    }).catch((err) => {
-      console.error("Failed to write policy revision audit log:", err);
     });
+
+    if (!auditRes.ok) {
+      const errText = await auditRes.text().catch(() => "");
+      console.error("Failed to write policy revision audit log:", auditRes.status, errText);
+      throw new Error(
+        `Settings updated, but failed to record policy version v${nextVersion} in audit log.`
+      );
+    }
 
     return NextResponse.json({
       success: true,

@@ -278,6 +278,46 @@ export function SCEHistoricalTrendTab() {
               </tr>
               <tr>
                 <td className="py-2.5 px-3 font-sans font-medium text-foreground sticky left-0 z-10 bg-card/95 border-r w-52 min-w-[200px] whitespace-nowrap">
+                  Other comprehensive income
+                </td>
+                {trend.map((t: SCETrendPoint) => (
+                  <td key={t.periodKey} className="py-2.5 px-3 text-right whitespace-nowrap">
+                    {formatCurrency(t.oci)}
+                  </td>
+                ))}
+              </tr>
+              <tr>
+                <td className="py-2.5 px-3 font-sans font-medium text-foreground sticky left-0 z-10 bg-card/95 border-r w-52 min-w-[200px] whitespace-nowrap">
+                  Issuance of share capital &amp; APIC
+                </td>
+                {trend.map((t: SCETrendPoint) => (
+                  <td key={t.periodKey} className="py-2.5 px-3 text-right whitespace-nowrap">
+                    {formatCurrency(t.shareIssuance)}
+                  </td>
+                ))}
+              </tr>
+              <tr>
+                <td className="py-2.5 px-3 font-sans font-medium text-foreground sticky left-0 z-10 bg-card/95 border-r w-52 min-w-[200px] whitespace-nowrap">
+                  Dividends declared
+                </td>
+                {trend.map((t: SCETrendPoint) => (
+                  <td key={t.periodKey} className="py-2.5 px-3 text-right whitespace-nowrap">
+                    {formatCurrency(t.dividends)}
+                  </td>
+                ))}
+              </tr>
+              <tr>
+                <td className="py-2.5 px-3 font-sans font-medium text-foreground sticky left-0 z-10 bg-card/95 border-r w-52 min-w-[200px] whitespace-nowrap">
+                  Treasury share transactions
+                </td>
+                {trend.map((t: SCETrendPoint) => (
+                  <td key={t.periodKey} className="py-2.5 px-3 text-right whitespace-nowrap">
+                    {formatCurrency(t.treasuryNet ? -t.treasuryNet : 0)}
+                  </td>
+                ))}
+              </tr>
+              <tr>
+                <td className="py-2.5 px-3 font-sans font-medium text-foreground sticky left-0 z-10 bg-card/95 border-r w-52 min-w-[200px] whitespace-nowrap">
                   Ending total equity
                 </td>
                 {trend.map((t: SCETrendPoint) => (
@@ -290,13 +330,29 @@ export function SCEHistoricalTrendTab() {
                 <td className="py-2.5 px-3 font-sans font-medium text-foreground sticky left-0 z-10 bg-card/95 border-r w-52 min-w-[200px] whitespace-nowrap">
                   Reconciliation
                 </td>
-                {trend.map((t: SCETrendPoint) => (
-                  <td key={t.periodKey} className="py-2.5 px-3 text-right font-sans whitespace-nowrap">
-                    <span className="inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300">
-                      Balanced
-                    </span>
-                  </td>
-                ))}
+                {trend.map((t: SCETrendPoint) => {
+                  const expectedEnd =
+                    t.beginningEquity +
+                    t.profit +
+                    t.oci +
+                    t.shareIssuance +
+                    t.dividends -
+                    t.treasuryNet;
+                  const isBalanced = Math.abs(expectedEnd - t.endingEquity) < 0.01;
+                  return (
+                    <td key={t.periodKey} className="py-2.5 px-3 text-right font-sans whitespace-nowrap">
+                      {isBalanced ? (
+                        <span className="inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300">
+                          Balanced
+                        </span>
+                      ) : (
+                        <span className="inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300">
+                          Variance
+                        </span>
+                      )}
+                    </td>
+                  );
+                })}
               </tr>
             </tbody>
           </table>

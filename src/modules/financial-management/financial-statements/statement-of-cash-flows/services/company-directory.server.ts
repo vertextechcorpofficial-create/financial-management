@@ -94,8 +94,8 @@ export async function getUserCompanyCode(): Promise<string | null> {
     const jsonStr = Buffer.from(s, "base64").toString("utf8");
     const payload = JSON.parse(jsonStr);
 
-    return payload.company_code || payload.companyCode || null;
+    return payload.company_code || payload.companyCode || process.env.FM_HOME_COMPANY_CODE?.trim() || null;
   } catch {
-    return null;
+    return process.env.FM_HOME_COMPANY_CODE?.trim() || null;
   }
 }

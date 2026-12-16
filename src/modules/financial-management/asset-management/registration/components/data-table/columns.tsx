@@ -13,7 +13,6 @@ import {
   ArrowRightLeft,
   AlertTriangle,
   Clock,
-  Ban,
 } from "lucide-react";
 import Image from "next/image";
 
@@ -22,7 +21,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { DataTableColumnHeader } from "./table-column-header";
@@ -180,11 +178,16 @@ export const columns: ColumnDef<AssetTableData>[] = [
     header: ({ column }) => <DataTableColumnHeader column={column} label="Acquired" />,
     cell: ({ row }) => {
       const date = row.getValue("date_acquired") as string;
+      const formattedDate = date
+        ? /^\d{4}-\d{2}-\d{2}/.test(date)
+          ? date.slice(0, 10)
+          : format(new Date(date), "yyyy-MM-dd")
+        : "—";
       return (
         <div className="flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
           <Calendar className="h-3.5 w-3.5" />
-          <span className="text-xs font-medium">
-            {date ? format(new Date(date), "MMM d, yyyy") : "—"}
+          <span className="text-xs font-medium font-mono">
+            {formattedDate}
           </span>
         </div>
       );
@@ -226,27 +229,6 @@ export const columns: ColumnDef<AssetTableData>[] = [
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => meta?.onHistory?.(asset)}>
               <History className="mr-2 h-4 w-4" /> History
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              disabled={asset.record_status !== "active" || Boolean(asset.is_disposed)}
-              onClick={() => {
-                if (asset.record_status === "active" && !asset.is_disposed) {
-                  meta?.onDeactivate?.(asset);
-                }
-              }}
-              className={
-                asset.record_status !== "active" || asset.is_disposed
-                  ? "text-muted-foreground opacity-60 cursor-not-allowed"
-                  : "text-destructive focus:text-destructive"
-              }
-            >
-              <Ban className="mr-2 h-4 w-4" />{" "}
-              {asset.is_disposed
-                ? "Disposed"
-                : asset.record_status !== "active"
-                ? "Deactivated"
-                : "Deactivate"}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
