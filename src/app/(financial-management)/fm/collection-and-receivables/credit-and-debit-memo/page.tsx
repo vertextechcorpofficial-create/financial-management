@@ -114,7 +114,7 @@ export default async function CreditDebitMemoPage() {
 
       <ScrollArea className="min-h-0 flex-1">
         <main className="flex-1 p-4 md:p-6">
-          <CreditDebitMemo collector={headerUser.name} date="" />
+          <CreditDebitMemo />
         </main>
       </ScrollArea>
     </div>

@@ -68,13 +68,7 @@ function getDateRangeForPreset(preset: DatePreset, customFrom: string, customTo:
   return { from: "", to: "" };
 }
 
-export default function CreditDebitMemo({
-  collector: _collector,
-  date: _date,
-}: {
-  collector: string;
-  date: string;
-}) {
+export default function CreditDebitMemo() {
   const [memos, setMemos] = useState<MemoRecord[]>([]);
   const [customers, setCustomers] = useState<CustomerOption[]>([]);
   const [filterCustomers, setFilterCustomers] = useState<CustomerOption[]>([]);

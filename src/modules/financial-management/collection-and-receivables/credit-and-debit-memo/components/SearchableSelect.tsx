@@ -33,7 +33,10 @@ export function SearchableSelect({
   const [query, setQuery] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
   const onSearchRef = useRef(onSearchChange);
-  onSearchRef.current = onSearchChange;
+
+  useEffect(() => {
+    onSearchRef.current = onSearchChange;
+  }, [onSearchChange]);
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
