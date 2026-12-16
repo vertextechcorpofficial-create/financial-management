@@ -2,8 +2,16 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 type ReceiptRow = {
   crNo: string;
@@ -39,6 +47,10 @@ type Detail = {
     absorbJeNo: string | null;
     postedAt: string | null;
     voidReason: string | null;
+    voidRequestedByName?: string | null;
+    voidRequestedAt?: string | null;
+    voidDecidedByName?: string | null;
+    voidDecidedAt?: string | null;
     withholdingCertificate: string | null;
     atc: string | null;
     pouchId: string | null;
@@ -52,6 +64,7 @@ type Detail = {
     amountCents: number;
     penaltyCents: number;
     principalCents: number;
+    cwtCents: number;
   }[];
   journals: {
     jeNo: string;
@@ -66,6 +79,14 @@ type Detail = {
 
 const money = (n: number) =>
   (n / 100).toLocaleString("en-PH", { style: "currency", currency: "PHP" });
+const statusPill = (s: string) =>
+  s === "Posted"
+    ? "bg-emerald-100 text-emerald-800"
+    : s === "Void Pending"
+      ? "bg-amber-100 text-amber-800"
+      : "bg-red-100 text-red-800";
+const certPill = (s: string | null) =>
+  s === "Verified" ? "bg-emerald-100 text-emerald-800" : "bg-sky-100 text-sky-800";
 const field = "block w-full rounded-md border bg-background p-2 mt-1";
 const API = "/api/fm/collection-and-receivables/receipt-register/";
 
@@ -84,14 +105,16 @@ async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> 
 export default function Register({
   collector,
   date,
+  initialCr,
 }: {
   collector: string;
   date: string;
+  initialCr?: string;
 }) {
   const [rows, setRows] = useState<ReceiptRow[]>([]);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [busy, setBusy] = useState(true);
-  const [message, setMessage] = useState("");
+  const [printCr, setPrintCr] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [customerFilter, setCustomerFilter] = useState("");
@@ -108,9 +131,14 @@ export default function Register({
 
   useEffect(() => {
     load()
-      .catch((e) => setMessage(e instanceof Error ? e.message : "Unable to load the register."))
+      .then(() => {
+        if (initialCr) void openDetail(initialCr);
+      })
+      .catch((e) =>
+        toast.error(e instanceof Error ? e.message : "Unable to load the register."),
+      )
       .finally(() => setBusy(false));
-  }, []);
+  }, [initialCr]);
 
   const customers = useMemo(
     () =>
@@ -159,7 +187,7 @@ export default function Register({
       setDetail(await api<Detail>(`receipts/${crNo}`));
       setVoidReason("");
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : "Unable to load the receipt.");
+      toast.error(e instanceof Error ? e.message : "Unable to load the receipt.");
     } finally {
       setBusy(false);
     }
@@ -167,14 +195,13 @@ export default function Register({
 
   async function act(path: string, body: unknown, done: string) {
     setBusy(true);
-    setMessage("");
     try {
       await api(path, "POST", body);
-      setMessage(done);
+      toast.success(done);
       await load();
       if (detail) setDetail(await api<Detail>(`receipts/${detail.receipt.crNo}`));
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : "Request failed.");
+      toast.error(e instanceof Error ? e.message : "Request failed.");
     } finally {
       setBusy(false);
     }
@@ -184,16 +211,15 @@ export default function Register({
     r.status === "Posted" && r.cwtCents > 0 && r.certStatus === "Received";
 
   return (
-    <main className="mx-auto max-w-6xl space-y-5 p-5 text-sm">
-      <header>
-        <h1 className="text-2xl font-semibold">Receipt Register</h1>
-        <p className="text-muted-foreground">
-          {collector} · {date} · Posted receipts are immutable — voids reverse through Approvals.
-        </p>
-      </header>
-      <p role="status" className="font-medium">
-        {message}
+    <main className="w-full space-y-5 p-5 text-sm">
+      <p className="text-sm text-muted-foreground">
+        {collector} · {date} · Posted receipts are immutable — voids reverse through Approvals.
       </p>
+      <div className="rounded border bg-muted/20 p-3">
+        Posted receipts close the invoices they pay. Check receipts are marked <strong>Dated</strong> or{" "}
+        <strong>Post-dated</strong> and handed to the <strong>Check Clearing</strong> module; cash goes to the{" "}
+        <strong>Deposit</strong> module.
+      </div>
 
       <section className="space-y-3 rounded-xl border bg-card p-5">
         <div className="grid gap-3 sm:grid-cols-4">
@@ -285,11 +311,17 @@ export default function Register({
 
       <section className="space-y-3 rounded-xl border bg-card p-5">
         <h2 className="font-semibold">Posted receipts ({filtered.length})</h2>
-        {busy && !rows.length && <p className="text-muted-foreground">Loading…</p>}
+        {busy && !rows.length && (
+          <div className="space-y-2" aria-label="Loading receipts">
+            <div className="h-14 animate-pulse rounded bg-muted" />
+            <div className="h-14 animate-pulse rounded bg-muted" />
+            <div className="h-14 animate-pulse rounded bg-muted" />
+          </div>
+        )}
         {!busy && !filtered.length && <p className="text-muted-foreground">No receipts.</p>}
         <div className="overflow-x-auto">
-          <table className="w-full text-left">
-            <thead>
+          <table className="w-full text-left tabular-nums">
+            <thead className="sticky top-0 z-10 bg-card">
               <tr className="border-b text-muted-foreground">
                 <th className="py-2 pr-3">CR no.</th>
                 <th className="py-2 pr-3">Date</th>
@@ -334,7 +366,9 @@ export default function Register({
                   <td className="py-2 pr-3 text-right">{money(r.cashCents + r.cwtCents)}</td>
                   <td className="py-2 pr-3 text-right">{r.excessCents ? money(r.excessCents) : "—"}</td>
                   <td className="py-2 pr-3">{r.collectorName}</td>
-                  <td className="py-2 pr-3">{r.status}</td>
+                  <td className="py-2 pr-3">
+                    <span className={`rounded px-2 py-0.5 ${statusPill(r.status)}`}>{r.status}</span>
+                  </td>
                   <td className="py-2">
                     <span className="flex flex-wrap gap-1">
                       {canVerify(r) && (
@@ -364,26 +398,27 @@ export default function Register({
         </div>
       </section>
 
-      {detail && (
-        <section className="space-y-3 rounded-xl border bg-card p-5">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="font-semibold">Collection Receipt {detail.receipt.crNo}</h2>
-            <span className="rounded bg-muted px-2 py-0.5">{detail.receipt.status}</span>
-            <span className="flex-1" />
-            {detail.receipt.status !== "Voided" && (
-              <a
-                className="rounded-md border px-3 py-1.5"
-                href={`${API}receipts/${detail.receipt.crNo}/print`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Print…
-              </a>
-            )}
-            <Button type="button" variant="outline" onClick={() => setDetail(null)}>
-              Close
-            </Button>
-          </div>
+      <Dialog open={!!detail} onOpenChange={(open) => { if (!open) setDetail(null); }}>
+        <DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Collection Receipt {detail?.receipt.crNo}</DialogTitle>
+          </DialogHeader>
+          {detail && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`rounded px-2 py-0.5 ${statusPill(detail.receipt.status)}`}>
+                  {detail.receipt.status}
+                </span>
+                <span className="flex-1" />
+                {detail.receipt.status !== "Voided" && (
+                  <Button type="button" variant="outline" onClick={() => setPrintCr(detail.receipt.crNo)}>
+                    Print…
+                  </Button>
+                )}
+                <Button type="button" variant="outline" onClick={() => setDetail(null)}>
+                  Close
+                </Button>
+              </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
             <dl className="space-y-1">
@@ -446,14 +481,31 @@ export default function Register({
                   <dt className="text-muted-foreground">BIR 2307</dt>
                   <dd>
                     {detail.receipt.withholdingCertificate}
-                    {detail.receipt.atc ? ` · ${detail.receipt.atc}` : ""} · {detail.receipt.certStatus}
+                    {detail.receipt.atc ? ` · ${detail.receipt.atc}` : ""}{" "}
+                    <span className={`rounded px-2 py-0.5 ${certPill(detail.receipt.certStatus)}`}>
+                      {detail.receipt.certStatus}
+                    </span>
                   </dd>
                 </>
               )}
               {detail.receipt.voidReason && (
                 <>
                   <dt className="text-muted-foreground">Reversal reason</dt>
-                  <dd>{detail.receipt.voidReason}</dd>
+                  <dd>
+                    {detail.receipt.voidReason}
+                    {detail.receipt.voidRequestedByName && (
+                      <span className="block text-xs text-muted-foreground">
+                        Requested by {detail.receipt.voidRequestedByName}
+                        {detail.receipt.voidRequestedAt ? ` · ${detail.receipt.voidRequestedAt.slice(0, 16).replace("T", " ")}` : ""}
+                      </span>
+                    )}
+                    {detail.receipt.voidDecidedByName && (
+                      <span className="block text-xs text-muted-foreground">
+                        Decided by {detail.receipt.voidDecidedByName}
+                        {detail.receipt.voidDecidedAt ? ` · ${detail.receipt.voidDecidedAt.slice(0, 16).replace("T", " ")}` : ""}
+                      </span>
+                    )}
+                  </dd>
                 </>
               )}
               <dt className="text-muted-foreground">Journals</dt>
@@ -464,12 +516,13 @@ export default function Register({
             </dl>
           </div>
 
-          <table className="w-full text-left">
-            <thead>
+          <table className="w-full text-left tabular-nums">
+            <thead className="sticky top-0 z-10 bg-card">
               <tr className="border-b text-muted-foreground">
                 <th className="py-2 pr-3">Applied to</th>
                 <th className="py-2 pr-3 text-right">Penalty</th>
-                <th className="py-2 pr-3 text-right">Principal applied</th>
+                <th className="py-2 pr-3 text-right">Cash</th>
+                <th className="py-2 pr-3 text-right">CWT</th>
                 <th className="py-2 pr-3 text-right">Total applied</th>
               </tr>
             </thead>
@@ -480,7 +533,10 @@ export default function Register({
                   <tr key={i} className="border-b">
                     <td className="py-2 pr-3">{a.label}</td>
                     <td className="py-2 pr-3 text-right">{a.penaltyCents ? money(a.penaltyCents) : "—"}</td>
-                    <td className="py-2 pr-3 text-right">{money(a.principalCents)}</td>
+                    <td className="py-2 pr-3 text-right">{money(a.principalCents - (a.cwtCents || 0) + a.penaltyCents)}</td>
+                    <td className="py-2 pr-3 text-right">
+                      {detail.receipt.cwtCents > 0 ? money(a.cwtCents || 0) : "—"}
+                    </td>
                     <td className="py-2 pr-3 text-right">{money(a.penaltyCents + a.principalCents)}</td>
                   </tr>
                 ))}
@@ -496,6 +552,7 @@ export default function Register({
                   </td>
                   <td className="py-2 pr-3 text-right">—</td>
                   <td className="py-2 pr-3 text-right">{money(detail.receipt.excessCents)}</td>
+                  <td className="py-2 pr-3 text-right">—</td>
                   <td className="py-2 pr-3 text-right">{money(detail.receipt.excessCents)}</td>
                 </tr>
               )}
@@ -596,8 +653,41 @@ export default function Register({
               </Link>
             )}
           </div>
-        </section>
-      )}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!printCr} onOpenChange={(open) => { if (!open) setPrintCr(null); }}>
+        <DialogContent className="max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>Collection Receipt {printCr}</DialogTitle>
+          </DialogHeader>
+          {printCr && (
+            <iframe
+              title="Receipt preview"
+              src={`${API}receipts/${printCr}/print`}
+              className="h-[68vh] w-full rounded border"
+            />
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setPrintCr(null)}>
+              Close
+            </Button>
+            {printCr && (
+              <a
+                className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground"
+                href={`${API}receipts/${printCr}/print`}
+                target="_blank"
+                rel="noreferrer"
+                download={`${printCr}.pdf`}
+              >
+                Download PDF
+              </a>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </main>
   );
 }

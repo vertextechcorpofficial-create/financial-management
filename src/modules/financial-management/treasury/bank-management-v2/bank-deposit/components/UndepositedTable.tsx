@@ -209,7 +209,7 @@ export function UndepositedTable({
                                 ? "warning"
                                 : asset.assetType === "CHECK"
                                   ? "info"
-                                  : asset.methodLabel.toLowerCase() === "cash"
+                                  : asset.assetType === "CASH"
                                     ? "success"
                                     : "info",
                             ),

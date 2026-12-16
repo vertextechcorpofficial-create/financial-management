@@ -7,6 +7,8 @@ const decideBody = z
     approvalId: z.string().uuid(),
     decision: z.enum(["approve", "decline"]),
     reason: z.string().trim().max(500).optional(),
+    payoutMethod: z.string().trim().max(60).optional(),
+    payoutReference: z.string().trim().max(200).optional(),
   })
   .strict();
 

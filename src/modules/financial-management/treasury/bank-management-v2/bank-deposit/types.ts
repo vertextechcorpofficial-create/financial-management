@@ -156,7 +156,7 @@ export interface UndepositedAsset {
   collectionId: number;
   invoiceId: number | null;
   invoiceNo: string | null;
-  /** Directly from `collection_invoices.type`, or `"Overage"` for `collection_details` overages. */
+  /** Directly from `collection_invoices.type`, or `"Cash Overage"`/`"Check Overage"` from `collection_details.remarks`. */
   methodLabel: string;
   paymentMethodId: number | null;
   documentNumber: string;

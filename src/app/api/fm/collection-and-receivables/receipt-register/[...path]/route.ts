@@ -75,7 +75,7 @@ function pesoWords(c: number): string {
 }
 
 function receiptPdf(detail: Detail): ArrayBuffer {
-  const doc = new jsPDF({ unit: "pt", format: "a4" });
+  const doc = new jsPDF({ unit: "pt", format: [612, 936] });
   const { receipt: r, customer, allocations } = detail;
   let y = 56;
   const line = (text: string, size = 11, bold = false) => {

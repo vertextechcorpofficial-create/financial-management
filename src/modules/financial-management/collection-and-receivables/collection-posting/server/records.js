@@ -370,6 +370,7 @@ export async function execute(request, actor, path, method, query, body) {
               remarks: snapshot?.shortage?.remarks || "",
             }
           : null,
+      shortageCr: snapshot?.shortageCr || null,
     };
   }
 
@@ -440,8 +441,21 @@ export async function execute(request, actor, path, method, query, body) {
         customerName: entry.customer.name,
         customerCode: entry.customer.code,
         pouchId: row.pouch_id && typeof row.pouch_id === "object" ? row.pouch_id.id : row.pouch_id,
+        date: (() => {
+          const pouch = row.pouch_id && typeof row.pouch_id === "object" ? row.pouch_id.id : row.pouch_id;
+          const tail = typeof pouch === "string" ? pouch.slice(-10) : "";
+          return /^\d{4}-\d{2}-\d{2}$/.test(tail) ? tail : date;
+        })(),
         mode: paymentMethod?.method_name || null,
         checkType: draftCheckType(draft, date),
+        reference: draft.payment.reference || "",
+        bank: draft.payment.bank || "",
+        checkDate: draft.payment.checkDate || null,
+        itemLabels: draft.items.map((x) => {
+          const item = entry.open.find((o) => o.kind === x.kind && o.id === x.id);
+          return item?.label || String(x.id);
+        }),
+        shortageReason: row.reason || null,
         amounts: {
           payment: draft.payment.amount,
           withholding: draft.withholding.amount,
@@ -456,6 +470,56 @@ export async function execute(request, actor, path, method, query, body) {
       });
     }
     return queue;
+  }
+
+  if (path.startsWith("drafts/") && path.endsWith("/history") && method === "GET") {
+    const draftId = path.split("/")[1];
+    check(/^CRD-\d{4}-\d{5}$/.test(draftId), "Invalid draft.", 422);
+    const owned = await read(prefix + "drafts", "id", {
+      id: { _eq: draftId },
+      pouch_id: { company_id: company, collector_id: actor },
+    });
+    check(owned.length === 1, "Draft unavailable.", 404);
+    const hist = await read(prefix + "draft_history", "actor_id,action,created_at,snapshot", {
+      draft_id: { _eq: draftId },
+    }, { sort: "created_at" });
+    const uids = [...new Set(hist.map((h) => h.actor_id).filter(Boolean))];
+    const users = uids.length
+      ? await read("user", "user_id,user_fname,user_lname", ids("user_id", uids))
+      : [];
+    const uMap = new Map(
+      users.map((u) => [u.user_id, [u.user_fname, u.user_lname].filter(Boolean).join(" ") || String(u.user_id)]),
+    );
+    return hist.map((h) => ({
+      actorName: uMap.get(h.actor_id) || String(h.actor_id),
+      action: h.action,
+      at: h.created_at,
+      snapshot: parse(h.snapshot),
+    }));
+  }
+
+  if (path === "recent" && method === "GET") {
+    const rows = await read(
+      prefix + "receipts",
+      "cr_no,draft_id,business_date,cash_cents,cwt_cents,credit_cents,posted_at,customer_id",
+      { collector_id: { _eq: actor }, status: { _eq: "Posted" } },
+      { sort: "-posted_at", limit: "8" },
+    );
+    const custIds = [...new Set(rows.map((r) => r.customer_id).filter(Boolean))];
+    const custs = custIds.length
+      ? await read("customer", "id,customer_name,customer_code", ids("id", custIds))
+      : [];
+    const cMap = new Map(custs.map((c) => [c.id, c]));
+    return rows.map((r) => ({
+      crNo: r.cr_no,
+      draftId: r.draft_id,
+      date: r.business_date,
+      customerName: cMap.get(r.customer_id)?.customer_name || null,
+      customerCode: cMap.get(r.customer_id)?.customer_code || null,
+      totalCents:
+        (Number(r.cash_cents) || 0) + (Number(r.cwt_cents) || 0) + (Number(r.credit_cents) || 0),
+      postedAt: r.posted_at || null,
+    }));
   }
 
   // ---------- post one draft ----------
@@ -558,6 +622,14 @@ export async function execute(request, actor, path, method, query, body) {
     const cwtAmt = draft.withholding.amount || 0;
     if (problems.length === 0 && cashAmt + cwtAmt + totals.credits !== appliedSum + excessAmt)
       problems.push("Receipt does not balance against the selected items.");
+    // Prototype splitCwt: sequential fill of withholding across allocations'
+    // applied principal, in draft order.
+    let cwtLeft = cwtAmt;
+    for (const a of allocations) {
+      a.cwtCents = Math.min(cwtLeft, a.appliedPrincipal);
+      cwtLeft -= a.cwtCents;
+    }
+    if (cwtLeft > 0) problems.push("CWT withheld exceeds the principal being settled.");
 
     // GL account mapping checks (pre-write)
     const acct = {
@@ -660,6 +732,7 @@ export async function execute(request, actor, path, method, query, body) {
           amount_cents: a.amount,
           penalty_cents: a.appliedPenalty,
           principal_cents: a.appliedPrincipal,
+          cwt_cents: a.cwtCents || 0,
           position: a.position,
         });
         allocRows.push(created.id);
@@ -859,6 +932,85 @@ export async function execute(request, actor, path, method, query, body) {
         );
       }
 
+      // Excess disposition materialization: retained customer credit becomes
+      // a spendable approved credit memo; a refund-request excess becomes a
+      // Pending Refunds & Credits request (its reservation is this posting
+      // journal's Cr Refunds Payable) plus its Approvals decision row.
+      step = "record excess disposition";
+      if (excessAmt > 0 && disposition === "customer_credit") {
+        const memo = await write("items/customers_memo", {
+          customer_id: c.id,
+          type: 1,
+          status: "APPROVED",
+          // Existing dummy FKs (see Short Payments fee precedent); the memo
+          // path stays fail-closed if they are ever invalid.
+          salesman_id: 67,
+          supplier_id: 13,
+          chart_of_account: acct.advances,
+          reason: `Retained overpayment on ${crNo}`,
+          memo_number: `CM-${crNo}`,
+          amount: excessAmt / 100,
+          applied_amount: 0,
+          deleted_at: null,
+        });
+        const mid = memo.id;
+        undo.push(async () => deleteOne("customers_memo", mid));
+        // Make the retained credit spendable: pilot-source lists drive CE/RC
+        // credit reads, so append the memo to the customer's source list.
+        const policyRows = await read(prefix + "customer_policies", "id,pilot_sources", {
+          company_id: company,
+          customer_id: { _eq: c.id },
+        });
+        check(policyRows.length === 1, "Customer policy unavailable for retained credit.");
+        const policyBefore = parse(policyRows[0].pilot_sources);
+        if (!(policyBefore?.memos || []).includes(mid)) {
+          const policyAfter = {
+            ...policyBefore,
+            memos: [...(policyBefore?.memos || []), mid],
+          };
+          await patchOne(prefix + "customer_policies", policyRows[0].id, { pilot_sources: policyAfter });
+          undo.push(async () =>
+            patchOne(prefix + "customer_policies", policyRows[0].id, { pilot_sources: policyBefore }),
+          );
+        }
+      } else if (excessAmt > 0 && disposition === "refund_request") {
+        const req = await write("items/" + prefix + "credit_requests", {
+          id: randomUUID(),
+          kind: "refund",
+          customer_id: c.id,
+          amount_cents: excessAmt,
+          source_kind: "excess_receipt",
+          source_id: null,
+          receipt_id: receipt.id,
+          cr_no: crNo,
+          reason: `Overpayment refund request on ${crNo}`,
+          status: "Pending",
+          requested_by: actor,
+          requested_at: now,
+          reserve_je_id: mainJe.id,
+          reserve_je_no: mainJe.jeNo,
+          idempotency_key: `excess-refund:${receipt.id}`,
+        });
+        const rid = req.id;
+        undo.push(async () => deleteOne(prefix + "credit_requests", rid));
+        const appr = await write("items/" + prefix + "approvals", {
+          id: randomUUID(),
+          kind: "refund",
+          receipt_id: receipt.id,
+          cr_no: crNo,
+          customer_id: c.id,
+          amount_cents: excessAmt,
+          reason: `Overpayment refund request on ${crNo}`,
+          status: "Pending",
+          requested_by: actor,
+          requested_at: now,
+          idempotency_key: `appr-refund:${receipt.id}`,
+          source_request_id: rid,
+        });
+        const aid = appr.id;
+        undo.push(async () => deleteOne(prefix + "approvals", aid));
+      }
+
       // Physical-instrument handoff, exactly once per receipt: cash queues to
       // Deposit, checks (dated or post-dated) to Check Clearing, electronic
       // payments land in the bank directly and CWT/credit-only receipts carry
@@ -895,6 +1047,65 @@ export async function execute(request, actor, path, method, query, body) {
         const hid = hrow.id;
         undo.push(async () => deleteOne(prefix + "handoffs", hid));
         handoff.id = hid;
+      }
+
+      // Short Payments linkage: when this draft was opened from Short
+      // Payments (shortageCr in the draft snapshot), record how much of the
+      // original open shortage this posting collects (principal applied per
+      // invoice segment, capped at the segment remainder).
+      step = "record shortage settlement";
+      if (draft.shortageCr) {
+        const original = await single(prefix + "receipts", "id,cr_no,status,shortage_treatment", {
+          cr_no: { _eq: draft.shortageCr },
+        });
+        check(
+          original && original.status === "Posted" && original.shortage_treatment === "open",
+          "Linked shortage receipt is unavailable or no longer posted.",
+        );
+        const origAllocs = await read(
+          prefix + "receipt_allocations",
+          "kind,source_id,amount_cents,penalty_cents,principal_cents",
+          { receipt_id: { _eq: original.id } },
+        );
+        const existingSettlements = await read(
+          prefix + "shortage_settlements",
+          "invoice_id,kind,amount_cents",
+          { receipt_id: { _eq: original.id } },
+        );
+        for (const seg of origAllocs) {
+          if (seg.kind !== "invoice") continue;
+          const cut =
+            (Number(seg.amount_cents) || 0) -
+            (Number(seg.penalty_cents) || 0) -
+            (Number(seg.principal_cents) || 0);
+          if (cut <= 0) continue;
+          const mine = allocations.find((a) => a.kind === "invoice" && a.id === seg.source_id);
+          if (!mine) continue;
+          const settledBefore = existingSettlements
+            .filter((s) => s.invoice_id === seg.source_id)
+            .reduce((s, x) => s + (Number(x.amount_cents) || 0), 0);
+          const settleAmt = Math.min(mine.appliedPrincipal, Math.max(0, cut - settledBefore));
+          if (settleAmt <= 0) continue;
+          const srow = await write("items/" + prefix + "shortage_settlements", {
+            id: randomUUID(),
+            receipt_id: original.id,
+            cr_no: original.cr_no,
+            invoice_id: seg.source_id,
+            kind: "collected",
+            amount_cents: settleAmt,
+            collection_cr_no: crNo,
+            collection_draft_id: draft.id,
+            je_id: null,
+            je_no: null,
+            reason: null,
+            remarks: null,
+            actor_id: actor,
+            created_at: now,
+            idempotency_key: `collect:${crNo}:${original.id}:${seg.source_id}`,
+          });
+          const sid = srow.id;
+          undo.push(async () => deleteOne(prefix + "shortage_settlements", sid));
+        }
       }
 
       step = "finalize receipt";

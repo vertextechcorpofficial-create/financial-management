@@ -165,6 +165,9 @@ export async function execute(request, actor, path, method, query, body) {
       postedAt: r.posted_at || null,
       voidReason: r.void_reason || null,
       voidRequestedByName: r.void_requested_by ? maps.users.get(r.void_requested_by) || null : null,
+      voidRequestedAt: r.void_requested_at || null,
+      voidDecidedByName: r.void_decided_by ? maps.users.get(r.void_decided_by) || null : null,
+      voidDecidedAt: r.void_decided_at || null,
       pendingKinds,
       handoff: handoff
         ? {
@@ -238,7 +241,7 @@ export async function execute(request, actor, path, method, query, body) {
     const view = summarize(receipt, maps);
     const allocationsRaw = await read(
       prefix + "receipt_allocations",
-      "kind,source_id,amount_cents,penalty_cents,principal_cents,position",
+      "kind,source_id,amount_cents,penalty_cents,principal_cents,cwt_cents,position",
       { receipt_id: { _eq: receipt.id } },
       { sort: "position" },
     );
@@ -280,6 +283,7 @@ export async function execute(request, actor, path, method, query, body) {
       amountCents: Number(a.amount_cents) || 0,
       penaltyCents: Number(a.penalty_cents) || 0,
       principalCents: Number(a.principal_cents) || 0,
+      cwtCents: Number(a.cwt_cents) || 0,
     }));
     // Journals: posting JE(s) plus any reversal JE recorded on approvals.
     const approvalRows = await read(prefix + "approvals", "*", { receipt_id: { _eq: receipt.id } }, { sort: "requested_at" });
