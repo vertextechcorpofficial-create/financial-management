@@ -69,7 +69,7 @@ export function AssetDetailDialog({ asset, selected, onOpenChange, onToggle }: P
                           ? "warning"
                           : asset.assetType === "CHECK"
                             ? "info"
-                            : asset.methodLabel.toLowerCase() === "cash"
+                            : asset.assetType === "CASH"
                               ? "success"
                               : "info",
                       ),

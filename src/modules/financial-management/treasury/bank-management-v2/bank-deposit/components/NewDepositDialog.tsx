@@ -127,7 +127,7 @@ export function NewDepositDialog({ open, onOpenChange, accounts, accountTotals, 
         .filter((asset) => asset.assetType === "CASH" && asset.collectionInvoiceId !== null)
         .map((asset) => asset.collectionInvoiceId as number),
       overageDetailIds: assets
-        .filter((asset) => asset.assetType === "CASH" && asset.collectionDetailId !== null)
+        .filter((asset) => asset.collectionDetailId !== null)
         .map((asset) => asset.collectionDetailId as number),
       checkIds: assets
         .filter((asset) => asset.assetType === "CHECK" && asset.collectionInvoiceId !== null)

@@ -269,7 +269,7 @@ export function SlipDetailDialog({ slip, open, isSaving, onOpenChange, onCancel,
                                   ? "warning"
                                   : item.assetType === "CHECK"
                                     ? "info"
-                                    : item.methodLabel.toLowerCase() === "cash"
+                                    : item.assetType === "CASH"
                                       ? "success"
                                       : "info",
                               )}`}
