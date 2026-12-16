@@ -143,7 +143,7 @@ export async function execute(request, actor, path, method, query, body) {
     if (!c.sources.memos?.length) return [];
     const rows = await read(
       "customers_memo",
-      "id,memo_number,amount,applied_amount",
+      "id,memo_number,amount,applied_amount,created_at",
       {
         customer_id: c.id,
         type,
@@ -162,6 +162,7 @@ export async function execute(request, actor, path, method, query, body) {
               label: row.memo_number,
               kind: type === 1 ? "memo" : "debit",
               available: total - used,
+              date: row.created_at ? String(row.created_at).slice(0, 10) : null,
             },
           ]
         : [];
@@ -204,6 +205,7 @@ export async function execute(request, actor, path, method, query, body) {
             label: row.return_number,
             kind: "return",
             available,
+            date: row.return_date ? String(row.return_date).slice(0, 10) : null,
           });
       }
     }
@@ -214,16 +216,17 @@ export async function execute(request, actor, path, method, query, body) {
     const invoices = c.sources.invoices;
     if (!invoices?.length) return result;
     const filter = ids("invoice_id", invoices);
-    const [rows, reserved, links, details, ...deductions] = await Promise.all([
+    const [rows, reserved, links, details, penalties, ...deductions] = await Promise.all([
       read(
         "sales_invoice",
-        "invoice_id,invoice_no,gross_amount,discount_amount,vat_amount,net_amount,payment_status,transaction_status,isPosted,invoice_date",
+        "invoice_id,invoice_no,gross_amount,discount_amount,vat_amount,net_amount,payment_status,transaction_status,isPosted,invoice_date,due_date",
         { ...filter, customer_code: c.code },
         { sort: "invoice_date" },
       ),
       read(prefix + "invoice_reservations", "draft_id,invoice_id", filter),
       read("collection_invoices", "invoice_id,collection_id,amount", filter),
       read("collection_details", "invoice_id,collection_id,amount", filter),
+      read(prefix + "invoice_penalties", "invoice_id,assessed_cents,paid_cents", filter),
       read("sales_invoice_payments", "invoice_id,paid_amount", filter),
       read(
         "sales_invoice_sales_return",
@@ -253,6 +256,41 @@ export async function execute(request, actor, path, method, query, body) {
           blocked.add(line.invoice_id);
       }
     }
+    const penaltyOpenByInvoice = new Map();
+    for (const row of penalties) {
+      const open = Math.max(0, (Number(row.assessed_cents) || 0) - (Number(row.paid_cents) || 0));
+      penaltyOpenByInvoice.set(row.invoice_id, (penaltyOpenByInvoice.get(row.invoice_id) || 0) + open);
+    }
+    const lastByInvoice = new Map();
+    {
+      const allocs = await read(prefix + "receipt_allocations", "receipt_id,source_id", {
+        kind: { _eq: "invoice" },
+        ...ids("source_id", invoices),
+      });
+      const recIds = [...new Set(allocs.map((a) => a.receipt_id))];
+      const recs = recIds.length
+        ? await read(prefix + "receipts", "id,cr_no,business_date,shortage_reason", {
+            ...ids("id", recIds),
+            status: { _eq: "Posted" },
+          })
+        : [];
+      const recMap = new Map(recs.map((r) => [r.id, r]));
+      for (const a of allocs) {
+        const rec = recMap.get(a.receipt_id);
+        if (!rec) continue;
+        const cur = lastByInvoice.get(a.source_id);
+        if (
+          !cur ||
+          String(rec.business_date) > String(cur.date) ||
+          (String(rec.business_date) === String(cur.date) && String(rec.cr_no) > String(cur.crNo))
+        )
+          lastByInvoice.set(a.source_id, {
+            crNo: rec.cr_no,
+            date: rec.business_date,
+            shortageReason: rec.shortage_reason || null,
+          });
+      }
+    }
     for (const row of rows) {
       const id = row.invoice_id,
         gross = cents(row.gross_amount),
@@ -276,17 +314,23 @@ export async function execute(request, actor, path, method, query, body) {
       )
         continue;
       const available = gross - discount - used.reduce((a, b) => a + b, 0);
-      if (available > 0 && !legacyClaimed)
+      const penaltyOpen = penaltyOpenByInvoice.get(id) || 0;
+      if ((available > 0 || penaltyOpen > 0) && !legacyClaimed)
         result.push({
           id,
           kind: "invoice",
           label: row.invoice_no,
-          available,
+          available: Math.max(0, available),
+          penaltyOpen,
           gross,
           discount,
           vatIncluded: cents(row.vat_amount || 0) || 0,
           date: row.invoice_date,
+          dueDate: row.due_date ? String(row.due_date).slice(0, 10) : null,
           held: heldByOther,
+          heldDraftId:
+            reserved.find((r) => r.invoice_id === id && r.draft_id !== draftId)?.draft_id || null,
+          lastCollection: lastByInvoice.get(id) || null,
         });
     }
     return result;
@@ -348,7 +392,8 @@ export async function execute(request, actor, path, method, query, body) {
               if (!item) continue;
               const gross = Number(item.gross || item.available || 0);
               const discount = Number(item.discount || 0);
-              const base = Math.max(0, Math.round((gross - discount) * (line.amount || 0) / Math.max(1, item.available || 1)));
+              const principalPortion = Math.max(0, (line.amount || 0) - Math.min(item.penaltyOpen || 0, line.amount || 0));
+              const base = Math.max(0, Math.round((gross - discount) * principalPortion / Math.max(1, item.available || 1)));
               total += Math.round(base * ratePercent / 100);
             }
             suggested = total;
@@ -371,6 +416,18 @@ export async function execute(request, actor, path, method, query, body) {
     case "open-items":
       if (query.draftId) await owned(query.draftId);
       return open(await customer(query.customerId), query.draftId);
+    case "pending-memos": {
+      const c = await customer(query.customerId);
+      if (!c.sources.memos?.length) return [];
+      const rows = await read("customers_memo", "id,memo_number,status", {
+        customer_id: c.id,
+        type: 1,
+        status: { _neq: "APPROVED" },
+        deleted_at: { _null: true },
+        ...ids("id", c.sources.memos),
+      });
+      return rows.map((r) => ({ id: r.id, label: r.memo_number, status: r.status }));
+    }
     case "credits": {
       if (!id) return credits(await customer(query.customerId));
       const rows = await Promise.all((await customers()).map(credits));

@@ -1,6 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { toast } from "sonner";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Button } from "@/components/ui/button";
 
@@ -19,11 +29,15 @@ type Item = {
   kind: string;
   label: string;
   available: number;
+  penaltyOpen?: number;
   gross?: number;
   discount?: number;
   vatIncluded?: number;
   date?: string;
+  dueDate?: string | null;
   held?: boolean;
+  heldDraftId?: string | null;
+  lastCollection?: { crNo: string; shortageReason?: string | null } | null;
   customerId?: number;
   customerCode?: string;
 };
@@ -58,6 +72,7 @@ type Draft = {
   withholding: { amount: number; certificate?: string };
   excess?: Excess;
   shortage?: Shortage;
+  shortageCr?: string | null;
   remarks: string;
 };
 const blank: Draft = {
@@ -113,9 +128,17 @@ async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> 
 export default function Entries({
   collector,
   date,
+  initialDraftId,
+  initialCustomerId,
+  initialInvoiceId,
+  shortageCr,
 }: {
   collector: string;
   date: string;
+  initialDraftId?: string;
+  initialCustomerId?: number;
+  initialInvoiceId?: number;
+  shortageCr?: string;
 }) {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [methods, setMethods] = useState<Method[]>([]);
@@ -125,7 +148,7 @@ export default function Entries({
     items: [],
     credits: [],
   });
-  const [message, setMessage] = useState("");
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [busy, setBusy] = useState(true);
   const [cwtOn, setCwtOn] = useState(false);
   const [adjOn, setAdjOn] = useState(false);
@@ -134,6 +157,7 @@ export default function Entries({
   const [remoteQ, setRemoteQ] = useState("");
   const [remoteResults, setRemoteResults] = useState<Item[]>([]);
   const [remoteMsg, setRemoteMsg] = useState("");
+  const [pendingMemos, setPendingMemos] = useState<{ id: number; label: string; status: string }[]>([]);
   const checkTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const customer = customers.find((c) => c.id === form.customerId);
   const method = methods.find((m) => m.method_id === form.payment.methodId) || null;
@@ -141,6 +165,22 @@ export default function Entries({
   const isCash = !method || (method.method_name || "").toLowerCase() === "cash";
   const cwtAmount = cwtOn ? form.withholding.amount || 0 : 0;
   const totals = useMemo(() => totalsOf(form, cwtAmount, adjOn), [form, cwtAmount, adjOn]);
+  const sourceSummary = useMemo(() => {
+    const remainingFor = (items: Item[], lines: Line[]) =>
+      items.reduce((sum, item) => {
+        const openTotal = item.available + (item.penaltyOpen || 0);
+        const applied = lines.find((l) => key(l) === key(item))?.amount || 0;
+        return sum + Math.max(0, openTotal - applied);
+      }, 0);
+    return {
+      invoices: remainingFor(sources.items.filter((i) => i.kind === "invoice"), form.items),
+      debits: remainingFor(sources.items.filter((i) => i.kind === "debit"), form.items),
+      credits: remainingFor(sources.credits, form.credits),
+    };
+  }, [sources, form.items, form.credits]);
+  const heldDrafts = [
+    ...new Set(sources.items.map((x) => x.heldDraftId).filter((x): x is string => Boolean(x))),
+  ];
   const isPostdated = Boolean(form.payment.checkDate && form.payment.checkDate > date);
 
   function buildPayload(next: Draft = form): Draft {
@@ -183,9 +223,48 @@ export default function Entries({
           setMethods(m);
           setDrafts(d);
         }
+        if (active && initialDraftId) {
+          api<Draft>("drafts/" + initialDraftId)
+            .then((draft) => {
+              if (active) void open(draft);
+            })
+            .catch(() => {
+              if (active) toast.error("Draft " + initialDraftId + " could not be opened.");
+            });
+        } else if (active && initialCustomerId) {
+          const query = "?customerId=" + initialCustomerId;
+          Promise.all([
+            api<Item[]>("open-items" + query),
+            api<Item[]>("credits" + query),
+            api<{ id: number; label: string; status: string }[]>(
+              "pending-memos" + query,
+            ).catch(() => [] as { id: number; label: string; status: string }[]),
+          ])
+            .then(([items, credits, pending]) => {
+              if (!active) return;
+              setSources({ items, credits });
+              setPendingMemos(pending);
+              const item = initialInvoiceId
+                ? items.find((x) => x.kind === "invoice" && !x.held && x.id === initialInvoiceId && !x.held)
+                : undefined;
+              setForm({
+                ...blank,
+                customerId: initialCustomerId,
+                shortageCr: shortageCr || null,
+                items: item
+                  ? [{ kind: item.kind, id: item.id, amount: item.available + (item.penaltyOpen || 0) }]
+                  : [],
+              });
+              if (initialInvoiceId && !item)
+                toast.error("The shortage invoice is no longer open for this customer.");
+            })
+            .catch(() => {
+              if (active) toast.error("Shortage pre-selection could not be loaded.");
+            });
+        }
       })
       .catch((e) => {
-        if (active) setMessage(e.message);
+        if (active) toast.error(e.message);
       })
       .finally(() => {
         if (active) setBusy(false);
@@ -193,7 +272,7 @@ export default function Entries({
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialDraftId, initialCustomerId, initialInvoiceId, shortageCr]);
 
   useEffect(() => {
     if (!form.customerId) {
@@ -221,26 +300,29 @@ export default function Entries({
 
   async function perform(task: () => Promise<void>) {
     setBusy(true);
-    setMessage("");
     try {
       await task();
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : "Request failed.");
+      toast.error(e instanceof Error ? e.message : "Request failed.");
     } finally {
       setBusy(false);
     }
   }
   async function open(next: Draft) {
     const query = "?customerId=" + next.customerId;
-    const [items, credits] = next.customerId
+    const [items, credits, pending] = next.customerId
       ? await Promise.all([
           api<Item[]>(
             "open-items" + query + (next.id ? "&draftId=" + next.id : "")
           ),
           api<Item[]>("credits" + query),
+          api<{ id: number; label: string; status: string }[]>(
+            "pending-memos" + query,
+          ).catch(() => [] as { id: number; label: string; status: string }[]),
         ])
-      : [[], []];
+      : [[], [], []];
     setSources({ items, credits });
+    setPendingMemos(pending);
     setForm(next);
     setCwtOn((next.withholding?.amount || 0) > 0);
     setAdjOn(Boolean(next.excess?.amount || next.shortage?.amount));
@@ -257,40 +339,50 @@ export default function Entries({
     setRemoteResults([]);
     setRemoteMsg("");
     setRemoteQ("");
+    setPendingMemos([]);
   }
-  async function save(remove = false) {
-    if (
-      remove &&
-      !window.confirm("Delete " + form.id + " and release its invoices?")
-    )
-      return;
+  async function save(remove = false, goToPosting = false) {
     const { id, ...rest } = buildPayload();
     const result = await api<{ id: string }>(
       id ? "drafts/" + id : "drafts",
       remove ? "DELETE" : id ? "PATCH" : "POST",
       remove ? { revision: form.revision } : { ...rest, ...(id ? { revision: form.revision } : {}) }
     );
+    if (goToPosting && !remove) {
+      window.location.href =
+        "/fm/collection-and-receivables/collection-posting?draft=" + result.id;
+      return;
+    }
     resetForm();
-    setMessage(result.id + (remove ? " deleted." : " saved."));
+    if (remove) window.history.replaceState(null, "", window.location.pathname);
+    toast.success(result.id + (remove ? " deleted." : " saved."));
     setDrafts(await api<Summary[]>("drafts"));
   }
   function autoSelect() {
     if (!customer) return;
-    let left = totals.paid + totals.credits;
     const ordered = [...sources.items]
       .filter((i) => !i.held)
       .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")) || a.id - b.id);
-    const picked: Line[] = [];
+    const picked = new Map<string, Line>();
+    const add = (item: Item, amount: number) => {
+      if (amount <= 0) return;
+      const k = key(item);
+      const prev = picked.get(k);
+      picked.set(k, { kind: item.kind, id: item.id, amount: (prev?.amount || 0) + amount });
+    };
+    let cashLeft = (form.payment.amount || 0) + (form.credits || []).reduce((s, x) => s + (x.amount || 0), 0);
     for (const item of ordered) {
-      if (left <= 0) break;
-      const amount = Math.min(item.available, left);
-      if (amount > 0) {
-        picked.push({ kind: item.kind, id: item.id, amount });
-        left -= amount;
-      }
+      const pen = Math.min(item.penaltyOpen || 0, cashLeft);
+      if (pen > 0) { add(item, pen); cashLeft -= pen; }
     }
-    setForm({ ...form, items: picked });
-    if (!picked.length) setMessage("Enter the payment received first, then auto-select.");
+    let left = cashLeft + (form.withholding?.amount || 0);
+    for (const item of ordered) {
+      const amount = Math.min(item.available, left);
+      if (amount > 0) { add(item, amount); left -= amount; }
+    }
+    const lines = [...picked.values()];
+    setForm({ ...form, items: lines });
+    if (!lines.length) toast.error("Enter the payment received first, then auto-select.");
   }
   function clearSelection() {
     setForm({ ...form, items: [] });
@@ -342,17 +434,12 @@ export default function Entries({
           : ["", "Nothing selected"];
 
   return (
-    <main className="mx-auto max-w-6xl space-y-5 p-5 text-sm">
-      <header>
-        <h1 className="text-2xl font-semibold">Collection Entries</h1>
-        <p className="text-muted-foreground">
-          {collector} · {date} · Drafts only
-        </p>
-      </header>
-      <p role="status" className="font-medium">
-        {message}
+    <main className="w-full space-y-5 p-5 text-sm">
+      <p className="text-sm text-muted-foreground">
+        {collector} · {date} · Drafts only
       </p>
-      <div className="grid gap-5 lg:grid-cols-[2fr_1fr]">
+
+      <div className="grid min-w-0 gap-5 lg:grid-cols-[2fr_1fr] [&>*]:min-w-0">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -374,7 +461,7 @@ export default function Entries({
                   value={String(form.customerId || "")}
                   options={customers.map((c) => ({
                     value: String(c.id),
-                    label: c.code + " · " + c.name,
+                    label: c.code + " · " + c.name + " (#" + c.id + ")",
                   }))}
                   onValueChange={(value) =>
                     void perform(() => open({ ...blank, customerId: Number(value) }))
@@ -534,46 +621,144 @@ export default function Entries({
                       Clear selection
                     </Button>
                   </div>
-                  {!sources.items.length && <p className="text-muted-foreground">No open invoices for this customer.</p>}
-                  {sources.items.map((item) => {
-                    const selected = form.items.find((x) => key(x) === key(item));
-                    const others = form.items.filter((x) => key(x) !== key(item));
-                    const change = (amount: number | null) =>
-                      setForm({
-                        ...form,
-                        items: amount === null ? others : [...others, { kind: item.kind, id: item.id, amount }],
-                      });
-                    const held = Boolean(item.held);
-                    return (
-                      <div key={key(item)} className="flex flex-wrap items-center justify-between gap-2">
-                        <label className={held ? "opacity-60" : ""}>
-                          <input
-                            type="checkbox"
-                            disabled={held}
-                            checked={!!selected}
-                            onChange={(e) => change(e.target.checked ? item.available : null)}
-                          />{" "}
-                          {item.label} · {money(item.available)}
-                          {item.kind === "debit" ? " · Debit memo" : ""}
-                          {held ? " · Held by another draft" : ""}
-                        </label>
-                        {selected && (
-                          <input
-                            aria-label={"Apply " + item.label}
-                            className="w-32 rounded border p-2"
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            max={item.available / 100}
-                            value={selected.amount / 100}
-                            readOnly={customer.fullPayment}
-                            disabled={customer.fullPayment}
-                            onChange={(e) => change(Math.round(Number(e.target.value) * 100))}
-                          />
-                        )}
-                      </div>
-                    );
-                  })}
+                  {heldDrafts.length > 0 && (
+                    <div className="rounded border bg-muted/20 p-3 text-xs">
+                      {sources.items.filter((x) => x.held).length} invoice(s) are held by another draft:{" "}
+                      {heldDrafts.map((id, i) => (
+                        <span key={id}>
+                          {i > 0 ? ", " : ""}
+                          <Link
+                            className="font-mono underline"
+                            href={`/fm/collection-and-receivables/collection-posting?draft=${id}`}
+                          >
+                            {id}
+                          </Link>
+                        </span>
+                      ))}{" "}
+                      — post or delete that draft to collect them here.
+                    </div>
+                  )}
+                  {!sources.items.some((x) => x.kind === "invoice" && !x.held) && (
+                    <p className="text-muted-foreground">No open invoices for this customer.</p>
+                  )}
+                  {sources.items.some((x) => x.kind === "invoice" && !x.held) && (
+                    <div className="min-w-0 overflow-x-auto">
+                      <table className="w-full text-left tabular-nums">
+                        <thead className="sticky top-0 z-10 bg-card">
+                          <tr className="border-b text-muted-foreground">
+                            <th className="py-2 pr-2" />
+                            <th className="py-2 pr-3">Document</th>
+                            <th className="py-2 pr-3">Type</th>
+                            <th className="py-2 pr-3">Due</th>
+                            <th className="py-2 pr-3 text-right">Days late</th>
+                            <th className="py-2 pr-3 text-right">Open balance</th>
+                            <th className="py-2 pr-3 text-right">VAT included</th>
+                            <th className="py-2 text-right">Amount to pay</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {sources.items
+                            .filter((x) => x.kind === "invoice" && !x.held)
+                            .map((item) => {
+                              const selected = form.items.find((x) => key(x) === key(item));
+                              const others = form.items.filter((x) => key(x) !== key(item));
+                              const change = (amount: number | null) =>
+                                setForm({
+                                  ...form,
+                                  items: amount === null ? others : [...others, { kind: item.kind, id: item.id, amount }],
+                                });
+                              const held = Boolean(item.held);
+                              const due = item.dueDate || (item.date ? String(item.date).slice(0, 10) : null);
+                              const daysLate = due
+                                ? Math.floor((Date.parse(date) - Date.parse(due)) / 86400000)
+                                : 0;
+                              const vatDenom = (item.gross || 0) - (item.discount || 0);
+                              const vatShown =
+                                vatDenom > 0
+                                  ? Math.round(((item.vatIncluded || 0) * item.available) / vatDenom)
+                                  : item.vatIncluded || 0;
+                              return (
+                                <tr
+                                  key={key(item)}
+                                  className={"border-b align-top " + (selected ? "bg-emerald-50" : "") + (held ? " opacity-60" : "")}
+                                >
+                                  <td className="py-2 pr-2">
+                                    <input
+                                      type="checkbox"
+                                      disabled={held}
+                                      checked={!!selected}
+                                      onChange={(e) =>
+                                        change(e.target.checked ? item.available + (item.penaltyOpen || 0) : null)
+                                      }
+                                    />
+                                  </td>
+                                  <td className="py-2 pr-3">
+                                    <span className="font-mono">{item.label}</span>
+                                    {held ? (
+                                      <span className="block text-xs text-muted-foreground">Held by another draft</span>
+                                    ) : null}
+                                    {item.lastCollection && (
+                                      <span className="block text-xs text-amber-700">
+                                        Remaining balance after{" "}
+                                        <span className="font-mono">{item.lastCollection.crNo}</span>
+                                        {item.lastCollection.shortageReason
+                                          ? ` — shortage: ${item.lastCollection.shortageReason}`
+                                          : " — partial payment"}
+                                      </span>
+                                    )}
+                                    {selected && Boolean(item.penaltyOpen) && (
+                                      <span className="block text-xs text-muted-foreground">
+                                        penalty {money(Math.min(item.penaltyOpen || 0, selected.amount))} · principal{" "}
+                                        {money(Math.max(0, selected.amount - Math.min(item.penaltyOpen || 0, selected.amount)))}
+                                      </span>
+                                    )}
+                                    {selected && (
+                                      <span className="block text-xs text-muted-foreground">
+                                        remaining {money(Math.max(0, item.available + (item.penaltyOpen || 0) - selected.amount))}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-2 pr-3">
+                                    <span className="rounded bg-muted px-2 py-0.5">Invoice</span>
+                                  </td>
+                                  <td className="py-2 pr-3">{due || "—"}</td>
+                                  <td className="py-2 pr-3 text-right">
+                                    {daysLate > 0 ? <span className="text-red-700">{daysLate}</span> : "—"}
+                                  </td>
+                                  <td className="py-2 pr-3 text-right">
+                                    <strong>{money(item.available + (item.penaltyOpen || 0))}</strong>
+                                    {Boolean(item.penaltyOpen) && (
+                                      <span className="block text-xs text-muted-foreground">
+                                        incl. penalty {money(item.penaltyOpen || 0)}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-2 pr-3 text-right">{vatShown ? money(vatShown) : "—"}</td>
+                                  <td className="py-2 text-right">
+                                    {selected ? (
+                                      <input
+                                        aria-label={"Apply " + item.label}
+                                        className="w-32 rounded border p-2 text-right"
+                                        type="number"
+                                        min="0"
+                                        step="0.01"
+                                        max={(item.available + (item.penaltyOpen || 0)) / 100}
+                                        value={selected.amount / 100}
+                                        readOnly={customer.fullPayment}
+                                        disabled={customer.fullPayment}
+                                        onChange={(e) => change(Math.round(Number(e.target.value) * 100))}
+                                      />
+                                    ) : (
+                                      <span className="text-muted-foreground">—</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                   {form.items
                     .filter((line) => !sources.items.some((s) => key(s) === key(line)))
                     .map((line) => (
@@ -596,40 +781,150 @@ export default function Entries({
                   <p className="text-xs text-muted-foreground">
                     Debit memos add to what is paid · credit memos and credits reduce it. Pending memos are not spendable.
                   </p>
-                  {!sources.credits.length && <p className="text-muted-foreground">No eligible credits</p>}
-                  {sources.credits.map((item) => {
-                    const selected = form.credits.find((x) => key(x) === key(item));
-                    const others = form.credits.filter((x) => key(x) !== key(item));
-                    const change = (amount: number | null) =>
-                      setForm({
-                        ...form,
-                        credits: amount === null ? others : [...others, { kind: item.kind, id: item.id, amount }],
-                      });
-                    return (
-                      <div key={key(item)} className="flex flex-wrap items-center justify-between gap-2">
-                        <label>
-                          <input
-                            type="checkbox"
-                            checked={!!selected}
-                            onChange={(e) => change(e.target.checked ? item.available : null)}
-                          />{" "}
-                          {item.label} · {money(item.available)} · {item.kind}
-                        </label>
-                        {selected && (
-                          <input
-                            aria-label={"Apply credit " + item.label}
-                            className="w-32 rounded border p-2"
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            max={item.available / 100}
-                            value={selected.amount / 100}
-                            onChange={(e) => change(Math.round(Number(e.target.value) * 100))}
-                          />
-                        )}
-                      </div>
-                    );
-                  })}
+                  {pendingMemos.length > 0 && (
+                    <div className="rounded border bg-muted/20 p-3 text-xs">
+                      {pendingMemos.length} memo(s) for this customer are still pending approval:{" "}
+                      {pendingMemos.map((m) => m.label).join(", ")}. Once approved, they appear under memos
+                      &amp; customer credits.
+                    </div>
+                  )}
+                  {!sources.items.some((x) => x.kind === "debit" && !x.held) && !sources.credits.length && (
+                    <p className="text-muted-foreground">No eligible credits</p>
+                  )}
+                  {(sources.items.some((x) => x.kind === "debit" && !x.held) || sources.credits.length > 0) && (
+                    <div className="min-w-0 overflow-x-auto">
+                      <table className="w-full text-left tabular-nums">
+                        <thead className="sticky top-0 z-10 bg-card">
+                          <tr className="border-b text-muted-foreground">
+                            <th className="py-2 pr-2" />
+                            <th className="py-2 pr-3">Memo / source</th>
+                            <th className="py-2 pr-3">Type</th>
+                            <th className="py-2 pr-3">Date</th>
+                            <th className="py-2 pr-3 text-right">Open / available</th>
+                            <th className="py-2 pr-3 text-right">Effect</th>
+                            <th className="py-2 text-right">Amount</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {sources.items
+                            .filter((x) => x.kind === "debit" && !x.held)
+                            .map((item) => {
+                              const selected = form.items.find((x) => key(x) === key(item));
+                              const others = form.items.filter((x) => key(x) !== key(item));
+                              const change = (amount: number | null) =>
+                                setForm({
+                                  ...form,
+                                  items: amount === null ? others : [...others, { kind: item.kind, id: item.id, amount }],
+                                });
+                              const held = Boolean(item.held);
+                              return (
+                                <tr
+                                  key={key(item)}
+                                  className={"border-b align-top " + (selected ? "bg-amber-50" : "") + (held ? " opacity-60" : "")}
+                                >
+                                  <td className="py-2 pr-2">
+                                    <input
+                                      type="checkbox"
+                                      disabled={held}
+                                      checked={!!selected}
+                                      onChange={(e) => change(e.target.checked ? item.available : null)}
+                                    />
+                                  </td>
+                                  <td className="py-2 pr-3">
+                                    <span className="font-mono">{item.label}</span>
+                                    {held ? (
+                                      <span className="block text-xs text-muted-foreground">Held by another draft</span>
+                                    ) : null}
+                                    {selected && (
+                                      <span className="block text-xs text-muted-foreground">
+                                        remaining {money(Math.max(0, item.available - selected.amount))}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-2 pr-3">
+                                    <span className="rounded bg-amber-100 px-2 py-0.5 text-amber-800">Debit memo</span>
+                                  </td>
+                                  <td className="py-2 pr-3">{item.date || "—"}</td>
+                                  <td className="py-2 pr-3 text-right">{money(item.available)}</td>
+                                  <td className="py-2 pr-3 text-right font-semibold text-amber-700">+ adds</td>
+                                  <td className="py-2 text-right">
+                                    {selected ? (
+                                      <input
+                                        aria-label={"Apply " + item.label}
+                                        className="w-32 rounded border p-2 text-right"
+                                        type="number"
+                                        min="0"
+                                        step="0.01"
+                                        max={item.available / 100}
+                                        value={selected.amount / 100}
+                                        onChange={(e) => change(Math.round(Number(e.target.value) * 100))}
+                                      />
+                                    ) : (
+                                      <span className="text-muted-foreground">—</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          {sources.credits.map((item) => {
+                            const selected = form.credits.find((x) => key(x) === key(item));
+                            const others = form.credits.filter((x) => key(x) !== key(item));
+                            const change = (amount: number | null) =>
+                              setForm({
+                                ...form,
+                                credits: amount === null ? others : [...others, { kind: item.kind, id: item.id, amount }],
+                              });
+                            return (
+                              <tr
+                                key={key(item)}
+                                className={"border-b align-top " + (selected ? "bg-emerald-50" : "")}
+                              >
+                                <td className="py-2 pr-2">
+                                  <input
+                                    type="checkbox"
+                                    checked={!!selected}
+                                    onChange={(e) => change(e.target.checked ? item.available : null)}
+                                  />
+                                </td>
+                                <td className="py-2 pr-3">
+                                  <span className="font-mono">{item.label}</span>
+                                  {selected && (
+                                    <span className="block text-xs text-muted-foreground">
+                                      remaining {money(Math.max(0, item.available - selected.amount))}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-2 pr-3">
+                                  <span className="rounded bg-sky-100 px-2 py-0.5 text-sky-800">
+                                    {item.kind === "memo" ? "Credit memo" : "Customer credit"}
+                                  </span>
+                                </td>
+                                <td className="py-2 pr-3">{item.date || "—"}</td>
+                                <td className="py-2 pr-3 text-right">{money(item.available)}</td>
+                                <td className="py-2 pr-3 text-right font-semibold text-emerald-700">- reduces</td>
+                                <td className="py-2 text-right">
+                                  {selected ? (
+                                    <input
+                                      aria-label={"Apply credit " + item.label}
+                                      className="w-32 rounded border p-2 text-right"
+                                      type="number"
+                                      min="0"
+                                      step="0.01"
+                                      max={item.available / 100}
+                                      value={selected.amount / 100}
+                                      onChange={(e) => change(Math.round(Number(e.target.value) * 100))}
+                                    />
+                                  ) : (
+                                    <span className="text-muted-foreground">—</span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                   <div className="space-y-2 rounded border p-3">
                     <p className="font-medium">Fetch Remote credit</p>
                     <div className="flex flex-wrap gap-2">
@@ -788,8 +1083,13 @@ export default function Entries({
                 </label>
 
                 {/* Totals bar */}
-                <div className="rounded border bg-muted/20 p-3">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <div className="sticky bottom-4 z-10 rounded border bg-card p-3 shadow-sm">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <span>Remaining by source — Invoices <strong>{money(sourceSummary.invoices)}</strong></span>
+                    <span>Debit memos <strong>{money(sourceSummary.debits)}</strong></span>
+                    <span>Credits <strong>{money(sourceSummary.credits)}</strong></span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span>Invoices <strong>{money(totals.items)}</strong></span>
                     <span aria-hidden>+</span>
                     <span>Less credits <strong>{money(totals.credits)}</strong></span>
@@ -821,6 +1121,14 @@ export default function Entries({
               <Button
                 type="button"
                 variant="outline"
+                disabled={!customer}
+                onClick={() => void perform(() => save(false, true))}
+              >
+                Save draft &amp; go to posting
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
                 onClick={resetForm}
               >
                 Clear
@@ -836,7 +1144,7 @@ export default function Entries({
                 <Button
                   type="button"
                   variant="destructive"
-                  onClick={() => void perform(() => save(true))}
+                  onClick={() => setDeleteOpen(true)}
                 >
                   Delete draft
                 </Button>
@@ -867,6 +1175,33 @@ export default function Entries({
           ))}
         </aside>
       </div>
+
+      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete draft {form.id}?</DialogTitle>
+            <DialogDescription>
+              This releases its invoices and cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setDeleteOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={busy}
+              onClick={() => {
+                setDeleteOpen(false);
+                void perform(() => save(true));
+              }}
+            >
+              Delete draft
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </main>
   );
 }
