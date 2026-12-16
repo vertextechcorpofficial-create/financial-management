@@ -13,6 +13,11 @@ import type {
   IndicatorItem,
   StartReviewPayload,
 } from "@/modules/financial-management/asset-management/impairment-review/types";
+import {
+  alignYearEndReviewDate,
+  formatIsoDateDisplay,
+  validateReviewLine,
+} from "@/modules/financial-management/asset-management/impairment-review/validation";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
 const AUTH_HEADERS = {
@@ -145,24 +150,6 @@ function computeDepreciatedCarryingAmount(
   }
 
   return Math.max(0, r2(cost - accumDep - Math.max(0, approvedImpairment)));
-}
-
-function isSpec19Concluded(line: {
-  conclusion_id?: number | null;
-  conclusion_code?: string | null;
-  event_id?: number | null;
-  cgu_name?: string | null;
-  notes?: string | null;
-}): boolean {
-  if (!line.conclusion_id) return false;
-  const code = line.conclusion_code || "";
-  if (["TEST", "REVISE_ESTIMATE", "HELD_FOR_SALE", "WRITE_OFF"].includes(code)) {
-    return Boolean(line.event_id);
-  }
-  if (code === "CGU_NO_IMPAIRMENT") {
-    return Boolean(line.cgu_name?.trim()) && Boolean(line.notes?.trim());
-  }
-  return Boolean(line.notes?.trim());
 }
 
 export async function GET() {
@@ -364,9 +351,24 @@ export async function GET() {
     const assetMap = new Map<number, AssetTableData>();
     assets.forEach((a) => assetMap.set(a.id, a));
 
-    const reviewDateStr = latestReview.review_date
+    const rawReviewDateStr = latestReview.review_date
       ? latestReview.review_date.split("T")[0]
-      : `${new Date().getFullYear()}-12-31`;
+      : "";
+    const reviewDateStr = alignYearEndReviewDate(rawReviewDateStr, reviewName);
+
+    // Keep open year-end review_date aligned to reporting date (Dec 31) in Directus
+    if (
+      API_BASE_URL &&
+      latestReview.status_id !== 2 &&
+      rawReviewDateStr &&
+      rawReviewDateStr !== reviewDateStr
+    ) {
+      fetch(`${API_BASE_URL}/items/asset_impairment_reviews/${latestReview.id}`, {
+        method: "PATCH",
+        headers: AUTH_HEADERS,
+        body: JSON.stringify({ review_date: reviewDateStr }),
+      }).catch(() => {});
+    }
 
     const lines: ReviewLineItem[] = directusLines.map((l) => {
       const asset = assetMap.get(l.asset_id);
@@ -422,7 +424,8 @@ export async function GET() {
           l.loss_amount !== null && l.loss_amount !== undefined ? Number(l.loss_amount) : null,
         notes: l.note || null,
       };
-      lineItem.is_concluded = isSpec19Concluded(lineItem);
+      const validation = validateReviewLine(lineItem, matchedConclusion?.code || null);
+      lineItem.is_concluded = validation.isConcluded;
       return lineItem;
     });
 
@@ -481,9 +484,7 @@ export async function GET() {
       hasActiveReview: true,
       review: {
         id: latestReview.id,
-        review_date: latestReview.review_date
-          ? latestReview.review_date.split("T")[0]
-          : new Date().toISOString().split("T")[0],
+        review_date: reviewDateStr,
         review_name: reviewName,
         status_id: latestReview.status_id || 1,
         status_code: latestReview.status_id === 2 ? "SIGNED" : "OPEN",
@@ -494,13 +495,7 @@ export async function GET() {
         market_class_names: marketClassNames,
       },
       kpis: {
-        reviewDate: latestReview.review_date
-          ? new Date(latestReview.review_date).toLocaleDateString("en-US", {
-              month: "short",
-              day: "numeric",
-              year: "numeric",
-            })
-          : "Nov 16, 2026",
+        reviewDate: formatIsoDateDisplay(reviewDateStr),
         reviewName,
         assetsWithIndicators: linesWithIndicators.length,
         concludedCount,
@@ -529,8 +524,8 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const body = (await req.json()) as StartReviewPayload;
-    const reviewName = body.review_name || "Year-end impairment review";
-    const reviewDate = body.review_date || new Date().toISOString().split("T")[0];
+    const reviewName = body.review_name || `Year-end impairment review FY ${new Date().getFullYear()}`;
+    const reviewDate = alignYearEndReviewDate(body.review_date, reviewName);
 
     // Get a valid user id from user table
     const users = await fetchUsers().catch(() => []);

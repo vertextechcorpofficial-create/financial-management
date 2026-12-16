@@ -81,6 +81,56 @@ export async function POST(req: Request) {
     const clearedAt = new Date().toISOString().slice(0, 19).replace("T", " ");
 
     if (requestId) {
+      // Block clearance issuance if any processed clearance line has a write-off / disposition still pending approval or rejected
+      const linesRes = await fetch(
+        `${API_BASE_URL}/items/asset_clearance_lines?filter[clearance_request_id][_eq]=${requestId}&fields=id,asset_id,event_id&limit=-1`,
+        { headers: AUTH_HEADERS, cache: "no-store" }
+      );
+      if (linesRes.ok) {
+        const linesJson = (await linesRes.json()) as {
+          data?: Array<{ id?: number; asset_id?: number; event_id?: number | null }>;
+        };
+        const eventIds = Array.from(
+          new Set(
+            (linesJson.data || [])
+              .map((l) => (l.event_id ? Number(l.event_id) : 0))
+              .filter((id) => id > 0)
+          )
+        );
+
+        if (eventIds.length > 0) {
+          const evRes = await fetch(
+            `${API_BASE_URL}/items/asset_events?filter[id][_in]=${eventIds.join(",")}&fields=id,status_id&limit=-1`,
+            { headers: AUTH_HEADERS, cache: "no-store" }
+          );
+          if (evRes.ok) {
+            const evJson = (await evRes.json()) as {
+              data?: Array<{ id?: number; status_id?: number }>;
+            };
+            const events = evJson.data || [];
+            const pendingCount = events.filter((e) => Number(e.status_id) === 1).length;
+            const rejectedCount = events.filter((e) => Number(e.status_id) === 3).length;
+
+            if (pendingCount > 0) {
+              return NextResponse.json(
+                {
+                  error: `Cannot issue clearance: ${pendingCount} asset write-off disposition(s) are still pending approval. All dispositions must be approved before issuing clearance.`,
+                },
+                { status: 409 }
+              );
+            }
+            if (rejectedCount > 0) {
+              return NextResponse.json(
+                {
+                  error: `Cannot issue clearance: ${rejectedCount} asset disposition(s) were rejected and must be resolved before issuing clearance.`,
+                },
+                { status: 409 }
+              );
+            }
+          }
+        }
+      }
+
       let patchRes = await fetch(`${API_BASE_URL}/items/clearance_request/${requestId}`, {
         method: "PATCH",
         headers: AUTH_HEADERS,

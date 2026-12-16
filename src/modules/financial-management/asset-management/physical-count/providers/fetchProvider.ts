@@ -3,6 +3,8 @@ import type {
   CountSession,
   CountItemResult,
   StartCountSessionPayload,
+  RegisterAssetCandidate,
+  CountPoolSummary,
 } from "../types";
 
 const API = "/api/fm/asset-management/physical-count";
@@ -40,6 +42,8 @@ export async function fetchCountSessionDetail(id: number | string): Promise<{
     item_name?: string;
     is_unknown?: boolean;
   }[];
+  registerAssets?: RegisterAssetCandidate[];
+  poolSummary?: CountPoolSummary;
 }> {
   const res = await fetch(`${API}/${id}`, { cache: "no-store" });
   const data = await safeJson(res);
@@ -108,6 +112,32 @@ export async function resolveItemApi(
   const data = await safeJson(res);
   if (!res.ok) throw new Error(errMsg(data));
   return data;
+}
+
+export async function linkCountItemApi(
+  sessionId: number | string,
+  payload: {
+    readId?: number | null;
+    sourceEpc?: string | null;
+    targetAssetId: number;
+    assignRfidEpc?: string | null;
+    mode: "link_untagged" | "link_and_assign_rfid" | "link_unknown_epc";
+  }
+) {
+  const res = await fetch(`${API}/${sessionId}/link`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await safeJson(res);
+  if (!res.ok) throw new Error(errMsg(data));
+  return data as {
+    success: boolean;
+    targetAssetId: number;
+    assetTag: string;
+    assignedRfid: string | null;
+    classification: "found" | "misplaced";
+  };
 }
 
 export async function completeCountApi(

@@ -19,6 +19,7 @@ import {
   signOffImpairmentReview,
 } from "../providers/fetchProvider";
 import type { ExternalIndicatorsState } from "../components/ExternalIndicatorsSection";
+import { validateReviewLine } from "../validation";
 
 export function useImpairmentReview() {
   const [data, setData] = useState<ImpairmentReviewData | null>(null);
@@ -134,16 +135,8 @@ export function useImpairmentReview() {
               : l.conclusion_code,
         };
 
-        const code = nextLine.conclusion_code || "";
-        const isEntryType = ["TEST", "REVISE_ESTIMATE", "HELD_FOR_SALE", "WRITE_OFF"].includes(code);
-        nextLine.is_concluded = Boolean(
-          nextLine.conclusion_id &&
-            (isEntryType
-              ? Boolean(nextLine.event_id)
-              : code === "CGU_NO_IMPAIRMENT"
-              ? Boolean(nextLine.cgu_name?.trim()) && Boolean(nextLine.notes?.trim())
-              : Boolean(nextLine.notes?.trim()))
-        );
+        const validation = validateReviewLine(nextLine, nextLine.conclusion_code);
+        nextLine.is_concluded = validation.isConcluded;
 
         return nextLine;
       });
