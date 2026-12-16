@@ -150,7 +150,12 @@ export function useDeposit() {
       undeposited: cashTotal + sum(checks),
       cash: cashTotal,
       checks: sum(checks),
-      pendingSlips: slips.filter((slip) => slip.status !== "CLEARED" && slip.status !== "CANCELLED").length,
+      pendingSlips: slips.filter(
+        (slip) =>
+          slip.status !== "CLEARED"
+          && slip.status !== "CLEARED_WITH_EXCEPTIONS"
+          && slip.status !== "CANCELLED",
+      ).length,
       overdueCash: cash.filter((asset) => asset.ageDays >= 1).length,
       cashCount: cash.length,
       oldestCashDate:
@@ -186,9 +191,8 @@ export function useDeposit() {
         const message = caught instanceof Error ? caught.message : "Could not save the slip.";
         const withFields = caught as Error & { fieldErrors?: Record<string, string> };
         const selectedKeys = new Set([
-          ...payload.cashIds.map((id) => `inv:${id}`),
-          ...(payload.overageDetailIds ?? []).map((id) => `det:${id}`),
-          ...payload.checkIds.map((id) => `inv:${id}`),
+          ...payload.cashIds.flatMap((id) => [`det:${id}`, `inv:${id}`]),
+          ...payload.checkIds.flatMap((id) => [`det:${id}`, `inv:${id}`]),
         ]);
         // Server messages now name the offending documents; match them back to rows to highlight.
         const blockedDocuments = assets

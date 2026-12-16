@@ -67,6 +67,14 @@ export interface SettlementPrintableWalletItem {
 
 export const invoiceOveragePrefix = "adj-overage:";
 
+/**
+ * Overages funded from counted cash are other income (cash short and over);
+ * overages funded by a check are a customer deposit liability until reclassified.
+ */
+export function overageAdjustmentLabel(sourceId?: string | null): string {
+    return sourceId?.trim().toUpperCase() === "CASH_SUMMARY" ? "Cash short and over" : "Customer deposit";
+}
+
 export interface SettlementPrintableData {
     wallet: SettlementPrintableWalletItem[];
     allocations: SettlementAllocation[];
@@ -123,7 +131,7 @@ export function mapRawPouchToSettlementPrintableData(
             wallet.push({
                 id,
                 type,
-                label: overageSourceId ? "Overage" : bucket.referenceNo || "Adjustment",
+                label: overageSourceId ? overageAdjustmentLabel(overageSourceId) : bucket.referenceNo || "Adjustment",
                 overageSourceId,
                 originalAmount: safeAmount,
                 customerName: bucket.customerName,

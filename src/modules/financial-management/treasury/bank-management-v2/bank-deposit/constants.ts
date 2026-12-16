@@ -31,15 +31,14 @@ export const EMPTY_SLIP_FILTERS: SlipFilters = {
   q: "",
 };
 
-/**
- * P18 — the slip filter offers these four and nothing else. A bounced check is an item
- * badge on the slip, never a slip status of its own.
- */
+/** Slip statuses computed from the line outcomes. A bounced check also stays as an item badge. */
 export const SLIP_STATUS_FILTERS = [
   { value: "ALL", label: "Any status" },
   { value: "PREPARED", label: "Prepared" },
   { value: "DEPOSITED", label: "Deposited" },
-  { value: "CLEARED", label: "Cleared" },
+  { value: "PARTIALLY_CLEARED", label: "Partially cleared" },
+  { value: "CLEARED", label: "Fully cleared" },
+  { value: "CLEARED_WITH_EXCEPTIONS", label: "Cleared with exceptions" },
   { value: "CANCELLED", label: "Cancelled" },
 ] as const;
 
@@ -135,12 +134,14 @@ const STATUS_TONE: Record<string, Tone> = {
   CLOSED: "neutral",
   PREPARED: "info",
   DEPOSITED: "info",
+  PARTIALLY_CLEARED: "warning",
   PENDING: "warning",
   PARTIALLY_BOUNCED: "warning",
   BOUNCED: "danger",
   RETURNED: "danger",
   CANCELLED: "neutral",
   CLEARED: "success",
+  CLEARED_WITH_EXCEPTIONS: "warning",
   COMPLETED: "success",
   RECONCILED: "success",
   DRAFT: "neutral",
@@ -161,6 +162,7 @@ export function statusTone(status: string): Tone {
 /** `IN_CLEARING` → `In clearing`, `PARTIALLY_BOUNCED` → `Partially bounced`. */
 export function statusLabel(status: string): string {
   if (!status) return "—";
+  if (status.toUpperCase() === "CLEARED") return "Fully cleared";
   const words = status.replace(/_/g, " ").toLowerCase();
   return words.charAt(0).toUpperCase() + words.slice(1);
 }

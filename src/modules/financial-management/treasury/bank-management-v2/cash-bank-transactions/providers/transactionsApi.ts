@@ -1,7 +1,13 @@
 "use client";
 
-import type { MemoBody, TransferBody } from "../schemas";
-import type { PostedJournalEntry, TransactionFilters, TransactionKind, TransactionsPayload } from "../types";
+import type { GatewayPayoutBody, MemoBody, TransferBody } from "../schemas";
+import type {
+  GatewayPayoutsPayload,
+  PostedJournalEntry,
+  TransactionFilters,
+  TransactionKind,
+  TransactionsPayload,
+} from "../types";
 
 const BASE = "/api/fm/treasury/bank-management-v2/cash-bank-transactions";
 
@@ -119,4 +125,14 @@ export function postTransactionEntry(
 /** One posted entry with its lines, for the read-only ledger dialog. */
 export function fetchJournalEntry(jeNo: string): Promise<PostedJournalEntry> {
   return request(`/journal/${encodeURIComponent(jeNo)}`);
+}
+
+/** Unmatched gateway collection payments, posted payouts and the clearing summary. */
+export function fetchGatewayPayouts(): Promise<GatewayPayoutsPayload> {
+  return request<GatewayPayoutsPayload>("/gateway-payouts");
+}
+
+/** Records a gateway payout through the ERP, which posts its journal entry. */
+export function createGatewayPayout(body: GatewayPayoutBody): Promise<unknown> {
+  return request("/gateway-payouts", { method: "POST", body: JSON.stringify(body) });
 }

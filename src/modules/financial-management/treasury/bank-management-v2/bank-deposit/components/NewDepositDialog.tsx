@@ -44,7 +44,6 @@ type Props = {
     slipNo: string;
     remarks: string | null;
     cashIds: number[];
-    overageDetailIds?: number[];
     checkIds: number[];
   }) => Promise<SlipSubmitResult>;
 };
@@ -124,14 +123,13 @@ export function NewDepositDialog({ open, onOpenChange, accounts, accountTotals, 
       slipNo: slipNo.trim(),
       remarks: remarks.trim() || null,
       cashIds: assets
-        .filter((asset) => asset.assetType === "CASH" && asset.collectionInvoiceId !== null)
-        .map((asset) => asset.collectionInvoiceId as number),
-      overageDetailIds: assets
-        .filter((asset) => asset.collectionDetailId !== null)
-        .map((asset) => asset.collectionDetailId as number),
+        .filter((asset) => asset.assetType === "CASH")
+        .map((asset) => asset.collectionDetailId ?? asset.collectionInvoiceId)
+        .filter((id): id is number => id !== null),
       checkIds: assets
-        .filter((asset) => asset.assetType === "CHECK" && asset.collectionInvoiceId !== null)
-        .map((asset) => asset.collectionInvoiceId as number),
+        .filter((asset) => asset.assetType === "CHECK")
+        .map((asset) => asset.collectionDetailId ?? asset.collectionInvoiceId)
+        .filter((id): id is number => id !== null),
     });
     if (!result.ok) {
       setServerError(result);
