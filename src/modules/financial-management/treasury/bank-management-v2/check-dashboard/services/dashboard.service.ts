@@ -441,10 +441,10 @@ async function loadSlips(ids: number[]): Promise<Map<number, RawSlip>> {
   ]);
   const resolveLinePayor = (line: RawDepositLine): string | null => {
     const detail = line.collection_detail_id ? lineDetailById.get(asNumber(line.collection_detail_id)) : undefined;
-    const settlement = !detail && line.collection_invoice_id
+    const settlement = line.collection_invoice_id
       ? lineSettlementById.get(asNumber(line.collection_invoice_id))
       : undefined;
-    const invId = asNumber(settlement?.invoice_id ?? detail?.invoice_id);
+    const invId = asNumber(detail?.invoice_id ?? settlement?.invoice_id);
     const rawDetailCode = asString(detail?.customer_code).trim();
     const code = (invId > 0 ? lineCustomerCodeByInvoice.get(invId) : undefined)
       ?? (rawDetailCode && rawDetailCode !== "0" ? rawDetailCode : null);

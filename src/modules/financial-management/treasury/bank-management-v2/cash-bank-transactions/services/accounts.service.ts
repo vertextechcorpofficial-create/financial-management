@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { AccountOption, ExpenseAccountOption } from "../types";
+import { listDirectBankCollectionEntries, listPostedGatewayPayouts } from "./collections.service";
 import { asNumber, asNumberOrNull, asString, DirectusError, listItems, roundMoney } from "./directus";
 
 /**
@@ -49,7 +50,13 @@ export interface AccountsResult {
 /** All usable bank accounts with an estimated book balance. */
 export async function listAccounts(): Promise<AccountsResult> {
   const { rows, v2FieldsMissing } = await readAccounts();
-  const deltas = await balanceDeltas();
+  const glToBank = new Map<number, number>();
+  for (const row of rows) {
+    const bankId = asNumber(row.bank_id);
+    const glCoaId = asNumberOrNull(row.gl_coa_id);
+    if (bankId > 0 && glCoaId) glToBank.set(glCoaId, bankId);
+  }
+  const deltas = await balanceDeltas(glToBank);
   const accounts = rows
     .map((row) => toAccountRef(row, deltas))
     .filter((account): account is AccountRef => account !== null)
@@ -140,13 +147,13 @@ function toAccountRef(row: BankRow, deltas: Map<number, number>): AccountRef | n
 }
 
 /**
- * Opening balance plus everything this lane has posted.
+ * Opening balance plus every sibling lane that moves bank money.
  *
- * ponytail: deposits, checks and disbursements from the sibling lanes are not summed here yet, so
- * the figure under-reports a working balance until those lanes land; it only drives the soft
- * overdraft hint, never a posting rule. Swap in the aggregate queries when they exist.
+ * Mirrors the Master List rules: bank deposits add deposited cash, cleared received checks add
+ * on their clearing date, disbursement payments reduce the account, direct-bank collection
+ * receipts add once their collection is posted, and posted gateway payouts add their net amount.
  */
-async function balanceDeltas(): Promise<Map<number, number>> {
+async function balanceDeltas(glToBank: Map<number, number>): Promise<Map<number, number>> {
   const deltas = new Map<number, number>();
   const add = (bankId: number, value: number) => {
     if (!bankId || !value) return;
@@ -177,6 +184,45 @@ async function balanceDeltas(): Promise<Map<number, number>> {
       add(asNumber(row.source_bank_id), -(asNumber(row.amount) + asNumber(row.transfer_fee)));
       if (status === "COMPLETED") add(asNumber(row.destination_bank_id), asNumber(row.amount));
     }
+  });
+
+  await settle("bank_deposit", async () => {
+    const { rows } = await listItems<Record<string, unknown>>("bank_deposit", {
+      fields: ["target_bank_id", "total_cash", "status"],
+      limit: -1,
+    });
+    for (const row of rows) {
+      const status = asString(row.status).toUpperCase();
+      if (status === "CANCELLED" || status === "PREPARED") continue;
+      add(asNumber(row.target_bank_id), asNumber(row.total_cash));
+    }
+  });
+
+  await settle("bank_checks", async () => {
+    const { rows } = await listItems<Record<string, unknown>>("bank_checks", {
+      fields: ["bank_account_id", "amount"],
+      filter: { direction: { _eq: "RECEIVED" }, status: { _eq: "CLEARED" } },
+      limit: -1,
+    });
+    for (const row of rows) add(asNumber(row.bank_account_id), asNumber(row.amount));
+  });
+
+  await settle("disbursement_payments", async () => {
+    const { rows } = await listItems<Record<string, unknown>>("disbursement_payments", {
+      fields: ["bank_id", "amount"],
+      limit: -1,
+    });
+    for (const row of rows) add(asNumber(row.bank_id), -asNumber(row.amount));
+  });
+
+  await settle("collection_details", async () => {
+    const entries = await listDirectBankCollectionEntries(glToBank);
+    for (const entry of entries) add(entry.bankId, entry.amount);
+  });
+
+  await settle("bank_gateway_payouts", async () => {
+    const payouts = await listPostedGatewayPayouts();
+    for (const payout of payouts) add(payout.bankAccountId, payout.netAmount);
   });
 
   return deltas;

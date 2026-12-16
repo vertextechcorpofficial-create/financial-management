@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import {
     Lock, Loader2, Wallet, Receipt, Calculator, User,
     Calendar, Briefcase, MapPin, MessageSquare, ShieldAlert, CheckCircle2,
@@ -6,11 +6,34 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { CompanyProfileHeader } from "./CompanyProfileHeader";
-import type { CompanyProfile, CompanyProfileStatus } from "../hooks/usePosting";
+import type { CompanyProfile, CompanyProfileStatus, PostPouchOptions } from "../hooks/usePosting";
 
 const POSTING_BALANCE_TOLERANCE = 0.01;
+const DIRECT_BANK_PAYMENT_METHOD_IDS = new Set([3, 6, 9]);
+const DIRECT_BANK_TYPE_LABELS: Record<number, string> = {
+    3: "Bank Transfer",
+    6: "Wire Transfer",
+    9: "Online Banking",
+};
+
+function isDirectBankPaymentMethod(methodId: number | null | undefined): boolean {
+    return methodId != null && DIRECT_BANK_PAYMENT_METHOD_IDS.has(Number(methodId));
+}
+
+function phtTodayDate(): string {
+    const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone: "Asia/Manila",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+    }).formatToParts(new Date());
+    const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    return `${values.year}-${values.month}-${values.day}`;
+}
 
 export interface CashBucket {
     detailId?: number;
@@ -85,8 +108,9 @@ interface ReviewSheetProps {
     isLoading: boolean;
     pouch: TreasuryPouch | null;
     isPosting: boolean;
-    onPost: (id: number, docNo: string, shortageAmount: number) => void;
+    onPost: (id: number, docNo: string, shortageAmount: number, options?: PostPouchOptions) => void;
     error?: string | null;
+    postError?: string | null;
     companyProfile: CompanyProfile | null;
     companyProfileStatus: CompanyProfileStatus;
 }
@@ -99,6 +123,7 @@ export function ReviewSheet({
     isPosting,
     onPost,
     error,
+    postError,
     companyProfile,
     companyProfileStatus,
 }: ReviewSheetProps) {
@@ -125,7 +150,11 @@ export function ReviewSheet({
             if (isCash) {
                 typeLabel = "CASH";
             }
-            // 2. CHECK (Method ID 2)
+            // 2. DIRECT BANK (Methods 3 Bank Transfer, 6 Wire Transfer, 9 Online Banking)
+            else if (isDirectBankPaymentMethod(b.paymentMethodId)) {
+                typeLabel = DIRECT_BANK_TYPE_LABELS[Number(b.paymentMethodId)] ?? "BANK TRANSFER";
+            }
+            // 3. CHECK (Method ID 2 legacy / chk temp ids)
             else if (tempId.startsWith("chk") || b.paymentMethodId === 2) {
                 typeLabel = "CHECK";
             }
@@ -240,8 +269,24 @@ export function ReviewSheet({
         };
     }, [pouch]);
 
+    const directBankBuckets = useMemo(
+        () => (pouch?.cashBuckets ?? []).filter((bucket) => isDirectBankPaymentMethod(bucket.paymentMethodId)),
+        [pouch],
+    );
+    const hasDirectBankLines = directBankBuckets.length > 0;
+    const [arrivalConfirmed, setArrivalConfirmed] = useState(false);
+    const [arrivalDate, setArrivalDate] = useState(() => phtTodayDate());
+    const collectionDate = pouch?.collectionDate?.slice(0, 10) ?? "";
+    const minArrivalDate = /^\d{4}-\d{2}-\d{2}$/.test(collectionDate) ? collectionDate : undefined;
+    const arrivalDateValid =
+        /^\d{4}-\d{2}-\d{2}$/.test(arrivalDate) && (!minArrivalDate || arrivalDate >= minArrivalDate);
+
     const hasAllocations = (pouch?.allocations?.length ?? 0) > 0;
-    const canPost = !isPosting && hasAllocations && reviewMath.unallocatedInvoices.length === 0;
+    const canPost =
+        !isPosting &&
+        hasAllocations &&
+        reviewMath.unallocatedInvoices.length === 0 &&
+        (!hasDirectBankLines || (arrivalConfirmed && arrivalDateValid));
 
     return (
         <Sheet open={isOpen} onOpenChange={onOpenChange}>
@@ -587,8 +632,86 @@ export function ReviewSheet({
                                     </div>
                                 </div>
                             )}
+                            {postError && (
+                                <div
+                                    role="alert"
+                                    className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-bold text-red-800 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200"
+                                >
+                                    <ShieldAlert size={16} className="mt-0.5 shrink-0" />
+                                    <span className="min-w-0 break-words">{postError}</span>
+                                </div>
+                            )}
+                            {hasDirectBankLines && (
+                                <div className="space-y-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-blue-950 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-100">
+                                    <div className="flex items-start gap-2">
+                                        <Calendar size={16} className="mt-0.5 shrink-0" />
+                                        <div className="min-w-0 flex-1">
+                                            <p className="text-xs font-black uppercase tracking-widest">Confirm direct-bank arrival</p>
+                                            <p className="mt-1 text-[11px] font-semibold">
+                                                This pouch includes direct-bank collections (Bank Transfer, Wire Transfer or Online Banking / PESONet). Confirm the actual date the funds arrived in the bank before posting.
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <ul className="space-y-1 text-[11px] font-semibold">
+                                        {directBankBuckets.map((bucket, index) => (
+                                            <li
+                                                key={bucket.detailId ?? bucket.tempId ?? index}
+                                                className="flex flex-wrap justify-between gap-2"
+                                            >
+                                                <span className="min-w-0 break-words">
+                                                    {DIRECT_BANK_TYPE_LABELS[Number(bucket.paymentMethodId)] ?? "Direct bank"}
+                                                    {bucket.referenceNo ? <> · Ref {bucket.referenceNo}</> : null}
+                                                    {bucket.bankName ? <> · {bucket.bankName}</> : null}
+                                                </span>
+                                                <span className="shrink-0 font-mono">{formatMoney(Math.abs(bucket.amount ?? 0))}</span>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                    <div className="grid gap-3 sm:grid-cols-2">
+                                        <div className="space-y-1.5">
+                                            <label
+                                                htmlFor="direct-bank-arrival-date"
+                                                className="text-[10px] font-black uppercase tracking-widest"
+                                            >
+                                                Actual arrival date
+                                            </label>
+                                            <Input
+                                                id="direct-bank-arrival-date"
+                                                type="date"
+                                                value={arrivalDate}
+                                                min={minArrivalDate}
+                                                onChange={(event) => setArrivalDate(event.target.value)}
+                                                disabled={isPosting}
+                                                aria-invalid={!arrivalDateValid}
+                                                className="h-9 bg-background text-xs font-bold"
+                                            />
+                                            {!arrivalDateValid && (
+                                                <p className="text-[10px] font-bold text-destructive" role="alert">
+                                                    Choose an arrival date on or after the collection date.
+                                                </p>
+                                            )}
+                                        </div>
+                                        <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-blue-200/70 bg-background/60 p-3 text-[11px] font-semibold">
+                                            <Checkbox
+                                                checked={arrivalConfirmed}
+                                                onCheckedChange={(value) => setArrivalConfirmed(value === true)}
+                                                disabled={isPosting || !arrivalDateValid}
+                                                className="mt-0.5"
+                                            />
+                                            <span>I confirm the direct-bank funds arrived on the selected date.</span>
+                                        </label>
+                                    </div>
+                                </div>
+                            )}
                             <Button
-                                onClick={() => onPost(pouch.id, pouch.docNo || "", reviewMath.isShortage ? reviewMath.variance : 0)}
+                                onClick={() =>
+                                    onPost(
+                                        pouch.id,
+                                        pouch.docNo || "",
+                                        reviewMath.isShortage ? reviewMath.variance : 0,
+                                        hasDirectBankLines ? { arrivalDate } : undefined,
+                                    )
+                                }
                                 disabled={!canPost}
                                 className={`w-full h-14 font-black uppercase tracking-widest text-sm shadow-xl transition-all active:scale-[0.99] ${reviewMath.isShortage ? 'bg-red-600 hover:bg-red-700 text-white' : 'bg-primary'}`}
                             >

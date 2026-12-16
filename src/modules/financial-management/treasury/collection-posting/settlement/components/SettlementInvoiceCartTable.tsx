@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { UnpaidInvoice, SettlementAllocation } from "@/modules/financial-management/treasury/collection-posting/types";
 import { WalletItem } from "../hooks/useSettlement";
+import { overageAdjustmentLabel } from "../utils/settlement-printable-data";
 import { cn } from "@/lib/utils";
 import {
     findOverAllocatedInvoice,
@@ -252,7 +253,7 @@ export default function SettlementInvoiceCartTable({
                                                             <span className="text-foreground font-mono">₱{formatSettlementAmount(net + (overage?.originalAmount ?? 0))}</span>
                                                         </div>
                                                         {overage && <div className="flex justify-end gap-1 text-xs text-amber-700 dark:text-amber-400">
-                                                            <span>Overage</span><span className="font-mono">−₱{formatSettlementAmount(overage.originalAmount)}</span>
+                                                            <span>{overageAdjustmentLabel(overage.overageSourceId)}</span><span className="font-mono">−₱{formatSettlementAmount(overage.originalAmount)}</span>
                                                         </div>}
                                                     </React.Fragment>
                                                 );

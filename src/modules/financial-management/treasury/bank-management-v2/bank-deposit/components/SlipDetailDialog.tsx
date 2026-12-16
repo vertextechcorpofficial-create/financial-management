@@ -79,7 +79,10 @@ export function SlipDetailDialog({ slip, open, isSaving, onOpenChange, onCancel,
 
   if (!slip) return null;
 
-  const cancellable = slip.status !== "CANCELLED" && slip.status !== "CLEARED";
+  const cancellable =
+    slip.status !== "CANCELLED"
+    && slip.status !== "CLEARED"
+    && slip.status !== "CLEARED_WITH_EXCEPTIONS";
   // Only a prepared slip has anything to deposit; a deposited one is waiting on its checks.
   const depositable = slip.status === "PREPARED";
   const reasonError = reason.trim().length < 5 ? "Give a short reason (at least 5 characters)." : "";
@@ -342,9 +345,7 @@ export function SlipDetailDialog({ slip, open, isSaving, onOpenChange, onCancel,
                   onChange={(event) => setReason(event.target.value)}
                 />
                 <p className="text-xs text-muted-foreground">
-                  {depositable
-                    ? "Cancelling reverses both postings (cash and checks) and returns the checks to the vault."
-                    : "The collections go back to Collections on hand and the slip is kept for the trail."}
+                  Cancelling returns the collections to Collections on hand and reverses any posted entries.
                 </p>
                 {touched && reasonError && <p className="text-xs text-destructive">{reasonError}</p>}
               </div>

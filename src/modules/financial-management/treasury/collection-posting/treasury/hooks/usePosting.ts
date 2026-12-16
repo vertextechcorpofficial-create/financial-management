@@ -122,6 +122,21 @@ const DEFAULT_QUERY: PostingQueueQuery = {
 const getErrorMessage = (error: unknown, fallback: string) =>
     error instanceof Error && error.message ? error.message : fallback;
 
+const getPostErrorMessage = (error: unknown): string => {
+    if (!(error instanceof Error) || !error.message) return "An unknown error occurred.";
+    try {
+        const parsed = JSON.parse(error.message) as {message?: string; detail?: string; error?: string};
+        return parsed.message || parsed.detail || parsed.error || error.message;
+    } catch {
+        return error.message;
+    }
+};
+
+export interface PostPouchOptions {
+    /** Actual date the direct-bank funds arrived, `YYYY-MM-DD`. */
+    arrivalDate?: string;
+}
+
 const mapQueueItem = (item: RawQueueItem): PostingQueueItem => ({
     id: item.id ?? 0,
     docNo: item.docNo || "UNKNOWN",
@@ -163,6 +178,7 @@ export function usePosting() {
     const [isLoadingDetails, setIsLoadingDetails] = useState(false);
     const [isReviewSheetOpen, setIsReviewSheetOpen] = useState(false);
     const [isPosting, setIsPosting] = useState(false);
+    const [postError, setPostError] = useState<string | null>(null);
     const [companyProfile, setCompanyProfile] = useState<CompanyProfile | null>(null);
     const [companyProfileStatus, setCompanyProfileStatus] = useState<CompanyProfileStatus>("unavailable");
 
@@ -295,6 +311,7 @@ export function usePosting() {
         setIsReviewSheetOpen(true);
         setIsLoadingDetails(true);
         setDetailError(null);
+        setPostError(null);
         setSelectedPouch(null);
         void loadCompanyProfile();
 
@@ -318,7 +335,12 @@ export function usePosting() {
         }
     }, [loadCompanyProfile]);
 
-    const handlePostPouch = async (id: number, docNo: string, shortageAmount: number) => {
+    const handlePostPouch = async (
+        id: number,
+        docNo: string,
+        shortageAmount: number,
+        options?: PostPouchOptions,
+    ) => {
         const warningMsg = shortageAmount > 0
             ? `WARNING: This pouch has a SHORTAGE of â‚±${shortageAmount.toLocaleString()}.\n\nPosting this will permanently lock the pouch AND automatically generate a Payroll Audit Finding for the Route Manager.\n\nAre you sure you want to POST?`
             : `Are you sure you want to permanently POST and lock pouch ${docNo}?`;
@@ -326,14 +348,15 @@ export function usePosting() {
         if (!confirm(warningMsg)) return;
 
         setIsPosting(true);
+        setPostError(null);
         try {
-            await fetchProvider.post(`/api/fm/treasury/collection-posting/treasury/collections/${id}/post`, {});
+            const body = options?.arrivalDate ? {arrivalDate: options.arrivalDate} : {};
+            await fetchProvider.post(`/api/fm/treasury/collection-posting/treasury/collections/${id}/post`, body);
             alert(`Pouch ${docNo} has been successfully posted to the General Ledger!`);
             setIsReviewSheetOpen(false);
             await fetchQueue();
         } catch (error: unknown) {
-            const errorMessage = error instanceof Error ? error.message : "An unknown error occurred.";
-            alert(`Failed to post pouch: ${errorMessage}`);
+            setPostError(getPostErrorMessage(error));
         } finally {
             setIsPosting(false);
         }
@@ -362,6 +385,7 @@ export function usePosting() {
         setIsReviewSheetOpen,
         openReviewSheet,
         handlePostPouch,
+        postError,
         companyProfile,
         companyProfileStatus,
     };

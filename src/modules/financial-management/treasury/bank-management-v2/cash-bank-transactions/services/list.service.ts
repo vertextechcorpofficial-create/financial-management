@@ -1,8 +1,16 @@
 import "server-only";
 
 import { CREDIT_NATURE_OPTIONS, PAGE_SIZE } from "../constants";
+import { POSTABLE_TRANSACTION_KINDS } from "../types";
 import type { TransactionFilters, TransactionKind, TransactionRow, TransactionsPayload } from "../types";
 import { listAccounts, listExpenseAccounts, toAccountOption } from "./accounts.service";
+import {
+  listDirectBankCollectionEntries,
+  listPostedGatewayPayouts,
+  resolvePayoutItems,
+  type DirectBankCollectionEntry,
+  type GatewayPayoutEntry,
+} from "./collections.service";
 import { asNumber, asString, DirectusError, listItems } from "./directus";
 import { transferMappingState } from "./gl.service";
 import { unmappedKeys } from "./repost.service";
@@ -77,19 +85,42 @@ export async function listTransactions(filters: TransactionFilters): Promise<Tra
   const accountResult = await listAccounts();
   if (accountResult.notice) notices.push(accountResult.notice);
   const labels = new Map(accountResult.accounts.map((account) => [account.bankId, account.label]));
+  const glToBank = new Map<number, number>();
+  for (const account of accountResult.accounts) {
+    if (account.glCoaId && account.bankId) glToBank.set(account.glCoaId, account.bankId);
+  }
 
   const expenseAccounts = await readExpenseAccounts(notices);
   // The register filters by bank before account, so a bank choice narrows the collection query.
   const bankIds = filters.bankName
     ? accountResult.accounts.filter((account) => account.bankName === filters.bankName).map((account) => account.bankId)
     : null;
-  const memoResult =
-    filters.kind === "TRANSFER" ? { rows: [], total: 0 } : await readMemos(filters, labels, bankIds, notices);
+  const isMemoKind =
+    filters.kind === "ALL" ||
+    filters.kind === "CREDIT" ||
+    filters.kind === "DEBIT" ||
+    filters.kind === "INTEREST";
+  const memoResult = isMemoKind
+    ? await readMemos(filters, labels, bankIds, notices)
+    : { rows: [], total: 0 };
   const transferResult = await readTransfers(filters, labels, bankIds, notices);
+  const directBankResult =
+    filters.kind === "ALL" || filters.kind === "DIRECT_BANK_COLLECTION"
+      ? await readDirectBankCollections(filters, labels, glToBank, bankIds, notices)
+      : { rows: [], total: 0 };
+  const gatewayResult =
+    filters.kind === "ALL" || filters.kind === "GATEWAY_PAYOUT"
+      ? await readGatewayPayouts(filters, labels, bankIds, notices)
+      : { rows: [], total: 0 };
   const clearing = await readPendingTransfers(labels, notices);
   const mappingMissing = clearing.length > 0 ? await transferMappingState() : [];
 
-  const merged = [...memoResult.rows, ...transferResult.rows].sort((a, b) => {
+  const merged = [
+    ...memoResult.rows,
+    ...transferResult.rows,
+    ...directBankResult.rows,
+    ...gatewayResult.rows,
+  ].sort((a, b) => {
     if (a.row.date !== b.row.date) return a.row.date < b.row.date ? 1 : -1;
     return b.row.id - a.row.id;
   });
@@ -100,12 +131,13 @@ export async function listTransactions(filters: TransactionFilters): Promise<Tra
   await resolveJeNumbers([...slice, ...clearing]);
   await resolveLegOneNumbers([...slice, ...clearing]);
   await markPostable(slice);
+  await attachPayoutItems(slice);
 
   return {
     rows: slice.map((entry) => entry.row),
     page,
     pageSize,
-    total: memoResult.total + transferResult.total,
+    total: memoResult.total + transferResult.total + directBankResult.total + gatewayResult.total,
     accounts: accountResult.accounts.map(toAccountOption),
     expenseAccounts,
     clearing: clearing.map((entry) => entry.row),
@@ -131,6 +163,9 @@ async function readMemos(
   bankIds: number[] | null,
   notices: string[],
 ): Promise<ReadResult> {
+  if (filters.kind !== "ALL" && filters.kind !== "CREDIT" && filters.kind !== "DEBIT" && filters.kind !== "INTEREST") {
+    return { rows: [], total: 0 };
+  }
   try {
     const { rows, total } = await listItems<RawRow>("bank_memos", {
       fields: MEMO_FIELDS,
@@ -182,6 +217,133 @@ async function readTransfers(
   }
 }
 
+async function readDirectBankCollections(
+  filters: TransactionFilters,
+  labels: Map<number, string>,
+  glToBank: Map<number, number>,
+  bankIds: number[] | null,
+  notices: string[],
+): Promise<ReadResult> {
+  try {
+    const entries = await listDirectBankCollectionEntries(glToBank);
+    const rows = entries
+      .filter((entry) =>
+        matchesRegisterFilters(
+          entry.date,
+          entry.bankId,
+          [entry.reference, entry.description, labels.get(entry.bankId) ?? ""].join(" "),
+          filters,
+          bankIds,
+        ),
+      )
+      .map((entry) => mapDirectBankCollection(entry, labels));
+    return { rows, total: rows.length };
+  } catch (error) {
+    if (!(error instanceof DirectusError)) throw error;
+    notices.push("Direct bank collection receipts could not be read.");
+    return { rows: [], total: 0 };
+  }
+}
+
+async function readGatewayPayouts(
+  filters: TransactionFilters,
+  labels: Map<number, string>,
+  bankIds: number[] | null,
+  notices: string[],
+): Promise<ReadResult> {
+  try {
+    const payouts = await listPostedGatewayPayouts();
+    const rows = payouts
+      .filter((payout) =>
+        matchesRegisterFilters(
+          payout.payoutDate,
+          payout.bankAccountId,
+          [payout.payoutNo, payout.provider, payout.remarks ?? "", labels.get(payout.bankAccountId) ?? ""].join(" "),
+          filters,
+          bankIds,
+        ),
+      )
+      .map((payout) => mapGatewayPayout(payout, labels));
+    return { rows, total: rows.length };
+  } catch (error) {
+    if (!(error instanceof DirectusError)) throw error;
+    notices.push("Gateway payouts could not be read.");
+    return { rows: [], total: 0 };
+  }
+}
+
+function matchesRegisterFilters(
+  date: string,
+  bankId: number,
+  searchText: string,
+  filters: TransactionFilters,
+  bankIds: number[] | null,
+): boolean {
+  if (bankIds && !bankIds.includes(bankId)) return false;
+  if (filters.bankAccountId && filters.bankAccountId !== bankId) return false;
+  if (filters.status && filters.status.toUpperCase() !== "POSTED") return false;
+  if (filters.from && (!date || date < filters.from)) return false;
+  if (filters.to && (!date || date > filters.to)) return false;
+  const needle = filters.q.trim().toLowerCase();
+  if (needle && !searchText.toLowerCase().includes(needle)) return false;
+  return true;
+}
+
+function mapDirectBankCollection(entry: DirectBankCollectionEntry, labels: Map<number, string>): MappedRow {
+  return {
+    journalEntryId: null,
+    requiredKeys: [],
+    row: {
+      key: `collection-detail-${entry.id}`,
+      id: entry.id,
+      kind: "DIRECT_BANK_COLLECTION",
+      refNo: entry.reference,
+      date: entry.date,
+      valueDate: entry.date,
+      accountLabel: labels.get(entry.bankId) ?? "Bank account",
+      counterpartLabel: null,
+      amount: entry.amount,
+      fee: 0,
+      direction: "IN",
+      status: "POSTED",
+      jeNo: null,
+      jeNoLeg1: null,
+      description: entry.description || null,
+      canPost: false,
+      missingEntryKeys: [],
+    },
+  };
+}
+
+function mapGatewayPayout(entry: GatewayPayoutEntry, labels: Map<number, string>): MappedRow {
+  const descriptionParts = ["Gateway payout"];
+  if (entry.provider) descriptionParts.push(entry.provider);
+  if (entry.remarks) descriptionParts.push(entry.remarks);
+  return {
+    journalEntryId: null,
+    requiredKeys: [],
+    row: {
+      key: `gateway-payout-${entry.id}`,
+      id: entry.id,
+      kind: "GATEWAY_PAYOUT",
+      refNo: entry.payoutNo || `Payout ${entry.id}`,
+      date: entry.payoutDate,
+      valueDate: entry.payoutDate,
+      accountLabel: labels.get(entry.bankAccountId) ?? "Bank account",
+      counterpartLabel: null,
+      amount: entry.netAmount,
+      fee: entry.feeAmount,
+      direction: "IN",
+      status: "POSTED",
+      jeNo: null,
+      jeNoLeg1: null,
+      description: descriptionParts.join(" · "),
+      canPost: false,
+      missingEntryKeys: [],
+    },
+  };
+}
+
 /** PENDING transfers still sitting in transfer-in-transit, oldest value date first. */
 async function readPendingTransfers(labels: Map<number, string>, notices: string[]): Promise<MappedRow[]> {
   try {
@@ -213,7 +375,9 @@ async function readPendingTransfers(labels: Map<number, string>, notices: string
 
 function memoFilter(filters: TransactionFilters, bankIds: number[] | null): Record<string, unknown> | undefined {
   const and: Record<string, unknown>[] = [];
-  if (filters.kind !== "ALL" && filters.kind !== "TRANSFER") and.push({ memo_type: { _eq: filters.kind } });
+  if (filters.kind === "CREDIT" || filters.kind === "DEBIT" || filters.kind === "INTEREST") {
+    and.push({ memo_type: { _eq: filters.kind } });
+  }
   if (bankIds) and.push({ bank_account_id: { _in: bankIds } });
   if (filters.bankAccountId) and.push({ bank_account_id: { _eq: filters.bankAccountId } });
   if (filters.status) and.push({ status: { _eq: filters.status } });
@@ -340,7 +504,10 @@ function transferEntryKeys(raw: RawRow): string[] {
 async function markPostable(rows: MappedRow[]): Promise<void> {
   const candidates = rows.filter(
     (entry) =>
-      entry.row.jeNo === null && entry.row.status !== "REVERSED" && entry.row.status !== "CANCELLED",
+      POSTABLE_TRANSACTION_KINDS.includes(entry.row.kind) &&
+      entry.row.jeNo === null &&
+      entry.row.status !== "REVERSED" &&
+      entry.row.status !== "CANCELLED",
   );
   if (!candidates.length) return;
 
@@ -388,6 +555,22 @@ async function resolveLegOneNumbers(rows: MappedRow[]): Promise<void> {
     // Only the leg-1 link is lost; the page still renders.
     if (!(error instanceof DirectusError)) throw error;
     console.warn(`[cash-bank-transactions] leg-1 entry numbers unavailable: ${error.status}`);
+  }
+}
+
+/** Loads the covered collection lines for the gateway payout rows on this page. */
+async function attachPayoutItems(rows: MappedRow[]): Promise<void> {
+  const payoutRows = rows.filter((entry) => entry.row.kind === "GATEWAY_PAYOUT");
+  if (!payoutRows.length) return;
+
+  try {
+    const itemsByPayout = await resolvePayoutItems(payoutRows.map((entry) => entry.row.id));
+    for (const entry of payoutRows) {
+      entry.row.payoutItems = itemsByPayout.get(entry.row.id) ?? [];
+    }
+  } catch (error) {
+    if (!(error instanceof DirectusError)) throw error;
+    console.warn(`[cash-bank-transactions] gateway payout items unavailable: ${error.status}`);
   }
 }
 
