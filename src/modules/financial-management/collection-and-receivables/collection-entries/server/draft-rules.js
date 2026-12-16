@@ -62,15 +62,22 @@ export function draftProblems(draft, context) {
     }
     if (!item) {
       p.push(`${x.id} is no longer open.`);
-    } else if (x.amount > item.available) {
-      p.push(`${item.label}: applying more than its open ${money(item.available)}.`);
-    } else if (c.fullPayment && x.amount < item.available) {
-      p.push(`${item.label}: ${c.name} is full-payment-only — apply the full ${money(item.available)}.`);
+    } else if (x.amount > item.available + (item.penaltyOpen || 0)) {
+      p.push(`${item.label}: applying more than its open ${money(item.available + (item.penaltyOpen || 0))}.`);
+    } else if (c.fullPayment && x.amount < item.available + (item.penaltyOpen || 0)) {
+      p.push(`${item.label}: ${c.name} is full-payment-only — apply the full ${money(item.available + (item.penaltyOpen || 0))}.`);
     }
   });
 
   const totalCreditsAvailable = (context.credits || []).reduce((s, x) => s + (x.available || 0), 0);
   if (t.credits > totalCreditsAvailable) p.push(`Only ${money(totalCreditsAvailable)} customer credit is available.`);
+  const penaltyPortion = (draft.items || []).reduce((s, x) => {
+    const item = openMap.get(`${x.kind}:${x.id}`);
+    return s + Math.min(item?.penaltyOpen || 0, x.amount || 0);
+  }, 0);
+  if (penaltyPortion > (draft.payment?.amount || 0) + t.credits) {
+    p.push("Penalties must be settled from cash or credit, not CWT.");
+  }
   (draft.credits || []).forEach((x) => {
     const key = `${x.kind}:${x.id}`;
     const item = creditMap.get(key);

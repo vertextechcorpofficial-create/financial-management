@@ -214,7 +214,7 @@ export async function execute(request, actor, path, method, query, body) {
     const invoices = c.sources.invoices;
     if (!invoices?.length) return result;
     const filter = ids("invoice_id", invoices);
-    const [rows, reserved, links, details, ...deductions] = await Promise.all([
+    const [rows, reserved, links, details, penalties, ...deductions] = await Promise.all([
       read(
         "sales_invoice",
         "invoice_id,invoice_no,gross_amount,discount_amount,vat_amount,net_amount,payment_status,transaction_status,isPosted,invoice_date",
@@ -224,6 +224,7 @@ export async function execute(request, actor, path, method, query, body) {
       read(prefix + "invoice_reservations", "draft_id,invoice_id", filter),
       read("collection_invoices", "invoice_id,collection_id,amount", filter),
       read("collection_details", "invoice_id,collection_id,amount", filter),
+      read(prefix + "invoice_penalties", "invoice_id,assessed_cents,paid_cents", filter),
       read("sales_invoice_payments", "invoice_id,paid_amount", filter),
       read(
         "sales_invoice_sales_return",
@@ -253,6 +254,11 @@ export async function execute(request, actor, path, method, query, body) {
           blocked.add(line.invoice_id);
       }
     }
+    const penaltyOpenByInvoice = new Map();
+    for (const row of penalties) {
+      const open = Math.max(0, (Number(row.assessed_cents) || 0) - (Number(row.paid_cents) || 0));
+      penaltyOpenByInvoice.set(row.invoice_id, (penaltyOpenByInvoice.get(row.invoice_id) || 0) + open);
+    }
     for (const row of rows) {
       const id = row.invoice_id,
         gross = cents(row.gross_amount),
@@ -276,12 +282,14 @@ export async function execute(request, actor, path, method, query, body) {
       )
         continue;
       const available = gross - discount - used.reduce((a, b) => a + b, 0);
-      if (available > 0 && !legacyClaimed)
+      const penaltyOpen = penaltyOpenByInvoice.get(id) || 0;
+      if ((available > 0 || penaltyOpen > 0) && !legacyClaimed)
         result.push({
           id,
           kind: "invoice",
           label: row.invoice_no,
-          available,
+          available: Math.max(0, available),
+          penaltyOpen,
           gross,
           discount,
           vatIncluded: cents(row.vat_amount || 0) || 0,
@@ -348,7 +356,8 @@ export async function execute(request, actor, path, method, query, body) {
               if (!item) continue;
               const gross = Number(item.gross || item.available || 0);
               const discount = Number(item.discount || 0);
-              const base = Math.max(0, Math.round((gross - discount) * (line.amount || 0) / Math.max(1, item.available || 1)));
+              const principalPortion = Math.max(0, (line.amount || 0) - Math.min(item.penaltyOpen || 0, line.amount || 0));
+              const base = Math.max(0, Math.round((gross - discount) * principalPortion / Math.max(1, item.available || 1)));
               total += Math.round(base * ratePercent / 100);
             }
             suggested = total;
