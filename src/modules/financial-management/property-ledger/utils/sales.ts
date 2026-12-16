@@ -1,9 +1,13 @@
 import { portfolioSchema, type Asset, type Portfolio } from "../types";
+import { formatMonth } from "./dates";
 
 function validateSaleTarget(asset: Asset, date: string) {
-  if (date < asset.acquired) throw new Error(`That's before the asset was acquired (${asset.acquired}).`);
-  if (asset.kind === "building" && asset.parts.some(part => part.date >= date && !(part.date === asset.acquired && date === asset.acquired))) throw new Error("There are improvements dated on or after this month — adjust them first.");
-  if (asset.events.some(event => event.date >= date)) throw new Error(asset.kind === "land" ? "There are appraisals dated on or after this month — adjust them first." : "There are impairments, revaluations, or repairs dated on or after this month — adjust them first.");
+  if (date < asset.acquired) throw new Error(`${asset.kind === "building" ? "Sale month" : "Sale month"} is before the ${asset.kind === "building" ? "building's in-service" : "land acquisition"} month (${asset.acquired}).`);
+  const conflicts = [
+    ...(asset.kind === "building" ? asset.parts.filter(part => part.date >= date && !(part.date === asset.acquired && date === asset.acquired) && !asset.events.some(event => event.improvementId === part.id)).map(part => `Improvement '${part.name}' (${formatMonth(part.date)})`) : []),
+    ...asset.events.filter(event => event.date >= date).map(event => `${event.kind === "repair" ? "Repair" : event.kind[0].toUpperCase() + event.kind.slice(1)} '${event.note || event.id}' (${formatMonth(event.date)})`),
+  ];
+  if (conflicts.length) throw new Error(`${conflicts.join("; ")} ${conflicts.length === 1 ? "is" : "are"} in or after the sale month.`);
 }
 
 export function saveSale(portfolio: Portfolio, asset: Asset, sale: NonNullable<Asset["sale"]>, allocations: Record<string, number>): Portfolio {

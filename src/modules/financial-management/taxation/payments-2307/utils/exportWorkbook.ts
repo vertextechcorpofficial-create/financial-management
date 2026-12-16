@@ -6,9 +6,9 @@ import {
   DIRECTION_LABELS,
   PAYMENT_PERIOD_LABELS,
   PERIOD_LABELS,
-  WITHHOLDING_LABELS,
   certificateStatusLabel,
   effectiveRatePercent,
+  incomeTypeLabel,
   lockStateLabel,
 } from "../constants";
 import { phtDisplayDate, phtDisplayStamp, phtToday } from "../pht";
@@ -56,7 +56,7 @@ export function downloadCertificates(certificates: CertificateRow[]) {
       row.counterpartyTin,
       DIRECTION_LABELS[row.direction],
       PERIOD_LABELS[row.periodKey],
-      WITHHOLDING_LABELS[row.incomeType],
+      incomeTypeLabel(row.incomeType),
       row.incomeAmount,
       Number(
         effectiveRatePercent(row.incomeAmount, row.taxWithheld, row.taxRate).toFixed(4),

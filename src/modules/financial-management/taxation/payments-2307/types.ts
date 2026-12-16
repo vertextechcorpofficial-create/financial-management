@@ -43,6 +43,8 @@ export interface RegistryCompany {
   tin: string | null;
   baseUrl: string;
   token: string;
+  springUrl?: string | null;
+  springToken?: string | null;
   reachable: boolean;
   unreachableReason: string | null;
 }
@@ -65,7 +67,7 @@ export interface CertificateRow {
   counterpartyCompanyId: number | null;
   counterpartyName: string;
   counterpartyTin: string | null;
-  incomeType: WithholdingIncomeType;
+  incomeType: string | null;
   incomeAmount: number;
   taxRate: number;
   taxWithheld: number;
@@ -73,6 +75,10 @@ export interface CertificateRow {
   source: CertificateSource;
   sourceRef: string | null;
   remarks: string | null;
+  /** Stored tax_2307.atc_code when populated; otherwise derived from income type. */
+  atcCode: string | null;
+  /** Stored tax_2307.certificate_no only; never fabricated because reconciliation keys off it. */
+  certificateNo: string | null;
   createdAt: string;
   createdBy: number | null;
   status: CertificateStatus;
@@ -154,6 +160,7 @@ export interface PrefillRow {
   periodKey: PeriodKey;
   counterpartyName: string;
   counterpartyTin: string | null;
+  incomeType: string | null;
   incomeAmount: number;
   taxWithheld: number;
 }

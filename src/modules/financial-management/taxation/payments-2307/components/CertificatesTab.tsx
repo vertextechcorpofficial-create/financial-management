@@ -27,9 +27,9 @@ import {
   PAGE_SIZE,
   PERIOD_KEYS,
   PERIOD_LABELS,
-  WITHHOLDING_LABELS,
   certificateStatusLabel,
   effectiveRatePercent,
+  incomeTypeLabel,
   isStatutoryRate,
 } from "../constants";
 import { phtDisplayDate } from "../pht";
@@ -474,8 +474,8 @@ export function CertificatesTab({
                     </TableCell>
                     <TableCell>{PERIOD_LABELS[row.periodKey]}</TableCell>
                     <TableCell>
-                      <span className="block max-w-[140px] truncate" title={WITHHOLDING_LABELS[row.incomeType]}>
-                        {WITHHOLDING_LABELS[row.incomeType]}
+                      <span className="block max-w-[140px] truncate" title={incomeTypeLabel(row.incomeType)}>
+                        {incomeTypeLabel(row.incomeType)}
                       </span>
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{formatCurrency(row.incomeAmount)}</TableCell>
@@ -568,7 +568,7 @@ export function CertificatesTab({
                   </p>
                   <p className="text-[11px] text-muted-foreground">
                     {DIRECTION_LABELS[row.direction]} · {PERIOD_LABELS[row.periodKey]} ·{" "}
-                    {WITHHOLDING_LABELS[row.incomeType]}
+                    {incomeTypeLabel(row.incomeType)}
                     {isVerified(row) ? "" : " · estimate"}
                   </p>
                 </div>

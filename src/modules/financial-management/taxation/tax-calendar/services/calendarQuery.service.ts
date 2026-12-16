@@ -2,6 +2,7 @@ import "server-only";
 
 import { groupedByDate, sumFields } from "./companyClient";
 import { loadFigures } from "./companyFigures";
+import { fetchErpMonthlyWithholding } from "./erpTaxation.client";
 import { loadProfile } from "./profile.service";
 import { loadTaxRates } from "./taxRates.service";
 import { computeTax, computeVat } from "./taxEngine";
@@ -31,7 +32,14 @@ async function loadPaidKeys(taxYear: number): Promise<Set<string>> {
 }
 
 /** Withholding recorded on purchase orders, bucketed into twelve months. */
-async function loadMonthlyWithholding(company: RegistryCompany, taxYear: number): Promise<(number | null)[]> {
+async function loadMonthlyWithholding(
+  company: RegistryCompany,
+  taxYear: number,
+  springToken?: string | null,
+): Promise<(number | null)[]> {
+  const erp = await fetchErpMonthlyWithholding(company, taxYear, springToken);
+  if (erp) return erp;
+
   const months = new Array<number | null>(12).fill(null);
   const from = `${taxYear}-01-01`;
   const to = `${taxYear}-12-31`;
@@ -108,7 +116,7 @@ async function buildCompanyInput(
 
   const [{ figures, failed, notices }, monthlyWithholding, rates] = await Promise.all([
     loadFigures(company, taxYear, [], { springToken }),
-    loadMonthlyWithholding(company, taxYear),
+    loadMonthlyWithholding(company, taxYear, springToken),
     loadTaxRates(company, taxYear),
   ]);
 

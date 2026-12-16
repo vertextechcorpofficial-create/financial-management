@@ -194,6 +194,9 @@ export interface EntityProfile {
   taxAgentFeeRate: number;
   priorYearExcessCredit: number;
   notes: string | null;
+  rdoCode: string | null;
+  dateOfIncorporation: string | null;
+  assetClassification: string | null;
 }
 
 /** A line of the 1702Q worksheet: what it is, where it came from, and the four quarters. */
