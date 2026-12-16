@@ -58,6 +58,7 @@ export default function Approvals({
   const [q, setQ] = useState("");
   const [kindFilter, setKindFilter] = useState("");
   const [customerFilter, setCustomerFilter] = useState("");
+  const [payouts, setPayouts] = useState<Record<string, { method: string; ref: string }>>({});
 
   async function load() {
     setQueue(await api<Approval[]>("queue"));
@@ -96,9 +97,13 @@ export default function Approvals({
     setBusy(true);
     setMessage("");
     try {
+      const payout = payouts[item.id];
       const result = await api<Approval & { absorbJeNo?: string | null }>("decide", "POST", {
         approvalId: item.id,
         decision,
+        ...(item.kind === "refund" && decision === "approve"
+          ? { payoutMethod: payout?.method || "", payoutReference: payout?.ref || "" }
+          : {}),
       });
       setMessage(
         `${item.crNo || "Request"} ${result.status.toLowerCase()}${result.jeNo ? ` · reversal JE ${result.jeNo}` : ""}`,
@@ -138,6 +143,33 @@ export default function Approvals({
             </>
           )}
         </div>
+        {item.kind === "refund" && item.status === "Pending" && (
+          <div className="flex flex-wrap gap-2">
+            <select
+              aria-label={`Payout method for ${item.crNo || item.id}`}
+              className="rounded border p-2"
+              value={payouts[item.id]?.method || ""}
+              onChange={(e) =>
+                setPayouts((p) => ({ ...p, [item.id]: { method: e.target.value, ref: p[item.id]?.ref || "" } }))
+              }
+            >
+              <option value="">Payout method…</option>
+              <option>Bank transfer (InstaPay)</option>
+              <option>Bank transfer (PESONet)</option>
+              <option>Company check</option>
+              <option>E-wallet</option>
+            </select>
+            <input
+              aria-label={`Payout reference for ${item.crNo || item.id}`}
+              className="w-56 rounded border p-2"
+              placeholder="Reference / check no."
+              value={payouts[item.id]?.ref || ""}
+              onChange={(e) =>
+                setPayouts((p) => ({ ...p, [item.id]: { method: p[item.id]?.method || "", ref: e.target.value } }))
+              }
+            />
+          </div>
+        )}
         <p className="text-muted-foreground">
           {item.reason}
           <span className="block text-xs">
