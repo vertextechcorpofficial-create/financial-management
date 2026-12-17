@@ -12,7 +12,7 @@ import { BankList } from "./components/BankList";
 import { ChartCard } from "./components/ChartCard";
 import { CheckDetailDialog } from "./components/CheckDetailDialog";
 import { ChecksTable } from "./components/ChecksTable";
-import { ClearingScatter } from "./components/ClearingScatter";
+import { ClearingTimeChart } from "./components/ClearingTimeChart";
 import { FilterBand } from "./components/FilterBand";
 import { KpiCards, type Kpi } from "./components/KpiCards";
 import { MovementChart } from "./components/MovementChart";
@@ -28,7 +28,7 @@ type Filters = {
   /** `bank_accounts.bank_id` as a string for the combobox; "" means every account. */
   bankId: string;
   status: string;
-  /** One check number picked from the scatter; "" means the whole selection. */
+  /** One check number picked from a link or filter; "" means the whole selection. */
   check: string;
 };
 
@@ -253,15 +253,14 @@ export function CheckDashboard() {
 
         <ChartCard
           className="xl:col-span-2"
-          title="Clearing time against amount"
-          description="One dot per cleared check: days to clear on the bottom, amount up the side. Top right is slow and large."
+          title="How long checks take to clear"
+          description="Cleared checks in the selected period, grouped by days from release or deposit to clearing."
           isLoading={summaryLoading && !summary}
           empty={summary && summary.scatter.length === 0 ? "Nothing cleared in this period, so there are no clearing times to plot." : null}
         >
-          <ClearingScatter
+          <ClearingTimeChart
             points={summary?.scatter ?? []}
             average={summary?.totals.averageClearingDays ?? null}
-            onPick={(checkNo) => apply({ check: checkNo })}
           />
         </ChartCard>
 
