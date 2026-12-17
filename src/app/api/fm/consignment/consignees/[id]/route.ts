@@ -1,17 +1,13 @@
-import { NextRequest, NextResponse } from "next/server";
-import { readConsignment } from "../../_spring";
+import { withConsignees } from "@/modules/financial-management/consignment/consignees/server/access";
+import { detail } from "@/modules/financial-management/consignment/consignees/server/reads";
+import { validId, write } from "../_write";
 
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
+type Context = { params: Promise<{ id: string }> };
 
-export async function GET(_request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const { id } = await context.params;
-  if (!/^[1-9]\d*$/.test(id)) return NextResponse.json({ message: "Invalid consignee ID." }, { status: 400 });
-  return readConsignment(`/api/consignment/consignees/${encodeURIComponent(id)}`);
+export function GET(_request: Request, { params }: Context) {
+  return withConsignees(async actor => detail(validId((await params).id), actor));
 }
 
-export async function PUT(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const { id } = await context.params;
-  if (!/^[1-9]\d*$/.test(id)) return NextResponse.json({ message: "Invalid consignee ID." }, { status: 400 });
-  return readConsignment(`/api/consignment/consignees/${encodeURIComponent(id)}`, { method: "PUT", body: await request.text() });
+export async function PUT(request: Request, { params }: Context) {
+  return write(request, (await params).id);
 }

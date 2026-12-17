@@ -1,5 +1,5 @@
-import { NextRequest } from "next/server";
-import { workflowRecord } from "../../../_workflow";
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
-export function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) { return workflowRecord(request,context,"consignees","POST","withdraw"); }
+import { write } from "../../_write";
+
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  return write(request, (await params).id, "withdraw");
+}
