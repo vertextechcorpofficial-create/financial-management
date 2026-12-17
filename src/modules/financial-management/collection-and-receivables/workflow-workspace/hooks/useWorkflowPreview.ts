@@ -4,9 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import type { Actor, ARState } from "../types";
 import type { AREngine } from "../domain/engine";
 import { ARService, LocalDemoRepository } from "../services/repository";
-import { demoState } from "../services/demo";
+import { demoState } from "../fixtures/demo";
 
-export function useCollectionReceivables(actor: Actor) {
+export function useWorkflowPreview(actor: Actor) {
   const [state, setState] = useState<ARState | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -18,7 +18,7 @@ export function useCollectionReceivables(actor: Actor) {
     );
     let active = true;
     service.current
-      .initialize(demoState())
+      .repository.load()
       .then((value) => {
         if (active) setState(value);
       })
@@ -34,6 +34,20 @@ export function useCollectionReceivables(actor: Actor) {
       active = false;
     };
   }, []);
+  async function openPreview() {
+    if (!service.current || running.current) return;
+    running.current = true;
+    setBusy(true);
+    try {
+      setState(await service.current.initialize(demoState()));
+      setError("");
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Unable to open preview.");
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  }
   async function execute<T>(work: (engine: AREngine) => T): Promise<T> {
     if (!state || !service.current || running.current)
       throw new Error("Workspace is loading or another action is running.");
@@ -66,5 +80,5 @@ export function useCollectionReceivables(actor: Actor) {
       setError(error instanceof Error ? error.message : "Reload failed.");
     }
   }
-  return { state, error, busy, execute, reload };
+  return { state, error, busy, execute, reload, openPreview };
 }

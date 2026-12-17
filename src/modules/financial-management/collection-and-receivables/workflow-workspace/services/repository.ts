@@ -61,7 +61,7 @@ export class LocalDemoRepository implements ARRepository {
   private readonly namespace: string;
   constructor(
     storage: Pick<Storage, "getItem" | "setItem">,
-    namespace = "vertex.ar-collections.demo.v1",
+    namespace = "vos.collection-and-receivables.workflow-preview.v1",
   ) {
     this.storage = storage;
     this.namespace = namespace;

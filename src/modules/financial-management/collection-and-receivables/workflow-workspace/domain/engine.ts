@@ -330,6 +330,7 @@ export function needsFollowUp(state: ARState) {
         );
       return (
         !follow.some((f) => promiseStatus(state, f) === "Pending") &&
+        !follow.some((f) => f.nextDate > state.businessDate) &&
         (!follow[0] ||
           (daysBetween(state.businessDate, follow[0].date) >= 7 &&
             (!follow[0].nextDate || follow[0].nextDate <= state.businessDate)))
@@ -707,16 +708,6 @@ export class AREngine {
       );
     const current = id ? this.state.plans.find((p) => p.id === id) : undefined;
     requireValue(!id || current, "Plan not found.");
-    requireValue(
-      !id ||
-        !this.state.subscriptions.some(
-          (s) =>
-            s.planId === id &&
-            s.status !== "Cancelled" &&
-            !input.cycles.includes(s.cycle),
-        ),
-      "An existing subscription still uses a removed billing cycle.",
-    );
     const next = {
       ...structuredClone(input),
       name: input.name.trim(),
@@ -2082,7 +2073,7 @@ export class AREngine {
         invoice.due < this.state.businessDate,
       "Only overdue open invoices can be recommended for write-off.",
     );
-    return this.request(
+    const approvalId = this.request(
       "WRITE_OFF",
       invoiceId,
       invoice.customerId,
@@ -2091,6 +2082,14 @@ export class AREngine {
       "FM",
       invoice.revision,
     );
+    this.audit(invoiceId, "WRITE_OFF_RECOMMENDATION", null, {
+      approvalId,
+      evidence,
+      principal: principalOpen(invoice),
+      penalty: penaltyOpen(invoice),
+      daysOverdue: daysBetween(this.state.businessDate, invoice.due),
+    });
+    return approvalId;
   }
   decideApproval(id: string, approved: boolean, remarks: string) {
     requireValue(
@@ -2243,6 +2242,10 @@ export class AREngine {
     this.customer(input.customerId);
     this.validDate(input.date);
     requireValue(
+      new Set(input.invoiceIds).size === input.invoiceIds.length,
+      "An invoice may be selected only once.",
+    );
+    requireValue(
       CHANNELS.includes(input.channel) &&
         OUTCOMES.includes(input.outcome) &&
         input.notes.trim(),
@@ -2251,8 +2254,11 @@ export class AREngine {
     input.invoiceIds.forEach((id) => {
       const invoice = this.invoice(id);
       requireValue(
-        invoice.customerId === input.customerId && posted(invoice),
-        "Follow-up invoices must belong to the selected customer.",
+        invoice.customerId === input.customerId &&
+          posted(invoice) &&
+          openAmount(invoice) > 0 &&
+          invoice.due < input.date,
+        "Follow-up invoices must be overdue open invoices of the selected customer.",
       );
     });
     if (input.outcome === "Promise to pay") {
@@ -2323,6 +2329,7 @@ export class AREngine {
   }
   closePeriod(month: string, remarks: string) {
     this.allow("AR", "FM");
+    requireValue(remarks.trim(), "Closing remarks are required.");
     const end = monthEnd(month);
     requireValue(
       this.state.businessDate === end,
@@ -2351,11 +2358,11 @@ export class AREngine {
     this.state.periods[month] = "Closed";
     this.audit(month, "CLOSE_PERIOD", "Open", { remarks, status: "Closed" });
   }
-  reopenPeriod(month: string, reason: string) {
+  reopenPeriod(month: string, reason: string, remarks: string) {
     this.allow("FM");
     requireValue(
-      this.state.periods[month] === "Closed" && reason.trim(),
-      "Select a closed period and supply a reason.",
+      this.state.periods[month] === "Closed" && reason.trim() && remarks.trim(),
+      "Select a closed period and supply a reason and remarks.",
     );
     requireValue(
       !Object.entries(this.state.periods).some(
@@ -2364,7 +2371,11 @@ export class AREngine {
       "Reopen later periods first.",
     );
     this.state.periods[month] = "Open";
-    this.audit(month, "REOPEN_PERIOD", "Closed", { status: "Open", reason });
+    this.audit(month, "REOPEN_PERIOD", "Closed", {
+      status: "Open",
+      reason,
+      remarks,
+    });
   }
   saveTemplate(input: PrintTemplate) {
     this.allow("FM");

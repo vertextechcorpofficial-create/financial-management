@@ -8,7 +8,7 @@ const assets = {
   "/app.css": ["browser-dist/app.css", "text/css"],
 };
 createServer(async (request, response) => {
-  if (request.url === "/") {
+  if (request.url === "/" || request.url.startsWith("/fm/collection-and-receivables/")) {
     response.writeHead(200, { "Content-Type": "text/html" });
     response.end(html);
     return;
