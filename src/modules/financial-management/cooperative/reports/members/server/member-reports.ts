@@ -181,10 +181,12 @@ async function statement(userId: number, period: StatementPeriod): Promise<Repor
   if (member.status === "ACTIVE" && await isMembershipIncomplete({ id: member.id, policy_version_id: member.policy_version_id })) {
     throw new MemberError(409, "Verify the member's required documents in Members before generating the Statement of Account.", "MEMBER_DOCUMENTS_INCOMPLETE");
   }
-  const [result, loans, posting] = await Promise.all([
+  const [result, loans, posting, loanViews] = await Promise.all([
     readSavingsStatement(userId, member, period), readMemberLoanStatement(member.id, period.from, period.to),
     Number(member.membership_fee) > 0 ? readMembershipPosting(member.journal_id) : Promise.resolve({ journalNo: null, orNo: null }),
+    readMemberLoans([member.id], period.to),
   ]);
+  const loanSummary = loanViews.state === "ready" ? memberLoanBalances(loanViews.data) : null;
   const sections: ReportSection[] = [];
   if (loans.state === "ready") {
     const { data } = loans;
@@ -218,6 +220,13 @@ async function statement(userId: number, period: StatementPeriod): Promise<Repor
         ["Fee official receipt", posting.orNo ?? "—"],
       ] as Array<[string, string]> : []),
       ["Status", statusText(result.member.status)],
+      ["Opening savings", result.openingBalance],
+      ["Ending savings", result.closingBalance],
+      ...(loanSummary ? [
+        ["Loan balance", loanSummary.loanBalance],
+        ["Past due", loanSummary.pastDue],
+        ["Penalties", loanSummary.penalties],
+      ] as Array<[string, string]> : []),
       ["From", result.from], ["To", result.to],
     ],
     opening: [period.from, "Opening balance", null, null, null, result.openingBalance],
