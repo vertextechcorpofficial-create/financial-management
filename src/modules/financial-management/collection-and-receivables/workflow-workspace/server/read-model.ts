@@ -16,6 +16,7 @@ import type {
   SubscriptionPlansData,
   WorkflowActorView,
 } from "../production";
+import { periodCloseCapability } from "../../period-close-ecl/server/period-close-ecl";
 
 interface RawPlan {
   id: string | number;
@@ -47,6 +48,9 @@ interface RawInvoice {
   total_amount?: number | string | null;
   net_amount?: number | string | null;
   gross_amount?: number | string | null;
+  invoice_type?: string | null;
+  document_type?: string | null;
+  is_debit_memo?: unknown;
 }
 
 interface RawPayment {
@@ -127,8 +131,11 @@ async function readAging(config: DirectusConfig, actor: AuthenticatedActor & Wor
     ),
     fetchDirectusRows<RawInvoice>(
       config,
+      "items/sales_invoice?fields=invoice_id,invoice_no,customer_code,invoice_date,due_date,payment_status,transaction_status,total_amount,net_amount,gross_amount,invoice_type,document_type,is_debit_memo&sort=-due_date&limit=5000",
+    ).catch(() => fetchDirectusRows<RawInvoice>(
+      config,
       "items/sales_invoice?fields=invoice_id,invoice_no,customer_code,invoice_date,due_date,payment_status,transaction_status,total_amount,net_amount,gross_amount&sort=-due_date&limit=5000",
-    ),
+    )),
     fetchDirectusRows<RawPayment>(
       config,
       "items/sales_invoice_payments?fields=invoice_id,paid_amount&limit=10000",
@@ -145,6 +152,8 @@ async function readAging(config: DirectusConfig, actor: AuthenticatedActor & Wor
   for (const invoice of invoices) {
     const status = `${invoice.transaction_status || ""} ${invoice.payment_status || ""}`.toUpperCase();
     if ([...excludedStatuses].some((excluded) => status.includes(excluded))) continue;
+    const documentType = `${invoice.invoice_type || ""} ${invoice.document_type || ""}`.toUpperCase();
+    if (parseFlag(invoice.is_debit_memo) || documentType.includes("DEBIT MEMO") || documentType.includes("DEBIT_MEMO") || status.includes("DEBIT MEMO") || status.includes("DEBIT_MEMO")) continue;
     const code = String(invoice.customer_code || "");
     if (actor.companyId && !customersByCode.has(code)) continue;
     const total = Math.max(0, toCents(invoice.total_amount ?? invoice.net_amount ?? invoice.gross_amount));
@@ -210,7 +219,10 @@ export async function readPeriodCloseEcl(
   config: DirectusConfig,
   actor: AuthenticatedActor & WorkflowActorView,
 ): Promise<PeriodCloseEclData> {
-  const { businessDate, rows } = await readAging(config, actor);
+  const [{ businessDate, rows }, capability] = await Promise.all([
+    readAging(config, actor),
+    periodCloseCapability(config, actor),
+  ]);
   const labels = ["Current (0)", "1-30 days", "31-60 days", "61-90 days", "90+ days"];
   const amounts = [0, 0, 0, 0, 0];
   for (const row of rows) {
@@ -224,12 +236,10 @@ export async function readPeriodCloseEcl(
     aging: rows.sort((a, b) => b.openAmountCents - a.openAmountCents),
     buckets: labels.map((label, index) => ({ label, openAmountCents: amounts[index] })),
     ecl: {
-      configured: false,
-      reason: "No authorized AR period-close/ECL transaction contract is configured. The live aging read model is available; review, posting and period-close actions remain disabled.",
+      configured: capability.ecl.configured,
+      rateCount: capability.ecl.rateCount,
+      reason: capability.ecl.reason,
     },
-    capabilities: {
-      canPost: false,
-      reason: "Posting is unavailable until an authoritative AR period-close/ECL endpoint and ledger transaction contract are provisioned.",
-    },
+    capabilities: capability,
   };
 }

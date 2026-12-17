@@ -65,8 +65,17 @@ export interface PeriodCloseEclData {
   businessDate: string;
   aging: AgingRecord[];
   buckets: { label: string; openAmountCents: number }[];
-  ecl: { configured: false; reason: string };
-  capabilities: { canPost: false; reason: string };
+  ecl: { configured: boolean; reason: string; rateCount: number };
+  capabilities: {
+    canAssess: boolean;
+    canPost: boolean;
+    canReopen: boolean;
+    reason: string;
+    blockers: string[];
+    mappingTable: string | null;
+    missingMappings: string[];
+    latestClose: { id: string; status: string; period: string; closedThrough: string | null } | null;
+  };
 }
 
 export type ProductionModuleData =
