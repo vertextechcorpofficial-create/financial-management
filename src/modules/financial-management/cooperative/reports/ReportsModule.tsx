@@ -19,6 +19,7 @@ import { monthPeriod } from ".//report-dates";
 import {
   FilterField, ReportBlocked, ReportErrorAlert, ReportEvidencePanel, ReportExportFeedback, ReportFacts, ReportFactsSkeleton,
   ReportFilterPanel, ReportHeader, ReportMemberEmpty, ReportNoticeAlert, ReportSelector, ReportTable, ReportTableSkeleton,
+  StatementMemberSummary,
 } from ".//report-components";
 import { reportHeroIcon } from ".//report-ui";
 import {
@@ -292,6 +293,16 @@ function ReportView({ report }: { report: ReportKey }) {
     }
   }
 
+  function printReport() {
+    if (!data || !exportReady || report !== "soa") return;
+    const query = new URLSearchParams(params);
+    query.set("format", "pdf");
+    query.set("fingerprint", data.fingerprint);
+    query.delete("page");
+    Object.values(sectionPageParams).forEach(name => query.delete(name));
+    window.open(`${endpoint}?${query}`, "_blank", "noopener,noreferrer");
+  }
+
   function searchPlaceholder() {
     if (audit) return "Agreement, loan, journal, or record ID";
     if (hasProduct || report === "docs") return "Member or reference";
@@ -301,15 +312,17 @@ function ReportView({ report }: { report: ReportKey }) {
 
   return <div ref={container} className="space-y-4">
     <ReportHeader report={report} data={data} loading={loading} exportReady={exportReady} working={working} stale={Boolean(message?.stale)}
-      copyButtonRef={copyButton} onRefresh={refreshReport} onExport={format => void exportReport(format)} />
+      copyButtonRef={copyButton} onRefresh={refreshReport} onExport={format => void exportReport(format)}
+      onPrint={statement ? printReport : undefined} />
     {message && <ReportExportFeedback message={message} onRefresh={refreshReport} />}
 
+    {statement && data && !data.blocked && <StatementMemberSummary metadata={data.metadata} />}
     {data && !data.blocked ? <ReportFacts report={report} data={data} />
       : loading ? <ReportFactsSkeleton /> : null}
 
     <ReportFilterPanel count={data?.count} loading={loading} hasFilters={hasFilters} onClear={resetFilters}>
       {statement ? <>
-        <FilterField label="Member" className="sm:col-span-2">
+        <FilterField label="Member">
           <ReportMemberPicker member={member} onSelect={value => { setMember(value); resetPages(); }} />
         </FilterField>
         <FilterField label="Period">
