@@ -2,7 +2,7 @@
 
 import type { ReactNode, RefObject } from "react";
 import {
-  AlertTriangle, Banknote, CheckCircle2, ChevronLeft, ChevronRight, Copy, Download, Landmark, RefreshCw, SearchX, ShieldAlert, X,
+  AlertTriangle, Banknote, CheckCircle2, ChevronLeft, ChevronRight, Copy, Download, Landmark, Printer, RefreshCw, SearchX, ShieldAlert, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { date, peso } from "../shared/format";
 import { StatusChip } from "./components/ui";
 import { cashEvidenceLabels, reportMenu, type CashEvidenceContext, type ReportCell, type ReportKey, type ReportNotice, type ReportPage, type ReportRow, type ReportTablePage } from ".//types";
-import { reportGroups, reportMetadataHighlights, reportTotalsHighlights, reportUi } from ".//report-ui";
+import { reportFactDetails, reportGroups, reportMetadataHighlights, reportTotalsHighlights, reportUi } from ".//report-ui";
 
 export function ReportSelector({ report, onSelect }: { report: ReportKey; onSelect: (report: ReportKey) => void }) {
   return <>
@@ -49,7 +49,7 @@ export function ReportSelector({ report, onSelect }: { report: ReportKey; onSele
   </>;
 }
 
-export function ReportHeader({ report, data, loading, exportReady, working, stale, copyButtonRef, onRefresh, onExport }: {
+export function ReportHeader({ report, data, loading, exportReady, working, stale, copyButtonRef, onRefresh, onExport, onPrint }: {
   report: ReportKey;
   data?: ReportPage;
   loading: boolean;
@@ -59,11 +59,12 @@ export function ReportHeader({ report, data, loading, exportReady, working, stal
   copyButtonRef: RefObject<HTMLButtonElement | null>;
   onRefresh: () => void;
   onExport: (format: "csv" | "tsv") => void;
+  onPrint?: () => void;
 }) {
   const Icon = reportUi[report].icon;
   const exportTitle = stale ? "Refresh the report before exporting."
     : !data ? "Load the report first." : data.blocked ? "This report is unavailable."
-      : !data.count ? "No rows to export." : working ? "Export in progress." : undefined;
+      : !data.count && report !== "soa" ? "No rows to export." : working ? "Export in progress." : undefined;
   const meta = data
     ? data.blocked ? "Report temporarily unavailable"
       : `${data.count} row${data.count === 1 ? "" : "s"} · Generated ${date(data.generatedOn)}`
@@ -92,6 +93,12 @@ export function ReportHeader({ report, data, loading, exportReady, working, stal
         <Button type="button" className="w-full sm:w-auto" disabled={!exportReady} title={exportTitle} onClick={() => onExport("csv")}>
           <Download className="size-4" /> {working === "csv" ? "Downloading…" : "Download CSV"}
         </Button>
+        {onPrint && (
+          <Button type="button" variant="outline" className="w-full sm:w-auto" disabled={!exportReady}
+            title={exportReady ? undefined : exportTitle} onClick={onPrint}>
+            <Printer className="size-4" /> Print / PDF
+          </Button>
+        )}
       </div>
     </div>
   </section>;
@@ -114,15 +121,13 @@ function buildFacts(report: ReportKey, data: ReportPage): Fact[] {
   if (report === "soa") {
     for (const label of reportMetadataHighlights.soa ?? []) {
       const value = metadata.get(label);
-      if (!value) continue;
-      facts.push(label === "Status"
-        ? { label, value: statusChipValue(value), kind: "chip" }
-        : { label, value });
+      facts.push({
+        label,
+        value: value ? peso(value) : "—",
+        detail: reportFactDetails.soa?.[label],
+        kind: "money",
+      });
     }
-    const from = metadata.get("From");
-    const to = metadata.get("To");
-    if (from && to) facts.push({ label: "Period", value: `${date(from)} – ${date(to)}` });
-    addRows();
     return facts;
   }
 
@@ -173,10 +178,51 @@ function buildFacts(report: ReportKey, data: ReportPage): Fact[] {
   return facts;
 }
 
+export function StatementMemberSummary({ metadata }: { metadata: Array<[string, string]> }) {
+  const values = new Map(metadata);
+  const member = values.get("Member");
+  if (!member) return null;
+  const status = values.get("Status");
+  const textValue = (label: string) => {
+    const value = values.get(label)?.trim();
+    return value && value !== "—" ? value : null;
+  };
+  const identity = [
+    textValue("Employee no.") ? `Employee no. ${textValue("Employee no.")}` : null,
+    textValue("Department"),
+  ].filter((part): part is string => Boolean(part));
+  const membership = [
+    textValue("Membership agreement") ? `Agreement ${textValue("Membership agreement")}` : null,
+    textValue("Membership fee") ? `Membership fee ${textValue("Membership fee")}` : null,
+    textValue("Fee channel"),
+    textValue("Fee journal") ? `Fee journal ${textValue("Fee journal")}` : null,
+    textValue("Fee official receipt") ? `Fee OR ${textValue("Fee official receipt")}` : null,
+  ].filter((part): part is string => Boolean(part));
+  const from = values.get("From");
+  const to = values.get("To");
+  const periodText = from && to ? `${date(from)} – ${date(to)}` : null;
+  const details = [...identity, ...membership];
+  return <section aria-label="Statement member" className="rounded-xl border bg-card p-4 shadow-xs sm:p-5">
+    <div className="flex flex-wrap items-start justify-between gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <h3 className="min-w-0 truncate text-lg font-semibold tracking-tight">{member}</h3>
+        {status && statusChipValue(status)}
+      </div>
+      {periodText && <span className="rounded-md border bg-muted/40 px-2 py-1 text-xs text-muted-foreground">Period {periodText}</span>}
+    </div>
+    {details.length > 0 && <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+      {details.map((part, index) => <span key={`${index}-${part}`} className="flex min-w-0 items-center gap-2">
+        {index > 0 && <span aria-hidden="true" className="text-muted-foreground/40">·</span>}
+        <span className="truncate">{part}</span>
+      </span>)}
+    </p>}
+  </section>;
+}
+
 export function ReportFacts({ report, data }: { report: ReportKey; data: ReportPage }) {
   const facts = buildFacts(report, data);
   if (!facts.length) return null;
-  return <section aria-label="Report summary" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+  return <section aria-label="Report summary" className={cn("grid gap-3 sm:grid-cols-2", report === "soa" ? "xl:grid-cols-5" : "xl:grid-cols-4")}>
     {facts.map(fact => <div key={fact.label} className="rounded-xl border bg-card p-3 shadow-xs">
       <p className="text-[11px] font-medium text-muted-foreground">{fact.label}</p>
       {fact.kind === "chip"

@@ -514,10 +514,11 @@ function history(loan: Row, audit: Row[]) {
           : Number.isNaN(time.valueOf()) ? null : todayManila(time);
     const action = text(row.action).replaceAll("_", " ").toLowerCase();
     if (!date || !action) continue;
-    const label = row.action === "LOAN_ENROLLED" ? "Submitted for approval"
-      : row.action === "LOAN_REJECTED" ? "Returned for revision"
-        : row.action === "LOAN_REVISED" ? "Revised and resubmitted"
-          : action.replace(/^./, character => character.toUpperCase());
+    const label = row.action === "LOAN_ENROLLED" ? "Loan enrolled"
+      : row.action === "LOAN_SUBMITTED" ? "Submitted for approval"
+        : row.action === "LOAN_REJECTED" ? "Returned for revision"
+          : row.action === "LOAN_REVISED" ? "Revised and resubmitted"
+            : action.replace(/^./, character => character.toUpperCase());
     entries.push({
       date,
       text: [label, text(row.reason)].filter(Boolean).join(" · "),

@@ -1,6 +1,29 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  CreditCard,
+  FilePlus2,
+  Loader2,
+  Receipt,
+  Save,
+} from "lucide-react";
+import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
 import { SearchableSelect, type SelectOption } from "./SearchableSelect";
 
 export type CustomerOption = {
@@ -8,7 +31,7 @@ export type CustomerOption = {
   customer_code: string;
   customer_name: string;
   store_name?: string | null;
-  isVAT: number;
+  isVAT: unknown;
   payment_term: number | null;
 };
 
@@ -19,7 +42,7 @@ export type InvoiceOption = {
   total_amount: number | null;
 };
 
-const CREDIT_CATEGORIES = [
+export const CREDIT_CATEGORIES = [
   "Billing correction (overcharge)",
   "SLA credit",
   "Mid-cycle downgrade",
@@ -27,7 +50,7 @@ const CREDIT_CATEGORIES = [
   "Returned goods",
 ];
 
-const DEBIT_CATEGORIES = [
+export const DEBIT_CATEGORIES = [
   "Undercharge / billing correction",
   "Additional goods or services",
   "Price adjustment (increase)",
@@ -37,13 +60,39 @@ const DEBIT_CATEGORIES = [
   "Early termination fee",
 ];
 
-const MEMO_TYPE_OPTIONS: SelectOption[] = [
-  { value: "credit", label: "Credit Memo", sublabel: "Reduces customer balance" },
-  { value: "debit", label: "Debit Memo", sublabel: "Adds to customer balance" },
-];
+const DEBIT_ACCOUNT_PREVIEW: Record<string, { account: string; vat: "invoice" | "none" }> = {
+  "Undercharge / billing correction": { account: "4110 Sales", vat: "invoice" },
+  "Additional goods or services": { account: "4110 Sales", vat: "invoice" },
+  "Price adjustment (increase)": { account: "4110 Sales", vat: "invoice" },
+  "Reimbursable charges (freight, delivery)": { account: "4110 Sales", vat: "invoice" },
+  "Late-payment interest / penalty": { account: "4200 Penalty Income", vat: "none" },
+  "Returned check charges": { account: "4210 Returned Check Charges", vat: "none" },
+  "Early termination fee": { account: "4220 Termination Fees", vat: "invoice" },
+};
+
+function parseCustomerVatFlag(val: unknown): boolean {
+  if (val === null || val === undefined) return false;
+  if (typeof val === "boolean") return val;
+  if (typeof val === "number") return val === 1;
+  if (typeof val === "string") return val.trim() === "1" || val.trim().toLowerCase() === "true";
+  if (typeof val === "object") {
+    const rec = val as { type?: unknown; data?: unknown };
+    if (rec.type === "Buffer" && Array.isArray(rec.data)) {
+      return rec.data.some((b) => Number(b) !== 0);
+    }
+  }
+  return false;
+}
+
+function formatPhp(centavos: number) {
+  return (centavos / 100).toLocaleString("en-PH", {
+    style: "currency",
+    currency: "PHP",
+  });
+}
 
 function RequiredMark() {
-  return <span className="ml-0.5 text-destructive">*</span>;
+  return <span className="ml-0.5 text-red-500">*</span>;
 }
 
 export function NewMemoModal({
@@ -151,8 +200,7 @@ export function NewMemoModal({
     return list.map((cat) => ({ value: cat, label: cat }));
   }, [memoType]);
 
-  function handleMemoTypeChange(nextType: string) {
-    const typed = nextType === "debit" ? "debit" : "credit";
+  function handleMemoTypeChange(typed: "credit" | "debit") {
     setMemoType(typed);
     setCategory(typed === "credit" ? CREDIT_CATEGORIES[0] : DEBIT_CATEGORIES[0]);
   }
@@ -164,8 +212,23 @@ export function NewMemoModal({
     setSelectedCustomer(found);
   }
 
-  const amountCentavos = Math.round((Number(amountPesos) || 0) * 100);
+  const amountCentavos = Math.max(0, Math.round((Number(amountPesos) || 0) * 100));
   const requiresFinanceManager = memoType === "credit" && amountCentavos > 5000000;
+
+  const custIsVat = selectedCustomer ? parseCustomerVatFlag(selectedCustomer.isVAT) : false;
+  const debitPreview = DEBIT_ACCOUNT_PREVIEW[category];
+  const isVatable =
+    memoType === "credit"
+      ? custIsVat
+      : debitPreview?.vat !== "none" && custIsVat;
+  const netCentavos = isVatable
+    ? Math.round((amountCentavos * 100) / 112)
+    : amountCentavos;
+  const vatCentavos = amountCentavos - netCentavos;
+  const targetAccountLabel =
+    memoType === "credit"
+      ? "4190 Returns & Allowances"
+      : debitPreview?.account || "4110 Sales";
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -207,172 +270,302 @@ export function NewMemoModal({
       );
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(json.error || "Failed to create memo.");
+        const msg = json.error || "Failed to create memo.";
+        setError(msg);
+        toast.error(msg);
         return;
       }
+      toast.success(
+        `${memoType === "credit" ? "Credit" : "Debit"} Memo submitted for approval.`,
+      );
       onCreated();
     } catch {
-      setError("Network error while creating memo.");
+      const msg = "Network error while creating memo.";
+      setError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
   }
 
+  const isCredit = memoType === "credit";
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="w-full max-w-lg rounded-lg border bg-background p-6 shadow-xl">
-        <div className="mb-4 flex items-center justify-between border-b pb-3">
-          <div>
-            <h2 className="text-base font-semibold">New Memo</h2>
-            <p className="text-xs text-muted-foreground">
-              Fields marked with <span className="text-destructive">*</span> are required.
-            </p>
+    <Dialog open={true} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent
+        showCloseButton={false}
+        className="w-[95vw] sm:max-w-3xl overflow-hidden rounded-[2rem] border-none p-0 shadow-2xl"
+      >
+        <div
+          className={cn(
+            "relative p-8 text-white transition-colors duration-500",
+            isCredit
+              ? "bg-gradient-to-br from-blue-600 to-indigo-700"
+              : "bg-gradient-to-br from-rose-600 to-red-700",
+          )}
+        >
+          <DialogHeader>
+            <div className="flex items-center gap-4">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-card/20 backdrop-blur-md">
+                <CreditCard className="h-6 w-6 text-white" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2.5">
+                  <DialogTitle className="text-2xl font-black tracking-tight text-white">
+                    New {isCredit ? "Credit" : "Debit"} Memo
+                  </DialogTitle>
+                  <Badge className="border-none bg-white/20 px-2.5 text-[9px] font-black uppercase tracking-widest text-white">
+                    Pending Approval
+                  </Badge>
+                </div>
+                <DialogDescription className="mt-0.5 text-xs font-bold uppercase tracking-widest text-white/80">
+                  Creation Engine · Fields marked with * are required
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+          <div className="pointer-events-none absolute right-0 top-0 p-6 opacity-10">
+            <FilePlus2 className="h-28 w-28" />
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted"
-          >
-            Close
-          </button>
         </div>
 
-        <form onSubmit={handleSubmit} noValidate className="space-y-4">
-          <div>
-            <label className="mb-1 block text-xs font-medium">
-              Memo Type <RequiredMark />
-            </label>
-            <SearchableSelect
-              options={MEMO_TYPE_OPTIONS}
-              value={memoType}
-              onChange={handleMemoTypeChange}
-              placeholder="Select memo type..."
-              searchPlaceholder="Search memo type..."
-            />
-          </div>
+        <form onSubmit={handleSubmit} noValidate>
+          <div className="max-h-[70vh] space-y-6 overflow-y-auto bg-muted/40 p-8">
+            <div className="rounded-[1.75rem] border border-border/60 bg-card p-6 shadow-sm space-y-6">
+              <div className="space-y-2">
+                <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+                  Memo Type <RequiredMark />
+                </Label>
+                <div className="flex w-full rounded-[1rem] border border-border bg-muted/50 p-1.5">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => handleMemoTypeChange("credit")}
+                    className={cn(
+                      "h-11 flex-1 rounded-xl text-xs font-black uppercase tracking-wider transition-all",
+                      isCredit
+                        ? "bg-card text-blue-700 shadow-md dark:text-blue-300"
+                        : "text-muted-foreground hover:bg-card/50 hover:text-foreground",
+                    )}
+                  >
+                    Credit Memo (Reduces AR)
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => handleMemoTypeChange("debit")}
+                    className={cn(
+                      "h-11 flex-1 rounded-xl text-xs font-black uppercase tracking-wider transition-all",
+                      !isCredit
+                        ? "bg-card text-rose-700 shadow-md dark:text-rose-300"
+                        : "text-muted-foreground hover:bg-card/50 hover:text-foreground",
+                    )}
+                  >
+                    Debit Memo (Adds to AR)
+                  </Button>
+                </div>
+              </div>
 
-          <div>
-            <label className="mb-1 block text-xs font-medium">
-              Customer <RequiredMark />
-            </label>
-            <SearchableSelect
-              options={customerOptions}
-              value={customerId}
-              onChange={handleCustomerChange}
-              onSearchChange={searchCustomers}
-              loading={customersLoading}
-              placeholder="Select customer..."
-              searchPlaceholder="Search customer name, store, or code..."
-            />
-          </div>
+              <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+                    Target Customer <RequiredMark />
+                  </Label>
+                  <SearchableSelect
+                    options={customerOptions}
+                    value={customerId}
+                    onChange={handleCustomerChange}
+                    onSearchChange={searchCustomers}
+                    loading={customersLoading}
+                    placeholder="Select customer..."
+                    searchPlaceholder="Search customer name, store, or code..."
+                    dropdownWithinDialog
+                  />
+                </div>
 
-          <div>
-            <label className="mb-1 block text-xs font-medium">
-              Related Invoice
-            </label>
-            <SearchableSelect
-              options={invoiceOptions}
-              value={invoiceId}
-              onChange={setInvoiceId}
-              loading={invoicesLoading}
-              placeholder={
-                !selectedCustomer
-                  ? "Select a customer first"
-                  : invoicesLoading
-                    ? "Loading invoices..."
-                    : "None (optional)"
-              }
-              searchPlaceholder="Search invoice no..."
-              disabled={!selectedCustomer}
-            />
-          </div>
+                <div className="space-y-1.5">
+                  <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+                    Related Invoice
+                  </Label>
+                  <SearchableSelect
+                    options={invoiceOptions}
+                    value={invoiceId}
+                    onChange={setInvoiceId}
+                    loading={invoicesLoading}
+                    placeholder={
+                      !selectedCustomer
+                        ? "Select a customer first"
+                        : invoicesLoading
+                          ? "Loading invoices..."
+                          : "None (optional)"
+                    }
+                    searchPlaceholder="Search invoice no..."
+                    disabled={!selectedCustomer}
+                    dropdownWithinDialog
+                  />
+                </div>
 
-          <div>
-            <label className="mb-1 block text-xs font-medium">
-              Category <RequiredMark />
-            </label>
-            <SearchableSelect
-              options={categoryOptions}
-              value={category}
-              onChange={setCategory}
-              placeholder="Select category..."
-              searchPlaceholder="Search category..."
-            />
-          </div>
+                <div className="space-y-1.5">
+                  <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+                    Memo Category <RequiredMark />
+                  </Label>
+                  <SearchableSelect
+                    options={categoryOptions}
+                    value={category}
+                    onChange={setCategory}
+                    placeholder="Select category..."
+                    searchPlaceholder="Search category..."
+                    dropdownWithinDialog
+                  />
+                </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs font-medium">
-                Amount (₱, VAT-inclusive) <RequiredMark />
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
-                value={amountPesos}
-                onChange={(e) => setAmountPesos(e.target.value)}
-                placeholder="0.00"
-                className="h-9 w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm shadow-xs"
-              />
-            </div>
-            {memoType === "debit" ? (
-              <div>
-                <label className="mb-1 block text-xs font-medium">
-                  Due Date
-                </label>
-                <input
-                  type="date"
-                  value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
-                  className="h-9 w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm shadow-xs"
+                <div
+                  className={cn(
+                    "grid gap-4",
+                    memoType === "debit" ? "grid-cols-2" : "grid-cols-1",
+                  )}
+                >
+                  <div className="space-y-1.5">
+                    <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+                      Amount (₱, VAT-Inc) <RequiredMark />
+                    </Label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      value={amountPesos}
+                      onChange={(e) => setAmountPesos(e.target.value)}
+                      placeholder="0.00"
+                      className="h-11 rounded-xl bg-card font-black tabular-nums text-sm"
+                    />
+                  </div>
+                  {memoType === "debit" ? (
+                    <div className="space-y-1.5">
+                      <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+                        Due Date
+                      </Label>
+                      <Input
+                        type="date"
+                        value={dueDate}
+                        onChange={(e) => setDueDate(e.target.value)}
+                        className="h-11 rounded-xl bg-card text-xs font-bold"
+                      />
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+                  Reason / Remarks <RequiredMark />
+                </Label>
+                <Textarea
+                  rows={3}
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  placeholder="Explain why this memo is being issued..."
+                  className="min-h-[90px] rounded-2xl border-border bg-card text-sm font-medium"
                 />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-2xl border border-border/60 bg-card p-4 shadow-xs">
+                <span className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
+                  Net Amount
+                </span>
+                <p className="mt-1 text-base font-black tabular-nums text-foreground">
+                  {formatPhp(netCentavos)}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-border/60 bg-card p-4 shadow-xs">
+                <span className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
+                  Output VAT (12%)
+                </span>
+                <p className="mt-1 text-base font-black tabular-nums text-foreground">
+                  {formatPhp(vatCentavos)}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-border/60 bg-card p-4 shadow-xs">
+                <span className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
+                  Total Value
+                </span>
+                <p
+                  className={cn(
+                    "mt-1 text-base font-black tabular-nums",
+                    isCredit ? "text-blue-600" : "text-rose-600",
+                  )}
+                >
+                  {formatPhp(amountCentavos)}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-border/60 bg-card p-4 shadow-xs">
+                <div className="flex items-center gap-1 text-muted-foreground">
+                  <Receipt className="h-3 w-3" />
+                  <span className="text-[9px] font-black uppercase tracking-widest">
+                    GL Account
+                  </span>
+                </div>
+                <p className="mt-1 truncate text-xs font-black text-foreground">
+                  {targetAccountLabel}
+                </p>
+              </div>
+            </div>
+
+            {requiresFinanceManager ? (
+              <div className="flex items-center gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs font-bold text-amber-700 dark:text-amber-300">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                <span>
+                  Credit memos above ₱50,000.00 require Finance Manager approval.
+                </span>
+              </div>
+            ) : null}
+
+            {error ? (
+              <div
+                role="alert"
+                className="rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs font-bold text-rose-600"
+              >
+                {error}
               </div>
             ) : null}
           </div>
 
-          {requiresFinanceManager ? (
-            <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-              Credit memos above ₱50,000.00 require Finance Manager approval.
-            </div>
-          ) : null}
-
-          <div>
-            <label className="mb-1 block text-xs font-medium">
-              Reason <RequiredMark />
-            </label>
-            <textarea
-              rows={3}
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="Explain why this memo is being issued..."
-              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs"
-            />
-          </div>
-
-          {error ? (
-            <p role="alert" className="text-xs font-medium text-destructive">
-              {error}
-            </p>
-          ) : null}
-
-          <div className="flex justify-end gap-2 border-t pt-3">
-            <button
+          <DialogFooter className="flex items-center justify-end gap-3 border-t border-border bg-card p-6">
+            <Button
               type="button"
+              variant="ghost"
               onClick={onClose}
-              className="rounded-md border px-4 py-2 text-sm hover:bg-muted"
+              disabled={submitting}
+              className="rounded-xl font-bold text-muted-foreground hover:text-foreground"
             >
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
               type="submit"
               disabled={submitting}
-              className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              className={cn(
+                "h-11 rounded-xl px-7 font-black tracking-tight text-white shadow-lg transition-all active:scale-95",
+                isCredit
+                  ? "bg-blue-600 shadow-blue-500/25 hover:bg-blue-700"
+                  : "bg-rose-600 shadow-rose-500/25 hover:bg-rose-700",
+              )}
             >
-              {submitting ? "Submitting..." : "Submit for Approval"}
-            </button>
-          </div>
+              {submitting ? (
+                <span className="flex items-center gap-2">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Submitting...
+                </span>
+              ) : (
+                <span className="flex items-center gap-2">
+                  <Save className="h-4 w-4" />
+                  Submit for Approval
+                </span>
+              )}
+            </Button>
+          </DialogFooter>
         </form>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }
