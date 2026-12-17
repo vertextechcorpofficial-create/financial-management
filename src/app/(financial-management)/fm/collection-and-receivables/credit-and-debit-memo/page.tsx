@@ -112,8 +112,8 @@ export default async function CreditDebitMemoPage() {
         </div>
       </header>
 
-      <ScrollArea className="min-h-0 flex-1">
-        <main className="flex-1 p-4 md:p-6">
+      <ScrollArea className="min-h-0 flex-1 bg-muted/20">
+        <main className="flex-1">
           <CreditDebitMemo />
         </main>
       </ScrollArea>
