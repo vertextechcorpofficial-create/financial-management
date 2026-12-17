@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { getPolicyChoices } from "../providers/policies.api";
-import type { PolicyChoice, PolicyChoices } from "../policy-types";
+import type { PolicyChoice, PolicyChoices } from "../types";
 
 export function PolicyChoiceSelect({ label, kind, selected, disabled, error, onSelect }: { label: string; kind: "branches" | "accounts"; selected: PolicyChoice | null; disabled: boolean; error?: string; onSelect: (choice: PolicyChoice | null) => void }) {
   const id = useId();
