@@ -650,6 +650,7 @@ export async function buildSummary(filters: SummaryFilters): Promise<DashboardSu
           bank: bankName,
           payee: repairLegacyText(asString(row.payee)) ?? repairLegacyText(asString(row.payor)),
           amount,
+          direction: direction === "ISSUED" ? "ISSUED" : "RECEIVED",
           days,
         });
       }
