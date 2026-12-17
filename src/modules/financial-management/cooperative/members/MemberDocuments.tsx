@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, Download, ExternalLink, FileText, FolderOpen, Loader2, Trash2, UploadCloud } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -26,6 +27,7 @@ export function CooperativeDocuments({
   canAct = canEdit,
   onChanged,
   renderFileAction,
+  reviews,
 }: {
   endpoint: string;
   initial?: MemberDocumentList;
@@ -36,6 +38,7 @@ export function CooperativeDocuments({
   canEdit: boolean;
   canAct?: boolean;
   onChanged: () => void;
+  reviews?: MemberDocument[];
   renderFileAction?: (file: MemberDocument) => ReactNode;
 }) {
   const allowedTypes = new Map(uploadTypes?.map(type => [type.id, type]));
@@ -51,7 +54,9 @@ export function CooperativeDocuments({
   );
   const [onFile, setOnFile] = useState<DocumentType[] | undefined>(initial?.documentTypes);
   const seededQuery = useRef<string | null>(initial ? "page=1" : null);
-  const [busy, setBusy] = useState<"upload" | "remove">();
+  const [busy, setBusy] = useState<"upload" | "remove" | "review">();
+  const [review, setReview] = useState<{ file: MemberDocument; decision: "VERIFIED" | "REJECTED" }>();
+  const [reason, setReason] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const query = new URLSearchParams({
@@ -152,7 +157,26 @@ export function CooperativeDocuments({
 
   const missing = required.filter(row => !types.some(type => type.id === row.documentTypeId));
   const complete = required.length - missing.length;
-  const progress = required.length ? Math.round((complete / required.length) * 100) : 100;
+  const statuses = new Map(reviews?.filter(file => !file.removedAt).map(file => [file.id, file.review]));
+  const verified = new Set(reviews?.filter(file => !file.removedAt && file.review?.status === "VERIFIED").map(file => file.documentTypeId));
+  const count = reviews ? required.filter(rule => verified.has(rule.documentTypeId)).length : complete;
+  const progress = required.length ? Math.round((count / required.length) * 100) : 100;
+
+  async function decide() {
+    if (!review || busy || !canEdit) return;
+    setBusy("review");
+    setError("");
+    try {
+      await memberFetch(endpoint + "/" + review.file.id + "/verification", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(review.decision === "VERIFIED" ? { decision: review.decision } : { decision: review.decision, reason: reason.trim() }),
+      });
+      setReview(undefined);
+      refreshAfterWrite(review.decision === "VERIFIED" ? "Document verified." : "Document rejected. Upload a replacement.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The decision could not be saved.");
+    } finally { setBusy(undefined); }
+  }
 
   return (
     <div className="space-y-4">
@@ -169,6 +193,24 @@ export function CooperativeDocuments({
         </div>
       )}
 
+      <Dialog open={!!review} onOpenChange={open => { if (!open && !busy) { setReview(undefined); setError(""); } }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{review?.decision === "VERIFIED" ? "Verify document?" : "Reject document?"}</DialogTitle>
+            <DialogDescription>{review?.file.filename} · This decision will be recorded in the audit history.</DialogDescription>
+          </DialogHeader>
+          {review?.decision === "REJECTED" && <label>Rejection reason
+            <Input required maxLength={500} value={reason} onChange={event => setReason(event.target.value)} />
+          </label>}
+          {error && <p role="alert" className="text-destructive">{error}</p>}
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={!!busy} onClick={() => setReview(undefined)}>Cancel</Button>
+            <Button type="button" disabled={!!busy || (review?.decision === "REJECTED" && !reason.trim())} onClick={() => void decide()}>
+              {busy ? "Saving…" : review?.decision === "VERIFIED" ? "Confirm verification" : "Confirm rejection"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Panel title="Required documents" description={requirementSource}>
         {required.length === 0 ? (
           <EmptyState>No documents are required.</EmptyState>
@@ -183,11 +225,13 @@ export function CooperativeDocuments({
                   style={{ width: `${progress}%` }}
                 />
               </div>
-              <span className="shrink-0 text-xs font-medium text-muted-foreground">{complete}/{required.length} on file</span>
+              <span className="shrink-0 text-xs font-medium text-muted-foreground">{complete}/{required.length} on file{reviews && " · " + count + "/" + required.length + " verified"}</span>
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
               {required.map(row => {
-                const isMissing = missing.some(item => item.documentTypeId === row.documentTypeId);
+                const absent = missing.some(item => item.documentTypeId === row.documentTypeId);
+                const isMissing = reviews ? !verified.has(row.documentTypeId) : absent;
+                const pending = reviews?.some(file => !file.removedAt && file.documentTypeId === row.documentTypeId && file.review?.status === "PENDING");
                 return (
                   <div key={row.documentTypeId} className={cn("flex min-w-0 items-center gap-2.5 rounded-lg border p-2.5", isMissing ? "border-amber-200 bg-amber-50/40 dark:border-amber-900 dark:bg-amber-950/20" : "border-emerald-200 bg-emerald-50/40 dark:border-emerald-900 dark:bg-emerald-950/20")}>
                     <span className={cn("grid size-8 shrink-0 place-items-center rounded-lg", isMissing ? "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300" : "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300")}>
@@ -196,10 +240,10 @@ export function CooperativeDocuments({
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium">{row.name}</p>
                       <p className="text-[11px] text-muted-foreground">
-                        {isMissing ? row.enforcement === "BLOCK" ? "Required for approval" : row.enforcement === "WARN" ? "Approval warning" : "Needs attention" : "On file"}
+                        {reviews ? absent ? "Upload required" : !isMissing ? "Verified" : pending ? "Review required" : "Upload a replacement" : isMissing ? row.enforcement === "BLOCK" ? "Required for approval" : row.enforcement === "WARN" ? "Approval warning" : "Needs attention" : "On file"}
                       </p>
                     </div>
-                    <span className="shrink-0"><StatusChip status={isMissing ? "PARTIAL" : "ACTIVE"} label={isMissing ? "Missing" : "Ready"} /></span>
+                    <span className="shrink-0"><StatusChip status={isMissing ? "PARTIAL" : "ACTIVE"} label={absent ? "Missing" : isMissing ? pending ? "Pending" : "Rejected" : reviews ? "Verified" : "Ready"} /></span>
                   </div>
                 );
               })}
@@ -357,6 +401,13 @@ export function CooperativeDocuments({
                       <div className="min-w-0">
                         <p className="truncate text-sm font-medium" title={document.filename}>{document.filename}</p>
                         <p className="text-xs text-muted-foreground">{document.documentTypeName}</p>
+                        {reviews && <div className="mt-1 whitespace-normal text-xs">
+                          {statuses.get(document.id)?.status === "PENDING" ? "Pending verification" :
+                            statuses.get(document.id)?.status === "VERIFIED" ? "Verified" :
+                            statuses.get(document.id)?.status === "REJECTED" ? "Rejected" : "Refreshing…"}
+                          {statuses.get(document.id)?.at && <p>{statuses.get(document.id)?.reviewer} · {dateTime(statuses.get(document.id)!.at!)}</p>}
+                          {statuses.get(document.id)?.reason && <p className="break-words text-destructive">{statuses.get(document.id)?.reason}</p>}
+                        </div>}
                       </div>
                     </div>
                   </TableCell>
@@ -364,6 +415,11 @@ export function CooperativeDocuments({
                   <TableCell className="text-right font-mono text-xs tabular-nums">{fileSize(document.size)}</TableCell>
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-0.5">
+                      {canEdit && statuses.get(document.id)?.status === "PENDING" && (["VERIFIED", "REJECTED"] as const).map(decision =>
+                        <Button key={decision} type="button" variant="outline" size="sm" disabled={!!busy}
+                          onClick={() => { setError(""); setReason(""); setReview({ file: document, decision }); }}>
+                          {decision === "VERIFIED" ? "Verify" : "Reject"}
+                        </Button>)}
                       {canAct && !busy && renderFileAction?.(document)}
                       <Button asChild size="icon" variant="ghost" className="size-8" title="Open" aria-label={`Open ${document.filename}`}>
                         <a href={endpoint + "/" + document.id} target="_blank" rel="noreferrer"><ExternalLink className="size-4" /></a>

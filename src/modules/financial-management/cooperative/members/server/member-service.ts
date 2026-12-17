@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { readDirectusItems } from "../../server/directus";
+import { cooperativeDirectus, readDirectusItems } from "../../server/directus";
 import { MemberError } from "./member-errors";
 import { createMembershipActivation, previewAgreementNumber } from "./member-posting";
 import { getLoanDetail, LoanError, readMemberLoans, type MemberLoanView } from "../loans/server/loans";
@@ -92,10 +92,14 @@ function enrollmentPay(
 }
 
 function documentStatus(dataset: MemberDataset, membership: { id: number; policy_version_id: number | null }) {
-  return membershipDocumentStatus(
-    memberPolicyFor(dataset, membership).requiredDocuments,
-    (dataset.documentsByMembership.get(membership.id) ?? []).map(row => row.document_type_id),
-  );
+  const required = memberPolicyFor(dataset, membership).requiredDocuments;
+  const files = dataset.documentsByMembership.get(membership.id) ?? [];
+  const coverage = membershipDocumentStatus(required, files.map(row => row.document_type_id));
+  const verified = new Set(files.filter(row => row.verification_status === "VERIFIED").map(row => row.document_type_id));
+  const remaining = required.filter(rule => !verified.has(rule.documentTypeId));
+  const pending = remaining.length > 0 && remaining.every(rule =>
+    files.some(row => row.document_type_id === rule.documentTypeId && row.verification_status === "PENDING"));
+  return { ...coverage, verified: required.length - remaining.length, pending, missing: remaining.map(rule => rule.name) };
 }
 
 function itemForEmployee(dataset: MemberDataset, userId: number): RegisterItem {
@@ -104,7 +108,9 @@ function itemForEmployee(dataset: MemberDataset, userId: number): RegisterItem {
   const current = dataset.currentByUser.get(userId);
   const agreement = current ? dataset.agreementByMembership.get(current.id) : undefined;
   const hasCurrent = Boolean(current);
-  const status = memberRegisterStatus(current?.status, employee.active);
+  const documents = current ? documentStatus(dataset, current) : null;
+  const baseStatus = memberRegisterStatus(current?.status, employee.active);
+  const status = baseStatus === "MEMBER" && documents && documents.missing.length > 0 ? documents.pending ? "PENDING_VERIFICATION" as const : "INCOMPLETE" as const : baseStatus;
   return {
     userId,
     employeeNumber: employee.employeeNumber,
@@ -115,7 +121,7 @@ function itemForEmployee(dataset: MemberDataset, userId: number): RegisterItem {
     agreementNo: agreement?.agreement_no ?? null,
     joinedAt: current?.joined_at ?? null,
     savingsBalance: current?.savings_balance ?? null,
-    documents: current ? documentStatus(dataset, current) : null,
+    documents,
     hasCurrent,
     activeEmployee: employee.active,
     canEnroll: employee.active && !hasCurrent,
@@ -130,7 +136,7 @@ function countsFor(items: RegisterItem[]) {
     members: items.filter(item => item.membershipStatus === "MEMBER").length,
     nonMembers: items.filter(item => item.membershipStatus === "NON_MEMBER").length,
     separated: items.filter(item => item.membershipStatus === "SEPARATED").length,
-    documentsMissing: items.filter(item => item.membershipStatus === "MEMBER" && (item.documents?.missing.length ?? 0) > 0).length,
+    documentsMissing: items.filter(item => ["INCOMPLETE", "PENDING_VERIFICATION"].includes(item.membershipStatus)).length,
   };
 }
 
@@ -147,7 +153,9 @@ export async function getMemberRegister(search: URLSearchParams): Promise<Regist
   const account = (search.get("account") ?? "").trim();
   const filtered = all.filter(item => {
     if (department && item.departmentName !== department) return false;
-    if (membership && item.membershipStatus !== membership) return false;
+    if (membership && (membership === "MEMBER"
+      ? item.membershipStatus !== "MEMBER" && !["INCOMPLETE", "PENDING_VERIFICATION"].includes(item.membershipStatus)
+      : item.membershipStatus !== membership)) return false;
     if (account === "documents" && !(item.documents?.missing.length)) return false;
     if (!query) return true;
     return [item.employeeName, item.employeeNumber, item.departmentName, item.agreementNo]
@@ -192,14 +200,14 @@ export async function getMemberRegister(search: URLSearchParams): Promise<Regist
   if (loanFilter) {
     items = loanFilterUnavailable ? [] : items.filter(item => {
       if (item.loanBalance === null || item.pastDue === null) return false;
-      if (account === "no-loan-balance") return item.membershipStatus === "MEMBER" && amountToCents(item.loanBalance) === 0n;
+      if (account === "no-loan-balance") return (item.membershipStatus === "MEMBER" || ["INCOMPLETE", "PENDING_VERIFICATION"].includes(item.membershipStatus)) && amountToCents(item.loanBalance) === 0n;
       return amountToCents(account === "past-due" ? item.pastDue : item.loanBalance) > 0n;
     });
   }
   const pageItems = loanFilter ? items.slice(start, start + pageSize) : items;
   const withdrawals = withdrawalMatches ?? pageWithdrawals ?? await readWithdrawalBalances(membershipIds(pageItems));
   const memberDepartments = all
-    .filter(item => item.membershipStatus === "MEMBER")
+    .filter(item => item.membershipStatus === "MEMBER" || ["INCOMPLETE", "PENDING_VERIFICATION"].includes(item.membershipStatus))
     .map(item => item.departmentName);
   return {
     items: withdrawals.state === "ready" ? pageItems.map(item => {
@@ -602,6 +610,13 @@ export function memberDocumentScope(userId: number) {
   };
   return {
     workspace: "members" as const,
+    async writeMetadata(_owner: unknown, _actor: unknown, change: { create: Record<string, unknown>[] } | { update: Record<string, unknown>[] }) {
+      const create = "create" in change;
+      const payload = create ? change.create.map(row => ({ ...row, verification_status: "PENDING" })) : change.update;
+      await cooperativeDirectus("/items/cooperative_documents", {
+        method: create ? "POST" : "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+      }, 30_000);
+    },
     loadOwner: async (_actorId: number, operation: "read" | "upload" | "remove") => {
       const row = await membership();
       if (!row) return null;

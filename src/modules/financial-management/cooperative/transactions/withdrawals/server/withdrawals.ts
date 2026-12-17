@@ -7,6 +7,7 @@ import { peso } from "../../../shared/format";
 import { money } from "../../policies/policy-types";
 import { cooperativeAuditEvent, cooperativeAuditTime, readCooperativeAuditHistory } from "../../../server/audit";
 import { readDirectusItems } from "../../../server/directus";
+import { isMembershipIncomplete } from "../../server/member-documents";
 import { loanDigest, loanPostingAccounts, nextCooperativeNumbers, prepareCooperativeJournal, type LoanActor } from "../../loans/server/loan-commands";
 import { readMemberLoans } from "../../loans/server/loans";
 import { memberLoanBalances } from "../../members/server/member-loans";
@@ -98,6 +99,9 @@ async function filingReview(memberId: number, now = new Date()) {
   const year = Number(date.slice(0, 4));
   const [snapshot] = await readWithdrawalSnapshots([memberId], year);
   const review = assessSavings(snapshot, year);
+  if (!review.issue && await isMembershipIncomplete({ id: snapshot.membershipId, policy_version_id: snapshot.policyVersionId })) {
+    review.issue = "Verify the member's required documents in Members before withdrawing savings.";
+  }
   return {
     ...review, revision: snapshot.revision, date,
     fingerprint: loanDigest([memberId, date, snapshot.revision, review.balance, review.annualUsage]),
@@ -120,8 +124,11 @@ async function payoutReview(request: WithdrawalRequest, now = new Date()) {
   const accounts = loanPostingAccounts(policy);
   const debit = accounts.get("MEMBER_SAVINGS");
   const credit = accounts.get(request.releaseMethod === "CASH" ? "CASH_ON_HAND" : "CASH_IN_BANK");
-  const issue = review.issue ?? (!debit || !credit || debit.id === credit.id
-    ? "Map active Members’ savings deposits and payout accounts in Policies." : null);
+  const documentsIncomplete = !review.issue && await isMembershipIncomplete({ id: snapshot.membershipId, policy_version_id: snapshot.policyVersionId });
+  const issue = review.issue ?? (documentsIncomplete
+    ? "Verify the member's required documents in Members before withdrawing savings."
+    : !debit || !credit || debit.id === credit.id
+      ? "Map active Members’ savings deposits and payout accounts in Policies." : null);
   return {
     ...review, issue, date, revision: snapshot.revision, policyRevision: policy.revision, debit, credit,
     fingerprint: loanDigest([request.id, request.amount, request.releaseMethod, date, snapshot.revision,

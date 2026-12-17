@@ -28,6 +28,7 @@ const savingsRow = z.object({
   status: z.enum(["ACTIVE", "SEPARATED"]),
   savings_balance: decimal,
   savings_revision: z.number().int().nonnegative(),
+  policy_version_id: z.coerce.number().int().positive().nullable().optional().transform(value => value ?? null),
 });
 const requestRow = z.object({
   id: withdrawalId,
@@ -149,7 +150,8 @@ export async function readWithdrawalSnapshots(ids: number[], year?: number) {
       if (members.length !== batch.length) throw new WithdrawalError(404, "A Cooperative membership is unavailable.");
       if (members.every(member => current.get(member.id) === member.savings_revision)) {
         snapshots.push(...members.map(member => ({
-          membershipId: member.id, status: member.status, postedSavings: member.savings_balance,
+          membershipId: member.id, status: member.status, policyVersionId: member.policy_version_id,
+          postedSavings: member.savings_balance,
           revision: member.savings_revision, maintainingBalance: policy.maintaining_balance,
           annualLimit: policy.withdrawals_per_year, annualUsed: used,
           pendingReservations: pending.filter(row => row.membership_id === member.id)

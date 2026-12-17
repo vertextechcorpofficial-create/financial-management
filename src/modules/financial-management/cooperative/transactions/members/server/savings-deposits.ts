@@ -5,6 +5,7 @@ import { amountToCents, centsToAmount } from "../../loans/loan-schedule";
 import { money } from "../../policies/policy-types";
 import { cooperativeAuditEvent, cooperativeAuditTime } from "../../../server/audit";
 import { readDirectusItems } from "../../../server/directus";
+import { isMembershipIncomplete } from "../../server/member-documents";
 import { loanDigest, loanPostingAccounts, prepareCooperativeJournal, requirePostingAccount, type LoanActor } from "../../loans/server/loan-commands";
 import { LoanError } from "../../loans/server/loans";
 import { todayManila } from "./member-read";
@@ -27,6 +28,7 @@ const confirmation = draft.extend({
 const memberRow = z.object({
   id, user_id: id, employee_name: z.string(), status: z.enum(["ACTIVE", "SEPARATED"]),
   joined_at: z.iso.date(), savings_balance: decimal, savings_revision: z.number().int().nonnegative(),
+  policy_version_id: z.coerce.number().int().positive().nullable().optional().transform(value => value ?? null),
 });
 const depositResult = z.object({
   memberId: id, employeeNo: z.string(), memberName: z.string(), cashier: z.string(), issuedBy: id,
@@ -58,6 +60,9 @@ async function review(input: z.output<typeof draft>) {
   ]);
   const { data: [member] } = z.object({ data: memberRow.array().max(1) }).parse(members);
   if (member?.status !== "ACTIVE") throw new LoanError(409, "Choose an active Cooperative member.", "MEMBER_INACTIVE");
+  if (await isMembershipIncomplete({ id: member.id, policy_version_id: member.policy_version_id })) {
+    throw new LoanError(409, "Verify the member's required documents in Members before posting savings.", "MEMBER_DOCUMENTS_INCOMPLETE");
+  }
   if (input.receiptDate < member.joined_at || input.receiptDate > today) {
     throw new LoanError(422, "Check the deposit receipt date.", "DEPOSIT_INPUT", {
       receiptDate: "Choose a date from membership activation through today.",

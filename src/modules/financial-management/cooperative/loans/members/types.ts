@@ -2,7 +2,7 @@ import type { LoanSource, LoanStatementActivity, LoanStatementTotals } from "../
 import type { SalaryLoanRoom } from "../loan-assessment";
 import type { WithdrawalBalance, WithdrawalSource } from "../transactions/withdrawals/server/withdrawal-balances";
 
-export type MemberRegisterStatus = "MEMBER" | "NON_MEMBER" | "SEPARATED";
+export type MemberRegisterStatus = "MEMBER" | "INCOMPLETE" | "NON_MEMBER" | "SEPARATED";
 export type FeeChannel = "COUNTER" | "PAYROLL";
 export const MEMBERSHIP_TERMS_VERSION = "cooperative-membership-v1";
 

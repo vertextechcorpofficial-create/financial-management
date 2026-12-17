@@ -2,7 +2,16 @@ import type { LoanSource, LoanStatementActivity, LoanStatementTotals } from "./l
 import type { SalaryLoanRoom } from "./loans/loan-assessment";
 import type { WithdrawalBalance, WithdrawalSource } from "./transactions/withdrawals/server/withdrawal-balances";
 
-export type MemberRegisterStatus = "MEMBER" | "NON_MEMBER" | "SEPARATED";
+export const MEMBER_STATUS_LABEL = {
+  MEMBER: "Member", INCOMPLETE: "Incomplete", PENDING_VERIFICATION: "Pending verification",
+  NON_MEMBER: "Not a member", SEPARATED: "Separated",
+} as const;
+export const MEMBER_STATUS_CHIP = {
+  MEMBER: "ACTIVE", INCOMPLETE: "PARTIAL", PENDING_VERIFICATION: "PARTIAL",
+  NON_MEMBER: "NON_MEMBER", SEPARATED: "SEPARATED",
+} as const;
+
+export type MemberRegisterStatus = "MEMBER" | "PENDING_VERIFICATION" | "INCOMPLETE" | "NON_MEMBER" | "SEPARATED";
 export type FeeChannel = "COUNTER" | "PAYROLL";
 export const MEMBERSHIP_TERMS_VERSION = "cooperative-membership-v1";
 
@@ -21,6 +30,7 @@ export type MemberDocument = {
   size: number;
   uploadedAt: string;
   removedAt: string | null;
+  review?: { status: "PENDING" | "VERIFIED" | "REJECTED"; reviewer: string | null; at: string | null; reason: string | null };
 };
 
 export type MemberPolicy = {
@@ -87,7 +97,7 @@ export type RegisterItem = {
   agreementNo: string | null;
   joinedAt: string | null;
   savingsBalance: string | null;
-  documents: { required: number; onFile: number; missing: string[] } | null;
+  documents: { required: number; onFile: number; verified: number; pending: boolean; missing: string[] } | null;
   hasCurrent: boolean;
   activeEmployee: boolean;
   canEnroll: boolean;
