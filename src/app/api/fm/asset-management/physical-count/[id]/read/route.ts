@@ -45,6 +45,7 @@ export async function POST(
       source?: "RFID" | "Manual";
       asset_id?: number;
       untagged_description?: string;
+      serial?: string;
       clearAll?: boolean;
       removeAssetId?: number;
     };
@@ -156,25 +157,41 @@ export async function POST(
         });
       }
     } else if (body.asset_id) {
-      // Case B: Manual checklist tick for a specific asset_id
-      const matched = assetById.get(Number(body.asset_id)) || null;
+      // Case B: Manual checklist tick for a specific asset_id (enforce 1-to-1 integrity)
+      const targetId = Number(body.asset_id);
+      const existingCheckRes = await fetch(
+        `${API_BASE_URL}/items/asset_count_reads?filter[session_id][_eq]=${sessionId}&filter[asset_id][_eq]=${targetId}&fields=id&limit=1`,
+        { headers: AUTH_HEADERS, cache: "no-store" }
+      );
+      if (existingCheckRes.ok) {
+        const exJson = (await existingCheckRes.json()) as { data?: { id: number }[] };
+        if ((exJson.data || []).length > 0) {
+          return NextResponse.json(
+            { error: "This asset has already been verified in this count session." },
+            { status: 409 }
+          );
+        }
+      }
+      const matched = assetById.get(targetId) || null;
       rowsToInsert.push({
         session_id: sessionId,
         epc: matched?.rfid_code || null,
-        asset_id: Number(body.asset_id),
+        asset_id: targetId,
         source_id: 2,
         untagged_description: null,
         read_by: 24,
         read_at: nowIso,
       });
     } else if (body.untagged_description && body.untagged_description.trim()) {
-      // Case C: Untagged physical item
+      // Case C: Untagged physical item (preserve optional serial number)
+      const desc = body.untagged_description.trim();
+      const serial = body.serial?.trim();
       rowsToInsert.push({
         session_id: sessionId,
         epc: null,
         asset_id: null,
         source_id: 2,
-        untagged_description: body.untagged_description.trim(),
+        untagged_description: serial ? `${desc} | S/N: ${serial}` : desc,
         read_by: 24,
         read_at: nowIso,
       });

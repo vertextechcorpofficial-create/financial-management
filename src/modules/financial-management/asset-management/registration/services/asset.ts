@@ -1,5 +1,9 @@
 import crypto from "crypto";
 import { cachedDirectusList } from "@/app/api/fm/asset-management/_lib/lookupCache";
+import {
+  assertEmployeeAssignable,
+  getEmployeeClearanceStates,
+} from "@/app/api/fm/asset-management/_lib/clearanceStatus";
 import { recalculateAssetLedger } from "./assetCalculationEngine";
 import {
   AssetTableData,
@@ -292,12 +296,13 @@ export async function fetchItems() {
 export async function fetchRegistrationLookups() {
   const [
     departments,
-    users,
+    rawUsers,
     itemTypes,
     classifications,
     conditions,
     items,
     depreciationMethods,
+    clearanceStates,
   ] = await Promise.all([
     fetchDepartments(),
     fetchUsers(),
@@ -306,7 +311,13 @@ export async function fetchRegistrationLookups() {
     fetchConditions(),
     fetchItems(),
     fetchDepreciationMethods(),
+    getEmployeeClearanceStates(),
   ]);
+
+  const users = rawUsers.map((u) => ({
+    ...u,
+    clearance_status: clearanceStates.statusByUserId.get(u.user_id) ?? "Active",
+  }));
 
   return {
     departments,
@@ -390,6 +401,7 @@ export async function fetchAssets(): Promise<AssetTableData[]> {
     usersRes,
     condsRes,
     disposalsRes,
+    postingsRes,
   ] = await Promise.all([
     fetch(`${API_BASE_URL}/items/assets_and_equipment?limit=-1&sort=-id`, {
       headers: AUTH_HEADERS,
@@ -404,6 +416,10 @@ export async function fetchAssets(): Promise<AssetTableData[]> {
     fetch(`${API_BASE_URL}/items/asset_conditions?limit=-1`, { headers: AUTH_HEADERS, cache: "no-store" }),
     fetch(
       `${API_BASE_URL}/items/asset_events?filter[event_type_id][_eq]=6&filter[status_id][_eq]=2&fields=asset_id&limit=1000`,
+      { headers: AUTH_HEADERS, cache: "no-store" }
+    ),
+    fetch(
+      `${API_BASE_URL}/items/asset_depreciation_postings?fields=asset_id,period,carrying_amount_after,is_posted&sort=-period,-id&limit=-1`,
       { headers: AUTH_HEADERS, cache: "no-store" }
     ),
   ]);
@@ -431,6 +447,28 @@ export async function fetchAssets(): Promise<AssetTableData[]> {
   const disposedAssetIds = new Set<number>(
     (disposalsJson.data || []).map((e) => Number(e.asset_id)).filter((n) => n > 0)
   );
+
+  const postingsJson = postingsRes.ok
+    ? ((await postingsRes.json()) as {
+        data?: Array<{
+          asset_id?: number | string | null;
+          period?: string | null;
+          carrying_amount_after?: number | string | null;
+          is_posted?: number | boolean | null;
+        }>;
+      })
+    : { data: [] };
+  const latestCarryingMap = new Map<number, number>();
+  for (const p of postingsJson.data || []) {
+    const assetId = Number(p.asset_id);
+    if (!assetId || latestCarryingMap.has(assetId)) continue;
+    if (p.is_posted === 0 || p.is_posted === false) continue;
+    if (p.carrying_amount_after === null || p.carrying_amount_after === undefined) continue;
+    const carrying = Number(p.carrying_amount_after);
+    if (Number.isFinite(carrying)) {
+      latestCarryingMap.set(assetId, carrying);
+    }
+  }
 
   const itemMap = new Map<number, DirectusRecord>();
   (itemsJson.data || []).forEach((i) => itemMap.set(Number(i.id), i));
@@ -477,6 +515,15 @@ export async function fetchAssets(): Promise<AssetTableData[]> {
     const cost = Number(row.acquisition_cost ?? row.cost_per_item ?? 0);
     const lifeMonths = Number(row.life_months || (Number(row.life_span) ? Number(row.life_span) * 12 : 60));
     const lifeYears = Number(row.life_span || Math.max(1, Math.round(lifeMonths / 12)));
+    const recordStatus = mapRecordStatus(row.record_status_id, row.is_active);
+    const isDisposed = disposedAssetIds.has(id);
+    const latestCarrying = latestCarryingMap.get(id);
+    const currentCarrying =
+      recordStatus === "voided" || isDisposed
+        ? 0
+        : latestCarrying !== undefined
+        ? latestCarrying
+        : Number(row.projected_value ?? cost);
 
     return {
       id,
@@ -500,7 +547,7 @@ export async function fetchAssets(): Promise<AssetTableData[]> {
       total_units: row.total_units !== null && row.total_units !== undefined ? Number(row.total_units) : null,
       units_per_year:
         row.units_per_year !== null && row.units_per_year !== undefined ? Number(row.units_per_year) : null,
-      projected_value: Number(row.projected_value ?? cost),
+      projected_value: currentCarrying,
       date_acquired: String(row.date_acquired || "").split("T")[0] || new Date().toISOString().split("T")[0],
       available_for_use_date: row.available_for_use_date
         ? String(row.available_for_use_date).split("T")[0]
@@ -508,8 +555,8 @@ export async function fetchAssets(): Promise<AssetTableData[]> {
       warranty_until: row.warranty_until ? String(row.warranty_until).split("T")[0] : null,
       life_span: lifeYears,
       life_months: lifeMonths,
-      record_status: mapRecordStatus(row.record_status_id, row.is_active),
-      is_disposed: disposedAssetIds.has(id),
+      record_status: recordStatus,
+      is_disposed: isDisposed,
       supplier_name: null,
       invoice_no: (row.invoice_no as string) || null,
       po_no: (row.po_no as string) || null,
@@ -759,6 +806,10 @@ export async function createAsset(body: Record<string, unknown>): Promise<AssetT
   const deptId = body.department ? Number(body.department) : null;
   const empId = body.employee ? Number(body.employee) : null;
 
+  if (empId) {
+    await assertEmployeeAssignable(empId, "assign this asset");
+  }
+
   const dbPayload: Record<string, unknown> = {
     item_id: itemId,
     item_image: body.item_image || null,
@@ -979,6 +1030,29 @@ export async function updateAsset(body: Record<string, unknown>): Promise<AssetT
   const lifeMonths =
     body.life_months !== undefined ? Number(body.life_months) : lifeYears * 12;
 
+  const existingEmpId = existing.employee ? Number(existing.employee) : null;
+  const nextEmpId =
+    body.employee !== undefined
+      ? body.employee
+        ? Number(body.employee)
+        : null
+      : existingEmpId;
+
+  if (nextEmpId !== existingEmpId) {
+    if (existingEmpId) {
+      const states = await getEmployeeClearanceStates();
+      const existingEmpStatus = states.statusByUserId.get(existingEmpId) ?? "Active";
+      if (existingEmpStatus === "In clearance" || existingEmpStatus === "Cleared") {
+        throw new Error(
+          `Existing asset held by an employee who is ${existingEmpStatus} can only be updated via Transfer or Employee Clearance.`
+        );
+      }
+    }
+    if (nextEmpId) {
+      await assertEmployeeAssignable(nextEmpId, "assign this asset");
+    }
+  }
+
   const patchPayload: Record<string, unknown> = {
     item_id: itemId,
     asset_tag: body.asset_tag !== undefined ? String(body.asset_tag).trim() || existing.asset_tag : existing.asset_tag,
@@ -1162,6 +1236,9 @@ export async function recordTransfer(body: Record<string, unknown>): Promise<Rec
   if (!newDeptId) throw new Error("Target department is required.");
 
   const newUserId = body.to_user_id ? Number(body.to_user_id) : null;
+  if (newUserId) {
+    await assertEmployeeAssignable(newUserId, "transfer this asset");
+  }
   const newLocation = String(body.to_location || "").trim() || null;
   const newCondition = String(body.condition_on_handover || existing.condition || "Good");
   const reason = String(body.reason || "").trim();

@@ -1,4 +1,4 @@
-import type { DeductionMethod, PeriodKey, TaxRegime, WithholdingIncomeType } from "./types";
+import type { DeductionMethod, PeriodKey, TaxRegime, WithholdingIncomeType, WithholdingRateRow } from "./types";
 
 export const TAX_YEARS = [2023, 2024, 2025, 2026, 2027] as const;
 
@@ -171,4 +171,25 @@ export function percentText(rate: number): string {
   const percent = rate * 100;
   const trimmed = Number(percent.toFixed(2));
   return `${trimmed}%`;
+}
+
+/** Fallback ATC label when the withholding row has no stored atc_code. */
+export function derivedAtcCode(row: Pick<WithholdingRateRow, "incomeType" | "rateTier">): string {
+  switch (row.incomeType) {
+    case "RENT":
+      return "WC100 / WI100";
+    case "SERVICES":
+      return "WC157 / WI157";
+    case "CONSTRUCTION":
+      return "WC120 / WI120";
+    case "GOODS":
+      return "WC158 / WI158";
+    case "FEE":
+      if (row.rateTier === "LARGE") return "WC011 (15% corp.)";
+      if (row.rateTier === "MEDIUM") return "WC010 / WI011 (10%)";
+      if (row.rateTier === "SMALL") return "WI010 (5% ind.)";
+      return "WI010 / WC010";
+    default:
+      return "WC160 / WI160";
+  }
 }

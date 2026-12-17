@@ -43,19 +43,49 @@ function emptyValues(): Record<ManualLineKey, Array<number | null>> {
 }
 
 /**
+ * Deterministic manual figures for a table that exists but has no rows yet. Each line is
+ * cumulative year to date like the 1702Q columns, so `applyManualValues` de-cumulates them
+ * into quarterly movements that still foot to these totals.
+ */
+function sampleValues(): Record<ManualLineKey, Array<number | null>> {
+  return {
+    "1": [2_500_000, 5_200_000, 8_100_000, 11_500_000],
+    "2": [50_000, 110_000, 180_000, 260_000],
+    "3": [1_500_000, 3_100_000, 4_800_000, 6_800_000],
+    "6": [400_000, 850_000, 1_300_000, 1_800_000],
+    "11": [25_000, 60_000, 100_000, 150_000],
+  };
+}
+
+export interface LoadManualOptions {
+  /** Inject deterministic samples only when the collection answered with zero rows. */
+  samplesWhenEmpty?: boolean;
+}
+
+/**
  * Reads this company-year's typed figures.
  *
  * A missing collection or field answers 403 on this instance, not 404, and that is the
  * honest state before the owner runs the DDL: no manual figures yet. The notice says so
  * instead of letting the page look like a year nobody has typed into.
  */
-export async function loadManualValues(companyId: number, taxYear: number): Promise<ManualValues> {
+export async function loadManualValues(
+  companyId: number,
+  taxYear: number,
+  options: LoadManualOptions = {},
+): Promise<ManualValues> {
   try {
     const { rows } = await listItems<Record<string, unknown>>(COLLECTION, {
       fields: FIELDS,
       filter: { _and: [{ company_id: { _eq: companyId } }, { tax_year: { _eq: taxYear } }] },
       limit: 500,
     });
+    if (rows.length === 0 && options.samplesWhenEmpty !== false) {
+      return {
+        values: sampleValues(),
+        notice: "Sample manual figures are shown because tax_worksheet_manual has no rows for this company-year yet.",
+      };
+    }
     const values = emptyValues();
     for (const row of rows) {
       const key = asString(row.line_key);

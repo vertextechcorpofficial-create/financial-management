@@ -45,6 +45,7 @@ const WithholdingSchema = z
     rateId: z.coerce.number().int().positive().nullable(),
     incomeType: z.enum(["RENT", "FEE", "SERVICES", "CONSTRUCTION", "GOODS", "OTHER"]),
     rateTier: z.enum(["LARGE", "MEDIUM", "SMALL"]).nullable(),
+    atcCode: z.string().trim().max(80).optional().default(""),
     rate,
     requiresTopWithholdingAgent: z.boolean(),
     effectiveFrom: iso,

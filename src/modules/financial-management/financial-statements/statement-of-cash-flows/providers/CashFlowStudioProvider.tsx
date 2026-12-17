@@ -9,8 +9,12 @@ import {
   CFSCompareOption,
   CFSStatementLine,
   CFSSummaryResponse,
+  CFSFinancingLiabilitiesResponse,
 } from "../types";
-import { getLiveCashFlowSummary } from "../services/cash-flow-direct.service";
+import {
+  getLiveCashFlowSummary,
+  getLiveFinancingLiabilities,
+} from "../services/cash-flow-direct.service";
 import { transformSummaryToDirectCFSData, createEmptyCFSData } from "../utils/cfs-direct-transformer";
 import {
   buildAnnualPeriod,
@@ -56,6 +60,8 @@ export function CashFlowStudioProvider({ children }: { children: ReactNode }) {
   const [selectedLineForAudit, setSelectedLineForAudit] = useState<CFSStatementLine | null>(null);
   const [liveSummaryData, setLiveSummaryData] = useState<CFSSummaryResponse | null>(null);
   const [liveComparisonData, setLiveComparisonData] = useState<CFSSummaryResponse | null>(null);
+  const [liveFinancingLiabilities, setLiveFinancingLiabilities] =
+    useState<CFSFinancingLiabilitiesResponse | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string>("—");
 
   const currentEntity = useMemo(() => {
@@ -73,18 +79,26 @@ export function CashFlowStudioProvider({ children }: { children: ReactNode }) {
     };
   }, [filters.entity, liveSummaryData]);
 
-  // Fetch live summary data from backend
+  // Fetch live summary & financing liabilities data from backend
   const fetchLiveData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const summary = await getLiveCashFlowSummary({
-        startDate: filters.startDate,
-        endDate: filters.endDate,
-        groupBy: filters.viewBy === "Monthly" ? "month" : "month",
-        companyCode: filters.entity,
-      });
+      const [summary, liabilities] = await Promise.all([
+        getLiveCashFlowSummary({
+          startDate: filters.startDate,
+          endDate: filters.endDate,
+          groupBy: filters.viewBy === "Monthly" ? "month" : "month",
+          companyCode: filters.entity,
+        }),
+        getLiveFinancingLiabilities({
+          startDate: filters.startDate,
+          endDate: filters.endDate,
+          companyCode: filters.entity,
+        }).catch(() => null),
+      ]);
 
       setLiveSummaryData(summary);
+      setLiveFinancingLiabilities(liabilities);
       setLastUpdated(new Date().toLocaleTimeString("en-PH"));
 
       if (filters.compare && filters.compareStartDate && filters.compareEndDate) {
@@ -106,6 +120,7 @@ export function CashFlowStudioProvider({ children }: { children: ReactNode }) {
       // Strictly set to null so the empty zero-state is displayed without mock fallback
       setLiveSummaryData(null);
       setLiveComparisonData(null);
+      setLiveFinancingLiabilities(null);
     } finally {
       setIsLoading(false);
     }
@@ -118,11 +133,16 @@ export function CashFlowStudioProvider({ children }: { children: ReactNode }) {
   // Compute Active Data (Strictly live data, or clean zero-state if empty/error)
   const data: CFSData = useMemo(() => {
     if (liveSummaryData && liveSummaryData.success) {
-      const live = transformSummaryToDirectCFSData(liveSummaryData, liveComparisonData, currentEntity);
+      const live = transformSummaryToDirectCFSData(
+        liveSummaryData,
+        liveComparisonData,
+        currentEntity,
+        liveFinancingLiabilities,
+      );
       return { ...live, lastUpdated };
     }
     return { ...createEmptyCFSData(currentEntity, filters.endDate), lastUpdated };
-  }, [liveSummaryData, liveComparisonData, currentEntity, filters.endDate, lastUpdated]);
+  }, [liveSummaryData, liveComparisonData, liveFinancingLiabilities, currentEntity, filters.endDate, lastUpdated]);
 
   const setViewBy = (viewBy: CFSViewBy) => {
     setFilters((prev) => {

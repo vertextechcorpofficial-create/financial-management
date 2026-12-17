@@ -2,6 +2,12 @@ export type EmployeeClearanceStatus = "Active" | "In clearance" | "Cleared";
 
 export type ClearanceActionCode = "RETURNED_TO_STOCK" | "REASSIGNED" | "LOST";
 
+export type ClearanceLineApprovalStatus =
+  | "Pending approval"
+  | "Approved"
+  | "Rejected"
+  | "Not required";
+
 export interface ClearanceAssetItem {
   id: number;
   asset_tag: string;
@@ -41,6 +47,25 @@ export interface ProcessedClearanceLine {
   processed_by: number | null;
   processed_at: string | null;
   remarks: string | null;
+  event_status_id?: number | null;
+  approval_status?: ClearanceLineApprovalStatus;
+  is_recovered?: boolean;
+}
+
+export interface PriorClearanceRecord {
+  clearance_request_id: number;
+  last_day: string | null;
+  reason: string | null;
+  cleared_at: string | null;
+  processed_lines: ProcessedClearanceLine[];
+}
+
+export interface ReactivationRecord {
+  effective_date: string;
+  department_id: number | null;
+  department_name: string;
+  reason: string;
+  reactivated_at: string;
 }
 
 export interface EmployeeClearanceRecord {
@@ -57,6 +82,10 @@ export interface EmployeeClearanceRecord {
   clearance_request_id?: number | null;
   assets: ClearanceAssetItem[];
   processed_lines: ProcessedClearanceLine[];
+  pending_approvals_count?: number;
+  rejected_approvals_count?: number;
+  prior_clearances?: PriorClearanceRecord[];
+  latest_reactivation?: ReactivationRecord | null;
 }
 
 export interface ClearanceLookupDepartment {

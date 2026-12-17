@@ -22,7 +22,7 @@ const deskCache = new Map<string, { at: number; data: DeskPayload }>();
 export async function loadDesk(
   companyId: number | null,
   year: number,
-  options: { fresh?: boolean } = {},
+  options: { fresh?: boolean; springToken?: string | null } = {},
 ): Promise<DeskPayload> {
   // A request without a company resolves to the registry's first row, so the payload is stored
   // under the company it actually returned; invalidation by id then always finds it.
@@ -30,7 +30,7 @@ export async function loadDesk(
   const hit = key === null ? undefined : deskCache.get(key);
   if (!options.fresh && hit && Date.now() - hit.at < DESK_CACHE_TTL_MS) return hit.data;
 
-  const data = await buildDesk(companyId, year);
+  const data = await buildDesk(companyId, year, options.springToken);
   // A payload carrying notices is a degraded read; keep it out so the next request retries.
   if (data.notices.length === 0) deskCache.set(`${data.companyId}:${data.year}`, { at: Date.now(), data });
   return data;
@@ -48,7 +48,7 @@ export function clearDeskCache(companyId?: number | null): void {
   }
 }
 
-async function buildDesk(companyId: number | null, year: number): Promise<DeskPayload> {
+async function buildDesk(companyId: number | null, year: number, springToken?: string | null): Promise<DeskPayload> {
   const notices: string[] = [];
   let companies: CompanyOption[] = [];
   let registry: Awaited<ReturnType<typeof listRegistryCompanies>> = [];
@@ -71,7 +71,7 @@ async function buildDesk(companyId: number | null, year: number): Promise<DeskPa
   }
 
   const [certificateLedger, paymentLedger, lockLedger] = await Promise.all([
-    loadCertificateLedger(company, resolvedId, year),
+    loadCertificateLedger(company, resolvedId, year, springToken),
     loadPayments(resolvedId, year),
     loadLocks(resolvedId, year),
   ]);

@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import { AlertTriangle, Download, FileText, RefreshCw } from "lucide-react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -46,9 +45,7 @@ function statedFields(profile: EntityProfile): number {
 /** Entity worksheet − one company, one tax year, 1702Q basis. */
 export function EntityWorksheetModule() {
   const worksheet = useWorksheet(new Date().getFullYear());
-  const { snapshot, isLoading, isSaving, error, companies, companyOptions } = worksheet;
-  /** Deck item 10: a company with no ledger history still has to file, so its inputs can be typed. */
-  const [manualMode, setManualMode] = useState(false);
+  const { snapshot, isLoading, isSaving, error, companies, companyOptions, manualMode, setManualMode } = worksheet;
 
   const current = snapshot?.company ?? companies.find((company) => company.companyId === worksheet.companyId);
 
@@ -73,6 +70,9 @@ export function EntityWorksheetModule() {
   if (view) {
     if (!view.company.tin?.trim()) missingProfileFields.push("TIN");
     if (view.profile.assetsExcludingLand <= 0) missingProfileFields.push("Assets excluding land (20% vs 25% RCIT tier)");
+    if (!view.profile.rdoCode?.trim()) missingProfileFields.push("RDO code");
+    if (!view.profile.dateOfIncorporation?.trim()) missingProfileFields.push("Date of incorporation");
+    if (!view.profile.assetClassification?.trim()) missingProfileFields.push("Asset classification");
     if (statedFields(view.profile) < 3) missingProfileFields.push("Registration flags (VAT / Withholding / eFPS group)");
   }
 

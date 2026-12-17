@@ -52,6 +52,7 @@ export default function TreasuryPostingDashboard({}: TreasuryPostingDashboardPro
         setIsReviewSheetOpen,
         openReviewSheet,
         handlePostPouch,
+        postError,
         isPosting,
         companyProfile,
         companyProfileStatus,
@@ -288,10 +289,12 @@ export default function TreasuryPostingDashboard({}: TreasuryPostingDashboardPro
             </div>
 
             <ReviewSheet
+                key={isReviewSheetOpen ? (selectedPouch?.id ?? "loading") : "closed"}
                 isOpen={isReviewSheetOpen}
                 onOpenChange={setIsReviewSheetOpen}
                 isLoading={isLoadingDetails}
                 error={detailError}
+                postError={postError}
                 pouch={selectedPouch}
                 isPosting={isPosting}
                 onPost={handlePostPouch}

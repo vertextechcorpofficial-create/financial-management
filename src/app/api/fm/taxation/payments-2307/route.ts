@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
 import { z } from "zod";
 
+import { COOKIE_NAME } from "@/lib/auth-utils";
 import { phtToday } from "@/modules/financial-management/taxation/payments-2307/pht";
 import { loadDesk } from "@/modules/financial-management/taxation/payments-2307/services/desk.service";
 import { fail, handleRouteError, ok } from "@/modules/financial-management/taxation/payments-2307/services/responses";
@@ -27,7 +29,8 @@ export async function GET(request: Request): Promise<NextResponse> {
 
     const year = parsed.data.year ?? Number(phtToday().slice(0, 4));
     const fresh = params.get("refresh") === "1";
-    const data = await loadDesk(parsed.data.companyId ?? null, year, { fresh });
+    const springToken = (await cookies()).get(COOKIE_NAME)?.value ?? null;
+    const data = await loadDesk(parsed.data.companyId ?? null, year, { fresh, springToken });
     return ok(data);
   } catch (error) {
     return handleRouteError("GET", error);

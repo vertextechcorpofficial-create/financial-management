@@ -1,6 +1,8 @@
+import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
+import { COOKIE_NAME } from "@/lib/auth-utils";
 import { DirectusError } from "@/modules/financial-management/taxation/intercompany/services/directus";
 import {
   IntercompanyLookupError,
@@ -14,7 +16,7 @@ import type {
 // The registry row carries a Directus token that opens a company's whole database, so the
 // browser gets only what the picker and the notices render.
 function publicCompany(company: RegistryCompany): RegistryCompany {
-  return { ...company, baseUrl: "", token: "" };
+  return { ...company, baseUrl: "", token: "", springUrl: null, springToken: null };
 }
 
 function publicPayload(payload: IntercompanyPayload): IntercompanyPayload {
@@ -45,9 +47,10 @@ export async function GET(request: NextRequest) {
 
   try {
     const fresh = request.nextUrl.searchParams.get("refresh") === "1";
+    const springToken = (await cookies()).get(COOKIE_NAME)?.value ?? null;
     const data = await loadIntercompanyLedger(
       { companyId: parsed.data.companyId, year: parsed.data.year },
-      { fresh },
+      { fresh, springToken },
     );
     return NextResponse.json({ success: true, data: publicPayload(data) });
   } catch (error) {

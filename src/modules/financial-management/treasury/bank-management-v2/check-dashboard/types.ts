@@ -41,6 +41,8 @@ export type ScatterPoint = {
   bank: string;
   payee: string | null;
   amount: number;
+  /** Who wrote the check; used to split the clearing-time distribution. */
+  direction: "ISSUED" | "RECEIVED";
   /** Whole days from release (issued) or deposit (received) to clearing. */
   days: number;
 };

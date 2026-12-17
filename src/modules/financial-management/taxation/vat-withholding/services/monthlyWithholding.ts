@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { MonthlyWithholdingRow, PeriodKey, RegistryCompany } from "../types";
+import { fetchErpMonthlyWithholding } from "./erpTaxation.client";
 import { loadPurchaseVat, loadPurchaseWithholding, type WithholdingMonth } from "./purchases";
 
 /**
@@ -64,8 +65,32 @@ function buildRow(
 export async function loadMonthlyWithholding(
   company: RegistryCompany,
   taxYear: number,
+  springToken?: string | null,
 ): Promise<{ monthly: MonthlyWithholdingRow[]; notices: string[] }> {
   const notices: string[] = [];
+  const erpMonths = await fetchErpMonthlyWithholding(company, taxYear, springToken);
+  if (erpMonths) {
+    const byMonth = new Map(erpMonths.map((entry) => [entry.month, entry]));
+    const rows = MONTHS.map((label, index) => {
+      const m = index + 1;
+      const entry = byMonth.get(m);
+      const purchases = entry?.purchaseBase ?? 0;
+      const unknown = entry ? entry.ewtUnknown || entry.ewtWithheld === null : true;
+      const withheld = unknown ? 0 : (entry?.ewtWithheld ?? 0);
+      return buildRow(m, label, purchases, withheld, unknown);
+    });
+    for (let q = 0; q < 4; q++) {
+      const m1 = rows[q * 3];
+      const m2 = rows[q * 3 + 1];
+      const m3 = rows[q * 3 + 2];
+      const anyKnown = !m1.unknown || !m2.unknown || !m3.unknown;
+      const totalQuarter = (m1.unknown ? 0 : m1.withheld) + (m2.unknown ? 0 : m2.withheld) + (m3.unknown ? 0 : m3.withheld);
+      const priorRemitted = (m1.agentDue ?? 0) + (m2.agentDue ?? 0);
+      m3.quarterlyDue = anyKnown ? round(Math.max(0, totalQuarter - priorRemitted)) : null;
+    }
+    return { monthly: rows, notices };
+  }
+
   const from = `${taxYear}-01-01`;
   const to = `${taxYear}-12-31`;
 

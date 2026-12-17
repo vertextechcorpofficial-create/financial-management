@@ -6,6 +6,16 @@ import { toast } from "sonner";
 import type { CurrentUser, CollectionSummary, Salesman, Bank, Denomination, COA, PaymentMethod, Customer, UnpaidInvoice } from "@/modules/financial-management/treasury/collection-posting/types";
 import type { CheckDetail, CollectorOption, PaginatedCollectionResponse } from "../types";
 
+export const DIRECT_BANK_PAYMENT_METHOD_IDS = [3, 6, 9] as const;
+
+export const isDirectBankPaymentMethod = (paymentMethodId?: string | number | null): boolean => {
+    if (paymentMethodId == null) return false;
+    const normalized = typeof paymentMethodId === "string" ? paymentMethodId.trim() : String(paymentMethodId);
+    if (!normalized) return false;
+    const id = Number(normalized);
+    return Number.isFinite(id) && (DIRECT_BANK_PAYMENT_METHOD_IDS as readonly number[]).includes(id);
+};
+
 export interface CashieringListQuery {
     search: string;
     salesmanCode: string;
@@ -75,12 +85,15 @@ export const getCheckValidationErrors = (check: CheckDetail): CheckValidationErr
     const isAdjustment = check.tempId?.startsWith("adj-") ?? false;
     const isEwt = check.tempId?.startsWith("ewt-") ?? false;
     const isGenericRemittance = !isAdjustment && !isEwt;
+    const isDirectBank = isDirectBankPaymentMethod(check.paymentMethodId);
 
     return {
         paymentMethod: isGenericRemittance && !check.paymentMethodId?.trim(),
         coa: isGenericRemittance && !check.coaId?.trim(),
         bank: isGenericRemittance && !check.bankId?.trim(),
-        reference: !isAdjustment && !check.checkNo?.trim(),
+        // Direct-bank lines (3 Bank Transfer, 6 Wire Transfer, 9 Online Banking) must carry
+        // the transfer reference in the shared reference/check-no field.
+        reference: (isDirectBank || !isAdjustment) && !check.checkNo?.trim(),
         chequeDate: isGenericRemittance && !check.chequeDate?.trim(),
         amount: getPositiveAmount(check.amount) === null,
     };
@@ -524,7 +537,12 @@ export function useCashiering(
             return setSubmissionError("Cash quantities must be non-negative whole numbers.");
         }
         if (grandTotal <= 0) return setSubmissionError("Cannot save an empty pouch.");
-        if (checks.some(check => Object.values(getCheckValidationErrors(check)).some(Boolean))) {
+        const invalidCheck = checks.find(check => Object.values(getCheckValidationErrors(check)).some(Boolean));
+        if (invalidCheck) {
+            const errors = getCheckValidationErrors(invalidCheck);
+            if (isDirectBankPaymentMethod(invalidCheck.paymentMethodId) && errors.reference) {
+                return setSubmissionError("Enter the transfer reference number for every direct bank payment line.");
+            }
             return setSubmissionError("Complete all required non-cash remittance fields before saving.");
         }
 

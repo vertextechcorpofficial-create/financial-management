@@ -74,9 +74,11 @@ export interface BankTransfer {
 export type DepositStatus =
   | "PREPARED"
   | "DEPOSITED"
+  | "PARTIALLY_CLEARED"
   | "PARTIALLY_BOUNCED"
   | "BOUNCED"
   | "CLEARED"
+  | "CLEARED_WITH_EXCEPTIONS"
   | "CANCELLED";
 
 export interface DepositSlip {
@@ -145,18 +147,24 @@ export interface DepositSlipDetail {
   items: DepositSlipItem[];
 }
 
-/** A settlement row (`collection_invoices`) or overage (`collection_details`) waiting to be deposited. */
+/**
+ * A physical cash/check tender (`collection_details`) waiting to be deposited.
+ * Its amount is the full counted cash or check amount, including any overage.
+ */
 export interface UndepositedAsset {
-  /** Collision-free composite key: `"inv:<id>"` for `collection_invoices`, `"det:<id>"` for `collection_details`. */
+  /** Collision-free key for a tender row: `"det:<collection_details.id>"`. */
   rowKey: string;
-  /** `collection_invoices.id` when backed by an invoice settlement; `null` for overages. */
+  /**
+   * Representative `collection_invoices.id` when the tender settled invoices;
+   * `null` for tenders without an allocation (for example seeded vault assets).
+   */
   collectionInvoiceId: number | null;
-  /** `collection_details.id` when backed by an overage detail row; `null` for invoice settlements. */
+  /** `collection_details.id` of the physical cash or check tender. */
   collectionDetailId: number | null;
   collectionId: number;
   invoiceId: number | null;
   invoiceNo: string | null;
-  /** Directly from `collection_invoices.type`, or `"Overage"` for `collection_details` overages. */
+  /** `"Cash"` or `"Check"`; overages are included in the tender amount, not separate rows. */
   methodLabel: string;
   paymentMethodId: number | null;
   documentNumber: string;

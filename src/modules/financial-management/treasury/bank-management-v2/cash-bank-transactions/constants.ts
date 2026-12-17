@@ -14,6 +14,8 @@ export const TRANSACTION_KIND_LABELS: Record<TransactionKind, string> = {
   DEBIT: "Bank debit memo",
   INTEREST: "Interest earned",
   TRANSFER: "Fund transfer",
+  DIRECT_BANK_COLLECTION: "Direct bank collection",
+  GATEWAY_PAYOUT: "Gateway payout",
 };
 
 export const TRANSACTION_KIND_OPTIONS = [
@@ -21,6 +23,8 @@ export const TRANSACTION_KIND_OPTIONS = [
   { value: "DEBIT", label: TRANSACTION_KIND_LABELS.DEBIT },
   { value: "INTEREST", label: TRANSACTION_KIND_LABELS.INTEREST },
   { value: "TRANSFER", label: TRANSACTION_KIND_LABELS.TRANSFER },
+  { value: "DIRECT_BANK_COLLECTION", label: TRANSACTION_KIND_LABELS.DIRECT_BANK_COLLECTION },
+  { value: "GATEWAY_PAYOUT", label: TRANSACTION_KIND_LABELS.GATEWAY_PAYOUT },
 ] as const;
 
 /** Every status the combined list can show. */
