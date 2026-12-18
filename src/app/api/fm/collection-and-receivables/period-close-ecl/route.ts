@@ -29,7 +29,7 @@ export async function POST(request: NextRequest) {
   try {
     assertMutationOrigin(request);
     const { config, actor } = await authenticateWorkflowActor(modulePath);
-    const body = await request.json().catch(() => null) as { action?: unknown; reason?: unknown } | null;
+    const body = await request.json().catch(() => null) as { action?: unknown; reason?: unknown; commandId?: unknown } | null;
     const action = typeof body?.action === "string" ? body.action : "";
     if (!["capability", "assess", "post", "reopen"].includes(action)) {
       return NextResponse.json({ ok: false, error: "Choose capability, assess, post or reopen." }, { status: 422 });
@@ -40,8 +40,9 @@ export async function POST(request: NextRequest) {
       const assessment = await assessPeriodClose(config, actor, data.aging, data.businessDate);
       return NextResponse.json({ ok: true, data, assessment }, { headers: { "Cache-Control": "no-store" } });
     }
-    if (action === "post") await postPeriodClose(config, actor);
-    else await reopenPeriodClose(config, actor, typeof body?.reason === "string" ? body.reason : "");
+    const commandId = typeof body?.commandId === "string" ? body.commandId : undefined;
+    if (action === "post") await postPeriodClose(config, actor, data.aging, data.businessDate, commandId);
+    else await reopenPeriodClose(config, actor, typeof body?.reason === "string" ? body.reason : "", commandId);
     return NextResponse.json({ ok: true, data: await readPeriodCloseEcl(config, actor) }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return workflowError(error, "Period close and ECL action could not be completed.");
