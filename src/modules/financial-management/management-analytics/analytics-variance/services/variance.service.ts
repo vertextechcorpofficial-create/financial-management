@@ -3,6 +3,7 @@ import "server-only";
 import { asBoolean, asNumber, asNumberOrNull, asString, createItem, getItem, listItems, updateItem } from "./directus";
 import { DEFAULT_POLICY, forecast, statusOf } from "./engine";
 import { phtStamp, phtToday } from "../pht";
+import { normalizeCompanyCode } from "../../shared/company";
 import type {
   CompanyRow,
   ExceptionListRow,
@@ -233,6 +234,7 @@ export async function loadRegister(params: {
   size?: number;
 }): Promise<ExceptionBoard> {
   const asOfMonth = phtToday().slice(0, 7);
+  const requestedCompany = normalizeCompanyCode(params.company);
   const watchPeriods = lastPeriods(asOfMonth, 14);
   const [{ companies, kpis, policy }, exceptionRows, actualRows, targetRows] = await Promise.all([
     loadBase(),
@@ -259,7 +261,7 @@ export async function loadRegister(params: {
 
   const companyById = new Map(companies.map((row) => [row.id, row]));
   const kpiById = new Map(kpis.map((row) => [row.id, row]));
-  if (params.company && params.company !== "ALL" && !companies.some((row) => row.code === params.company)) {
+  if (requestedCompany !== "ALL" && !companies.some((row) => row.code.toLowerCase() === requestedCompany)) {
     const error = new Error(
       `Unknown company "${params.company}". Known codes: ${companies.map((row) => row.code).join(", ")}.`,
     );
@@ -270,6 +272,9 @@ export async function loadRegister(params: {
   let rows = exceptionRows.rows
     .filter((row) => kpiById.has(asNumber(row.kpi_id)) && companyById.has(asNumber(row.company_id)))
     .map((row) => mapException(row, companyById.get(asNumber(row.company_id)), kpiById.get(asNumber(row.kpi_id))));
+  if (requestedCompany !== "ALL") {
+    rows = rows.filter((row) => row.companyCode.toLowerCase() === requestedCompany);
+  }
 
   // Build position options per company + Holdings escalation positions
   const holdingsPositions = ["Group Executive Committee", "Group CFO", "VP Operations", "Company General Manager"];
@@ -301,7 +306,7 @@ export async function loadRegister(params: {
   for (const kpi of kpis) {
     const co = companyById.get(kpi.company_id);
     if (!co) continue;
-    if (params.company && params.company !== "ALL" && co.code !== params.company) continue;
+    if (requestedCompany !== "ALL" && co.code.toLowerCase() !== requestedCompany) continue;
     const pts: PeriodPoint[] = watchPeriods.map((p) => ({
       period: p,
       actual: actualByKpi.get(kpi.id)?.get(p) ?? null,
@@ -343,9 +348,6 @@ export async function loadRegister(params: {
     (row) => OPEN_STATUSES.includes(row.status) && row.memo_due_date !== null && row.memo_due_date < today,
   ).length;
 
-  if (params.company && params.company !== "ALL") {
-    rows = rows.filter((row) => row.companyCode === params.company);
-  }
   if (params.status && params.status !== "ALL") {
     rows = rows.filter((row) =>
       params.status === "OPEN_BOARD" ? OPEN_STATUSES.includes(row.status) : row.status === params.status,
@@ -422,6 +424,7 @@ export async function scanPeriod(params: {
   actorId: number | null;
 }): Promise<VarianceScanResult> {
   const asOf = params.period && /^\d{4}-\d{2}$/.test(params.period) ? params.period : phtToday().slice(0, 7);
+  const requestedCompany = normalizeCompanyCode(params.company);
   const periods = lastPeriods(asOf, MONTHS);
   const [{ companies, kpis, policy }, holidays, actualRows, targetRows, exceptionRows] = await Promise.all([
     loadBase(),
@@ -462,7 +465,7 @@ export async function scanPeriod(params: {
   for (const kpi of kpis) {
     const company = companyById.get(kpi.company_id);
     if (!company) continue;
-    if (params.company && params.company !== "ALL" && company.code !== params.company) continue;
+    if (requestedCompany !== "ALL" && company.code.toLowerCase() !== requestedCompany) continue;
 
     const points: PeriodPoint[] = periods.map((period) => ({
       period,

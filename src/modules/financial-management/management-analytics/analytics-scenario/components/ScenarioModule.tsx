@@ -29,6 +29,7 @@ import {
 } from "./analytics-screens";
 import { useErpEndpoint } from "./useErpEndpoint";
 import { useScenario } from "../hooks/useScenario";
+import { normalizeCompanyCode } from "../../shared/company";
 import { Notice } from "./Notice";
 import { RemoveScenarioDialog } from "./RemoveScenarioDialog";
 import type { ScenarioRow } from "../types";
@@ -192,7 +193,7 @@ const PRESETS: Array<{ label: string; levers: Levers }> = [
 
 export function ScenarioModule() {
   const searchParams = useSearchParams();
-  const companyCode = searchParams.get(COMPANY_PARAM)?.trim() || "ALL";
+  const companyCode = normalizeCompanyCode(searchParams.get(COMPANY_PARAM));
   const currency: CurrencyCode = searchParams.get(CURRENCY_PARAM) === "USD" ? "USD" : "PHP";
   const periodParam = searchParams.get(PERIOD_PARAM);
   const period = isPeriod(periodParam) ? periodParam : recentPeriods(1)[0];

@@ -4,6 +4,7 @@ import { asNumber, asNumberOrNull, asString, createItem, listItems, updateItem }
 import { DEFAULT_POLICY, forecast, statusOf } from "./engine";
 import { POLICY_FIELDS } from "../constants";
 import { phtStamp } from "../pht";
+import { normalizeCompanyCode } from "../../shared/company";
 import type {
   AlertPolicyRow,
   AlertRow,
@@ -110,7 +111,9 @@ export async function loadPolicy(): Promise<Policy> {
   };
 }
 
-export async function loadAlerts(params: { state?: string; type?: string; page?: number; size?: number } = {}): Promise<AlertsPayload> {
+export async function loadAlerts(
+  params: { state?: string; type?: string; page?: number; size?: number; company?: string } = {},
+): Promise<AlertsPayload> {
   const [alertRows, policyRows, companyRows, kpiRows] = await Promise.all([
     listItems<Json>("ma_alert", { fields: ["*"], sort: "-created_at", limit: 500 }),
     listItems<Json>("ma_alert_policy", { fields: ["*"], sort: "type", limit: 50 }),
@@ -123,7 +126,7 @@ export async function loadAlerts(params: { state?: string; type?: string; page?:
     const active = row.is_active === undefined || row.is_active === true || row.is_active === 1 || row.is_active === "1";
     const code = asString(row.code);
     if (active && code.toLowerCase() !== "grp") {
-      companyCodes.set(asNumber(row.id), asString(row.name) || code);
+      companyCodes.set(asNumber(row.id), code.toLowerCase());
     }
   }
   const kpiNames = new Map<number, string>();
@@ -132,13 +135,19 @@ export async function loadAlerts(params: { state?: string; type?: string; page?:
     if (active) kpiNames.set(asNumber(row.id), asString(row.name));
   }
 
-  const all = alertRows.rows
+  let all = alertRows.rows
     .map((row) => mapAlert(row, companyCodes, kpiNames))
     .filter((row) => {
       if (row.kpi_id !== null && !kpiNames.has(row.kpi_id)) return false;
       if (row.company_id !== null && !companyCodes.has(row.company_id)) return false;
       return true;
     });
+  const requestedCompany = normalizeCompanyCode(params.company);
+  if (requestedCompany !== "ALL") {
+    all = all.filter(
+      (row) => row.companyCode === "Group" || row.companyCode?.toLowerCase() === requestedCompany,
+    );
+  }
   const counts = {
     unread: all.filter((row) => row.state === "UNREAD").length,
     read: all.filter((row) => row.state === "READ").length,

@@ -3,6 +3,7 @@ import "server-only";
 import { asNumber, asNumberOrNull, asString, listItems } from "./directus";
 import { DEFAULT_POLICY, forecast, formatValue, healthScore, statusOf } from "./engine";
 import { STATUS_META } from "../constants";
+import { normalizeCompanyCode } from "../../shared/company";
 import type {
   CadenceExceptionItem,
   CadencePayload,
@@ -97,7 +98,7 @@ async function loadPolicy(): Promise<Policy> {  const rows = await listItems<Jso
   };
 }
 
-export async function loadCadence(requested?: string): Promise<CadencePayload> {
+export async function loadCadence(requested?: string, requestedCompany?: string): Promise<CadencePayload> {
   const [companyRows, kpiRows, readingRows, targetRows, exceptionRows, sourceRows, policy] =
     await Promise.all([
       listItems<Json>("ma_company", { fields: ["id", "code", "name", "kind", "is_active"], sort: "sort", limit: 50 }),
@@ -128,6 +129,21 @@ export async function loadCadence(requested?: string): Promise<CadencePayload> {
         kind: asString(row.kind),
       });
     }
+  }
+
+  const companyFilter = normalizeCompanyCode(requestedCompany);
+  if (companyFilter !== "ALL") {
+    const match = [...codes.entries()].find(([, info]) => info.code.toLowerCase() === companyFilter);
+    if (!match) {
+      const error = new Error(
+        `Unknown company "${requestedCompany}". Known codes: ${[...codes.values()].map((info) => info.code).join(", ")}.`,
+      );
+      error.name = "BadRequestError";
+      throw error;
+    }
+    const [selectedId, selectedInfo] = match;
+    codes.clear();
+    codes.set(selectedId, selectedInfo);
   }
 
   const kpis = kpiRows.rows

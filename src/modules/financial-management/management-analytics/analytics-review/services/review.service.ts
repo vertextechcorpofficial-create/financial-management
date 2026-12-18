@@ -2,6 +2,7 @@ import "server-only";
 
 import { asBoolean, asNumber, asNumberOrNull, asString, createItem, deleteItem, getItem, listItems, updateItem } from "./directus";
 import { phtStamp, phtToday } from "../pht";
+import { normalizeCompanyCode } from "../../shared/company";
 import type {
   AgendaItem,
   ActionRow,
@@ -494,7 +495,11 @@ export async function createAction(
   actorId: number | null,
 ): Promise<ActionRow> {
   const { companies } = await loadContext();
-  const company = companies.find((row) => row.code === params.companyCode) ?? companies.find((row) => row.kind === "GROUP") ?? null;
+  const requestedCompany = normalizeCompanyCode(params.companyCode);
+  const company =
+    companies.find((row) => row.code.toLowerCase() === requestedCompany) ??
+    companies.find((row) => row.kind === "GROUP") ??
+    null;
   const created = await createItem<Record<string, unknown>>("ma_action", {
     review_id: params.reviewId ?? null,
     exception_id: params.exceptionId ?? null,

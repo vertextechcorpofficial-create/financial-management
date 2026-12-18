@@ -24,6 +24,7 @@ import {
 import { BarList, StackBar } from "./Charts";
 import { StatusBadge } from "./StatusBadge";
 import { COMPANY_PARAM, ERP_INPUT_LABELS, isPeriod, PERIOD_PARAM } from "./analytics-screens";
+import { normalizeCompanyCode } from "../../shared/company";
 import { exportUrl } from "../providers/dataApi";
 import type { SourceRow } from "../types";
 import { phtDisplayStamp, phtToday } from "../pht";
@@ -102,11 +103,11 @@ function formatInputVal(key: string, val: unknown): string {
 
 export function DataModule() {
   const searchParams = useSearchParams();
-  const companyCode = searchParams.get(COMPANY_PARAM)?.trim() || "ALL";
+  const companyCode = normalizeCompanyCode(searchParams.get(COMPANY_PARAM));
   const requestedPeriod = searchParams.get(PERIOD_PARAM);
   const period = isPeriod(requestedPeriod) ? requestedPeriod : phtToday().slice(0, 7);
 
-  const data = useData(period);
+  const data = useData(period, companyCode);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [prefillCompany, setPrefillCompany] = useState<string | undefined>();
   const [phase, setPhase] = useState(0);
@@ -273,7 +274,7 @@ export function DataModule() {
               size="sm"
               className="gap-1.5"
               onClick={() => {
-                setPrefillCompany(undefined);
+                setPrefillCompany(companyCode !== "ALL" ? companyCode : undefined);
                 setDialogOpen(true);
               }}
             >
@@ -701,7 +702,7 @@ export function DataModule() {
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         data={payload}
-        defaultCompanyCode={prefillCompany ?? undefined}
+        defaultCompanyCode={prefillCompany ?? (companyCode !== "ALL" ? companyCode : undefined)}
         defaultPeriod={payload?.period ?? period}
         onSaved={() => void data.reload()}
       />
