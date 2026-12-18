@@ -6,43 +6,6 @@ import type { CoverageRow, DataPayload, GateResult, ReadingBody, RunRow, SourceR
 
 type Json = Record<string, unknown>;
 
-const ERP_LIVE_KEYS = new Set([
-  "men2.opex",
-  "men2.ncr",
-  "men2.capa",
-  "men2.abs",
-  "men2.tardy",
-  "men2.ot",
-  "men2.fill",
-  "men2.otif",
-  "men2.pick",
-  "men2.freight",
-  "dist.opex",
-  "dist.ncr",
-  "dist.capa",
-  "dist.abs",
-  "dist.tardy",
-  "dist.ot",
-  "dist.fill",
-  "dist.otif",
-  "dist.pick",
-  "dist.freight",
-]);
-
-async function resolveMen2Name(): Promise<string> {
-  try {
-    const res = await listItems<Json>("company_list", {
-      fields: ["company_name"],
-      filter: { company_code: { _eq: "MEN2" }, status: { _eq: "ACTIVE" } },
-      limit: 1,
-    });
-    const name = res.rows[0] ? asString(res.rows[0].company_name) : "";
-    return name || "MEN2";
-  } catch {
-    return "MEN2";
-  }
-}
-
 const KPI_FIELDS = [
   "id",
   "kpi_key",
@@ -209,24 +172,25 @@ function computeGates(coverage: CoverageRow): GateResult[] {
 }
 
 export async function loadData(requested?: string): Promise<DataPayload> {
-  const [sourceRows, kpiRows, companyRows, readingPeriods, runRows, readingsBySource, men2Name] = await Promise.all([
+  const [sourceRows, kpiRows, companyRows, readingPeriods, runRows, readingsBySource] = await Promise.all([
     listItems<Json>("ma_source", { fields: SOURCE_FIELDS, sort: "code", limit: 100 }),
     listItems<Json>("ma_kpi", { fields: KPI_FIELDS, filter: { is_active: { _eq: true } }, sort: ["tier", "company_id", "sort"], limit: 400 }),
-    listItems<Json>("ma_company", { fields: ["id", "code", "name", "sort"], sort: "sort", limit: 50 }),
+    listItems<Json>("ma_company", { fields: ["id", "code", "name", "sort", "is_active"], sort: "sort", limit: 50 }),
     listItems<Json>("ma_kpi_actual", { fields: ["period"], filter: { source_code: { _eq: "ERP" } }, sort: "-period", limit: 5000 }),
     listItems<Json>("ma_run_log", { fields: ["*"], sort: "-run_at", limit: 12 }),
     countReadingsBySource(),
-    resolveMen2Name(),
   ]);
 
   const filteredCompanies = companyRows.rows
-    .filter((row) => asString(row.code) === "men2" || asString(row.code) === "dist")
-    .map((row) => ({ id: asNumber(row.id), code: asString(row.code), name: men2Name }));
+    .filter(
+      (row) =>
+        (row.is_active === undefined || row.is_active === true || row.is_active === 1 || row.is_active === "1") &&
+        asString(row.code).toLowerCase() !== "grp",
+    )
+    .map((row) => ({ id: asNumber(row.id), code: asString(row.code), name: asString(row.name) || asString(row.code) }));
   const companies = new Map(filteredCompanies.map((row) => [row.id, { code: row.code, name: row.name }]));
 
-  const liveKpiRows = kpiRows.rows.filter(
-    (row) => ERP_LIVE_KEYS.has(asString(row.kpi_key)) && (companies.size === 0 || companies.has(asNumber(row.company_id))),
-  );
+  const liveKpiRows = kpiRows.rows.filter((row) => companies.has(asNumber(row.company_id)));
 
   const periods = Array.from(new Set(readingPeriods.rows.map((row) => asString(row.period)).filter(Boolean))).sort();
   const wanted = requested && /^\d{4}-(0[1-9]|1[0-2])$/.test(requested) ? requested : null;
@@ -238,7 +202,7 @@ export async function loadData(requested?: string): Promise<DataPayload> {
   coverage.missingKpis = coverage.missingKpis.map((row) => {
     const kpi = Array.from(byId.values()).find((item) => asString(item.kpi_key) === row.kpi_key);
     const company = kpi ? companies.get(asNumber(kpi.company_id)) : undefined;
-    return { ...row, companyCode: company?.code ?? "men2" };
+    return { ...row, companyCode: company?.code ?? "group" };
   });
 
   const feeds = new Map<string, { kpis: Set<number>; companies: Set<number> }>();

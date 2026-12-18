@@ -2,6 +2,11 @@ import "server-only";
 
 import type { RegistryCompany } from "../types";
 
+function resolveSpringBase(): string | null {
+  const base = (process.env.SPRING_API_BASE_URL || "").trim().replace(/\/+$/, "");
+  return base || null;
+}
+
 /**
  * Sales totals from the same itemized Spring view the STT sales report reads
  * (`view-sales-report-itemized`), so the tax desk and the sales report cannot disagree
@@ -46,8 +51,8 @@ export async function loadSpringExpenses(
   springToken: string,
   taxYear: number,
 ): Promise<{ lines: ExpenseLine[] | null; reason: string | null }> {
-  const base = company.springUrl?.replace(/\/+$/, "");
-  if (!base) return { lines: null, reason: `${company.code} has no Spring endpoint in the registry` };
+  const base = resolveSpringBase();
+  if (!base) return { lines: null, reason: "the central ERP endpoint is not configured" };
 
   const params = new URLSearchParams({ startDate: `${taxYear}-01-01`, endDate: `${taxYear}-12-31` });
   let response: Response;
@@ -118,8 +123,8 @@ export async function loadSpringSalesItemized(
   springToken: string,
   taxYear: number,
 ): Promise<{ sales: SttSales | null; reason: string | null }> {
-  const base = company.springUrl?.replace(/\/+$/, "");
-  if (!base) return { sales: null, reason: `${company.code} has no Spring endpoint in the registry` };
+  const base = resolveSpringBase();
+  if (!base) return { sales: null, reason: "the central ERP endpoint is not configured" };
 
   const query = new URLSearchParams({ startDate: `${taxYear}-01-01`, endDate: `${taxYear}-12-31` });
   const url = `${base}/api/view-sales-report-itemized/filtered?${query.toString()}`;
@@ -221,9 +226,8 @@ export async function loadSttSales(
   company: RegistryCompany,
   taxYear: number,
 ): Promise<{ sales: SttSales | null; reason: string | null }> {
-  if (!company.springUrl) return { sales: null, reason: "the registry has no Spring endpoint for this company" };
-
-  const base = company.springUrl.replace(/\/+$/, "");
+  const base = resolveSpringBase();
+  if (!base) return { sales: null, reason: "the central ERP endpoint is not configured" };
   const query = new URLSearchParams({ startDate: `${taxYear}-01-01`, endDate: `${taxYear}-12-31` });
   const headers: Record<string, string> = { Accept: "application/json" };
   if (company.springToken) headers.Authorization = `Bearer ${company.springToken}`;
@@ -300,8 +304,8 @@ async function loadSpringSalesByChannel(
   const cached = channelCache.get(cacheKey);
   if (cached && Date.now() - cached.at < CHANNEL_TTL_MS) return { sales: cached.sales, reason: null };
 
-  const base = company.springUrl?.replace(/\/+$/, "");
-  if (!base) return { sales: null, reason: `${company.code} has no Spring endpoint in the registry` };
+  const base = resolveSpringBase();
+  if (!base) return { sales: null, reason: "the central ERP endpoint is not configured" };
 
   const query = new URLSearchParams({ startDate: `${taxYear}-01-01`, endDate: `${taxYear}-12-31` });
   const response = await fetchSales(`${base}/api/view-sales-performance-by-channel/all?${query.toString()}`, springToken);
