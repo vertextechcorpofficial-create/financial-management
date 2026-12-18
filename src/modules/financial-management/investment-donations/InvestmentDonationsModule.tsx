@@ -286,7 +286,7 @@ export default function InvestmentDonationsModule({ workspace, canPost, canRever
   const liabilities = -Object.keys(accounts).filter(code => code.startsWith("2")).reduce((sum, code) => sum + balance(entries, code), 0);
   const assets = Object.keys(accounts).filter(code => code.startsWith("1")).reduce((sum, code) => sum + balance(entries, code), 0);
   const taxItems = entries.flatMap(entry => entry.lines.filter(line => line.acct === "2200" && line.cr > 0).map(line => ({
-    tag: line.tag, label: `${String(entry.data.taxForm ?? "BIR item")} · JE-${entry.no}`,
+    tag: line.tag, entryId: entry.id, label: `${String(entry.data.taxForm ?? "BIR item")} · JE-${entry.no}`,
     outstanding: -balance(entries, "2200", line.tag),
   }))).filter(item => item.outstanding > 0);
   const fees = entries.flatMap(entry => entry.lines.filter(line => line.acct === "2110" && line.cr > 0 && line.tag)
@@ -681,7 +681,7 @@ export default function InvestmentDonationsModule({ workspace, canPost, canRever
             </label>}
               {action === "taxpay" && <label className="grid gap-1">Outstanding BIR item
                <select name="target" required defaultValue={rowTarget} className="h-9 rounded-md border bg-background px-2">
-                {taxItems.map(item => <option key={item.tag} value={item.tag}>{item.label} · {peso(item.outstanding)}</option>)}
+                 {taxItems.map(item => <option key={`${item.tag}:${item.entryId}`} value={item.tag}>{item.label} · {peso(item.outstanding)}</option>)}
               </select>
              </label>}
              {action === "taxpay" && <>
