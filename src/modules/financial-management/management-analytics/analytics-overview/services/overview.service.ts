@@ -378,7 +378,7 @@ export async function loadOverview(params: { company?: string; asOf?: string }):
         actuals.set(cellKey, { value: reading.value, basis: reading.basis || "ACTUAL" });
         if (reading.sample || reading.sourceCode === "SAMPLE") sampleCompanyIds.add(kpi.company_id);
       } else {
-        actuals.delete(cellKey);
+        // Keep a stored reading when the ERP answer has no value yet.
       }
     }
   }
