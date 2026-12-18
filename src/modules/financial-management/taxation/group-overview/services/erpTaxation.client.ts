@@ -24,10 +24,20 @@ interface ErpQuarterRow {
 }
 
 interface ErpQuarterlyCompanyData {
+  sample?: boolean;
   salesSource?: string;
   intercompanySource?: string | null;
   quarters?: ErpQuarterRow[];
   notices?: string[];
+}
+
+function readNotices(raw: unknown, sample: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((notice): notice is string => {
+    if (typeof notice !== "string") return false;
+    if (/sample figures are shown|own ERP backend for live/i.test(notice)) return false;
+    return !(sample === true && /sample/i.test(notice));
+  });
 }
 
 function num(value: unknown): number {
@@ -58,7 +68,7 @@ export async function fetchErpQuarterlyFigures(
   taxYear: number,
   springToken?: string | null,
 ): Promise<{ figures: QuarterFigures[]; notices: string[]; salesSource: "STT_VIEW" | "INVOICE_HEADERS" } | null> {
-  const base = (company.springUrl || process.env.SPRING_API_BASE_URL || "").trim().replace(/\/+$/, "");
+  const base = (process.env.SPRING_API_BASE_URL || "").trim().replace(/\/+$/, "");
   const bearer = springToken?.trim();
   const serviceToken = (company.springToken || process.env.ERP_SERVICE_TOKEN || "").trim();
   if (!base || (!bearer && !serviceToken)) return null;
@@ -107,7 +117,7 @@ export async function fetchErpQuarterlyFigures(
     });
 
     const salesSource = data.salesSource === "ITEMIZED_SALES_VIEW" ? "STT_VIEW" : "INVOICE_HEADERS";
-    const notices = Array.isArray(data.notices) ? data.notices.filter((n): n is string => typeof n === "string") : [];
+    const notices = readNotices(data.notices, data.sample);
     return { figures, notices, salesSource };
   } catch {
     return null;

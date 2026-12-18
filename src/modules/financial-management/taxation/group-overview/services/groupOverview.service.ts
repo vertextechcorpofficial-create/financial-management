@@ -23,9 +23,10 @@ import type {
 /**
  * One year, every company in the registry.
  *
- * The ping decides who is even attempted, so a dead instance costs one request rather
- * than five. Each company's figures are then read and computed independently: one
- * company failing never blanks its neighbours, it becomes a row with a reason.
+ * Each company's figures are read from the central ERP first, so a failed Directus ping does
+ * not hide ERP-backed data; the company instance is only visited as fallback. Companies are
+ * read and computed independently: one failing never blanks its neighbours, it becomes a row
+ * with a reason.
  */
 
 /** User copy, not a transport report: the review found raw `(500)`-style codes on screen (G2/W6). */
@@ -86,10 +87,6 @@ async function buildRow(
   carryoverNotices?: Set<string>,
 ): Promise<GroupCompanyRow> {
   const state = profileState ?? { profile: defaultProfile(company.companyId, taxYear), missing: true };
-
-  if (!company.reachable) {
-    return emptyRow(company, company.unreachableReason ?? "No answer from the instance", "UNREADABLE", state.missing);
-  }
 
   try {
     const { figures, salesSource, failed, notices } = await loadFigures(company, taxYear, [], { springToken });

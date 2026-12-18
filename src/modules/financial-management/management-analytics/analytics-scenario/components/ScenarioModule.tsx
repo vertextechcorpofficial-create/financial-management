@@ -339,7 +339,7 @@ export function ScenarioModule() {
         subtitle="What-if impact on EBITDA, margin, and liquidity."
         meta={
           <div className="flex flex-wrap items-center gap-2">
-            {hasFinancialModel && !fin.sample ? <LiveBadge /> : null}
+            {hasFinancialModel ? <LiveBadge /> : null}
             <span className="rounded-md border border-border/70 bg-muted/40 px-2.5 py-1 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
               {currency === "USD" ? `USD @ ₱${fxRate.toFixed(2)}` : `PHP · ${period}`}
             </span>
@@ -456,7 +456,7 @@ export function ScenarioModule() {
             <Panel className="lg:col-span-5">
               <PanelHead
                 title="Operating & Macro Levers"
-                description={`Assumptions ${model.version}`}
+                description={model.version && model.version.toUpperCase() !== "SAMPLE" ? `Assumptions ${model.version}` : "Assumptions"}
               />
               <div className="space-y-4 p-4">
                 {[

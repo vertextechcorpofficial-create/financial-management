@@ -561,7 +561,7 @@ export function AlertsModule() {
           <Panel>
             <PanelHead
               title="Message Preview"
-              description="Sample email and chat webhook payload."
+              description="Example email and chat webhook payload."
               right={
                 rows.length > 0 ? (
                   <Select value={String(previewRow?.id ?? "")} onValueChange={(next) => setPreviewId(Number(next))}>
