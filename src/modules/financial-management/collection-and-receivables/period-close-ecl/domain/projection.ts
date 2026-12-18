@@ -14,7 +14,7 @@ export function assertBalancedIntegerCentavoLines(lines: readonly ProjectionLine
     if (!line.acct || !Number.isFinite(line.dr) || !Number.isFinite(line.cr) || line.dr < 0 || line.cr < 0 || (line.dr > 0 && line.cr > 0)) {
       throw new Error("Each AR journal line must contain one non-negative debit or credit.");
     }
-    if (!Number.isSafeInteger(Math.round(line.dr * 100)) || !Number.isSafeInteger(Math.round(line.cr * 100))) {
+    if (!Number.isSafeInteger(Math.round(line.dr * 100)) || !Number.isSafeInteger(Math.round(line.cr * 100)) || Math.abs(line.dr * 100 - Math.round(line.dr * 100)) > 1e-7 || Math.abs(line.cr * 100 - Math.round(line.cr * 100)) > 1e-7) {
       throw new Error("AR journal lines must use whole centavos.");
     }
     balance += BigInt(Math.round(line.dr * 100)) - BigInt(Math.round(line.cr * 100));
@@ -42,8 +42,8 @@ export function buildArCloseEntry({ commandId, date, journal, mappings, totalEcl
     lines.push({ acct: account("AR_PENALTY_INCOME"), dr: 0, cr: totalPenaltyCents / 100, tag: "AR_PENALTY" });
   }
   if (totalEclCents) {
-    lines.push({ acct: account("AR_ECL_EXPENSE"), dr: totalEclCents / 100, cr: 0, tag: "AR_ECL" });
-    lines.push({ acct: account("AR_ECL_ALLOWANCE"), dr: 0, cr: totalEclCents / 100, tag: "AR_ECL" });
+    lines.push({ acct: account("AR_ECL_EXPENSE"), dr: Math.max(totalEclCents, 0) / 100, cr: Math.max(-totalEclCents, 0) / 100, tag: "AR_ECL" });
+    lines.push({ acct: account("AR_ECL_ALLOWANCE"), dr: Math.max(-totalEclCents, 0) / 100, cr: Math.max(totalEclCents, 0) / 100, tag: "AR_ECL" });
   }
   if (!lines.length) return null;
   assertBalancedIntegerCentavoLines(lines);

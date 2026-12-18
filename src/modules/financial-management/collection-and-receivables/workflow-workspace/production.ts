@@ -63,6 +63,20 @@ export interface PeriodCloseEclData {
   available: true;
   actor: WorkflowActorView;
   businessDate: string;
+  period: string;
+  asOfDate: string;
+  checks: { key: string; label: string; status: "passed" | "blocked" | "unknown"; detail: string }[];
+  assessment?: {
+    assessmentToken: string;
+    rates: { minDays: number; maxDays: number | null; rateBps: number }[];
+    totalEclCents: number;
+    totalPenaltyCents: number;
+    existingAllowanceCents: number | null;
+    adjustmentCents: number | null;
+    eclRows: (AgingRecord & { eclCents: number; eclRateBps: number | null })[];
+    penaltyRows: (AgingRecord & { penaltyCents: number })[];
+    journalPreview: { acct: string; dr: number; cr: number; tag: string }[];
+  };
   aging: AgingRecord[];
   buckets: { label: string; openAmountCents: number }[];
   ecl: { configured: boolean; reason: string; rateCount: number };
