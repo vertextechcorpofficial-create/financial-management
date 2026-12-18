@@ -827,8 +827,10 @@ export default function InvestmentDonationsModule({ workspace, canPost, canRever
                  {requiredDonationDocs(documentGift, asOfDocuments?.[documentGift.id]).map(row => <label key={`${documentGift.id}:${row.key}`} className="flex items-center gap-2">
                   <input type="checkbox" name={row.key} defaultChecked={row.ok} />{row.label}
                 </label>)}
-                <Button type="submit" disabled={saving}>Save reference</Button>
-               <Button type="button" variant="outline" onClick={() => setDocumentGift(null)}>Cancel</Button>
+                <div className="flex w-full justify-end gap-2 pt-2">
+                  <Button type="button" variant="outline" onClick={() => setDocumentGift(null)}>Cancel</Button>
+                  <Button type="submit" disabled={saving}>Save reference</Button>
+                </div>
              </form>
             </LedgerDialog>}
             <Panel active={activeTab === 0}><Card id="budget"><CardHeader><CardTitle>Budget &amp; donations</CardTitle></CardHeader><CardContent>
