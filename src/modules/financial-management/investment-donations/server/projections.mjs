@@ -105,6 +105,7 @@ export function projectLedger(workspace, journal, registers) {
     charities: [], grants: [], periods: {}, recons: {}, review: {}, calls: [], capitalIncreases: [], accountMappings: [], masterRevisions: {}, periodEvents: [],
     settingsLocks: settingsLocks(registers, journal),
   };
+  if (["charitable-giving", "policy-targets"].includes(workspace)) out.policy.focusAreas = registers.policy.focusAreas;
   const copy = (...keys) => { for (const key of keys) out[key] = structuredClone(registers[key] ?? out[key]); };
   const financial = workspace !== "policy-targets";
   if (financial) {
