@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
 import { COOKIE_NAME } from "@/lib/auth-utils";
+import { sanitizeErpPayload } from "../_lib/sanitizeErp";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -91,7 +92,7 @@ export async function GET(request: Request) {
       );
     }
 
-    return NextResponse.json({ success: true, data: body.data });
+    return NextResponse.json({ success: true, data: sanitizeErpPayload(body.data) });
   } catch (error) {
     console.error("[management-analytics/erp-readings]", error);
     return NextResponse.json(

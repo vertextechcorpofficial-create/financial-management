@@ -1,8 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 
 import { fetchCatalog, type CatalogQuery } from "../providers/catalogApi";
+import { COMPANY_PARAM, writePersistedMaFilters } from "../components/analytics-screens";
+import { normalizeCompanyCode } from "../../shared/company";
 import type { CatalogPayload } from "../types";
 
 /** The filters a shared link carries; anything missing falls back to the whole catalogue. */
@@ -15,7 +18,7 @@ function readUrl(): { filters: CatalogFilters; page: number; size: number } {
   return {
     filters: {
       tier: params.get("tier") ?? "ALL",
-      company: params.get("company") ?? "ALL",
+      company: normalizeCompanyCode(params.get("company")),
       domain: params.get("domain") ?? "ALL",
       q: params.get("q") ?? "",
     },
@@ -27,13 +30,20 @@ function readUrl(): { filters: CatalogFilters; page: number; size: number } {
 /** Keep the address bar on the same view the table shows, so a copied link reopens it. */
 function writeUrl(filters: CatalogFilters, page: number, size: number) {
   if (typeof window === "undefined") return;
-  const params = new URLSearchParams();
-  for (const key of ["tier", "company", "domain", "q"] as const) {
-    const value = filters[key];
-    if (value && value !== "ALL") params.set(key, value);
-  }
+  const params = new URLSearchParams(window.location.search);
+  const company = normalizeCompanyCode(filters.company);
+  if (filters.tier !== "ALL") params.set("tier", filters.tier);
+  else params.delete("tier");
+  if (company !== "ALL") params.set("company", company);
+  else params.delete("company");
+  if (filters.domain !== "ALL") params.set("domain", filters.domain);
+  else params.delete("domain");
+  if (filters.q.trim()) params.set("q", filters.q);
+  else params.delete("q");
   if (page > 1) params.set("page", String(page));
+  else params.delete("page");
   if (size !== 20) params.set("size", String(size));
+  else params.delete("size");
   const query = params.toString();
   window.history.replaceState(null, "", query ? `${window.location.pathname}?${query}` : window.location.pathname);
 }
@@ -60,7 +70,10 @@ function storeSize(key: string, value: number): void {
 const SIZE_KEY = "fm.management-analytics.tiers.rows";
 
 export function useCatalog() {
+  const searchParams = useSearchParams();
+  const urlCompany = normalizeCompanyCode(searchParams.get(COMPANY_PARAM));
   const initial = useRef(readUrl()).current;
+  const companyKeyRef = useRef(initial.filters.company.toLowerCase());
   const [filters, setFilters] = useState<CatalogFilters>(initial.filters);
   const [page, setPageState] = useState(initial.page);
   const [size, setSizeState] = useState(() => (initial.size > 0 ? initial.size : readStoredSize(SIZE_KEY, 20)));
@@ -98,9 +111,21 @@ export function useCatalog() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (urlCompany.toLowerCase() === companyKeyRef.current) return;
+    companyKeyRef.current = urlCompany.toLowerCase();
+    setFilters((current) => ({ ...current, company: urlCompany }));
+    setPageState(1);
+  }, [urlCompany]);
+
   const updateFilters = useCallback((patch: Partial<CatalogFilters>) => {
     setFilters((current) => {
       const next = { ...current, ...patch };
+      if (patch.company !== undefined) {
+        next.company = normalizeCompanyCode(next.company);
+        companyKeyRef.current = next.company.toLowerCase();
+        writePersistedMaFilters({ company: next.company });
+      }
       writeUrl(next, 1, sizeRef.current);
       return next;
     });

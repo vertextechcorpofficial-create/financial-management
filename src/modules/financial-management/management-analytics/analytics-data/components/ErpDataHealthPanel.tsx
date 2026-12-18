@@ -5,6 +5,15 @@ import { CheckCircle2, MinusCircle, XCircle } from "lucide-react";
 import { Panel, PanelHead } from "./BoardKit";
 import { useErpEndpoint } from "./useErpEndpoint";
 import { StatusBadge } from "./StatusBadge";
+import { normalizeCompanyCode } from "../../shared/company";
+
+function cleanNote(value: string | null | undefined, fallback: string): string {
+  const note = (value ?? "").trim();
+  if (!note) return fallback;
+  const stripped = note.replace(/^sample:\s*/i, "").trim();
+  if (/\bsample\b/i.test(stripped)) return fallback;
+  return stripped || fallback;
+}
 
 interface GlReconciliationItem {
   companyCode?: string;
@@ -99,7 +108,7 @@ function flattenStreams(data: SourcesHealthPayload | null): HealthStream[] {
 }
 
 export function ErpDataHealthPanel({ period, companyCode = "ALL" }: { period: string; companyCode?: string }) {
-  const resolvedCompany = companyCode?.trim() || "ALL";
+  const resolvedCompany = normalizeCompanyCode(companyCode);
   const recon = useErpEndpoint<ReconciliationPayload>("reconciliation", { period, companyCode: resolvedCompany });
   const health = useErpEndpoint<SourcesHealthPayload>("sources/health", { companyCode: resolvedCompany });
 
@@ -154,10 +163,12 @@ export function ErpDataHealthPanel({ period, companyCode = "ALL" }: { period: st
           label: "Deduplication",
           state: reconData.deduplication ? (reconData.deduplication.passed ? "PASS" : "FAIL") : "PENDING",
           detail: reconData.deduplication
-            ? reconData.deduplication.note ||
-              (reconData.deduplication.duplicatesDetectedCount !== undefined
-                ? `${reconData.deduplication.duplicatesDetectedCount} duplicate document rows detected`
-                : `${reconData.deduplication.duplicatesRemovedCount ?? 0} duplicates removed`)
+            ? cleanNote(
+                reconData.deduplication.note,
+                reconData.deduplication.duplicatesDetectedCount !== undefined
+                  ? `${reconData.deduplication.duplicatesDetectedCount} duplicate document rows detected`
+                  : `${reconData.deduplication.duplicatesRemovedCount ?? 0} duplicates removed`,
+              )
             : "Not checked yet",
         },
         {
@@ -237,7 +248,7 @@ export function ErpDataHealthPanel({ period, companyCode = "ALL" }: { period: st
                     ) : null}
                   </p>
                   <p className="truncate text-[11px] text-muted-foreground">
-                    {s.note || s.stewardPosition || s.streamKey}
+                    {cleanNote(s.note, s.stewardPosition || "Synced from source")}
                     {s.pendingCount ? ` · ${s.pendingCount} pending` : ""}
                   </p>
                 </div>

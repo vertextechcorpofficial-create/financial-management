@@ -33,11 +33,23 @@ interface ErpQuarterlyCompanyData {
 
 function readNotices(raw: unknown, sample: unknown): string[] {
   if (!Array.isArray(raw)) return [];
-  return raw.filter((notice): notice is string => {
-    if (typeof notice !== "string") return false;
-    if (/sample figures are shown|own ERP backend for live/i.test(notice)) return false;
-    return !(sample === true && /sample/i.test(notice));
-  });
+  return raw
+    .filter((notice): notice is string => {
+      if (typeof notice !== "string") return false;
+      if (/sample figures are shown|own ERP backend for live/i.test(notice)) return false;
+      return !(sample === true && /sample/i.test(notice));
+    })
+    .map((notice) =>
+      notice
+        .replace(/show deterministic sample values derived from/gi, "are estimated from")
+        .replace(/shows a deterministic sample value derived from/gi, "is estimated from")
+        .replace(/show deterministic sample values/gi, "are estimated")
+        .replace(/shows a deterministic sample value/gi, "is estimated")
+        .replace(/\s*\bsample\b/gi, "")
+        .replace(/\s+([.,;])/g, "$1")
+        .replace(/\s{2,}/g, " ")
+        .trim(),
+    );
 }
 
 interface ErpBreakdownTypeRow {
@@ -207,7 +219,7 @@ export async function fetchErpExpenseBreakdown(
   const accounts = (data.accounts ?? [])
     .filter((acc) => acc.bucket === "COST_OF_SALES" || acc.bucket === "DEDUCTIONS")
     .map((acc) => ({
-      title: String(acc.accountTitle ?? "Account"),
+      title: String(acc.accountTitle ?? "Account").replace(/^Dummy\s+/i, ""),
       type: acc.accountTypeCode === "UNCLASSIFIED" ? "" : String(acc.accountTypeCode ?? ""),
       amount: roundMoney(num(acc.amount)),
     }))

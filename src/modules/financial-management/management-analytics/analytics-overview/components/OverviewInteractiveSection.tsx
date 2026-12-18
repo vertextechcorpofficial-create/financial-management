@@ -196,6 +196,7 @@ export function OverviewInteractiveSection({
   const [drawerRow, setDrawerRow] = useState<OverviewRow | null>(null);
 
   const activeSelection = isGroupView ? "ALL" : (payload.company?.code ?? "ALL");
+  const varianceHref = `/fm/management-analytics/analytics-variance?period=${encodeURIComponent(payload.asOf)}&company=${encodeURIComponent(activeSelection)}`;
   const staleSources = payload.sources.filter((s) => s.stale);
   const freshSources = payload.sources.length - staleSources.length;
   const escalatedCount = payload.exceptions.filter((ex) => ex.status === "ESCALATED").length;
@@ -216,13 +217,10 @@ export function OverviewInteractiveSection({
       : null;
 
   const handleCompanySelect = (nextCode: string) => {
-    writePersistedMaFilters({ company: nextCode });
+    const companyCode = nextCode.toUpperCase() === "ALL" ? "ALL" : nextCode.toLowerCase();
+    writePersistedMaFilters({ company: companyCode });
     const params = new URLSearchParams(search.toString());
-    if (nextCode === "ALL") {
-      params.set(COMPANY_PARAM, "ALL");
-    } else {
-      params.set(COMPANY_PARAM, nextCode);
-    }
+    params.set(COMPANY_PARAM, companyCode);
     if (!params.get(PERIOD_PARAM)) params.set(PERIOD_PARAM, payload.asOf);
     router.push(`${basePath}?${params.toString()}`);
   };
@@ -438,7 +436,7 @@ export function OverviewInteractiveSection({
                           aria-hidden
                           className={cn("h-2 w-2 rounded-full", isLive ? "bg-emerald-500" : "bg-slate-400/60")}
                         />
-                        <span className="font-mono text-[11px] font-semibold">{c.code}</span>
+                        <span className="font-mono text-[11px] font-semibold uppercase">{c.code}</span>
                         <span className="max-w-[140px] truncate">{c.name}</span>
                       </button>
                     );
@@ -668,7 +666,7 @@ export function OverviewInteractiveSection({
 
         {/* Card 3: Exceptions & Escalations */}
         <Link
-          href={`/fm/management-analytics/analytics-variance?period=${payload.asOf}`}
+          href={varianceHref}
           className={cn(
             "group flex flex-col justify-between rounded-xl border border-border/75 p-4 shadow-2xs transition-colors",
             escalatedCount > 0 || breachCount > 0
@@ -885,7 +883,7 @@ export function OverviewInteractiveSection({
             count={payload.exceptions.length}
             right={
               <Link
-                href={`/fm/management-analytics/analytics-variance?period=${payload.asOf}`}
+                href={varianceHref}
                 className="text-xs font-medium text-teal-700 hover:underline dark:text-teal-400"
               >
                 Open protocol →
@@ -903,7 +901,7 @@ export function OverviewInteractiveSection({
                 {payload.exceptions.slice(0, 5).map((ex) => (
                   <Link
                     key={ex.id}
-                    href={`/fm/management-analytics/analytics-variance?period=${payload.asOf}`}
+                    href={varianceHref}
                     className="flex items-start justify-between gap-2 py-2.5 text-xs transition-colors hover:text-teal-700"
                   >
                     <div className="min-w-0">

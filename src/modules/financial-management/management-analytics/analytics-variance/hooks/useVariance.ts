@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 
 import {
   closeException,
@@ -13,7 +14,9 @@ import {
   scan,
   type BoardQuery,
 } from "../providers/varianceApi";
+import { COMPANY_PARAM, writePersistedMaFilters } from "../components/analytics-screens";
 import { DEFAULT_POLICY } from "../services/engine";
+import { normalizeCompanyCode } from "../../shared/company";
 import type { ExceptionBoard, ExceptionDetail } from "../types";
 
 export interface VarianceFilters {
@@ -43,7 +46,11 @@ function readUrl(fallbackSize = 10): { filters: VarianceFilters; page: number; s
   const page = Number(params.get("page"));
   const size = Number(params.get("size"));
   return {
-    filters: { company: params.get("company") ?? "ALL", status: params.get("status") ?? "ALL", q: params.get("q") ?? "" },
+    filters: {
+      company: normalizeCompanyCode(params.get("company")),
+      status: params.get("status") ?? "ALL",
+      q: params.get("q") ?? "",
+    },
     page: Number.isFinite(page) && page > 0 ? page : 1,
     size: Number.isFinite(size) && size > 0 ? size : fallbackSize,
   };
@@ -51,13 +58,18 @@ function readUrl(fallbackSize = 10): { filters: VarianceFilters; page: number; s
 
 function writeUrl(filters: VarianceFilters, page: number, size: number) {
   if (typeof window === "undefined") return;
-  const params = new URLSearchParams();
-  for (const key of ["company", "status", "q"] as const) {
-    const value = filters[key];
-    if (value && value !== "ALL") params.set(key, value);
-  }
+  const params = new URLSearchParams(window.location.search);
+  const company = normalizeCompanyCode(filters.company);
+  if (company !== "ALL") params.set("company", company);
+  else params.delete("company");
+  if (filters.status && filters.status !== "ALL") params.set("status", filters.status);
+  else params.delete("status");
+  if (filters.q.trim()) params.set("q", filters.q);
+  else params.delete("q");
   if (page > 1) params.set("page", String(page));
+  else params.delete("page");
   if (size !== 10) params.set("size", String(size));
+  else params.delete("size");
   const query = params.toString();
   window.history.replaceState(null, "", query ? `${window.location.pathname}?${query}` : window.location.pathname);
 }
@@ -77,7 +89,10 @@ function storeSize(key: string, value: number): void {
 const SIZE_KEY = "fm.management-analytics.variance.rows";
 
 export function useVariance(initialSize = 10) {
+  const searchParams = useSearchParams();
+  const urlCompany = normalizeCompanyCode(searchParams.get(COMPANY_PARAM));
   const initial = useRef(readUrl(initialSize)).current;
+  const companyKeyRef = useRef(initial.filters.company.toLowerCase());
   const [filters, setFilters] = useState<VarianceFilters>(initial.filters);
   const [page, setPageState] = useState(initial.page);
   const [size, setSizeState] = useState(() => (initial.size > 0 ? initial.size : readStoredSize(SIZE_KEY, 10)));
@@ -116,9 +131,21 @@ export function useVariance(initialSize = 10) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filters.company, filters.status, filters.q, page, size]);
 
+  useEffect(() => {
+    if (urlCompany.toLowerCase() === companyKeyRef.current) return;
+    companyKeyRef.current = urlCompany.toLowerCase();
+    setFilters((current) => ({ ...current, company: urlCompany }));
+    setPageState(1);
+  }, [urlCompany]);
+
   const updateFilters = (patch: Partial<VarianceFilters>) => {
     setFilters((current) => {
       const next = { ...current, ...patch };
+      if (patch.company !== undefined) {
+        next.company = normalizeCompanyCode(next.company);
+        companyKeyRef.current = next.company.toLowerCase();
+        writePersistedMaFilters({ company: next.company });
+      }
       writeUrl(next, 1, size);
       return next;
     });

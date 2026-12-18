@@ -2,6 +2,7 @@ import "server-only";
 
 import { asNumber, asNumberOrNull, asString, createItem, listItems, updateItem } from "./directus";
 import { phtStamp } from "../pht";
+import { normalizeCompanyCode } from "../../shared/company";
 import type { CoverageRow, DataPayload, GateResult, ReadingBody, RunRow, SourceRow } from "../types";
 
 type Json = Record<string, unknown>;
@@ -171,7 +172,7 @@ function computeGates(coverage: CoverageRow): GateResult[] {
   ];
 }
 
-export async function loadData(requested?: string): Promise<DataPayload> {
+export async function loadData(requested?: string, requestedCompany?: string): Promise<DataPayload> {
   const [sourceRows, kpiRows, companyRows, readingPeriods, runRows, readingsBySource] = await Promise.all([
     listItems<Json>("ma_source", { fields: SOURCE_FIELDS, sort: "code", limit: 100 }),
     listItems<Json>("ma_kpi", { fields: KPI_FIELDS, filter: { is_active: { _eq: true } }, sort: ["tier", "company_id", "sort"], limit: 400 }),
@@ -190,7 +191,15 @@ export async function loadData(requested?: string): Promise<DataPayload> {
     .map((row) => ({ id: asNumber(row.id), code: asString(row.code), name: asString(row.name) || asString(row.code) }));
   const companies = new Map(filteredCompanies.map((row) => [row.id, { code: row.code, name: row.name }]));
 
-  const liveKpiRows = kpiRows.rows.filter((row) => companies.has(asNumber(row.company_id)));
+  const allLiveKpiRows = kpiRows.rows.filter((row) => companies.has(asNumber(row.company_id)));
+  const companyFilter = normalizeCompanyCode(requestedCompany);
+  const liveKpiRows =
+    companyFilter === "ALL"
+      ? allLiveKpiRows
+      : (() => {
+          const match = filteredCompanies.find((row) => row.code.toLowerCase() === companyFilter);
+          return match ? allLiveKpiRows.filter((row) => asNumber(row.company_id) === match.id) : allLiveKpiRows;
+        })();
 
   const periods = Array.from(new Set(readingPeriods.rows.map((row) => asString(row.period)).filter(Boolean))).sort();
   const wanted = requested && /^\d{4}-(0[1-9]|1[0-2])$/.test(requested) ? requested : null;
@@ -215,10 +224,11 @@ export async function loadData(requested?: string): Promise<DataPayload> {
     const code = asString(row.source_code);
     if (!code) continue;
     const kpiId = asNumber(row.kpi_id);
+    const kpi = byId.get(kpiId);
+    if (!kpi) continue;
     const entry = feeds.get(code) ?? { kpis: new Set<number>(), companies: new Set<number>() };
     entry.kpis.add(kpiId);
-    const kpi = byId.get(kpiId);
-    if (kpi) entry.companies.add(asNumber(kpi.company_id));
+    entry.companies.add(asNumber(kpi.company_id));
     feeds.set(code, entry);
   }
 
@@ -478,7 +488,7 @@ export async function refreshSource(
       options.period && /^\d{4}-(0[1-9]|1[0-2])$/.test(options.period)
         ? options.period
         : phtStamp().slice(0, 7);
-    const companyCode = options.companyCode?.trim() || "ALL";
+    const companyCode = normalizeCompanyCode(options.companyCode);
     if (!options.bearerToken) {
       throw Object.assign(
         new Error("Sign in to pull live ERP KPI readings."),
