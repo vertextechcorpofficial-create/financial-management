@@ -17,6 +17,7 @@ import {
   SectionHeading,
 } from "./BoardKit";
 import {
+  COMPANY_PARAM,
   COMPARE_OPTIONS,
   COMPARE_PARAM,
   convertPhpValue,
@@ -27,6 +28,7 @@ import {
   type CompareMode,
   type CurrencyCode,
 } from "./analytics-screens";
+import { normalizeCompanyCode } from "../../shared/company";
 import { StatusBadge } from "./StatusBadge";
 import { useCadence } from "../hooks/useCadence";
 import { ExecutivePackDialog } from "./ExecutivePackDialog";
@@ -156,13 +158,14 @@ export function CadenceModule() {
   const searchParams = useSearchParams();
   const reqPeriod = searchParams.get(PERIOD_PARAM);
   const urlPeriod = isPeriod(reqPeriod) ? reqPeriod : phtToday().slice(0, 7);
+  const companyCode = normalizeCompanyCode(searchParams.get(COMPANY_PARAM));
   const rawCompare = searchParams.get(COMPARE_PARAM);
   const compare: CompareMode =
     rawCompare === "mom" || rawCompare === "yoy" || rawCompare === "ytd" ? rawCompare : "target";
   const currency: CurrencyCode = searchParams.get(CURRENCY_PARAM) === "USD" ? "USD" : "PHP";
   const compareLabel = COMPARE_OPTIONS.find((o) => o.value === compare)?.label ?? "vs Target";
 
-  const cadence = useCadence(urlPeriod);
+  const cadence = useCadence(urlPeriod, companyCode);
   const payload = cadence.data;
   const [packOpen, setPackOpen] = useState(false);
   const [packTab, setPackTab] = useState<"health" | "scorecard" | "exceptions">("health");

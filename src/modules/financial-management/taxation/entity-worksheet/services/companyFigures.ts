@@ -125,7 +125,7 @@ async function loadAccountDirectory(company: RegistryCompany): Promise<AccountDi
       const id = Number(row.coa_id);
       if (!Number.isFinite(id) || id <= 0) continue;
       typeById.set(id, String(row.account_type ?? "").trim());
-      titleById.set(id, String(row.account_title ?? "").trim());
+      titleById.set(id, String(row.account_title ?? "").trim().replace(/^Dummy\s+/i, ""));
     }
     return typeById.size > 0 ? { typeById, titleById } : null;
   } catch {

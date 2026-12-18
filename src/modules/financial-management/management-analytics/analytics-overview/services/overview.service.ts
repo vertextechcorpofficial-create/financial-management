@@ -247,7 +247,7 @@ export async function loadOverview(params: { company?: string; asOf?: string }):
       (isMen2 ? distTemplate : undefined);
     return {
       id: matchedMa?.id ?? 1000 + idx,
-      code: dir.code,
+      code: matchedMa?.code ?? dir.code.toLowerCase(),
       name: dir.name,
       kind: "OPERATING",
       parent_code: null,

@@ -6,10 +6,17 @@ async function read<T>(response: Response, fallback: string): Promise<T> {
   return body.data;
 }
 
-export async function fetchAlerts(state?: string, type?: string, page = 1, size = 10): Promise<AlertsPayload> {
+export async function fetchAlerts(
+  state?: string,
+  type?: string,
+  page = 1,
+  size = 10,
+  company?: string,
+): Promise<AlertsPayload> {
   const params = new URLSearchParams();
   if (state) params.set("state", state);
   if (type) params.set("type", type);
+  if (company && company.toUpperCase() !== "ALL") params.set("company", company.toLowerCase());
   params.set("page", String(page));
   params.set("size", String(size));
   const query = params.toString();

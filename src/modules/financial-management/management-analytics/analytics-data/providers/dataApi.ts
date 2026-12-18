@@ -1,8 +1,11 @@
 import type { DataPayload } from "../types";
 
-export async function fetchData(period?: string): Promise<DataPayload> {
-  const query = period ? `?period=${encodeURIComponent(period)}` : "";
-  const response = await fetch(`/api/fm/management-analytics/data${query}`, { cache: "no-store" });
+export async function fetchData(period?: string, company?: string): Promise<DataPayload> {
+  const params = new URLSearchParams();
+  if (period) params.set("period", period);
+  if (company && company.toUpperCase() !== "ALL") params.set("company", company.toLowerCase());
+  const query = params.toString();
+  const response = await fetch(`/api/fm/management-analytics/data${query ? `?${query}` : ""}`, { cache: "no-store" });
   const body = (await response.json()) as { success: boolean; data?: DataPayload; error?: string };
   if (!response.ok || !body.success || !body.data) {
     throw new Error(body.error ?? `Failed to load data pipeline (${response.status}).`);
@@ -78,11 +81,14 @@ export interface SourceRefreshResult {
   fresh: boolean;
 }
 
-export async function refreshSource(code: string, period?: string): Promise<SourceRefreshResult> {
+export async function refreshSource(code: string, period?: string, companyCode?: string): Promise<SourceRefreshResult> {
+  const payload: Record<string, string> = {};
+  if (period) payload.period = period;
+  if (companyCode && companyCode.toUpperCase() !== "ALL") payload.companyCode = companyCode.toLowerCase();
   const response = await fetch(`/api/fm/management-analytics/data/sources/${encodeURIComponent(code)}/refresh`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(period ? { period } : {}),
+    body: JSON.stringify(payload),
   });
   const body = (await response.json()) as { success: boolean; data?: SourceRefreshResult; error?: string };
   if (!response.ok || !body.success || !body.data) {

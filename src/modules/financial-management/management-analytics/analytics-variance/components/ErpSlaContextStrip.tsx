@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { Calendar, Users } from "lucide-react";
 
 import { Panel } from "./BoardKit";
@@ -17,15 +18,38 @@ interface PositionsPayload {
   companies?: PositionsPayload[];
 }
 
+const PLACEHOLDER_HOLIDAY = /^(test|tests|tesdt|tbd|sample|dummy|placeholder|qa|n\/?a)$/i;
+
 export function ErpSlaContextStrip({ period, companyCode = "ALL" }: { period: string; companyCode?: string }) {
   const year = period.slice(0, 4);
-  const holidays = useErpEndpoint<HolidaysPayload>("calendar/holidays", { year, country: "PH" });
-  const positions = useErpEndpoint<PositionsPayload>("org/positions", { companyCode });
+  const normalizedCompany = companyCode && companyCode.toUpperCase() !== "ALL" ? companyCode.toLowerCase() : "ALL";
+  const positions = useErpEndpoint<PositionsPayload>("org/positions", { companyCode: normalizedCompany });
+  const [holidays, setHolidays] = useState<HolidaysPayload | null>(null);
 
-  if (!holidays.available && !positions.available) return null;
-  if (holidays.loading && positions.loading) return null;
+  useEffect(() => {
+    let alive = true;
+    fetch(`/api/fm/management-analytics/holidays?year=${encodeURIComponent(year)}`, { cache: "no-store" })
+      .then(async (res) => {
+        const body = (await res.json().catch(() => null)) as
+          | { success: true; data: HolidaysPayload }
+          | { success: false }
+          | null;
+        if (!alive) return;
+        setHolidays(res.ok && body && body.success === true ? body.data : null);
+      })
+      .catch(() => {
+        if (alive) setHolidays(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [year]);
 
-  const upcomingHolidays = (holidays.data?.holidays ?? []).filter((h) => h.date >= `${period}-01`).slice(0, 3);
+  if (!holidays && !positions.available) return null;
+  if (!holidays && positions.loading) return null;
+
+  const yearHolidays = (holidays?.holidays ?? []).filter((h) => !PLACEHOLDER_HOLIDAY.test(h.name.trim()));
+  const upcomingHolidays = yearHolidays.filter((h) => h.date >= `${period}-01`).slice(0, 3);
   const allPositions = positions.data?.companies?.length
     ? positions.data.companies.flatMap((c) => c.positions ?? [])
     : (positions.data?.positions ?? []);
@@ -40,7 +64,7 @@ export function ErpSlaContextStrip({ period, companyCode = "ALL" }: { period: st
           <strong className="font-medium text-foreground">SLA Calendar ({year}):</strong>{" "}
           {upcomingHolidays.length > 0
             ? upcomingHolidays.map((h) => `${h.date} ${h.name}`).join(" · ")
-            : `${holidays.data?.holidays?.length ?? 0} non-working days loaded`}
+            : `${yearHolidays.length} non-working days loaded`}
         </span>
         {totalPositions > 0 ? (
           <span className="inline-flex items-center gap-1.5 text-muted-foreground">
