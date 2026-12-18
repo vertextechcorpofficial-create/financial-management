@@ -12,7 +12,7 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
     throw new AgreementApiError("The server could not be reached. Your entered values remain available.", 0);
   }
   const body = await response.json().catch(() => null);
-  if (!response.ok) throw new AgreementApiError(response.status === 403 ? "You do not have access to this Agreement action. Draft editing is restricted to its creator."
+  if (!response.ok) throw new AgreementApiError(response.status === 403 ? "You do not have access to this Agreement action."
     : response.status === 401 ? "Your session is unavailable. Please sign in again." : body?.message || "Unable to process the agreement. Please retry.", response.status, body?.fieldErrors || {});
   if (body === null) throw new AgreementApiError("The server response could not be verified. Reload or retry the same request.", 502);
   return body as T;
