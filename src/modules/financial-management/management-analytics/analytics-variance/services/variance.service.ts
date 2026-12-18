@@ -19,42 +19,6 @@ import type {
 
 const MONTHS = 24;
 const OPEN_STATUSES = ["OPEN", "MONITORING", "ESCALATED", "RECURRENCE"];
-const ERP_LIVE_KEYS = new Set([
-  "men2.opex",
-  "men2.ncr",
-  "men2.capa",
-  "men2.abs",
-  "men2.tardy",
-  "men2.ot",
-  "men2.fill",
-  "men2.otif",
-  "men2.pick",
-  "men2.freight",
-  "dist.opex",
-  "dist.ncr",
-  "dist.capa",
-  "dist.abs",
-  "dist.tardy",
-  "dist.ot",
-  "dist.fill",
-  "dist.otif",
-  "dist.pick",
-  "dist.freight",
-]);
-
-async function resolveMen2Name(): Promise<string> {
-  try {
-    const res = await listItems<Record<string, unknown>>("company_list", {
-      fields: ["company_name"],
-      filter: { company_code: { _eq: "MEN2" }, status: { _eq: "ACTIVE" } },
-      limit: 1,
-    });
-    const name = res.rows[0] ? asString(res.rows[0].company_name) : "";
-    return name || "MEN2";
-  } catch {
-    return "MEN2";
-  }
-}
 
 interface SettingAll {
   setting_key: string;
@@ -230,7 +194,7 @@ async function loadHolidays(): Promise<Set<string>> {
 }
 
 async function loadBase(): Promise<{ companies: CompanyRow[]; kpis: KpiRow[]; policy: Policy }> {
-  const [companyRows, kpiRows, settingRows, men2Name] = await Promise.all([
+  const [companyRows, kpiRows, settingRows] = await Promise.all([
     listItems<Record<string, unknown>>("ma_company", {
       fields: ["id", "code", "name", "kind", "parent_code", "industry", "currency", "fx_to_php", "revenue_weight", "headcount", "sort", "is_active"],
       sort: ["sort", "code"],
@@ -243,16 +207,14 @@ async function loadBase(): Promise<{ companies: CompanyRow[]; kpis: KpiRow[]; po
       limit: 400,
     }),
     listItems<Record<string, unknown>>("ma_setting", { fields: ["setting_key", "value"], limit: 50 }),
-    resolveMen2Name(),
   ]);
   const companies = companyRows.rows
     .map(mapCompany)
-    .filter((row) => row.is_active && (row.code === "men2" || row.code === "dist"))
-    .map((row) => ({ ...row, name: men2Name, industry: "Distribution" }));
-  const distCompany = companies[0] ?? null;
+    .filter((row) => row.is_active && row.code.toLowerCase() !== "grp");
+  const companyIds = new Set(companies.map((row) => row.id));
   const kpis = kpiRows.rows
     .map(mapKpi)
-    .filter((kpi) => ERP_LIVE_KEYS.has(kpi.kpi_key) && (!distCompany || kpi.company_id === distCompany.id));
+    .filter((kpi) => kpi.is_active && companyIds.has(kpi.company_id));
   return {
     companies,
     kpis,

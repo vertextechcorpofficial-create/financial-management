@@ -19,43 +19,6 @@ import type {
 
 type Json = Record<string, unknown>;
 
-const ERP_LIVE_KEYS = new Set([
-  "men2.opex",
-  "men2.ncr",
-  "men2.capa",
-  "men2.abs",
-  "men2.tardy",
-  "men2.ot",
-  "men2.fill",
-  "men2.otif",
-  "men2.pick",
-  "men2.freight",
-  "dist.opex",
-  "dist.ncr",
-  "dist.capa",
-  "dist.abs",
-  "dist.tardy",
-  "dist.ot",
-  "dist.fill",
-  "dist.otif",
-  "dist.pick",
-  "dist.freight",
-]);
-
-async function resolveMen2Name(): Promise<string> {
-  try {
-    const res = await listItems<Json>("company_list", {
-      fields: ["company_name"],
-      filter: { company_code: { _eq: "MEN2" }, status: { _eq: "ACTIVE" } },
-      limit: 1,
-    });
-    const name = res.rows[0] ? asString(res.rows[0].company_name) : "";
-    return name || "MEN2";
-  } catch {
-    return "MEN2";
-  }
-}
-
 const KPI_FIELDS = [
   "id",
   "kpi_key",
@@ -135,9 +98,9 @@ async function loadPolicy(): Promise<Policy> {  const rows = await listItems<Jso
 }
 
 export async function loadCadence(requested?: string): Promise<CadencePayload> {
-  const [companyRows, kpiRows, readingRows, targetRows, exceptionRows, sourceRows, policy, men2Name] =
+  const [companyRows, kpiRows, readingRows, targetRows, exceptionRows, sourceRows, policy] =
     await Promise.all([
-      listItems<Json>("ma_company", { fields: ["id", "code", "name", "kind"], sort: "sort", limit: 50 }),
+      listItems<Json>("ma_company", { fields: ["id", "code", "name", "kind", "is_active"], sort: "sort", limit: 50 }),
       listItems<Json>("ma_kpi", { fields: KPI_FIELDS, limit: 2000 }),
       listItems<Json>("ma_kpi_actual", { fields: ["kpi_id", "period", "value"], filter: { source_code: { _eq: "ERP" } }, sort: "period", limit: 20000 }),
       listItems<Json>("ma_kpi_target", { fields: ["kpi_id", "period", "target"], limit: 20000 }),
@@ -152,15 +115,16 @@ export async function loadCadence(requested?: string): Promise<CadencePayload> {
         limit: 50,
       }),
       loadPolicy(),
-      resolveMen2Name(),
     ]);
 
   const codes = new Map<number, { code: string; name: string; kind: string }>();
   for (const row of companyRows.rows) {
-    if (asString(row.code) === "men2" || asString(row.code) === "dist") {
+    const active = row.is_active === undefined || row.is_active === true || row.is_active === 1 || row.is_active === "1";
+    const code = asString(row.code);
+    if (active && code.toLowerCase() !== "grp") {
       codes.set(asNumber(row.id), {
-        code: asString(row.code),
-        name: men2Name,
+        code,
+        name: asString(row.name) || code,
         kind: asString(row.kind),
       });
     }
@@ -168,7 +132,7 @@ export async function loadCadence(requested?: string): Promise<CadencePayload> {
 
   const kpis = kpiRows.rows
     .map(mapKpi)
-    .filter((row) => row.is_active && ERP_LIVE_KEYS.has(row.kpi_key) && (codes.size === 0 || codes.has(row.company_id)));
+    .filter((row) => row.is_active && codes.has(row.company_id));
 
   const targets = new Map<string, number>();
   for (const row of targetRows.rows) {

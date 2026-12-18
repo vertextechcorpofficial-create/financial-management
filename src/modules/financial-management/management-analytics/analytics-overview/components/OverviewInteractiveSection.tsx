@@ -1003,7 +1003,7 @@ export function OverviewInteractiveSection({
 
         {rows.length === 0 ? (
           <Callout tone="info" title={`No live KPIs for ${payload.company?.name ?? activeSelection}`}>
-            ERP readings not yet published. Switch to <strong>All Companies</strong> or <strong>MEN2</strong>.
+            ERP readings not yet published. Switch to <strong>All Companies</strong> or choose a reporting company.
           </Callout>
         ) : filteredCards.length === 0 ? (
           <Panel className="p-8 text-center text-sm text-muted-foreground">
