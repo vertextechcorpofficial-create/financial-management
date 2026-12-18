@@ -1,6 +1,11 @@
 import "server-only";
 import { z } from "zod";
 
+export function validId(id: string) {
+  if (!/^[1-9]\d*$/.test(id)) throw new ConsigneeFailure(400, "Invalid consignee ID.");
+  return id;
+}
+
 export class ConsigneeFailure extends Error {
   constructor(readonly status: number, message: string, readonly fieldErrors?: Record<string, string>) { super(message); }
 }

@@ -25,6 +25,10 @@ export function fetchAgencyHistory(id: number, page: number, signal: AbortSignal
   return request<AgencyHistoryPage>(`/${id}/history?page=${page}`, { signal });
 }
 
+export function confirmNonPayroll(agency: Agency) {
+  return window.confirm(`Deactivate ${agency.displayName}?\n\nOnly continue if you have verified this lender does not use Payroll deductions. Your confirmation will be recorded in History.`);
+}
+
 export function saveAgency(body: object, id?: number) {
   return request<Agency>(id === undefined ? "" : `/${id}`, {
     method: id === undefined ? "POST" : "PATCH",

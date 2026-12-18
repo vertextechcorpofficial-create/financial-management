@@ -90,13 +90,13 @@ export function TradeForm({ securities, lots, defaultDate, charities, policy, en
     event.preventDefault();
     if (!type || saving) return;
     if (type !== "buy" && (selectedQty !== quantity || !quantity)) {
-      setResult({ ok: false, text: "Selected lots must cover exactly the requested units." }); return;
+      mutationError("Selected lots must cover exactly the requested units."); setResult(undefined); return;
     }
     const form = new FormData(event.currentTarget);
     setSaving(true);
     try {
       const saved = await submitLedger(type === "gift" ? "giving" : "trade", { type, sym, date, acctType: accountType,
-        picks: type !== "buy" && method === "specific" ? selected : undefined, method,
+      picks: type !== "buy" && method === "specific" ? selected : undefined, method: type === "buy" ? undefined : method,
         account: form.get("account") ?? "1000", qty: quantity, price, fees: type === "gift" ? 0 : feeTotal,
         feeBreakdown: type === "gift" ? undefined : fees, memo: String(form.get("memo") ?? ""),
         source: type === "gift" ? "Securities donation" : String(form.get("source") ?? ""),
@@ -104,7 +104,7 @@ export function TradeForm({ securities, lots, defaultDate, charities, policy, en
       if (saved.ok) { mutationToast(true, `JE-${saved.number} posted.`); setResult(undefined); close(); router.refresh(); }
       else {
         mutationError(saved.message);
-        setResult({ ok: false, text: saved.message });
+        setResult(undefined);
         if (saved.state === "failed") router.refresh();
       }
     } catch { mutationError("Save could not be confirmed. Refresh before retrying."); setResult(undefined); }

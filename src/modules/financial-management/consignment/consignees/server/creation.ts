@@ -49,10 +49,9 @@ export async function requireCreationRelations() {
   await check("consignment_audit_event", "created_consignee_id", "consignment_consignee", "creation_events");
 }
 
-export async function createDraft(actor: number, input: unknown) {
-  const draft = creationInput(input);
+export async function createFromDraft(actor: number, draft: Draft, workspace: "consignees" | "submissions" = "consignees") {
   const prior = await findCreation(actor, draft);
-  if (prior) return detail(prior, actor);
+  if (prior) return detail(prior, actor, workspace);
   await requireCreationRelations();
   const path = "items/consignment_number_sequence/CS-CON?fields=next_value";
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -64,11 +63,15 @@ export async function createDraft(actor: number, input: unknown) {
     // rolls back this entire nested write, including any stale counter update.
     const response = await directusRequest(path, patch).catch(() => null);
     const saved = await findCreation(actor, draft);
-    if (saved) return detail(saved, actor);
+    if (saved) return detail(saved, actor, workspace);
     const error = response && !response.ok ? await response.json().catch(() => null) : null;
     if (error?.errors?.[0]?.extensions?.code !== "RECORD_NOT_UNIQUE") {
       throw new ConsigneeFailure(503, "Unable to confirm creation. Retry with the same request ID.");
     }
   }
   throw new ConsigneeFailure(409, "Consignee numbering changed. Please retry.");
+}
+
+export async function createDraft(actor: number, input: unknown) {
+  return createFromDraft(actor, creationInput(input), "consignees");
 }

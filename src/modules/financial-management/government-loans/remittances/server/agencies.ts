@@ -11,6 +11,8 @@ import {
 } from "../agencies/types";
 import {
   GOVERNMENT_LOAN_AGENCIES, GOVERNMENT_LOAN_AGENCY_HISTORY, GovernmentLoansDirectusError,
+  GOVERNMENT_LOAN_REQUESTS, GOVERNMENT_LOAN_PAYROLL_HANDOFFS, GOVERNMENT_LOAN_PAYROLL_RESULTS,
+  GOVERNMENT_LOAN_REMITTANCES, type GovernmentLoansCollection,
   readGovernmentLoansItems, writeGovernmentLoanAgency,
 } from "./directus";
 
@@ -91,6 +93,7 @@ const createSettings = settings.extend({
   isActive: z.boolean("Choose Active or Inactive."),
 }).superRefine(validatePolicy);
 const updateSettings = settings.extend({
+  nonPayrollConfirmed: z.boolean().optional(),
   isActive: z.boolean("Choose Active or Inactive."),
   expectedRevision: z.number().int().min(0),
 }).superRefine(validatePolicy);
@@ -142,6 +145,7 @@ function toAgency(row: z.infer<typeof storedAgency>): Agency {
   return {
     id: row.id,
     shortCode: row.short_code,
+    requiresNonPayrollConfirmation: row.agency_type !== "GOVERNMENT" && !payrollBenefitCodes.has(row.short_code),
     displayName: row.display_name,
     fullName: row.full_name,
     agencyType: row.agency_type,
@@ -265,6 +269,7 @@ function policyChanges(previous: AgencyPolicy | null, next: AgencyPolicy) {
   const before: AgencyHistoryValues = {};
   const after: AgencyHistoryValues = {};
   for (const field of Object.keys(AGENCY_HISTORY_FIELDS) as AgencyHistoryField[]) {
+    if (field === "nonPayrollConfirmed") continue;
     if (previous && isDeepStrictEqual(previous[field], next[field])) continue;
     if (previous) before[field] = previous[field];
     after[field] = next[field];
@@ -303,12 +308,37 @@ export async function readAgency(id: number) {
 export const payrollBenefitCodes = new Map([["SSS", "SSS"], ["HDMF", "PAGIBIG"], ["PAGIBIG", "PAGIBIG"]]);
 const payrollLoan = z.object({ loan_id: z.union([z.number().int().positive(), z.string().regex(/^[1-9]\d*$/)]), status: z.string().nullable() });
 
-async function checkDeactivation(shortCode: string) {
-  const benefitCode = payrollBenefitCodes.get(shortCode);
-  if (!benefitCode) throw new AgencyError(409, "Payroll’s active-loan source still needs verification for this agency.", "isActive");
+async function hasRecord(collection: GovernmentLoansCollection, filter: object) {
+  const query = new URLSearchParams({ fields: "id", filter: JSON.stringify(filter), limit: "1" });
+  const { data } = z.object({ data: z.array(z.object({ id: z.union([z.string(), z.number()]) })) })
+    .parse(await readGovernmentLoansItems(collection, query));
+  return data.length > 0;
+}
+
+export async function checkDeactivation(agency: Pick<Agency, "id" | "shortCode" | "agencyType">, confirmed = false) {
+  const benefitCode = payrollBenefitCodes.get(agency.shortCode);
+  if (!benefitCode && (agency.agencyType === "GOVERNMENT" || !confirmed))
+    throw new AgencyError(409, "Verify the agency's Payroll coverage before deactivating.", "isActive");
+
+  const scope = { agency_id: { _eq: agency.id } };
+  const [open, handoff, pending, deductions] = await Promise.all([
+    hasRecord(GOVERNMENT_LOAN_REQUESTS, { ...scope, _or: [
+      { status: { _nin: ["DRAFT", "CANCELLED", "REJECTED", "AGENCY_DECLINED"] } }, { status: { _null: true } },
+    ] }),
+    hasRecord(GOVERNMENT_LOAN_PAYROLL_HANDOFFS, { request_id: scope, _or: [
+      { state: { _nin: benefitCode ? ["ACCEPTED", "CANCELLED"] : ["CANCELLED"] } }, { state: { _null: true } },
+    ] }),
+    hasRecord(GOVERNMENT_LOAN_REMITTANCES, { ...scope, state: { _eq: "PENDING" } }),
+    !benefitCode && hasRecord(GOVERNMENT_LOAN_PAYROLL_RESULTS, scope),
+  ]);
+  if (open) throw new AgencyError(409, "Resolve this agency's outstanding loan requests or loans first.", "isActive");
+  if (handoff || deductions) throw new AgencyError(409, "This agency has Payroll activity. Verify its loans with Payroll first.", "isActive");
+  if (pending) throw new AgencyError(409, "Resolve pending remittances before deactivating this agency.", "isActive");
+
+  // Also check for direct Payroll entries under a custom lender's own code.
   const query = new URLSearchParams({
     fields: "loan_id,status", limit: "1",
-    filter: JSON.stringify({ benefit_code: { _eq: benefitCode }, _or: [
+    filter: JSON.stringify({ benefit_code: { _eq: benefitCode ?? agency.shortCode }, _or: [
       { status: { _nin: ["CLOSED", "CANCELLED"] } }, { status: { _null: true } },
     ] }),
   });
@@ -354,7 +384,10 @@ export async function updateAgency(id: string, body: unknown, actor: AgencyActor
   if (!Object.keys(changes.after).length) return current;
 
   const deactivating = current.isActive && !next.isActive;
-  if (deactivating) await checkDeactivation(current.shortCode);
+  if (deactivating) {
+    await checkDeactivation(current, parsed.data.nonPayrollConfirmed && next.agencyType !== "GOVERNMENT");
+    if (!payrollBenefitCodes.has(current.shortCode)) changes.after.nonPayrollConfirmed = true;
+  }
   const action = deactivating ? "DEACTIVATED" : current.isActive === next.isActive ? "UPDATED" : "ACTIVATED";
   const revision = current.revision + 1;
   const now = new Date().toISOString();
@@ -369,7 +402,7 @@ export async function updateAgency(id: string, body: unknown, actor: AgencyActor
 }
 
 const historyField = z.enum(Object.keys(AGENCY_HISTORY_FIELDS) as AgencyHistoryField[]);
-const historyValue = z.union([z.string(), z.number(), z.boolean(), z.array(z.string()), z.null()]);
+const historyValue = z.union([z.string(), z.number(), z.boolean(), z.array(z.string()), z.array(programPolicy), z.null()]);
 const historyValues = z.partialRecord(historyField, historyValue);
 const storedHistoryEntry = z.object({
   id: integer,
