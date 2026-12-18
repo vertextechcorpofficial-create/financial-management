@@ -275,7 +275,7 @@ export function LoanEnrollmentDialog({ onClose, onSaved, revisionId }: {
       open
       onOpenChange={open => { if (!open && !saving) onClose(); }}
       title={revising ? "Revise loan" : "Enroll loan"}
-      description={revising ? "Update the terms and resubmit the loan to Approvals." : "Record a signed loan agreement and send it to Approvals."}
+      description={revising ? "Update the terms and resubmit the loan to Approvals." : "Record a signed loan agreement and save it as a draft."}
       wide
       footerClassName="backdrop-blur"
       footer={(
@@ -286,9 +286,7 @@ export function LoanEnrollmentDialog({ onClose, onSaved, revisionId }: {
           <div className="flex flex-wrap items-center justify-end gap-2">
             <p className="mr-auto hidden max-w-xs text-left text-[11px] leading-4 text-muted-foreground sm:block">
               {revising ? "Resubmitting returns the same loan to Approvals for review."
-                : (preview?.snapshot.documents.length ?? 0) > 0
-                  ? "Enrolling saves this loan as a draft until its required documents are uploaded."
-                  : "Enrolling files the signed agreement and sends the loan to Approvals."}
+                : "Enrolling saves this loan as a draft. Upload the required documents, then submit it for approval."}
             </p>
             <Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
             <Button onClick={() => void save()} disabled={!preview?.canEnroll || !signed || saving || (revising && !seed?.canRevise)}>

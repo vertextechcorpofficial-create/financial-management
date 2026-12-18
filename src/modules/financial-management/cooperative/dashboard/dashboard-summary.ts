@@ -11,7 +11,7 @@ export type { ReadSource };
 type DatedAmount = { date: string; amount: string };
 
 export type DashboardSources = {
-  members?: ReadSource<{ status: "ACTIVE" | "APPLIED" | "NON_MEMBER" | "SEPARATED" | "REJECTED" }>;
+  members?: ReadSource<{ status: "ACTIVE" | "INCOMPLETE" | "APPLIED" | "NON_MEMBER" | "SEPARATED" | "REJECTED" }>;
   savings?: ReadSource<DatedAmount>;
   // Loans supplies the active portfolio and authorized balances as of the business date.
   activeLoans?: ReadSource<{

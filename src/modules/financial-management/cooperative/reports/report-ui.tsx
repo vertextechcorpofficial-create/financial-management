@@ -39,8 +39,18 @@ export const reportTotalsHighlights: Partial<Record<ReportKey, string[]>> = {
 };
 
 export const reportMetadataHighlights: Partial<Record<ReportKey, string[]>> = {
-  soa: ["Member", "Status", "Membership agreement", "Membership fee", "Fee channel", "Fee journal", "Fee official receipt"],
+  soa: ["Opening savings", "Ending savings", "Loan balance", "Past due", "Penalties"],
   "trial-balance": ["Opening check", "Period check", "Closing check"],
   "month-end": ["Employer opening balance", "Net recognized employer receivables", "Net verified remittances"],
   audit: ["From", "To"],
+};
+
+export const reportFactDetails: Partial<Record<ReportKey, Record<string, string>>> = {
+  soa: {
+    "Opening savings": "Start of period",
+    "Ending savings": "End of period",
+    "Loan balance": "Outstanding at period end",
+    "Past due": "Unpaid installments at period end",
+    "Penalties": "Unpaid penalties at period end",
+  },
 };

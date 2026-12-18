@@ -93,6 +93,11 @@ const documentSchema = z.object({
   size_bytes: z.coerce.number().int().positive(),
   uploaded_at: z.string(),
   removed_at: z.string().nullable(),
+  verification_status: z.enum(["PENDING", "VERIFIED", "REJECTED"]).nullable(),
+  verification_reason: z.string().nullable(),
+  verified_at: z.string().nullable(),
+  verified_by: z.number().nullable(),
+  verification_event_id: z.object({ actor_name: z.string().nullable() }).nullable(),
 });
 const savingsSchema = z.object({
   id: int,
@@ -305,7 +310,7 @@ export async function loadMemberDataset(): Promise<MemberDataset> {
   const versionIds = [...new Set(memberships.flatMap(row => row.policy_version_id === null ? [] : [row.policy_version_id]))];
   const [documentRows, versions] = await Promise.all([
     membershipIds.length
-      ? rows("cooperative_documents", "id,owner_id,document_type_id,file_name,mime_type,size_bytes,uploaded_at,removed_at", documentSchema, {
+      ? rows("cooperative_documents", "id,owner_id,document_type_id,file_name,mime_type,size_bytes,uploaded_at,removed_at,verification_status,verification_reason,verified_at,verified_by,verification_event_id.actor_name", documentSchema, {
           filter: { _and: [{ owner_type: { _eq: "MEMBER" } }, { owner_id: { _in: membershipIds } }, { removed_at: { _null: true } }] },
           sort: "-uploaded_at",
         })
@@ -376,6 +381,11 @@ export function documentsToView(dataset: MemberDataset, membershipId: number, po
     mimeType: row.mime_type,
     size: row.size_bytes,
     uploadedAt: `${row.uploaded_at}${row.uploaded_at.endsWith("Z") ? "" : "Z"}`,
+    review: {
+      status: row.verification_status ?? "PENDING",
+      reviewer: row.verification_event_id?.actor_name || (row.verified_by ? "User #" + row.verified_by : null),
+      at: row.verified_at ? row.verified_at + "Z" : null, reason: row.verification_reason,
+    },
     removedAt: row.removed_at ? `${row.removed_at}Z` : null,
   }));
 }

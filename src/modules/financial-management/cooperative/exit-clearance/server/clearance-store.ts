@@ -6,6 +6,7 @@ import type { DocumentRequirement } from "../members/types";
 import { money, type PolicyState } from "../policies/policy-types";
 import { readCooperativeAuditHistory } from "../../server/audit";
 import { readDirectusByIds, readDirectusItems, readDirectusPages } from "../../server/directus";
+import { incompleteMembershipIds, isMembershipIncomplete } from "./member-documents";
 import { privateCooperativeFolder } from "../../shared/documents/server/document-storage";
 import { readMemberLoans } from "../loans/server/loans";
 import { memberLoanBalances } from "../members/server/member-loans";
@@ -31,6 +32,7 @@ const decimal = z.union([z.number(), z.string()]).transform(String).pipe(money);
 const member = z.object({
   id: clearanceId, user_id: clearanceId, employee_name: z.string(), department_name: z.string().nullable(),
   status: z.enum(["ACTIVE", "SEPARATED"]), savings_balance: decimal, savings_revision: z.number().int().nonnegative(),
+  policy_version_id: z.coerce.number().int().positive().nullable().optional().transform(value => value ?? null),
 });
 const evidence = z.object({
   source: finalPaySource, reference: z.string(), documentId: evidenceDocumentId, filename: z.string(),
@@ -85,6 +87,9 @@ export async function requireActiveClearanceMember(id: number) {
     fields: Object.keys(member.shape).join(","), filter: JSON.stringify({ id: { _eq: id } }), limit: "1",
   });
   if (row?.status !== "ACTIVE") throw new ClearanceError(409, "Choose an active Cooperative member.", "MEMBER_INACTIVE");
+  if (await isMembershipIncomplete({ id: row.id, policy_version_id: row.policy_version_id })) {
+    throw new ClearanceError(409, "Verify the member's required documents in Members before filing a clearance.", "MEMBER_DOCUMENTS_INCOMPLETE");
+  }
   return row;
 }
 
@@ -107,10 +112,19 @@ export async function getClearanceMemberChoices(params: URLSearchParams) {
   const pageSize = 10;
   const page = pageOf(params, pageSize);
   const term = params.get("q")?.trim().slice(0, 120);
+  const activeMemberships = await readDirectusItems("cooperative_memberships", new URLSearchParams({
+    fields: "id,policy_version_id",
+    filter: JSON.stringify({ status: { _eq: "ACTIVE" } }),
+    limit: "-1",
+  })).then(data => z.object({
+    data: z.array(z.object({ id: clearanceId, policy_version_id: z.coerce.number().int().positive().nullable().optional() })),
+  }).parse(data).data);
+  const incompleteIds = await incompleteMembershipIds(activeMemberships.map(row => ({ id: row.id, policy_version_id: row.policy_version_id ?? null })));
   const candidates = await rows("cooperative_memberships", member.pick({ id: true, user_id: true, employee_name: true, department_name: true }), {
     fields: "id,user_id,employee_name,department_name",
     filter: JSON.stringify({
       status: { _eq: "ACTIVE" }, clearance_cases: { _none: { status: { _eq: "DRAFT" } } },
+      ...(incompleteIds.size ? { id: { _nin: [...incompleteIds] } } : {}),
       ...(term ? { _or: [...searchMember(term), { department_name: { _icontains: term } }] } : {}),
     }),
     sort: "employee_name,id", limit: String(pageSize + 1), offset: String((page - 1) * pageSize),

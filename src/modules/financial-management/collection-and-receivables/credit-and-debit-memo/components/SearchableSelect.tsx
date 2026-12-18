@@ -1,6 +1,14 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronsUpDown, Loader2, Search } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 
 export type SelectOption = {
   value: string;
@@ -18,6 +26,8 @@ export function SearchableSelect({
   emptyText = "No results found.",
   onSearchChange,
   loading = false,
+  className,
+  dropdownWithinDialog = false,
 }: {
   options: SelectOption[];
   value: string;
@@ -28,25 +38,16 @@ export function SearchableSelect({
   emptyText?: string;
   onSearchChange?: (query: string) => void;
   loading?: boolean;
+  className?: string;
+  dropdownWithinDialog?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const containerRef = useRef<HTMLDivElement>(null);
   const onSearchRef = useRef(onSearchChange);
 
   useEffect(() => {
     onSearchRef.current = onSearchChange;
   }, [onSearchChange]);
-
-  useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
 
   useEffect(() => {
     if (!onSearchRef.current || !open) return;
@@ -73,69 +74,132 @@ export function SearchableSelect({
   }, [options, query, onSearchChange]);
 
   return (
-    <div ref={containerRef} className="relative w-full">
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={() => {
-          if (!disabled) {
-            setOpen((prev) => !prev);
-            setQuery("");
-          }
-        }}
-        className="flex h-9 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-1.5 text-left text-sm shadow-xs transition-colors hover:bg-muted/30 disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        <span className={selected ? "truncate text-foreground" : "truncate text-muted-foreground"}>
-          {selected ? selected.label : placeholder}
-        </span>
-        <span className="ml-2 text-xs text-muted-foreground">▾</span>
-      </button>
-
-      {open ? (
-        <div className="absolute left-0 right-0 z-50 mt-1 rounded-md border bg-popover text-popover-foreground shadow-md">
-          <div className="border-b p-1.5">
-            <input
-              type="text"
-              autoFocus
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={searchPlaceholder}
-              className="w-full rounded-sm border bg-background px-2.5 py-1 text-sm outline-none focus:ring-1 focus:ring-ring"
-            />
+    <Popover
+      open={open}
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen);
+        if (nextOpen) setQuery("");
+      }}
+    >
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          role="combobox"
+          aria-expanded={open}
+          disabled={disabled}
+          className={cn(
+            "h-11 w-full justify-between rounded-xl border-border bg-card px-3.5 py-2 shadow-xs hover:bg-muted/40",
+            !selected && "text-muted-foreground",
+            className,
+          )}
+        >
+          <div className="flex flex-col items-start overflow-hidden text-left">
+            <span className="w-full truncate text-xs font-bold">
+              {selected ? selected.label : placeholder}
+            </span>
+            {selected?.sublabel ? (
+              <span className="w-full truncate text-[9px] uppercase tracking-tight text-muted-foreground">
+                {selected.sublabel}
+              </span>
+            ) : null}
           </div>
-          <div className="max-h-56 overflow-y-auto p-1">
-            {loading ? (
-              <div className="px-2.5 py-2 text-xs text-muted-foreground">Searching...</div>
-            ) : filtered.length === 0 ? (
-              <div className="px-2.5 py-2 text-xs text-muted-foreground">{emptyText}</div>
-            ) : (
-              filtered.map((opt) => {
-                const isSelected = opt.value === value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => {
-                      onChange(opt.value);
-                      setOpen(false);
-                    }}
-                    className={`flex w-full flex-col rounded-sm px-2.5 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground ${
-                      isSelected ? "bg-accent/60 font-medium" : ""
-                    }`}
-                  >
-                    <span className="truncate">{opt.label}</span>
+          <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        className={cn(
+          "w-[var(--radix-popover-trigger-width)] min-w-[220px] rounded-2xl border-border p-0 shadow-2xl",
+          dropdownWithinDialog && "z-[60]",
+        )}
+      >
+        <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+          <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          <input
+            type="text"
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={searchPlaceholder}
+            className="w-full bg-transparent text-xs font-medium outline-none placeholder:text-muted-foreground"
+          />
+          {loading ? (
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />
+          ) : null}
+        </div>
+        <div
+          className="max-h-60 overflow-y-auto p-1.5"
+          style={
+            dropdownWithinDialog
+              ? { overscrollBehavior: "contain", touchAction: "pan-y" }
+              : undefined
+          }
+          onWheel={
+            dropdownWithinDialog
+              ? (event) => {
+                  const list = event.currentTarget;
+                  const maxScrollTop = list.scrollHeight - list.clientHeight;
+                  const nextScrollTop = Math.max(
+                    0,
+                    Math.min(maxScrollTop, list.scrollTop + event.deltaY),
+                  );
+                  if (nextScrollTop !== list.scrollTop) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    list.scrollTop = nextScrollTop;
+                  }
+                }
+              : undefined
+          }
+        >
+          {loading ? (
+            <div className="flex items-center gap-2 px-3 py-3 text-xs font-bold text-muted-foreground">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />
+              Searching...
+            </div>
+          ) : filtered.length === 0 ? (
+            <div className="px-3 py-3 text-xs font-medium text-muted-foreground">
+              {emptyText}
+            </div>
+          ) : (
+            filtered.map((opt) => {
+              const isSelected = opt.value === value;
+              return (
+                <button
+                  key={opt.value || "__empty__"}
+                  type="button"
+                  onClick={() => {
+                    onChange(opt.value);
+                    setOpen(false);
+                  }}
+                  className={cn(
+                    "flex w-full items-center rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-accent hover:text-accent-foreground",
+                    isSelected && "bg-blue-500/10 text-blue-700 dark:text-blue-300",
+                  )}
+                >
+                  <Check
+                    className={cn(
+                      "mr-2 h-3.5 w-3.5 shrink-0 text-blue-600",
+                      isSelected ? "opacity-100" : "opacity-0",
+                    )}
+                  />
+                  <div className="flex flex-col overflow-hidden">
+                    <span className="truncate text-xs font-bold leading-tight">
+                      {opt.label}
+                    </span>
                     {opt.sublabel ? (
-                      <span className="truncate text-xs text-muted-foreground">
+                      <span className="truncate text-[10px] font-medium uppercase tracking-tight text-muted-foreground">
                         {opt.sublabel}
                       </span>
                     ) : null}
-                  </button>
-                );
-              })
-            )}
-          </div>
+                  </div>
+                </button>
+              );
+            })
+          )}
         </div>
-      ) : null}
-    </div>
+      </PopoverContent>
+    </Popover>
   );
 }
