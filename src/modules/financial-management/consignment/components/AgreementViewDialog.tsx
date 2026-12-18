@@ -125,7 +125,7 @@ export function AgreementViewDialog({ id, onClose, onEdit, onChanged, returnFocu
             {!detail.editable && detail.summary.status !== "ACTIVE" && <p className="text-muted-foreground">This record is read-only unless the action below applies.</p>}
           </section>
           {intent && <section ref={actionRef} className="space-y-3 rounded-lg border p-3 text-sm">
-            <p>{intent === "submit" ? "Submit this agreement for independent review? Its fields will lock." : intent === "approve" ? "Approve this agreement? It will become Active and eligible for transactions." : intent === "reject" ? "Reject this agreement? The reason will remain in history and a replacement agreement may be created." : "Close this agreement? Closure requires all dependencies to be cleared."}</p>
+            <p>{intent === "submit" ? "Submit this agreement for review? Its fields will lock." : intent === "approve" ? "Approve this agreement? It will become Active and eligible for transactions." : intent === "reject" ? "Reject this agreement? The reason will remain in history and a replacement agreement may be created." : "Close this agreement? Closure requires all dependencies to be cleared."}</p>
             {intent === "close" && readinessLoading && <p role="status">Checking closure dependencies…</p>}
             {intent === "close" && readiness && <>
               {readiness.canClose ? <p className="font-medium text-emerald-700">Closure dependencies are clear.</p> : <div className="space-y-1"><p className="font-medium text-destructive">Closure is blocked:</p>{readiness.blockers.map(blocker => <p key={blocker.code} className="text-destructive">{blocker.message}</p>)}</div>}

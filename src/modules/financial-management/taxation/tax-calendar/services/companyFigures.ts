@@ -21,6 +21,10 @@ import { fetchErpQuarterlyFigures } from "./erpTaxation.client";
 
 const CANCELLED_SALES = ["Cancelled", "Void", "cancelled", "void"];
 
+function springBaseConfigured(): boolean {
+  return Boolean((process.env.SPRING_API_BASE_URL || "").trim());
+}
+
 /**
  * `chart_of_accounts.account_type` values a return may deduct: 7 cost of goods sold,
  * 8 cost of services, 9 operating expenses, 10 finance costs. Everything else the
@@ -411,7 +415,7 @@ export async function loadFigures(
   const deductibleAccounts = await loadDeductibleAccounts(company);
   let expenseBooked = false;
 
-  if (deductibleAccounts && company.springUrl && options.springToken) {
+  if (deductibleAccounts && springBaseConfigured() && options.springToken) {
     const spring = await loadSpringExpenses(company, options.springToken, taxYear);
     if (spring.lines && spring.lines.length > 0) {
       const allowed = new Set(deductibleAccounts.ids);

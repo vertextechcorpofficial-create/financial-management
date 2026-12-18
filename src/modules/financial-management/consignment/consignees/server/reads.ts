@@ -47,32 +47,52 @@ async function counts(filter: object) {
   return Object.fromEntries(groups.map(group => [group.status, group.count.consignee_id]));
 }
 
-export async function register(params: URLSearchParams, actor: number): Promise<ConsigneePage> {
+export type ConsigneeReadWorkspace = "consignees" | "submissions" | "approvals";
+const REVIEW_STATUSES = ["PENDING", "ACTIVE", "REJECTED"];
+const SEARCH_FIELDS = ["consignee_code", "display_name", "legal_name", "trade_name"];
+
+export async function register(params: URLSearchParams, actor: number, workspace: ConsigneeReadWorkspace = "consignees"): Promise<ConsigneePage> {
   const message = "Use page >= 1 and page size 10, 25, or 50.";
   const { page, pageSize } = pagination(params, message);
   if (![10, 25, 50].includes(pageSize)) throw new ConsigneeFailure(400, message);
-  const status = params.get("status") || "ALL";
-  if (!["ALL", "DRAFT", "PENDING", "ACTIVE", "REJECTED"].includes(status))
-    throw new ConsigneeFailure(400, "Choose a supported consignee status.");
+  const status = workspace === "consignees" ? params.get("status") || "ALL" : params.get("status") ?? "PENDING";
+  const allowed = workspace === "approvals" ? ["ALL", ...REVIEW_STATUSES] : ["ALL", "DRAFT", ...REVIEW_STATUSES];
+  if (!allowed.includes(status)) throw new ConsigneeFailure(400, "Choose a supported consignee status.");
   const search = params.get("search")?.trim() || "";
   if (search.length > 200) throw new ConsigneeFailure(400, "Search must not exceed 200 characters.");
   const term = search.replace(/[\\%_]/g, "\\$&");
-  const filter = term ? { _or: ["consignee_code", "display_name", "legal_name", "trade_name"]
-    .map(key => ({ [key]: { _icontains: term } })) } : {};
-  const scoped = status === "ALL" ? filter : { ...filter, status: { _eq: status } };
+  const searchFilter = term ? { _or: SEARCH_FIELDS.map(key => ({ [key]: { _icontains: term } })) } : {};
+  const scoped = workspace === "approvals"
+    ? { ...searchFilter, status: status === "ALL" ? { _in: REVIEW_STATUSES } : { _eq: status } }
+    : workspace === "submissions"
+      ? {
+          ...searchFilter, created_by_user_id: { _eq: actor },
+          ...(status === "ALL" ? {} : { status: { _eq: status } }),
+        }
+      : status === "ALL" ? searchFilter : { ...searchFilter, status: { _eq: status } };
+  const countsFilter = workspace === "approvals"
+    ? { ...searchFilter, status: { _in: REVIEW_STATUSES } }
+    : workspace === "submissions"
+      ? { ...searchFilter, created_by_user_id: { _eq: actor } }
+      : searchFilter;
   const [{ items, total }, statusCounts] = await Promise.all([
     query(collection, columns, scoped, { page, pageSize, fields: fields(columns), sort: "-updated_at,-consignee_id" }),
-    counts(filter),
+    counts(countsFilter),
   ]);
   return { items: items.map(row => summary(row, actor)), total, statusCounts, page, pageSize };
 }
 
-export async function detail(id: string, actor: number): Promise<ConsigneeDetail> {
+export async function detail(id: string, actor: number, workspace: ConsigneeReadWorkspace = "consignees"): Promise<ConsigneeDetail> {
   const { items: [row] } = await query(collection, details, { consignee_id: { _eq: id } }, { fields: fields(details) });
   if (!row) throw new ConsigneeFailure(404, "Consignee not found.");
+  const approvals = workspace === "approvals";
+  if (approvals && !REVIEW_STATUSES.includes(row.status)) throw new ConsigneeFailure(404, "Consignee review not found.");
   const item = summary(row, actor);
-  const editable = !!item.createdByMe && item.status === "DRAFT";
-  const canWithdraw = !!item.createdByMe && item.status === "PENDING";
+  const actionable = workspace === "consignees" || workspace === "submissions";
+  const editable = actionable && item.status === "DRAFT";
+  const canWithdraw = actionable && item.status === "PENDING";
+  const canReview = approvals && item.status === "PENDING";
+  const canReplace = workspace === "submissions" && item.status === "REJECTED";
   return {
     summary: item, legalName: row.legal_name, tradeName: row.trade_name, tin: row.tin,
     addressLine: row.address_line, city: row.city, province: row.province, postalCode: row.postal_code,
@@ -80,8 +100,7 @@ export async function detail(id: string, actor: number): Promise<ConsigneeDetail
     submittedBy: name(row.submitted_by_user_id), rejectionReason: row.rejection_reason,
     createdAt: row.created_at, updatedAt: row.updated_at, submittedAt: row.submitted_at, reviewedAt: row.reviewed_at,
     version: row.version, replacesConsigneeId: row.replaces_consignee_id,
-    editable, canSubmit: editable, canWithdraw, canReview: false, canReplace: false,
-    reviewRestriction: canWithdraw ? "You created this consignee. You can withdraw it to make changes, or another authorized user must approve or reject it." : null,
+    editable, canSubmit: editable, canWithdraw, canReview, canReplace, reviewRestriction: null,
     defaults: {
       commissionRate: row.default_commission_rate, paymentTermsDays: row.default_payment_terms_days,
       settlementFrequency: row.default_settlement_frequency, salesReportFrequency: row.default_sales_report_frequency,

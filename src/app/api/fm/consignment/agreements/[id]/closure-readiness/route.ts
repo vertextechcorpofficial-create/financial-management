@@ -1,10 +1,10 @@
-import { NextRequest, NextResponse } from "next/server";
-import { readConsignment } from "../../../_spring";
+import { withAgreements } from "@/modules/financial-management/consignment/agreements/server/access";
+import { agreementClosureReadiness } from "@/modules/financial-management/consignment/agreements/server/closure";
+import { validId } from "@/modules/financial-management/consignment/agreements/server/directus";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export async function GET(_request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const { id } = await context.params;
-  if (!/^[1-9]\d*$/.test(id)) return NextResponse.json({ message: "Invalid agreement ID." }, { status: 400 });
-  return readConsignment(`/api/consignment/agreements/${encodeURIComponent(id)}/closure-readiness`);
+
+export function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+  return withAgreements(async () => agreementClosureReadiness(validId((await params).id)));
 }

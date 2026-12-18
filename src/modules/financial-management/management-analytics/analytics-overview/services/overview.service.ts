@@ -48,14 +48,12 @@ interface LiveErpRangeSeries {
 interface ActiveCompanyInfo {
   code: string;
   name: string;
-  springboot: string;
 }
 
 async function loadActiveCompaniesFromDirectory(): Promise<ActiveCompanyInfo[]> {
-  const fallbackBase = (process.env.SPRING_API_BASE_URL || "").trim().replace(/\/+$/, "");
   try {
     const res = await listItems<Record<string, unknown>>("company_list", {
-      fields: ["company_code", "company_name", "springboot"],
+      fields: ["company_code", "company_name"],
       filter: { status: { _eq: "ACTIVE" } },
       sort: ["company_code"],
       limit: 50,
@@ -64,28 +62,27 @@ async function loadActiveCompaniesFromDirectory(): Promise<ActiveCompanyInfo[]> 
       .map((row) => ({
         code: asString(row.company_code).trim(),
         name: asString(row.company_name).trim() || asString(row.company_code).trim(),
-        springboot: asString(row.springboot).trim().replace(/\/+$/, ""),
       }))
       .filter((row) => row.code.length > 0);
     if (list.length > 0) return list;
   } catch {
     // Fallback below if company_list cannot be read
   }
-  return [{ code: "MEN2", name: "MEN2", springboot: fallbackBase }];
+  return [{ code: "MEN2", name: "MEN2" }];
 }
 
 async function fetchLiveErpReadings(
   period: string,
-  springboot: string,
+  baseUrl: string,
   companyCode: string,
 ): Promise<LiveErpReading[] | null> {
-  if (!springboot) return null;
+  if (!baseUrl) return null;
   try {
     const cookieStore = await cookies();
     const token = cookieStore.get(COOKIE_NAME)?.value;
     if (!token) return null;
     const qs = new URLSearchParams({ period, companyCode });
-    const res = await fetch(`${springboot}/api/management-analytics/kpi-readings?${qs.toString()}`, {
+    const res = await fetch(`${baseUrl}/api/management-analytics/kpi-readings?${qs.toString()}`, {
       method: "GET",
       headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(8000),
@@ -105,16 +102,16 @@ async function fetchLiveErpReadings(
 async function fetchLiveErpRange(
   fromPeriod: string,
   toPeriod: string,
-  springboot: string,
+  baseUrl: string,
   companyCode: string,
 ): Promise<LiveErpRangeSeries[] | null> {
-  if (!springboot) return null;
+  if (!baseUrl) return null;
   try {
     const cookieStore = await cookies();
     const token = cookieStore.get(COOKIE_NAME)?.value;
     if (!token) return null;
     const qs = new URLSearchParams({ from: fromPeriod, to: toPeriod, companyCode });
-    const res = await fetch(`${springboot}/api/management-analytics/kpi-readings/range?${qs.toString()}`, {
+    const res = await fetch(`${baseUrl}/api/management-analytics/kpi-readings/range?${qs.toString()}`, {
       method: "GET",
       headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(8000),
@@ -316,8 +313,30 @@ export async function loadOverview(params: { company?: string; asOf?: string }):
       : Promise.resolve(null),
   ]);
 
+  // Targets stay in force until replaced; a month without its own row uses the latest earlier target.
+  const targetRowsByKpi = new Map<number, Array<{ period: string; target: number }>>();
+  for (const row of targetRows.rows) {
+    const kpiId = asNumber(row.kpi_id);
+    const period = asString(row.period);
+    const target = Number(row.target);
+    if (!kpiId || !period || !Number.isFinite(target)) continue;
+    const list = targetRowsByKpi.get(kpiId) ?? [];
+    list.push({ period, target });
+    targetRowsByKpi.set(kpiId, list);
+  }
   const targets = new Map<string, number>();
-  for (const row of targetRows.rows) targets.set(`${asNumber(row.kpi_id)}|${asString(row.period)}`, asNumber(row.target));
+  for (const [kpiId, list] of targetRowsByKpi) {
+    list.sort((left, right) => left.period.localeCompare(right.period));
+    let latest: number | null = null;
+    let cursor = 0;
+    for (const period of periods) {
+      while (cursor < list.length && list[cursor].period <= period) {
+        latest = list[cursor].target;
+        cursor += 1;
+      }
+      if (latest !== null) targets.set(`${kpiId}|${period}`, latest);
+    }
+  }
   const actuals = new Map<string, { value: number; basis: string }>();
   for (const row of actualRows.rows) {
     actuals.set(`${asNumber(row.kpi_id)}|${asString(row.period)}`, {
@@ -359,7 +378,7 @@ export async function loadOverview(params: { company?: string; asOf?: string }):
         actuals.set(cellKey, { value: reading.value, basis: reading.basis || "ACTUAL" });
         if (reading.sample || reading.sourceCode === "SAMPLE") sampleCompanyIds.add(kpi.company_id);
       } else {
-        actuals.delete(cellKey);
+        // Keep a stored reading when the ERP answer has no value yet.
       }
     }
   }

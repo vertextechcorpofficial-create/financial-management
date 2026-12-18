@@ -3,7 +3,7 @@ import { z } from "zod";
 import { ConsigneeFailure } from "./directus";
 
 const values = z.record(z.string(), z.unknown());
-export function creationInput(input: unknown) {
+function validatedDraft(input: unknown) {
   const parsed = values.safeParse(input);
   if (!parsed.success) throw new ConsigneeFailure(400, "Invalid draft.");
   const d = parsed.data;
@@ -63,9 +63,21 @@ export function creationInput(input: unknown) {
     default_listing_fee_settlement: choice("listingFeeSettlement", ["OFFSET", "CASH"]),
   };
   if (Object.keys(errors).length) throw new ConsigneeFailure(400, "Check the highlighted fields.", errors);
+  return { data: d, fields };
+}
+
+export function draftFields(input: unknown) {
+  return validatedDraft(input).fields;
+}
+
+export function creationInput(input: unknown, replacesConsigneeId?: string) {
+  const { data: d, fields } = validatedDraft(input);
   if (typeof d.requestId !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(d.requestId))
     throw new ConsigneeFailure(400, "Check the highlighted fields.", { requestId: "A valid creation request ID is required." });
-  return { requestId: d.requestId, fields };
+  return {
+    requestId: d.requestId,
+    fields: replacesConsigneeId ? { ...fields, replaces_consignee_id: replacesConsigneeId } : fields,
+  };
 }
 
 export function verifyCreationRetry(payload: string | null, fields: ReturnType<typeof creationInput>["fields"]) {
