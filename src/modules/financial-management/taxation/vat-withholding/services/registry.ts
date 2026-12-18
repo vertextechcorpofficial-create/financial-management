@@ -1,7 +1,6 @@
 import "server-only";
 
 import { asString, listItems } from "./directus";
-import { ping } from "./companyClient";
 import type { RegistryCompany } from "../types";
 
 /**
@@ -65,33 +64,12 @@ export async function listRegistryCompanies(): Promise<RegistryCompany[]> {
 }
 
 /**
- * Nine endpoints pinged per request made every page pay the slowest one twice. Reachability
- * wobbles on a timescale of minutes, so the answers are reused for a minute.
+ * Figures are answered by the central ERP for every company; a company's own Directus
+ * is only a fallback, so its ping no longer decides whether the row can be read.
  */
-const HEALTH_TTL_MS = 60_000;
-let healthCache: { at: number; rows: RegistryCompany[] } | null = null;
-
-/** Pings every endpoint in parallel; an unreachable company keeps its row and carries the reason. */
 export async function listRegistryCompaniesWithHealth(options: { fresh?: boolean } = {}): Promise<RegistryCompany[]> {
-  if (!options.fresh && healthCache && Date.now() - healthCache.at < HEALTH_TTL_MS) return healthCache.rows;
-
-  const companies = await listRegistryCompanies();
-  const health = await Promise.all(
-    companies.map(async (company) => ({ companyId: company.companyId, ...(await ping(company.baseUrl, company.token)) })),
-  );
-  const byId = new Map(health.map((entry) => [entry.companyId, entry]));
-
-  const rowsWithHealth = companies.map((company) => {
-    const entry = byId.get(company.companyId);
-    return {
-      ...company,
-      reachable: entry?.ok ?? false,
-      unreachableReason: entry?.ok ? null : (entry?.reason ?? "No answer"),
-    };
-  });
-
-  healthCache = { at: Date.now(), rows: rowsWithHealth };
-  return rowsWithHealth;
+  void options;
+  return listRegistryCompanies();
 }
 
 export async function getRegistryCompany(companyId: number): Promise<RegistryCompany | null> {
