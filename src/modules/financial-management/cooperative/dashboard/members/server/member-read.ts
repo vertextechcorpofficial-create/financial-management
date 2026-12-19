@@ -93,6 +93,7 @@ const documentSchema = z.object({
   size_bytes: z.coerce.number().int().positive(),
   uploaded_at: z.string(),
   removed_at: z.string().nullable(),
+  verification_status: z.string().nullable(),
 });
 const savingsSchema = z.object({
   id: int,
@@ -305,7 +306,7 @@ export async function loadMemberDataset(): Promise<MemberDataset> {
   const versionIds = [...new Set(memberships.flatMap(row => row.policy_version_id === null ? [] : [row.policy_version_id]))];
   const [documentRows, versions] = await Promise.all([
     membershipIds.length
-      ? rows("cooperative_documents", "id,owner_id,document_type_id,file_name,mime_type,size_bytes,uploaded_at,removed_at", documentSchema, {
+      ? rows("cooperative_documents", "id,owner_id,document_type_id,file_name,mime_type,size_bytes,uploaded_at,removed_at,verification_status", documentSchema, {
           filter: { _and: [{ owner_type: { _eq: "MEMBER" } }, { owner_id: { _in: membershipIds } }, { removed_at: { _null: true } }] },
           sort: "-uploaded_at",
         })

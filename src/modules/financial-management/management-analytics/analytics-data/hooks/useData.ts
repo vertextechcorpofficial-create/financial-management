@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchData, postReading, refreshSource, runChecks, type ReadingInput } from "../providers/dataApi";
 import type { DataPayload } from "../types";
 
-export function useData(initialPeriod?: string) {
+export function useData(initialPeriod?: string, companyCode = "ALL") {
   const [data, setData] = useState<DataPayload | null>(null);
   const [isLoading, setLoading] = useState(true);
   const [isSaving, setSaving] = useState(false);
@@ -18,7 +18,7 @@ export function useData(initialPeriod?: string) {
       requestSeq.current = seq;
       setLoading(true);
       try {
-        const payload = await fetchData(next ?? initialPeriod);
+        const payload = await fetchData(next ?? initialPeriod, companyCode);
         if (requestSeq.current !== seq) return payload;
         setData(payload);
         setError(null);
@@ -30,13 +30,12 @@ export function useData(initialPeriod?: string) {
         if (requestSeq.current === seq) setLoading(false);
       }
     },
-    [initialPeriod],
+    [initialPeriod, companyCode],
   );
 
   useEffect(() => {
     void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [load]);
 
   const saveReading = useCallback(
     async (input: ReadingInput) => {
@@ -68,14 +67,14 @@ export function useData(initialPeriod?: string) {
     async (code: string) => {
       setSaving(true);
       try {
-        const result = await refreshSource(code, data?.period || initialPeriod);
+        const result = await refreshSource(code, data?.period || initialPeriod, companyCode);
         await load(data?.period || initialPeriod);
         return result;
       } finally {
         setSaving(false);
       }
     },
-    [data?.period, initialPeriod, load],
+    [data?.period, initialPeriod, load, companyCode],
   );
 
   return {

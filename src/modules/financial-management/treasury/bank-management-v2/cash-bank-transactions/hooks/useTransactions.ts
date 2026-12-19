@@ -9,12 +9,13 @@ import {
   ApiError,
   cancelBankMemo,
   createFundTransfer,
+  createGatewayPayout as createGatewayPayoutRequest,
   createMemoTransaction,
   fetchTransactions,
   postTransactionEntry,
   settleFundTransfer,
 } from "../providers/transactionsApi";
-import type { MemoBody, TransferBody } from "../schemas";
+import type { GatewayPayoutBody, MemoBody, TransferBody } from "../schemas";
 import type { TransactionFilters, TransactionKind, TransactionRow, TransactionsPayload } from "../types";
 
 const TRANSACTIONS_ROWS_KEY = "fm.bank-transactions.rows";
@@ -99,6 +100,12 @@ export function useTransactions() {
 
   const createTransfer = useCallback(
     (body: TransferBody) => runAction(() => createFundTransfer(body), "Transfer posted."),
+    [runAction],
+  );
+
+  const createGatewayPayout = useCallback(
+    (body: GatewayPayoutBody) =>
+      runAction(() => createGatewayPayoutRequest(body), "Gateway payout posted."),
     [runAction],
   );
 
@@ -210,6 +217,7 @@ export function useTransactions() {
     error,
     createMemo,
     createTransfer,
+    createGatewayPayout,
     settle,
     settleMany,
     postEntry,

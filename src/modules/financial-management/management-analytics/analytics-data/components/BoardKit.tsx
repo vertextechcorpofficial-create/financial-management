@@ -57,18 +57,6 @@ export function MicroLabel({ children, className }: { children: ReactNode; class
   );
 }
 
-export function SampleBadge({ label = "Sample data" }: { label?: string }) {
-  return (
-    <span
-      className="inline-flex items-center gap-1 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10.5px] font-semibold tracking-tight text-amber-800 dark:text-amber-300"
-      title="Returned by ERP test server with sample: true — preview layout only, not live production numbers"
-    >
-      <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-      {label}
-    </span>
-  );
-}
-
 export function LiveBadge({ label = "Live ERP" }: { label?: string }) {
   return (
     <span

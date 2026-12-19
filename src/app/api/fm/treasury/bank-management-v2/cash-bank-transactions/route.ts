@@ -7,7 +7,15 @@ import { currentUserId, fail, handleRouteError, ok, readJson, toId } from "./_li
 
 export const dynamic = "force-dynamic";
 
-const KINDS: TransactionFilters["kind"][] = ["ALL", "CREDIT", "DEBIT", "INTEREST", "TRANSFER"];
+const KINDS: TransactionFilters["kind"][] = [
+  "ALL",
+  "CREDIT",
+  "DEBIT",
+  "INTEREST",
+  "TRANSFER",
+  "DIRECT_BANK_COLLECTION",
+  "GATEWAY_PAYOUT",
+];
 
 function parseKind(raw: string | null): TransactionFilters["kind"] {
   const value = (raw ?? "").toUpperCase();

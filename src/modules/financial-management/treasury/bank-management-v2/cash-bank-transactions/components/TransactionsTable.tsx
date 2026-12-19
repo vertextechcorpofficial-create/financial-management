@@ -87,7 +87,8 @@ function RowActions({
   onView: (row: TransactionRow) => void;
 }) {
   const isPendingTransfer = row.kind === "TRANSFER" && row.status === "PENDING";
-  const canCancelMemo = row.kind !== "TRANSFER" && row.status === "POSTED";
+  const isMemo = row.kind === "CREDIT" || row.kind === "DEBIT" || row.kind === "INTEREST";
+  const canCancelMemo = isMemo && row.status === "POSTED";
   const canSettle = isPendingTransfer && row.valueDate <= phtToday();
   const blocked = mappingMissing.length > 0;
   const postBlocked = row.missingEntryKeys.length > 0;

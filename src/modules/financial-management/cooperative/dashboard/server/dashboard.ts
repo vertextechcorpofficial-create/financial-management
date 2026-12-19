@@ -10,7 +10,7 @@ import { channelLabels, transactionLabels, transactionTypes } from "../transacti
 import type { CooperativeWorkspaceKey } from "../../workspaces";
 import { readDirectusItems } from "../../server/directus";
 import { readReportLoans } from "../loans/server/loans";
-import { amountToCents, loadMemberDataset, memberRegisterStatus, signedCentsToAmount } from "../members/server/member-read";
+import { amountToCents, loadMemberDataset, memberPolicyFor, memberRegisterStatus, membershipDocumentStatus, signedCentsToAmount } from "../members/server/member-read";
 import { transactionIndexEnabled } from "../transactions/server/transaction-index";
 import { indexedTransaction, indexedTransactionFields } from "../transactions/server/transaction-journal";
 
@@ -38,12 +38,21 @@ const nonNegative = (value: bigint) => value > 0n ? value : 0n;
 const failure = (message: string) => ({ state: "failed" as const, message });
 const rowsOf = <T extends z.ZodType>(schema: T) => z.object({ data: z.array(schema) });
 
-async function readMembers(): Promise<ReadSource<{ status: "ACTIVE" | "SEPARATED" | "NON_MEMBER" }>> {
+async function readMembers(): Promise<ReadSource<{ status: "ACTIVE" | "INCOMPLETE" | "SEPARATED" | "NON_MEMBER" }>> {
   try {
     const dataset = await loadMemberDataset();
     const rows = dataset.employees.map(employee => {
       const current = dataset.currentByUser.get(employee.userId);
       const status = memberRegisterStatus(current?.status, employee.active);
+      if (status === "MEMBER" && current) {
+        const policy = memberPolicyFor(dataset, current);
+        const documents = membershipDocumentStatus(
+          policy.requiredDocuments,
+          (dataset.documentsByMembership.get(current.id) ?? []).filter(row => row.verification_status === "VERIFIED").map(row => row.document_type_id),
+        );
+        if (documents.missing.length > 0) return { status: "INCOMPLETE" as const };
+        return { status: "ACTIVE" as const };
+      }
       return { status: status === "MEMBER" ? "ACTIVE" as const : status };
     });
     return { state: "available", rows };

@@ -51,6 +51,7 @@ export type AgencySettings = {
 export type Agency = AgencySettings & {
   id: number;
   shortCode: string;
+  requiresNonPayrollConfirmation?: boolean;
   isActive: boolean;
   revision: number;
 };
@@ -75,7 +76,8 @@ export const AGENCY_HISTORY_FIELDS = {
   catchUp: "Add missed deductions to next month",
   sendsBilling: "Sends a monthly billing",
   isActive: "Status",
-} as const satisfies Record<keyof AgencySettings | "isActive", string>;
+  nonPayrollConfirmed: "Staff confirmed this lender does not use Payroll",
+} as const satisfies Record<keyof AgencySettings | "isActive" | "nonPayrollConfirmed", string>;
 
 export const AGENCY_HISTORY_ACTIONS = {
   CREATED: "Agency added",

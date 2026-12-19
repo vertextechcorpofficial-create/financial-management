@@ -2,6 +2,7 @@ import "server-only";
 
 import { asBoolean, asNumber, asNumberOrNull, asString, createItem, deleteItem, getItem, listItems, updateItem } from "./directus";
 import { phtStamp, phtToday } from "../pht";
+import { normalizeCompanyCode } from "../../shared/company";
 import type {
   AgendaItem,
   ActionRow,
@@ -13,42 +14,6 @@ import type {
 } from "../types";
 
 const OPEN_STATUSES = ["OPEN", "MONITORING", "ESCALATED", "RECURRENCE"];
-const ERP_LIVE_KEYS = new Set([
-  "men2.opex",
-  "men2.ncr",
-  "men2.capa",
-  "men2.abs",
-  "men2.tardy",
-  "men2.ot",
-  "men2.fill",
-  "men2.otif",
-  "men2.pick",
-  "men2.freight",
-  "dist.opex",
-  "dist.ncr",
-  "dist.capa",
-  "dist.abs",
-  "dist.tardy",
-  "dist.ot",
-  "dist.fill",
-  "dist.otif",
-  "dist.pick",
-  "dist.freight",
-]);
-
-async function resolveMen2Name(): Promise<string> {
-  try {
-    const res = await listItems<Record<string, unknown>>("company_list", {
-      fields: ["company_name"],
-      filter: { company_code: { _eq: "MEN2" }, status: { _eq: "ACTIVE" } },
-      limit: 1,
-    });
-    const name = res.rows[0] ? asString(res.rows[0].company_name) : "";
-    return name || "MEN2";
-  } catch {
-    return "MEN2";
-  }
-}
 
 function mapCompany(row: Record<string, unknown>): CompanyRow {
   return {
@@ -204,7 +169,7 @@ function mapException(row: Record<string, unknown>, kpi?: KpiRow): ExceptionList
 }
 
 async function loadContext() {
-  const [companyRows, kpiRows, exceptionRows, sourceRows, men2Name] = await Promise.all([
+  const [companyRows, kpiRows, exceptionRows, sourceRows] = await Promise.all([
     listItems<Record<string, unknown>>("ma_company", {
       fields: ["id", "code", "name", "kind", "parent_code", "industry", "currency", "fx_to_php", "revenue_weight", "headcount", "sort", "is_active"],
       sort: ["sort", "code"],
@@ -226,16 +191,18 @@ async function loadContext() {
       fields: ["id", "code", "name", "state", "last_sync_at", "sla_minutes"],
       limit: 50,
     }),
-    resolveMen2Name(),
   ]);
 
   const companies = companyRows.rows
     .map(mapCompany)
-    .filter((row) => row.is_active && (row.code === "men2" || row.code === "dist"))
-    .map((row) => ({ ...row, name: men2Name, industry: "Distribution" }));
-  const distCompany = companies[0] ?? null;
-
+    .filter((row) => row.is_active && row.code.toLowerCase() !== "grp");
+  const companyIds = new Set(companies.map((row) => row.id));
   const kpis = kpiRows.rows
+    .filter(
+      (row) =>
+        (row.is_active === undefined || row.is_active === true || row.is_active === 1 || row.is_active === "1") &&
+        companyIds.has(asNumber(row.company_id)),
+    )
     .map((row) => ({
       id: asNumber(row.id),
       kpi_key: asString(row.kpi_key),
@@ -246,8 +213,7 @@ async function loadContext() {
       company_id: asNumber(row.company_id),
       owner_position: row.owner_position ? asString(row.owner_position) : null,
       source_codes: row.source_codes ? asString(row.source_codes) : null,
-    }))
-    .filter((kpi) => ERP_LIVE_KEYS.has(kpi.kpi_key) && (!distCompany || kpi.company_id === distCompany.id)) as Array<
+    })) as Array<
     Pick<KpiRow, "id" | "kpi_key" | "name" | "unit" | "polarity" | "dp" | "company_id" | "owner_position" | "source_codes">
   >;
 
@@ -259,7 +225,7 @@ async function loadContext() {
       const mapped = mapException(row, byId.get(asNumber(row.kpi_id)));
       const company = companyById.get(asNumber(row.company_id));
       mapped.companyCode = company?.code ?? "";
-      mapped.companyName = company?.name ?? men2Name;
+      mapped.companyName = company?.name ?? company?.code ?? "";
       return mapped;
     });
   return {
@@ -336,7 +302,11 @@ export function planAgenda(
 export async function loadReview(params: { period?: string; company?: string }): Promise<ReviewDetail> {
   const period = params.period && /^\d{4}-\d{2}$/.test(params.period) ? params.period : phtToday().slice(0, 7);
   const { companies, exceptions, sources } = await loadContext();
-  const company = companies.find((row) => row.code === params.company) ?? companies[0] ?? null;
+  const requestedCompany = (params.company ?? "").trim();
+  const isGroupView = !requestedCompany || requestedCompany.toUpperCase() === "ALL";
+  const company = isGroupView
+    ? null
+    : (companies.find((row) => row.code.toUpperCase() === requestedCompany.toUpperCase()) ?? companies[0] ?? null);
   const companyId = company?.id ?? 0;
 
   const reviewRows = await listItems<Record<string, unknown>>("ma_review", {
@@ -525,7 +495,11 @@ export async function createAction(
   actorId: number | null,
 ): Promise<ActionRow> {
   const { companies } = await loadContext();
-  const company = companies.find((row) => row.code === params.companyCode) ?? companies.find((row) => row.kind === "GROUP") ?? null;
+  const requestedCompany = normalizeCompanyCode(params.companyCode);
+  const company =
+    companies.find((row) => row.code.toLowerCase() === requestedCompany) ??
+    companies.find((row) => row.kind === "GROUP") ??
+    null;
   const created = await createItem<Record<string, unknown>>("ma_action", {
     review_id: params.reviewId ?? null,
     exception_id: params.exceptionId ?? null,

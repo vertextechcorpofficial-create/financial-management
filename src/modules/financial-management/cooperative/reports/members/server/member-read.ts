@@ -381,9 +381,9 @@ export function documentsToView(dataset: MemberDataset, membershipId: number, po
 }
 
 export async function readStatementMember(userId: number) {
-  const [member] = await rows("cooperative_memberships", "id,employee_name,department_name,status,membership_fee,fee_channel,journal_id", membershipSchema.pick({
+  const [member] = await rows("cooperative_memberships", "id,employee_name,department_name,status,membership_fee,fee_channel,journal_id,policy_version_id", membershipSchema.pick({
     id: true, employee_name: true, department_name: true, status: true,
-    membership_fee: true, fee_channel: true, journal_id: true,
+    membership_fee: true, fee_channel: true, journal_id: true, policy_version_id: true,
   }), { filter: { user_id: { _eq: userId } }, limit: 1 });
   return member;
 }

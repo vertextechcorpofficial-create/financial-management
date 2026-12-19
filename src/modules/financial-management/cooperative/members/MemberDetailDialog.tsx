@@ -15,7 +15,8 @@ import { MemberPolicyDialog } from "./MemberPolicyDialog";
 import { MemberStatement } from "./MemberStatement";
 import { MetricCard, PersonAvatar } from "./components";
 import { memberFetch } from "../shared/client";
-import { date, dateTime, feeChannelLabel, isSavingsOutflow, MEMBER_STATUS_CHIP, MEMBER_STATUS_LABEL, peso, savingsKindLabel } from "../shared/format";
+import { MEMBER_STATUS_CHIP, MEMBER_STATUS_LABEL } from "./types";
+import { date, dateTime, feeChannelLabel, isSavingsOutflow, peso, savingsKindLabel } from "../shared/format";
 import type { MemberDetail, SavingsEntry } from "./types";
 
 const tabTriggerClass = "shrink-0 gap-1.5 whitespace-nowrap data-[state=active]:bg-background";
@@ -168,7 +169,7 @@ export function MemberDetailDialog({ userId, onClose, onDocumentsChanged }: {
                   ["Maintaining balance", maintainingBalance],
                   ["Pending withdrawals", pendingWithdrawals],
                   ["Available to withdraw", availableSavings],
-                    ...(item.documents ? [["Required documents", item.documents.onFile + " of " + item.documents.required + " on file"] satisfies [string, string]] : []),
+                    ...(item.documents ? [["Required documents", item.documents.verified + " of " + item.documents.required + " verified"] satisfies [string, string]] : []),
                   ["Loan balance", current ? amountLabel(item.loanBalance) : "—"],
                   ["Past due", current ? amountLabel(item.pastDue) : "—"],
                   ["Penalties due", current ? amountLabel(loanAccount?.penalties ?? null) : "—"],
@@ -275,6 +276,7 @@ export function MemberDetailDialog({ userId, onClose, onDocumentsChanged }: {
               <CooperativeDocuments
                 endpoint={"/api/fm/cooperative/members/" + item.userId + "/documents"}
                 initial={documentSeed}
+                reviews={detail.documents}
                 required={detail.requiredDocuments}
                 storageReady={detail.documentStorageReady}
                 canEdit={current.status === "ACTIVE"}

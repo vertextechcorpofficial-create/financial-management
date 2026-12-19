@@ -1,0 +1,56 @@
+import "server-only";
+import { cookies } from "next/headers";
+import { z } from "zod";
+import { COOKIE_NAME, decodeJwtPayload } from "@/lib/auth-utils";
+import { PolicyFailure, query } from "./directus";
+
+const flag = z.union([z.boolean(), z.literal(1), z.literal(0), z.null()]);
+const id = z.number().int().positive();
+
+export async function authorizePolicies() {
+  const token = (await cookies()).get(COOKIE_NAME)?.value;
+  const denied = new PolicyFailure(403, "Policies access required.");
+  const expired = new PolicyFailure(401, "Sign in again.");
+  if (!token) throw expired;
+  const base = process.env.SPRING_API_BASE_URL?.replace(/\/+$/, "");
+  if (!base) throw new Error("Session service unavailable");
+  const session = await fetch(base + "/auth/me", {
+    headers: { Authorization: "Bearer " + token }, cache: "no-store", signal: AbortSignal.timeout(10000),
+  });
+  if ([401, 403, 404].includes(session.status)) throw expired;
+  if (!session.ok) throw new Error("Session service unavailable");
+  const actor = id.parse((await session.json()).id);
+  const { items: [user] } = await query("user", {
+    user_id: id, role: z.string().nullable(), isAdmin: flag, is_deleted: flag, is_blocked: flag, separation_date: z.string().nullable(),
+  }, { user_id: { _eq: actor } });
+  if (!user || user.user_id !== actor || user.is_blocked || user.is_deleted || user.separation_date) throw expired;
+  const admin = user.role === "ADMIN" || !!user.isAdmin;
+  if (!admin && !decodeJwtPayload(token)?.subsystems?.includes("fm")) throw denied;
+  const { items } = await query("modules", {
+    id, slug: z.string(), parent_module_id: id.nullable(), base_path: z.string().nullable(),
+  }, {
+    subsystem_id: { slug: { _eq: "fm" }, status: { _eq: "active" } },
+    status: { _eq: "active" }, slug: { _in: ["consignment", "consignment-policies"] },
+  }, { pageSize: 3 });
+  const parent = items.find(m => m.slug === "consignment" && m.parent_module_id === null);
+  const child = items.find(m => m.slug === "consignment-policies" && m.base_path === "/fm/consignment/policies");
+  if (items.length !== 2 || !parent || !child || child.parent_module_id !== parent.id) throw denied;
+  if (!admin) {
+    const grants = await query("user_access_modules", { module_id: id }, {
+      user_id: { _eq: actor }, module_id: { _eq: child.id },
+    });
+    if (!grants.items.length) throw denied;
+  }
+  return actor;
+}
+
+export async function withPolicies(run: (actor: number) => Promise<unknown>) {
+  const headers = { "Cache-Control": "no-store" };
+  try {
+    const result = await run(await authorizePolicies());
+    return result instanceof Response ? result : Response.json(result, { headers });
+  } catch (error) {
+    const failure = error instanceof PolicyFailure ? error : new PolicyFailure(503, "Policy data is temporarily unavailable.");
+    return Response.json({ message: failure.message, fieldErrors: failure.fieldErrors }, { status: failure.status, headers });
+  }
+}

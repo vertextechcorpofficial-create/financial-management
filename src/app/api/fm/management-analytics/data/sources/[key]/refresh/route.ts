@@ -13,8 +13,14 @@ export async function POST(request: Request, context: { params: Promise<{ key: s
     const actorId = await currentUserId();
     const store = await cookies();
     const bearerToken = store.get(COOKIE_NAME)?.value ?? null;
-    const body = (await request.json().catch(() => ({}))) as { period?: string };
-    return ok(await refreshSource(decodeURIComponent(key), actorId, { period: body.period, bearerToken }));
+    const body = (await request.json().catch(() => ({}))) as { period?: string; companyCode?: string };
+    return ok(
+      await refreshSource(decodeURIComponent(key), actorId, {
+        period: body.period,
+        companyCode: body.companyCode,
+        bearerToken,
+      }),
+    );
   } catch (error) {
     return handleRouteError(error, "data/sources/[key]/refresh", "The source could not be re-read.");
   }
