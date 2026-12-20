@@ -40,6 +40,7 @@ const byQuery = (path: string, key = "id", extra = "") => (value: string) => ({
 });
 
 const ROUTES: RouteCase[] = [
+  { name: "GET /api/assets", load: async () => (await import("@/app/api/assets/route")).GET as Handler, request: byQuery("/api/assets") },
   {
     name: "GET /api/fm/asset-management/registration/asset-image-view",
     load: async () => (await import("@/app/api/fm/asset-management/registration/asset-image-view/route")).GET as Handler,
