@@ -526,9 +526,15 @@ export async function ledgerCloseChecks(config: DirectusConfig, actor: Authentic
   const deferred = registered.filter(row => row.coaCode === mappings.AR_DEFERRED_REVENUE?.code && row.account);
   const deferredBalance = ledger && deferred.length === 1 ? ledger.journal.filter(entry => entry.date <= cutoff)
     .reduce((sum, entry) => sum + entry.lines.filter(line => line.acct === deferred[0].account).reduce((total, line) => total + Math.round((line.cr - line.dr) * 100), 0), 0) : null;
+  const activeSubscriptions = await fetchDirectusRows<{ status?: string | null }>(config, "items/ar_subscriptions?fields=status&limit=-1")
+    .then(rows => rows.filter(row => ["ACTIVE", "PAST DUE"].includes(String(row.status || "").toUpperCase())).length)
+    .catch(() => null);
+  const revenueCheck = activeSubscriptions === 0
+    ? { key: "revenue", label: "Revenue recognition", status: "passed" as const, detail: "No active or Past Due subscriptions require deferred-revenue recognition." }
+    : { key: "revenue", label: "Revenue recognition", status: "unknown" as const, detail: deferredBalance === null ? "Deferred revenue account cannot be reconciled to a verified CGL mapping. Recognition schedules are not available." : `Deferred revenue balance: ${deferredBalance} centavos. No authoritative subscription recognition schedule is exposed; automated recognition is unsupported.` };
   return [
     { key: "ledger", label: "Balanced ledger", status: !ledger ? "unknown" as const : unbalanced ? "blocked" as const : "passed" as const, detail: !ledger ? "Authoritative ledger unavailable." : `${unbalanced} unbalanced journal entry/entries through the cutoff.` },
-    { key: "revenue", label: "Revenue recognition", status: "unknown" as const, detail: deferredBalance === null ? "Deferred revenue account cannot be reconciled to a verified CGL mapping. Recognition schedules are not available." : `Deferred revenue balance: ${deferredBalance} centavos. No authoritative subscription recognition schedule is exposed; automated recognition is unsupported.` },
+    revenueCheck,
   ];
 }
 
