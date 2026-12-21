@@ -9,6 +9,7 @@ import {
   assessPeriodClose,
   postPeriodClose,
   reopenPeriodClose,
+  initializeArLedgerMappings,
   buildArCloseEntry,
 } from "@/modules/financial-management/collection-and-receivables/period-close-ecl/server/period-close-ecl";
 
@@ -32,11 +33,17 @@ export async function POST(request: NextRequest) {
     const { config, actor } = await authenticateWorkflowActor(modulePath);
     const body = await request.json().catch(() => null) as { action?: unknown; reason?: unknown; commandId?: unknown; period?: unknown; assessmentToken?: unknown } | null;
     const action = typeof body?.action === "string" ? body.action : "";
-    if (!["capability", "assess", "post", "reopen"].includes(action)) {
-      return NextResponse.json({ ok: false, error: "Choose capability, assess, post or reopen." }, { status: 422 });
+    if (!["capability", "initialize-mappings", "assess", "post", "reopen"].includes(action)) {
+      return NextResponse.json({ ok: false, error: "Choose capability, initialize mappings, assess, post or reopen." }, { status: 422 });
     }
     const data = await readPeriodCloseEcl(config, actor, body?.period);
     if (action === "capability") return NextResponse.json({ ok: true, data }, { headers: { "Cache-Control": "no-store" } });
+    if (action === "initialize-mappings") {
+      const commandId = typeof body?.commandId === "string" ? body.commandId : undefined;
+      if (!commandId) return NextResponse.json({ ok: false, error: "A command ID is required to initialize AR mappings." }, { status: 422 });
+      await initializeArLedgerMappings(config, actor, commandId);
+      return NextResponse.json({ ok: true, data: await readPeriodCloseEcl(config, actor, data.period) }, { headers: { "Cache-Control": "no-store" } });
+    }
     if (action === "assess") {
       const assessment = await assessPeriodClose(config, actor, data.aging, data.asOfDate);
       const mappings = assessment.capabilities.mappings;

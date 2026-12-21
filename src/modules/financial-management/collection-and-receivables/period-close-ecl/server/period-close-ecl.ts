@@ -12,16 +12,9 @@ import { calculateEcl, parseEclRate } from "../domain/calculation";
 import { selectedPeriod } from "../domain/period";
 import { assertBalancedIntegerCentavoLines as assertProjectionBalance, validateReplay as validateProjectionReplay } from "../domain/projection";
 import { createPosting, getPosting } from "../../../investment-donations/server/directus-postings.mjs";
+import { AR_INTERNAL_CODES, AR_MAPPING_KEYS, validateArNamespaceMappings, type ArInternalMapping } from "./ar-mappings";
 
-const REQUIRED_MAPPINGS = [
-  "AR_RECEIVABLE",
-  "AR_PENALTY_INCOME",
-  "AR_DEFERRED_REVENUE",
-  "AR_ECL_EXPENSE",
-  "AR_ECL_ALLOWANCE",
-  "AR_WRITEOFF_EXPENSE",
-  "AR_WRITEOFF_RECEIVABLE",
-] as const;
+const REQUIRED_MAPPINGS = AR_MAPPING_KEYS;
 
 const MAPPING_COLLECTIONS = [
   "ar_account_mappings",
@@ -127,6 +120,8 @@ export type PeriodCloseCapability = {
   cglPostings: { readable: boolean; hasSnapshot: boolean; status: number | null };
   latestClose: { id: string; status: string; period: string; closedThrough: string | null } | null;
   adapter: "mysql" | "remote" | null;
+  arMappingNamespace: "initialized" | "missing" | "partial";
+  canInitializeArMappings: boolean;
 };
 
 type RawMapping = Record<string, unknown>;
@@ -158,6 +153,16 @@ function mappingValue(row: RawMapping): MappingValue {
     mappingStatus: asText(row.status ?? row.mapping_status),
     accountStatus: asText(row.account_status ?? row.coa_status),
   };
+}
+
+function internalArMappings(ledger: LedgerSnapshot | null) {
+  const rows = ledger && Array.isArray(ledger.registers.accountMappings)
+    ? ledger.registers.accountMappings as Array<Record<string, unknown>>
+    : [];
+  return rows.filter(row => {
+    const key = String(row.id) as typeof AR_MAPPING_KEYS[number];
+    return AR_MAPPING_KEYS.includes(key) && row.account === AR_INTERNAL_CODES[key];
+  });
 }
 
 function configuredEnvMappings(): Record<string, MappingValue> {
@@ -572,18 +577,19 @@ export async function periodCloseCapability(config: DirectusConfig, actor: Authe
   const roleCanPost = actor.isAdmin || actor.role === "FM";
   const closeBlockers = ledger ? periodBlockers(ledger, period) : ["The authoritative cgl_postings ledger snapshot is unavailable."];
   const latestClose = ledger ? latestArClose(ledger) : null;
+  const arInternal = internalArMappings(ledger);
+  const arMappingNamespace = arInternal.length === REQUIRED_MAPPINGS.length ? "initialized" : arInternal.length ? "partial" : "missing";
   const assessmentBlockers: string[] = [];
   if (!rates.length) assessmentBlockers.push("No valid rows are configured in ar_ecl_rate_configs.");
   if (penaltyRateBps === null) assessmentBlockers.push("No monthly penalty rate is configured in an approved AR penalty configuration table.");
   if (!roleCanAssess) assessmentBlockers.push("AR or FM period-close permission is required to assess this period.");
   const postingBlockers: string[] = [];
   if (ledger) {
-    postingBlockers.push("The shared cgl_postings projection has an Investment-only internal chart. Publishing AR accounts requires a compatible AR ledger namespace; AR chart codes (including 2200 and 4100) must not reuse Investment account semantics.");
     const internal = Array.isArray(ledger.registers.accountMappings) ? ledger.registers.accountMappings as Array<Record<string, unknown>> : [];
     for (const key of REQUIRED_MAPPINGS) {
       const code = mappings[key]?.code;
-      const matches = internal.filter(row => row.coaCode === code && row.account);
-      if (code && matches.length !== 1) postingBlockers.push(`AR chart account ${code} (${key}) has no unique verified CGL internal account mapping; raw chart codes cannot be posted into the Investment ledger.`);
+      const matches = internal.filter(row => row.id === key && row.account === AR_INTERNAL_CODES[key] && row.coaCode === code);
+      if (code && matches.length !== 1) postingBlockers.push(`AR internal mapping ${key} is missing or does not match its approved chart code.`);
       if (matches.length === 1) mappings[key] = { ...mappings[key], code: String(matches[0].account) };
     }
   }
@@ -612,7 +618,64 @@ export async function periodCloseCapability(config: DirectusConfig, actor: Authe
     cglPostings,
     latestClose,
     adapter: cglPostings.readable && cglPostings.hasSnapshot ? "remote" : null,
+    arMappingNamespace,
+    canInitializeArMappings: (actor.isAdmin || actor.role === "FM") && arMappingNamespace === "missing" && Boolean(mappingTable),
   };
+}
+
+export async function initializeArLedgerMappings(config: DirectusConfig, actor: AuthenticatedActor & WorkflowActorView, commandId: string) {
+  if (!actor.isAdmin && actor.role !== "FM") throw new CustomerMasterlistHttpError("Admin or FM authorization is required to initialize AR ledger mappings.", 403);
+  const input = { entity: "accountMappings", operation: "upsert", namespace: "AR" };
+  const existingPosting = await postingForCommand(commandId);
+  if (existingPosting) return validateProjectionReplay(existingPosting as Record<string, unknown>, actor.userId, "ar-account-mappings", input);
+  const ledger = await readRemoteLedger(config);
+  const existing = Array.isArray(ledger.registers.accountMappings) ? ledger.registers.accountMappings as Array<Record<string, unknown>> : [];
+  if (existing.some(row => AR_MAPPING_KEYS.includes(String(row.id) as typeof AR_MAPPING_KEYS[number]))) {
+    throw new CustomerMasterlistHttpError("AR ledger mappings already exist. Refresh the capability before retrying.", 409);
+  }
+  const source = await readMappings(config);
+  const sourceByKey = new Map(source.rows.map(row => [keyOf(row), row]));
+  const rows = REQUIRED_MAPPINGS.map(key => {
+    const sourceRow = sourceByKey.get(key);
+    const code = asText(sourceRow?.gl_code ?? sourceRow?.account_code ?? sourceRow?.code ?? sourceRow?.account);
+    if (!code) throw new CustomerMasterlistHttpError(`Approved AR chart mapping ${key} is unavailable.`, 409);
+    const mappingStatus = asText(sourceRow?.status ?? sourceRow?.mapping_status)?.toUpperCase();
+    const accountStatus = asText(sourceRow?.account_status ?? sourceRow?.coa_status)?.toUpperCase();
+    if ((mappingStatus && !["ACTIVE", "APPROVED"].includes(mappingStatus)) || (accountStatus && accountStatus !== "APPROVED")) {
+      throw new CustomerMasterlistHttpError(`AR chart mapping ${key} is not active and approved.`, 409);
+    }
+    return { id: key, account: AR_INTERNAL_CODES[key], coaCode: code, description: `AR internal namespace for ${key}` };
+  }) as ArInternalMapping[];
+  validateArNamespaceMappings(rows, existing);
+  const revision = Number((ledger.registers.masterRevisions as Record<string, unknown> | undefined)?.accountMappings ?? 0);
+  const event = {
+    id: commandId,
+    actor: actor.userId,
+    action: "ar_account_mappings",
+    entity: "accountMappings",
+    revision: revision + 1,
+    commandId,
+    entity_id: "accountMappings",
+    after_state: rows,
+    before_state: existing,
+    occurred_at: new Date().toISOString(),
+  };
+  const snapshot = {
+    ...ledger,
+    posting: { ...(ledger.posting || {}), commandId, stateRevision: Number(ledger.posting?.stateRevision ?? Math.max(0, ...ledger.journal.map(entry => entry.no))) + 1 },
+    registers: {
+      ...ledger.registers,
+      accountMappings: [...existing, ...rows],
+      masterRevisions: { ...(ledger.registers.masterRevisions || {}), accountMappings: revision + 1 },
+    },
+    masterEvents: [...(Array.isArray(ledger.masterEvents) ? ledger.masterEvents : []), event],
+  };
+  try {
+    const saved = await createPosting({ commandId, stateRevision: Number(snapshot.posting.stateRevision), actor: actor.userId, operation: "ar-account-mappings", postingDate: actor.businessDate, input: { ...input, revision, value: rows }, snapshot });
+    return { ok: true as const, id: String(saved.id ?? commandId), revision: Number(saved.state_revision ?? snapshot.posting.stateRevision), replayed: Boolean(saved.replayed) };
+  } catch (error) {
+    throw new CustomerMasterlistHttpError(`AR ledger mappings were not committed to cgl_postings: ${error instanceof Error ? error.message : String(error)}`, 503);
+  }
 }
 
 export async function assessPeriodClose(config: DirectusConfig, actor: AuthenticatedActor & WorkflowActorView, rows: AgingRecord[], businessDate: string) {

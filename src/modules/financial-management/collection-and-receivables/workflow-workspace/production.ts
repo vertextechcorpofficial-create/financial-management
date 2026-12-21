@@ -89,6 +89,8 @@ export interface PeriodCloseEclData {
     mappingTable: string | null;
     missingMappings: string[];
     latestClose: { id: string; status: string; period: string; closedThrough: string | null } | null;
+    arMappingNamespace: "initialized" | "missing" | "partial";
+    canInitializeArMappings: boolean;
   };
 }
 
