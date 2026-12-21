@@ -4,6 +4,15 @@ import {
   assertEmployeeAssignable,
   getEmployeeClearanceStates,
 } from "@/app/api/fm/asset-management/_lib/clearanceStatus";
+import {
+  ACQUISITION_SOURCES,
+  getDisbursementVoucherState,
+  linkAssetToVoucherLine,
+  releaseVoucherLinksOnVoid,
+  resolveCurrentActor,
+  writeStructuredAuditLog,
+  type AcquisitionSourceCode,
+} from "@/app/api/fm/asset-management/_lib/disbursementLinks";
 import { recalculateAssetLedger } from "./assetCalculationEngine";
 import {
   AssetTableData,
@@ -402,6 +411,7 @@ export async function fetchAssets(): Promise<AssetTableData[]> {
     condsRes,
     disposalsRes,
     postingsRes,
+    disbursementState,
   ] = await Promise.all([
     fetch(`${API_BASE_URL}/items/assets_and_equipment?limit=-1&sort=-id`, {
       headers: AUTH_HEADERS,
@@ -422,6 +432,7 @@ export async function fetchAssets(): Promise<AssetTableData[]> {
       `${API_BASE_URL}/items/asset_depreciation_postings?fields=asset_id,period,carrying_amount_after,is_posted&sort=-period,-id&limit=-1`,
       { headers: AUTH_HEADERS, cache: "no-store" }
     ),
+    getDisbursementVoucherState().catch(() => null),
   ]);
 
   if (!assetsRes.ok) {
@@ -525,6 +536,8 @@ export async function fetchAssets(): Promise<AssetTableData[]> {
         ? latestCarrying
         : Number(row.projected_value ?? cost);
 
+    const acqInfo = disbursementState?.assetAcquisitionMap.get(id);
+
     return {
       id,
       asset_tag: (row.asset_tag as string) || `AST-${String(id).padStart(4, "0")}`,
@@ -572,6 +585,15 @@ export async function fetchAssets(): Promise<AssetTableData[]> {
       item_id: Number(row.item_id || id),
       encoder: row.encoder ? Number(row.encoder) : null,
       is_active_warning: Number(row.is_active_warning || 0),
+      acquisition_source: acqInfo?.acquisition_source,
+      acquisition_source_label: acqInfo?.acquisition_source_label,
+      suppress_register_gl: acqInfo?.suppress_register_gl,
+      primary_voucher_doc_no: acqInfo?.primary_doc_no ?? null,
+      awaiting_voucher: acqInfo?.awaiting_voucher ?? false,
+      voucher_reversed_flag: acqInfo?.voucher_reversed_flag ?? false,
+      over_linked_flag: acqInfo?.over_linked_flag ?? false,
+      wrong_class_flag: acqInfo?.wrong_class_flag ?? false,
+      voucher_links: acqInfo?.links ?? [],
     };
   });
 }
@@ -803,6 +825,31 @@ export async function createAsset(body: Record<string, unknown>): Promise<AssetT
     matchedClass?.depreciation_method_id ||
     1;
 
+  const rawAcqSource = String(body.acquisition_source || "").trim() as AcquisitionSourceCode;
+  if (!rawAcqSource || !(rawAcqSource in ACQUISITION_SOURCES)) {
+    throw new Error(
+      "Acquisition source is required (Disbursement (linked), Disbursement (pending link), Opening balance, Donation / government grant, Transfer from another branch or company, Exchange or trade-in (IAS 16.24), or Self-constructed asset)."
+    );
+  }
+
+  const voucherLineId = body.voucher_line_id ? Number(body.voucher_line_id) : null;
+  const linkedAmount =
+    body.voucher_linked_amount !== undefined && body.voucher_linked_amount !== null
+      ? Number(body.voucher_linked_amount)
+      : cost;
+  if (rawAcqSource === "disbursement_linked" && !voucherLineId) {
+    throw new Error("A posted Disbursement voucher line must be selected when Acquisition Source is 'Disbursement (linked)'.");
+  }
+
+  const sharedCostVoucherLineId = body.shared_cost_voucher_line_id
+    ? Number(body.shared_cost_voucher_line_id)
+    : null;
+  const sharedCostAmount = body.shared_cost_amount ? Number(body.shared_cost_amount) : 0;
+  const sharedCostBasis =
+    body.shared_cost_basis === "equal" || body.shared_cost_basis === "by_cost"
+      ? body.shared_cost_basis
+      : "direct";
+
   const deptId = body.department ? Number(body.department) : null;
   const empId = body.employee ? Number(body.employee) : null;
 
@@ -861,6 +908,64 @@ export async function createAsset(body: Record<string, unknown>): Promise<AssetT
   }
 
   const newAssetId = Number(createJson.data.id);
+  const actor = await resolveCurrentActor();
+
+  // Record mandatory Acquisition Source in immutable audit log
+  await writeStructuredAuditLog({
+    actionId: 1,
+    assetId: newAssetId,
+    actor,
+    detailsObject: {
+      kind: "ASSET_ACQUISITION_SOURCE",
+      asset_id: newAssetId,
+      acquisition_source: rawAcqSource,
+      acquisition_source_label: ACQUISITION_SOURCES[rawAcqSource].label,
+    },
+  }).catch((err) => console.warn("Acquisition source log skipped:", err));
+
+  // Link primary posted Disbursement voucher line if Disbursement (linked)
+  let linkedDocNo: string | null = null;
+  if (rawAcqSource === "disbursement_linked" && voucherLineId) {
+    const linked = await linkAssetToVoucherLine({
+      assetId: newAssetId,
+      assetClassName: classification,
+      voucherLineId,
+      linkedAmount,
+      linkType: "primary",
+      allocationBasis: "direct",
+      reason: `Primary acquisition link for ${assetTag}`,
+      adminOverride: Boolean(body.admin_override),
+      actor,
+    });
+    linkedDocNo = linked.docNo;
+  }
+
+  // Optional IAS 16.16-17 shared-cost voucher link (e.g., freight / installation)
+  if (sharedCostVoucherLineId && sharedCostAmount > 0) {
+    await linkAssetToVoucherLine({
+      assetId: newAssetId,
+      assetClassName: classification,
+      voucherLineId: sharedCostVoucherLineId,
+      linkedAmount: sharedCostAmount,
+      linkType: "shared_cost",
+      allocationBasis: sharedCostBasis,
+      reason: `IAS 16.16-17 shared cost allocation (${sharedCostBasis}) for ${assetTag}`,
+      adminOverride: Boolean(body.admin_override),
+      actor,
+    });
+
+    await fetch(`${API_BASE_URL}/items/asset_cost_lines`, {
+      method: "POST",
+      headers: AUTH_HEADERS,
+      body: JSON.stringify({
+        asset_id: newAssetId,
+        cost_component_id: 2,
+        amount: sharedCostAmount,
+        remarks: `Shared cost allocated (${sharedCostBasis}) — IAS 16.16–17`,
+        created_by: Number(body.encoder || encoderId),
+      }),
+    }).catch(() => null);
+  }
 
   // Create initial custody transfer record (is_initial = 1) per DOCX
   if (deptId) {
@@ -908,7 +1013,9 @@ export async function createAsset(body: Record<string, unknown>): Promise<AssetT
     action_id: 1,
     asset_id: newAssetId,
     user_id: Number(body.encoder || encoderId),
-    details: `Registered asset ${assetTag} (${itemName}) at ₱${cost.toLocaleString()}`,
+    details: `Registered asset ${assetTag} (${itemName}) at ₱${cost.toLocaleString()} · Source: ${
+      ACQUISITION_SOURCES[rawAcqSource].label
+    }${linkedDocNo ? ` (${linkedDocNo})` : ""}`,
   });
 
   const [depts, users] = await Promise.all([fetchDepartments(), fetchUsers()]);
@@ -1197,6 +1304,12 @@ export async function deactivateAsset(id: number, reason?: string): Promise<bool
     const errJson = await patchRes.json().catch(() => ({}));
     throw new Error(extractDirectusError(errJson, "Failed to deactivate asset in database."));
   }
+
+  // Release linked voucher amounts ONLY on Void (registration error) — never on archive, dispose, write-off, or held-for-sale
+  await releaseVoucherLinksOnVoid({
+    assetId: id,
+    reason: reason || "Voided due to registration error",
+  }).catch((err) => console.warn("Voucher link release on void skipped:", err));
 
   // Append audit log (15 = DEACTIVATED)
   await appendAuditLog({

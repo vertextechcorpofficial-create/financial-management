@@ -190,6 +190,48 @@ export const assetTableDataSchema = z.object({
   department: z.number().nullable(),
   employee: z.number().nullable(),
   encoder: z.number().nullable(),
+
+  // Acquisition source & Disbursement voucher traceability
+  acquisition_source: z
+    .enum([
+      "disbursement_linked",
+      "disbursement_pending",
+      "opening_balance",
+      "donation_grant",
+      "branch_transfer",
+      "exchange_trade_in",
+      "self_constructed",
+    ])
+    .optional(),
+  acquisition_source_label: z.string().optional(),
+  suppress_register_gl: z.boolean().optional(),
+  primary_voucher_doc_no: z.string().nullable().optional(),
+  awaiting_voucher: z.boolean().optional(),
+  voucher_reversed_flag: z.boolean().optional(),
+  over_linked_flag: z.boolean().optional(),
+  wrong_class_flag: z.boolean().optional(),
+  voucher_links: z
+    .array(
+      z.object({
+        link_id: z.string(),
+        voucher_id: z.number(),
+        voucher_line_id: z.number(),
+        doc_no: z.string(),
+        line_no: z.number(),
+        description: z.string(),
+        coa_title: z.string(),
+        ppe_class: z.string(),
+        linked_amount: z.number(),
+        link_type: z.enum(["primary", "shared_cost", "upgrade"]),
+        allocation_basis: z.enum(["equal", "by_cost", "direct"]).optional(),
+        linked_at: z.string(),
+        linked_by: z.string(),
+        is_voucher_reversed: z.boolean(),
+        is_over_linked: z.boolean(),
+        is_wrong_class: z.boolean(),
+      })
+    )
+    .optional(),
 });
 
 // --- 5. Exported Types ---

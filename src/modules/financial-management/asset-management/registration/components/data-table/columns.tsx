@@ -106,9 +106,31 @@ export const columns: ColumnDef<AssetTableData>[] = [
             <span className="font-semibold text-sm truncate text-foreground">
               {asset.item_name}
             </span>
-            <span className="text-[11px] font-mono text-muted-foreground">
-              {asset.asset_tag || "No tag"}
-            </span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-[11px] font-mono text-muted-foreground">
+                {asset.asset_tag || "No tag"}
+              </span>
+              {asset.primary_voucher_doc_no && (
+                <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-mono font-semibold bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800">
+                  {asset.primary_voucher_doc_no}
+                </span>
+              )}
+              {asset.awaiting_voucher && (
+                <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                  Awaiting voucher
+                </span>
+              )}
+              {asset.voucher_reversed_flag && (
+                <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-semibold bg-red-50 text-red-700 border border-red-200">
+                  Voucher reversed: relink or void
+                </span>
+              )}
+              {asset.over_linked_flag && (
+                <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-semibold bg-red-50 text-red-700 border border-red-200">
+                  Over-linked
+                </span>
+              )}
+            </div>
           </div>
         </div>
       );

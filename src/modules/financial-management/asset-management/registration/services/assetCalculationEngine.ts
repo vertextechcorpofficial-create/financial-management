@@ -6,6 +6,10 @@ import {
   computeCappedImpairmentLoss,
   computeMonthlyCharge,
 } from "@/app/api/fm/asset-management/_lib/depreciationEngine";
+import {
+  ACQUISITION_SOURCES,
+  getDisbursementVoucherState,
+} from "@/app/api/fm/asset-management/_lib/disbursementLinks";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
 const AUTH_HEADERS = {
@@ -124,7 +128,7 @@ export async function recalculateAssetLedger(
   if (!API_BASE_URL || !assetId) return null;
   const persist = options?.persist ?? false;
 
-  const [assetRes, eventsRes, postingsRes, costLinesRes, settingsRes] = await Promise.all([
+  const [assetRes, eventsRes, postingsRes, costLinesRes, settingsRes, closesRes] = await Promise.all([
     fetch(`${API_BASE_URL}/items/assets_and_equipment/${assetId}`, {
       headers: AUTH_HEADERS,
       cache: "no-store",
@@ -145,7 +149,22 @@ export async function recalculateAssetLedger(
       headers: AUTH_HEADERS,
       cache: "no-store",
     }),
+    fetch(`${API_BASE_URL}/items/asset_period_closes?sort=-id&limit=1`, {
+      headers: AUTH_HEADERS,
+      cache: "no-store",
+    }).catch(() => null),
   ]);
+
+  let activeClosedThrough: string | null = null;
+  if (closesRes && closesRes.ok) {
+    const closesJson = (await closesRes.json().catch(() => ({}))) as {
+      data?: Array<{ closed_through?: string | null; reopened_at?: string | null }>;
+    };
+    const latestClose = closesJson.data?.[0];
+    if (latestClose && !latestClose.reopened_at && latestClose.closed_through) {
+      activeClosedThrough = latestClose.closed_through.slice(0, 7);
+    }
+  }
 
   if (!assetRes.ok) return null;
   const assetJson = (await assetRes.json()) as { data?: DirectusAssetRaw };
@@ -245,14 +264,18 @@ export async function recalculateAssetLedger(
 
   const assetTag = asset.asset_tag || `AST-${String(assetId).padStart(4, "0")}`;
 
-  // 1. Initial recognition journal entry (IAS 16.15)
-  if (costInitial > 0) {
+  // 1. Initial recognition journal entry (strict separation of duties: NEVER Cash / Accounts Payable in Asset Register)
+  const disbursementState = await getDisbursementVoucherState().catch(() => null);
+  const acqInfo = disbursementState?.assetAcquisitionMap.get(assetId);
+  const acqMeta = acqInfo ? ACQUISITION_SOURCES[acqInfo.acquisition_source] : ACQUISITION_SOURCES.opening_balance;
+
+  if (costInitial > 0 && !acqMeta.suppressAssetRegisterGl && acqMeta.creditAccountName) {
     computedJournals.push(
       {
         id: `init-dr-${assetId}`,
         asset_id: assetId,
         entry_date: acqDate,
-        description: `Initial recognition — ${assetTag} (IAS 16.15)`,
+        description: `Initial recognition — ${assetTag} (${acqMeta.label})`,
         account_name: "Property, Plant & Equipment",
         debit: costInitial,
         credit: 0,
@@ -261,8 +284,8 @@ export async function recalculateAssetLedger(
         id: `init-cr-${assetId}`,
         asset_id: assetId,
         entry_date: acqDate,
-        description: `Initial recognition — ${assetTag} (IAS 16.15)`,
-        account_name: "Cash / Accounts Payable",
+        description: `Initial recognition — ${assetTag} (${acqMeta.label})`,
+        account_name: acqMeta.creditAccountName,
         debit: 0,
         credit: costInitial,
       }
@@ -413,7 +436,9 @@ export async function recalculateAssetLedger(
         }
 
         // Persist posting row to asset_depreciation_postings in Directus
-        if (persist && dep > 0) {
+        // Protect closed-period snapshots: NEVER overwrite or insert postings into closed months (ym <= activeClosedThrough)
+        const isClosedMonth = Boolean(activeClosedThrough && ym <= activeClosedThrough);
+        if (persist && dep > 0 && !isClosedMonth) {
           const existingP = existingPostingByPeriod.get(ym);
           const dbPosting = {
             asset_id: assetId,

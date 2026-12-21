@@ -18,6 +18,7 @@ import {
   formatIsoDateDisplay,
   validateReviewLine,
 } from "@/modules/financial-management/asset-management/impairment-review/validation";
+import { getDisbursementVoucherState } from "@/app/api/fm/asset-management/_lib/disbursementLinks";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
 const AUTH_HEADERS = {
@@ -346,8 +347,34 @@ export async function GET() {
       }
     }
 
-    // 6. Join with real assets from assets_and_equipment
-    const assets = await fetchAssets().catch(() => []);
+    // 6. Join with real assets, thresholds, and 12-month voucher-linked repair spend
+    const [assets, voucherState, maintRowsRes, setResEarly] = await Promise.all([
+      fetchAssets().catch(() => []),
+      getDisbursementVoucherState().catch(() => null),
+      API_BASE_URL
+        ? fetch(
+            `${API_BASE_URL}/items/maintenance_work_orders?fields=asset_id,performed_date,cost,warranty_covered,replaces_major_part&limit=2000`,
+            { headers: AUTH_HEADERS, cache: "no-store" }
+          ).catch(() => null)
+        : Promise.resolve(null),
+      API_BASE_URL
+        ? fetch(`${API_BASE_URL}/items/asset_settings?limit=1`, {
+            headers: AUTH_HEADERS,
+            cache: "no-store",
+          }).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    let earlyMaintPctThreshold = 25;
+    if (setResEarly && setResEarly.ok) {
+      const sJson = (await setResEarly.json().catch(() => ({}))) as {
+        data?: Array<{ maintenance_cost_percent?: number | string }>;
+      };
+      if (sJson.data?.[0]?.maintenance_cost_percent !== undefined) {
+        earlyMaintPctThreshold = Number(sJson.data[0].maintenance_cost_percent) || 25;
+      }
+    }
+
     const assetMap = new Map<number, AssetTableData>();
     assets.forEach((a) => assetMap.set(a.id, a));
 
@@ -355,6 +382,62 @@ export async function GET() {
       ? latestReview.review_date.split("T")[0]
       : "";
     const reviewDateStr = alignYearEndReviewDate(rawReviewDateStr, reviewName);
+
+    // Compute 12-month window ending on reviewDateStr for voucher-based repair-cost indicator
+    const reviewDtParts = reviewDateStr.split("-").map(Number);
+    const windowStartIso =
+      reviewDtParts.length === 3
+        ? `${reviewDtParts[0] - 1}-${String(reviewDtParts[1]).padStart(2, "0")}-${String(
+            reviewDtParts[2]
+          ).padStart(2, "0")}`
+        : "";
+
+    const voucherRepairSpendByAsset = new Map<number, number>();
+    if (voucherState?.assetAcquisitionMap) {
+      for (const [assetId, acqInfo] of voucherState.assetAcquisitionMap.entries()) {
+        const repairVoucherTotal = (acqInfo.links || [])
+          .filter((lk) => {
+            if (lk.link_type === "primary") return false;
+            const lkDate = (lk.linked_at || "").slice(0, 10);
+            if (windowStartIso && lkDate && (lkDate < windowStartIso || lkDate > reviewDateStr)) {
+              return false;
+            }
+            return true;
+          })
+          .reduce((sum, lk) => sum + Math.max(0, Number(lk.linked_amount || 0)), 0);
+        if (repairVoucherTotal > 0) {
+          voucherRepairSpendByAsset.set(assetId, r2(repairVoucherTotal));
+        }
+      }
+    }
+
+    const workOrderRepairSpendByAsset = new Map<number, number>();
+    if (maintRowsRes && maintRowsRes.ok) {
+      const maintJson = (await maintRowsRes.json().catch(() => ({}))) as {
+        data?: Array<{
+          asset_id?: number;
+          performed_date?: string | null;
+          cost?: number | string | null;
+          warranty_covered?: number | boolean | null;
+          replaces_major_part?: number | boolean | null;
+        }>;
+      };
+      for (const m of maintJson.data || []) {
+        const aid = Number(m.asset_id);
+        if (!aid || m.warranty_covered || m.replaces_major_part) continue;
+        const mDate = String(m.performed_date || "").slice(0, 10);
+        if (windowStartIso && mDate && (mDate < windowStartIso || mDate > reviewDateStr)) {
+          continue;
+        }
+        const mCost = Math.max(0, Number(m.cost || 0));
+        if (mCost > 0) {
+          workOrderRepairSpendByAsset.set(
+            aid,
+            r2((workOrderRepairSpendByAsset.get(aid) || 0) + mCost)
+          );
+        }
+      }
+    }
 
     // Keep open year-end review_date aligned to reporting date (Dec 31) in Directus
     if (
@@ -390,6 +473,26 @@ export async function GET() {
             approvedImpairmentByAsset.get(l.asset_id) || 0
           )
         : Number(l.carrying_amount ?? 0);
+
+      // Tie repair-cost impairment indicator to linked voucher amounts (with work-order fallback)
+      const linkedVoucherRepair = voucherRepairSpendByAsset.get(l.asset_id) || 0;
+      const workOrderRepair = workOrderRepairSpendByAsset.get(l.asset_id) || 0;
+      const effectiveRepairSpend12m =
+        linkedVoucherRepair > 0 ? linkedVoucherRepair : workOrderRepair;
+      if (
+        depreciatedCarrying > 0 &&
+        effectiveRepairSpend12m > depreciatedCarrying * (earlyMaintPctThreshold / 100) &&
+        !inds.some((i) => i.code === "HIGH_REPAIRS" || i.label.toLowerCase().includes("repair"))
+      ) {
+        inds.push({
+          id: 9001,
+          code: "HIGH_REPAIRS",
+          label: `High repair costs (>${earlyMaintPctThreshold}%${
+            linkedVoucherRepair > 0 ? " · voucher-linked" : ""
+          })`,
+          type: "other",
+        });
+      }
 
       const lineItem: ReviewLineItem = {
         id: l.id,
