@@ -51,14 +51,24 @@ interface RawInvoice {
   net_amount?: number | string | null;
   gross_amount?: number | string | null;
   invoice_type?: string | null;
-  document_type?: string | null;
-  is_debit_memo?: unknown;
+  payment_terms?: number | string | null;
 }
 
 interface RawPayment {
   invoice_id: number | string | null;
   paid_amount?: number | string | null;
   date_paid?: string | null;
+}
+
+interface RawArMemo {
+  invoice_id?: number | string | null;
+  memo_type?: string | null;
+  status?: string | null;
+}
+
+interface RawPaymentTerm {
+  id?: number | string | null;
+  payment_days?: number | string | null;
 }
 
 const ALL_CYCLES = [1, 3, 6, 12];
@@ -95,6 +105,12 @@ function actorView(actor: AuthenticatedActor & WorkflowActorView): WorkflowActor
   return { id: actor.userId, name: actor.userName, role: actor.role, companyId: actor.companyId };
 }
 
+function addDaysIso(date: string, days: number): string {
+  const result = new Date(`${date}T00:00:00Z`);
+  result.setUTCDate(result.getUTCDate() + Math.max(0, Math.trunc(days)));
+  return result.toISOString().slice(0, 10);
+}
+
 export async function readSubscriptionPlans(
   config: DirectusConfig,
   actor: AuthenticatedActor & WorkflowActorView,
@@ -129,23 +145,36 @@ async function readAging(config: DirectusConfig, actor: AuthenticatedActor & Wor
   const businessDate = cutoff ?? actor.businessDate;
   const evidence: string[] = [];
   const customerFilter = actor.companyId ? `&filter[company_code][_eq]=${actor.companyId}` : "";
-  const [customers, invoices, payments] = await Promise.all([
+  const [customers, invoices, payments, paymentTerms, debitMemos] = await Promise.all([
     fetchDirectusRows<RawCustomer>(
       config,
       `items/customer?fields=id,customer_code,customer_name,customer_email,contact_number,company_code&limit=-1${customerFilter}`,
     ),
     fetchDirectusRows<RawInvoice>(
       config,
-      "items/sales_invoice?fields=invoice_id,invoice_no,customer_code,invoice_date,due_date,payment_status,transaction_status,total_amount,net_amount,gross_amount,invoice_type,document_type,is_debit_memo&sort=-due_date&limit=-1",
+      "items/sales_invoice?fields=invoice_id,invoice_no,customer_code,invoice_date,due_date,payment_terms,payment_status,transaction_status,total_amount,net_amount,gross_amount,invoice_type&sort=-due_date&limit=-1",
     ).catch(() => {
-      evidence.push("Invoice document classifications cannot be read; debit-memo exclusion cannot be certified.");
-      return fetchDirectusRows<RawInvoice>(config, "items/sales_invoice?fields=invoice_id,invoice_no,customer_code,invoice_date,due_date,payment_status,transaction_status,total_amount,net_amount,gross_amount&sort=-due_date&limit=-1");
+      evidence.push("Sales invoice records cannot be read; historical aging cannot be certified.");
+      return [];
     }),
     fetchDirectusRows<RawPayment>(
       config,
       `items/sales_invoice_payments?fields=invoice_id,paid_amount${cutoff ? ",date_paid" : ""}&limit=-1`,
     ),
+    fetchDirectusRows<RawPaymentTerm>(config, "items/payment_terms?fields=id,payment_days&limit=-1").catch(() => {
+      evidence.push("Payment terms cannot be read; missing due dates cannot be derived.");
+      return [];
+    }),
+    fetchDirectusRows<RawArMemo>(config, "items/ar_credit_debit_memos?fields=invoice_id,memo_type,status&filter[memo_type][_eq]=debit&limit=-1").catch(() => {
+      evidence.push("Debit memo records cannot be read; debit-memo exclusion cannot be certified.");
+      return [];
+    }),
   ]);
+  const paymentDaysById = new Map(paymentTerms.map((term) => [String(term.id), Math.max(0, Math.trunc(Number(term.payment_days ?? 0)))]));
+  const approvedDebitMemoInvoiceIds = new Set(debitMemos
+    .filter((memo) => ["APPROVED", "POSTED", "PAID"].includes(String(memo.status || "").toUpperCase()))
+    .map((memo) => Number(memo.invoice_id))
+    .filter((id) => Number.isSafeInteger(id)));
   const customersByCode = new Map(customers.map((customer) => [String(customer.customer_code || ""), customer]));
   const relevantInvoiceIds = new Set(invoices.filter(invoice => (!actor.companyId || customersByCode.has(String(invoice.customer_code || "")))
     && (!cutoff || !invoice.invoice_date || (extractIsoDate(invoice.invoice_date) ?? "") <= cutoff)).map(invoice => Number(invoice.invoice_id)));
@@ -172,13 +201,15 @@ async function readAging(config: DirectusConfig, actor: AuthenticatedActor & Wor
     if (status.includes("DRAFT")) draftCount++;
     if (cutoff && cutoff < actor.businessDate && /VOID|CANCEL/.test(status)) evidence.push("Historical cancellation/void dates are unavailable; prior balances cannot be fully reconstructed.");
     if ([...excludedStatuses].some((excluded) => status.includes(excluded))) continue;
-    const documentType = `${invoice.invoice_type || ""} ${invoice.document_type || ""}`.toUpperCase();
-    if (parseFlag(invoice.is_debit_memo) || documentType.includes("DEBIT MEMO") || documentType.includes("DEBIT_MEMO") || status.includes("DEBIT MEMO") || status.includes("DEBIT_MEMO")) continue;
+    if (approvedDebitMemoInvoiceIds.has(Number(invoice.invoice_id))) continue;
     const total = Math.max(0, toCents(invoice.total_amount ?? invoice.net_amount ?? invoice.gross_amount));
     const open = Math.max(0, total - (paidByInvoice.get(Number(invoice.invoice_id)) || 0));
     if (!open) continue;
-    if (!extractIsoDate(invoice.due_date)) evidence.push("Some open invoices have no due date; aging falls back to invoice date and cannot certify a close.");
-    const dueDate = extractIsoDate(invoice.due_date || invoice.invoice_date);
+    const storedDueDate = extractIsoDate(invoice.due_date);
+    const termDays = paymentDaysById.get(String(invoice.payment_terms));
+    const derivedDueDate = !storedDueDate && invoiceDate && termDays !== undefined ? addDaysIso(invoiceDate, termDays) : null;
+    if (!storedDueDate && !derivedDueDate) evidence.push("Some open invoices have no due date or usable payment terms; aging cannot certify a close.");
+    const dueDate = storedDueDate || derivedDueDate || invoiceDate;
     const daysOverdue = dueDate
       ? Math.max(0, Math.floor((Date.parse(`${businessDate}T00:00:00Z`) - Date.parse(`${dueDate}T00:00:00Z`)) / 86_400_000))
       : 0;
