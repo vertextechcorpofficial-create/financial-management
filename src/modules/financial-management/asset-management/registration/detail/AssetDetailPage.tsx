@@ -49,6 +49,7 @@ import {
 import { assetService } from "../services/assetService";
 import type { AssetCalculationSummary } from "../services/assetCalculationEngine";
 import AssetEditModal from "../components/modals/EditAssetModal";
+import { AssetVoucherLinksCard } from "../components/AssetVoucherLinksCard";
 
 const formatPHP = (val?: number | null) => {
   const num = Number(val || 0);
@@ -137,7 +138,7 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
       case "held_for_sale":
         return "Classify as held for sale";
       default:
-        return "Impairment test / reversal";
+        return "";
     }
   };
 
@@ -264,11 +265,46 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
     }
   };
 
+  const getEventValidationError = (): string | null => {
+    if (!eventType) return "Please select an event type.";
+    if (!eventDate) return "Please select an event date.";
+
+    const fvlcdNum = fvlcd.trim() !== "" ? Number(fvlcd) : 0;
+    const viuNum = viu.trim() !== "" ? Number(viu) : 0;
+    const lifeNum = revisedLifeYears.trim() !== "" ? Number(revisedLifeYears) : 0;
+
+    if (eventType === "Impairment test / reversal") {
+      if (!(fvlcdNum > 0) && !(viuNum > 0)) {
+        return "Enter a valid amount greater than ₱0.00 for Fair Value Less Costs of Disposal or Value in Use.";
+      }
+    } else if (eventType === "Revaluation to fair value") {
+      if (!(fvlcdNum > 0)) {
+        return "Enter a valid New Fair Value greater than ₱0.00.";
+      }
+    } else if (eventType === "Change in estimate (life / residual / method)") {
+      if (!(lifeNum > 0) && revisedResidual.trim() === "") {
+        return "Enter a valid Revised Life (Years) greater than 0 or a Revised Residual Value.";
+      }
+    } else if (eventType === "Subsequent expenditure") {
+      if (!(fvlcdNum > 0)) {
+        return "Enter a valid Expenditure Amount greater than ₱0.00.";
+      }
+    } else if (eventType === "Classify as held for sale") {
+      if (!(fvlcdNum > 0)) {
+        return "Enter a valid Fair Value Less Costs to Sell greater than ₱0.00.";
+      }
+    }
+    return null;
+  };
+
+  const eventValidationError = getEventValidationError();
+
   // Handle Post Event -> saves to asset_events in Directus
   const handlePostEvent = async () => {
     if (!asset) return;
-    if (!eventDate) {
-      toast.error("Please select an event date.");
+    const validationErr = getEventValidationError();
+    if (validationErr) {
+      toast.error(validationErr);
       return;
     }
 
@@ -305,8 +341,11 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
           ? `${eventType} submitted to Approvals (above threshold).`
           : `${eventType} posted and saved to database.`
       );
+      setEventType("");
       setFvlcd("");
       setViu("");
+      setRevisedLifeYears("");
+      setRevisedResidual("");
       setEventNote("");
       await loadData(false);
     } catch (err: unknown) {
@@ -316,11 +355,67 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
     }
   };
 
+  // Maintenance form validations & warranty eligibility
+  const assetWarrantyUntil = asset?.warranty_until
+    ? asset.warranty_until.split("T")[0]
+    : "";
+  const assetAcquiredDate = asset?.date_acquired
+    ? asset.date_acquired.split("T")[0]
+    : "";
+  const isWarrantyEligible = Boolean(
+    assetWarrantyUntil && maintDate && maintDate <= assetWarrantyUntil
+  );
+
+  useEffect(() => {
+    if (maintWarranty && !isWarrantyEligible) {
+      setMaintWarranty(false);
+    }
+  }, [maintWarranty, isWarrantyEligible]);
+
+  const getMaintenanceValidationError = (): string | null => {
+    if (!maintDate) return "Please select a maintenance date.";
+    if (assetAcquiredDate && maintDate < assetAcquiredDate) {
+      return `Maintenance date cannot be earlier than acquisition date (${assetAcquiredDate}).`;
+    }
+    const trimmedDesc = maintDesc.trim();
+    const descLetters = trimmedDesc.match(/[a-zA-Z]/g) || [];
+    if (trimmedDesc.length < 5 || descLetters.length < 2) {
+      return "Description must be at least 5 characters and describe the work performed.";
+    }
+    const numericCost = maintCost.trim() !== "" ? Number(maintCost) : 0;
+    if (!Number.isFinite(numericCost) || numericCost < 0) {
+      return "Cost cannot be negative.";
+    }
+    if (maintWarranty) {
+      if (!isWarrantyEligible) {
+        return assetWarrantyUntil
+          ? `Warranty expired on ${assetWarrantyUntil}.`
+          : "Asset has no recorded Warranty Until date.";
+      }
+      if (numericCost > 0) {
+        return "Warranty-covered maintenance must have ₱0.00 cost.";
+      }
+      if (maintCapitalize === "yes") {
+        return "Warranty-covered maintenance cannot be capitalised.";
+      }
+    }
+    if (maintCapitalize === "yes" && numericCost <= 0) {
+      return "Capitalised maintenance must have a cost greater than ₱0.00.";
+    }
+    if (maintNextDue && maintNextDue < maintDate) {
+      return "Next service due date cannot be earlier than the maintenance date.";
+    }
+    return null;
+  };
+
+  const maintValidationError = getMaintenanceValidationError();
+
   // Handle Maintenance -> saves to maintenance_work_orders (+ asset_events if capitalised) in Directus
   const handleSaveMaintenance = async () => {
     if (!asset) return;
-    if (!maintDesc.trim()) {
-      toast.error("Please enter a description for the maintenance work.");
+    const validationErr = getMaintenanceValidationError();
+    if (validationErr) {
+      toast.error(validationErr);
       return;
     }
 
@@ -332,11 +427,11 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
         maintenance_type: maintType,
         description: maintDesc.trim(),
         vendor: maintVendor.trim() || "In-house",
-        cost: maintCost ? Number(maintCost) : 0,
+        cost: maintWarranty ? 0 : maintCost ? Number(maintCost) : 0,
         downtime_days: maintDowntime ? Number(maintDowntime) : null,
         condition_after: maintConditionAfter,
         warranty_covered: maintWarranty,
-        replaces_major_part: maintCapitalize === "yes",
+        replaces_major_part: !maintWarranty && maintCapitalize === "yes",
         next_service_due: maintNextDue || null,
       });
       toast.success("Maintenance log saved to database.");
@@ -943,7 +1038,16 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
                   <label className="text-[10px] font-bold text-muted-foreground uppercase block mb-1">
                     Event type
                   </label>
-                  <Select value={eventType} onValueChange={setEventType}>
+                  <Select
+                    value={eventType}
+                    onValueChange={(val) => {
+                      setEventType(val);
+                      setFvlcd("");
+                      setViu("");
+                      setRevisedLifeYears("");
+                      setRevisedResidual("");
+                    }}
+                  >
                     <SelectTrigger className="w-full h-9 text-xs bg-background">
                       <SelectValue placeholder="Select event type..." />
                     </SelectTrigger>
@@ -1123,7 +1227,7 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
 
                 <Button
                   onClick={handlePostEvent}
-                  disabled={submittingEvent}
+                  disabled={submittingEvent || Boolean(eventValidationError)}
                   className="w-full h-9 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium"
                 >
                   {submittingEvent && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
@@ -1317,10 +1421,16 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
                   </label>
                   <Input
                     type="date"
+                    min={assetAcquiredDate || undefined}
                     value={maintDate}
                     onChange={(e) => setMaintDate(e.target.value)}
                     className="h-8 text-xs"
                   />
+                  {assetAcquiredDate && maintDate && maintDate < assetAcquiredDate && (
+                    <p className="text-[10px] text-destructive mt-0.5">
+                      Cannot be before acquisition date ({assetAcquiredDate}).
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="text-[10px] font-bold text-muted-foreground uppercase block mb-1">
@@ -1345,14 +1455,19 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
 
               <div className="text-xs">
                 <label className="text-[10px] font-bold text-muted-foreground uppercase block mb-1">
-                  Description
+                  Description <span className="text-destructive">*</span>
                 </label>
                 <Input
-                  placeholder="e.g. Replaced spindle bearings"
+                  placeholder="e.g. Replaced spindle bearings (min 5 characters)"
                   value={maintDesc}
                   onChange={(e) => setMaintDesc(e.target.value)}
                   className="h-8 text-xs"
                 />
+                {maintDesc.trim().length > 0 && maintDesc.trim().length < 5 && (
+                  <p className="text-[10px] text-destructive mt-0.5">
+                    Enter at least 5 characters describing the work performed.
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3 text-xs">
@@ -1373,8 +1488,10 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
                   </label>
                   <Input
                     type="number"
+                    min={0}
                     placeholder="₱0.00"
-                    value={maintCost}
+                    value={maintWarranty ? "0" : maintCost}
+                    disabled={maintWarranty}
                     onChange={(e) => setMaintCost(e.target.value)}
                     className="h-8 text-xs font-mono"
                   />
@@ -1412,18 +1529,52 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
                 </div>
               </div>
 
-              <div className="flex items-center space-x-2 text-xs">
-                <input
-                  type="checkbox"
-                  id="maintWarranty"
-                  checked={maintWarranty}
-                  onChange={(e) => setMaintWarranty(e.target.checked)}
-                  className="rounded border-muted-foreground/30 accent-primary focus:ring-primary h-3.5 w-3.5"
-                />
-                <label htmlFor="maintWarranty" className="text-muted-foreground cursor-pointer">
-                  Covered by warranty — no cost to the company
-                </label>
+              <div className="space-y-1 text-xs">
+                <div className="flex items-center space-x-2">
+                  <input
+                    type="checkbox"
+                    id="maintWarranty"
+                    checked={maintWarranty}
+                    disabled={!isWarrantyEligible}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setMaintWarranty(checked);
+                      if (checked) {
+                        setMaintCost("0");
+                        setMaintCapitalize("no");
+                      }
+                    }}
+                    className="rounded border-muted-foreground/30 accent-primary focus:ring-primary h-3.5 w-3.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                  />
+                  <label
+                    htmlFor="maintWarranty"
+                    className={
+                      isWarrantyEligible
+                        ? "text-muted-foreground cursor-pointer"
+                        : "text-muted-foreground/60 cursor-not-allowed"
+                    }
+                  >
+                    Covered by warranty — no cost to the company
+                  </label>
+                </div>
+                {!isWarrantyEligible && (
+                  <p className="text-[10px] text-muted-foreground pl-5">
+                    {assetWarrantyUntil
+                      ? `Warranty expired on ${assetWarrantyUntil}.`
+                      : "No Warranty Until date recorded on this asset."}
+                  </p>
+                )}
               </div>
+
+              {(maintConditionAfter === "Poor" ||
+                maintConditionAfter === "Damaged" ||
+                maintConditionAfter === "For repair") && (
+                <div className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2 text-[10px] text-amber-900">
+                  Saving with <strong>{maintConditionAfter}</strong> condition will automatically
+                  update the asset&apos;s condition and flag a Physical Condition impairment
+                  indicator.
+                </div>
+              )}
 
               <div className="p-3 rounded-lg bg-muted/40 border space-y-2 text-xs">
                 <p className="font-semibold text-foreground text-[11px]">
@@ -1439,16 +1590,26 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
                     />
                     <span>No — routine repair or servicing. Expense it (IAS 16.12).</span>
                   </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
+                  <label
+                    className={`flex items-center gap-2 ${
+                      maintWarranty ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
+                    }`}
+                  >
                     <input
                       type="radio"
                       name="cap"
+                      disabled={maintWarranty}
                       checked={maintCapitalize === "yes"}
                       onChange={() => setMaintCapitalize("yes")}
                     />
                     <span>Yes — add it to the asset&apos;s cost (IAS 16.13) and remove the replaced part.</span>
                   </label>
                 </div>
+                {maintWarranty && (
+                  <p className="text-[10px] text-muted-foreground">
+                    Warranty repairs have ₱0.00 cost and cannot be capitalised.
+                  </p>
+                )}
               </div>
 
               <div className="text-xs">
@@ -1457,6 +1618,7 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
                 </label>
                 <Input
                   type="date"
+                  min={maintDate || assetAcquiredDate || undefined}
                   value={maintNextDue}
                   onChange={(e) => setMaintNextDue(e.target.value)}
                   className="h-8 text-xs font-mono"
@@ -1465,7 +1627,7 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
 
               <Button
                 onClick={handleSaveMaintenance}
-                disabled={submittingMaint}
+                disabled={submittingMaint || Boolean(maintValidationError)}
                 className="w-full h-9 text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-medium"
               >
                 {submittingMaint && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
@@ -1477,6 +1639,25 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
 
         {/* Tab 5: Journal entries from asset_journal_entries & lines */}
         <TabsContent value="journals" className="space-y-3">
+          {asset.suppress_register_gl && (
+            <div className="rounded-xl border border-blue-200 bg-blue-50/70 dark:bg-blue-950/30 dark:border-blue-800 px-4 py-3 text-xs text-blue-900 dark:text-blue-200 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                {asset.primary_voucher_doc_no ? (
+                  <span>
+                    <strong>Acquisition recorded in Disbursement · {asset.primary_voucher_doc_no}</strong>{" "}
+                    — Initial Dr PPE + Input VAT / Cr Cash or AP is posted exclusively in the Disbursement module.
+                  </span>
+                ) : (
+                  <span>
+                    <strong>Awaiting voucher</strong> — Initial acquisition GL entry is suppressed in the Asset Register until linked to a Posted Disbursement voucher.
+                  </span>
+                )}
+              </div>
+              <Badge variant="outline" className="text-[10px] border-blue-300 bg-background">
+                PPE Subledger Only
+              </Badge>
+            </div>
+          )}
           <div className="border rounded-xl bg-card overflow-hidden">
             <table className="w-full text-xs text-left">
               <thead className="bg-muted/40 border-b font-semibold text-muted-foreground">
@@ -1550,7 +1731,8 @@ export default function AssetDetailPage({ assetId }: AssetDetailPageProps) {
         </TabsContent>
 
         {/* Tab 7: Cost build-up from asset_cost_lines */}
-        <TabsContent value="cost" className="space-y-3">
+        <TabsContent value="cost" className="space-y-4">
+          <AssetVoucherLinksCard asset={asset} onRefresh={() => void loadData(false)} />
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="border rounded-xl bg-card overflow-hidden">
               <table className="w-full text-xs text-left">

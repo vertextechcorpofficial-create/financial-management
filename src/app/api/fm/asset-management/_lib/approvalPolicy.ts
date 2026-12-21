@@ -44,9 +44,11 @@ export async function resolveMakerUserId(): Promise<number> {
 /**
  * Evaluates live Directus approval policy (asset_settings + asset_event_types):
  * An entry requires second-person approval (status_id = 1 PENDING) when
- * approval_enabled is ON and EITHER:
- *   1) the event type has requires_approval = 1 in Settings, OR
+ * approval_enabled is ON AND:
+ *   1) the event type is enabled in Settings ("Applies to": requires_approval = 1), AND
  *   2) |impact| >= approval_threshold.
+ * Entries below the approval_threshold (or for event types not in "Applies to")
+ * post automatically.
  */
 export async function shouldRequireApproval(
   eventTypeId: number,
@@ -98,7 +100,7 @@ export async function shouldRequireApproval(
       typeRequiresApproval = [1, 2, 4, 5, 6].includes(eventTypeId);
     }
 
-    return typeRequiresApproval || Math.abs(Number(impactAmount || 0)) >= approvalThreshold;
+    return typeRequiresApproval && Math.abs(Number(impactAmount || 0)) >= approvalThreshold;
   } catch {
     return true;
   }
