@@ -43,13 +43,26 @@ export async function createPosting({ commandId, stateRevision, actor, operation
   const payload = { command_id: commandId.toLowerCase(), state_revision: stateRevision, actor, operation,
     payload_hash: postingHash(operation, input), posting_date: postingDate, status: "posted",
     snapshot: { ...snapshot, projectionRecordedAtUtc: new Date().toISOString() } };
-  const response = await fetch(`${base}/items/cgl_postings`, { method: "POST", headers, body: JSON.stringify(payload),
-    redirect: "error", cache: "no-store", signal: AbortSignal.timeout(30000) });
-  const body = await response.json().catch(() => null);
-  if (response.ok) return body?.data ?? payload;
-  if ([400, 409].includes(response.status)) {
+  const matches = existing => existing && existing.status === "posted" && existing.operation === operation &&
+    existing.payload_hash === payload.payload_hash && Number(existing.actor) === actor;
+  let response;
+  try {
+    response = await fetch(`${base}/items/cgl_postings`, { method: "POST", headers, body: JSON.stringify(payload),
+      redirect: "error", cache: "no-store", signal: AbortSignal.timeout(30000) });
+  } catch (error) {
+    // A timeout may occur after the unique command was durably committed.
     const existing = await getPosting(commandId);
-    if (existing && existing.payload_hash === payload.payload_hash && existing.actor === actor) return { ...existing, replayed: true };
+    if (matches(existing)) return { ...existing, replayed: true };
+    throw error;
+  }
+  if (response.ok) {
+    const committed = await getPosting(commandId);
+    if (!matches(committed) || Number(committed.state_revision) !== stateRevision) throw new Error("Posting read-after-write verification failed. Check the same command ID before retrying.");
+    return committed;
+  }
+  if ([400, 409].includes(response.status) || response.status >= 500) {
+    const existing = await getPosting(commandId);
+    if (matches(existing)) return { ...existing, replayed: true };
   }
   throw new Error(`Posting was not committed (${response.status}). Retry using the same command ID only after checking status.`);
 }

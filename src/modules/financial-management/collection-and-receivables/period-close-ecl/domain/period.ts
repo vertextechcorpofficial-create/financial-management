@@ -6,13 +6,16 @@ export interface SelectedPeriod {
   isCurrentPeriod: boolean;
 }
 
-function isIsoDate(value: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+export function isIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
 function monthEnd(period: string): string {
-  const [year, month] = period.split("-").map(Number);
-  return new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+  const date = new Date(`${period}-01T00:00:00Z`);
+  date.setUTCMonth(date.getUTCMonth() + 1, 0);
+  return date.toISOString().slice(0, 10);
 }
 
 export function selectedPeriod(requested: unknown, businessDate: string): SelectedPeriod {
@@ -33,11 +36,11 @@ export function selectedPeriod(requested: unknown, businessDate: string): Select
 
 export function receiptBusinessDate(value: unknown): string | null {
   if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10);
-  if (typeof value !== "string" && typeof value !== "number") return null;
-  const text = String(value).trim();
+  if (typeof value !== "string") return null;
+  const text = value.trim();
   if (!text) return null;
-  const match = /^(\d{4}-\d{2}-\d{2})/.exec(text);
-  if (match && isIsoDate(match[1])) return match[1];
-  const parsed = new Date(text);
-  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString().slice(0, 10);
+  const match = /^(\d{4}-\d{2}-\d{2})(?:$|T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$)/.exec(text);
+  if (!match || !isIsoDate(match[1])) return null;
+  if (text.length > 10 && Number.isNaN(Date.parse(text))) return null;
+  return match[1];
 }

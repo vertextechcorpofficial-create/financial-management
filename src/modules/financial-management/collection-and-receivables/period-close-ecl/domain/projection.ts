@@ -77,8 +77,8 @@ export function periodBlockers(snapshot: ProjectionSnapshot, period: string, for
   return [];
 }
 
-export function validateReplay(existing: { actor?: unknown; payload_hash?: unknown; id?: unknown; state_revision?: unknown }, actor: number, operation: string, input: unknown) {
-  if (Number(existing.actor) !== actor || existing.payload_hash !== postingHash(operation, input)) {
+export function validateReplay(existing: { actor?: unknown; payload_hash?: unknown; id?: unknown; state_revision?: unknown; operation?: unknown; status?: unknown }, actor: number, operation: string, input: unknown) {
+  if (Number(existing.actor) !== actor || existing.operation !== operation || existing.status !== "posted" || existing.payload_hash !== postingHash(operation, input)) {
     throw new Error("This command ID was already used for different input or another user.");
   }
   return { ok: true as const, replayed: true, id: String(existing.id), revision: Number(existing.state_revision) };

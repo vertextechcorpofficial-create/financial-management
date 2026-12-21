@@ -77,10 +77,10 @@ export function AssetDialog({ initial, portfolio, saving, onClose, onSave }: { i
     else setSaveError("Property was not saved. Review the notification and try again.");
   }
   return <><Dialog open onOpenChange={open => { if (!open && !saving) onClose(); }}>
-    <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-y-auto overscroll-contain p-0 sm:max-w-4xl" onInteractOutside={e => e.preventDefault()}>
+     <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden overscroll-contain p-0 sm:max-w-4xl" onInteractOutside={e => e.preventDefault()}>
        <DialogHeader className="shrink-0 border-b px-6 py-4 pr-12"><DialogTitle>{existing ? "Edit" : "Register"} {asset.kind}</DialogTitle><DialogDescription>{locked ? "Descriptive edits are allowed. Unlock the books before changing closed-period accounting facts." : asset.kind === "building" ? "Record the building and component details. Fields marked * are required." : "Record the land acquisition and property details. Fields marked * are required."}</DialogDescription></DialogHeader>
       <ValidationContext.Provider value={errors}><form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={submit}>
-        <div className="min-h-0 flex-1 px-6 py-4">
+         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
           <fieldset disabled={saving} className="space-y-5 disabled:opacity-70">
             <div className="grid gap-4 sm:grid-cols-2">
                <Field label={asset.kind === "building" ? "Building name" : "Land name"}><Input name="name" required maxLength={120} value={asset.name} onChange={e => update("name", e.target.value)} /></Field>
@@ -125,7 +125,7 @@ export function AssetDialog({ initial, portfolio, saving, onClose, onSave }: { i
           </fieldset>
           {closedAcquisition && !existing && <p role="alert" className="mt-3 text-sm text-destructive">This acquisition is in a closed period. Choose a month after {formatMonth(portfolio.policies.lockThrough)}, or ask an administrator to unlock the books.</p>}
         </div>
-        <div className="shrink-0 border-t bg-background px-6 py-4">{saveError && <p role="alert" className="mb-3 text-sm text-destructive">{saveError}</p>}
+         <div className="sticky bottom-0 z-10 shrink-0 border-t bg-background px-6 py-4">{saveError && <p role="alert" className="mb-3 text-sm text-destructive">{saveError}</p>}
           <DialogFooter><Button type="button" variant="outline" disabled={saving} onClick={onClose}>Cancel</Button><Button type="submit" disabled={saving || (!existing && closedAcquisition)}>{saving ? "Saving…" : "Save property"}</Button></DialogFooter>
         </div>
       </form></ValidationContext.Provider>{confirmation}

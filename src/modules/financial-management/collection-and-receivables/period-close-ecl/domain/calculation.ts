@@ -23,6 +23,10 @@ export function parseEclRate(row: Record<string, unknown>): EclRate | null {
 }
 
 export function calculateEcl(rows: AgingRecord[], rates: EclRate[]) {
+  const buckets = [[0, 0], [1, 30], [31, 60], [61, 90], [91, null]];
+  if (rates.length !== buckets.length || buckets.some(([min, max]) => rates.filter(rate => rate.minDays === min && rate.maxDays === max && Number.isSafeInteger(rate.rateBps) && rate.rateBps >= 0 && rate.rateBps <= 10000).length !== 1)) {
+    throw new Error("Exactly five non-overlapping ECL buckets must cover current, 1-30, 31-60, 61-90 and over 90 days.");
+  }
   return rows.map((row) => {
     if (!Number.isSafeInteger(row.openAmountCents) || row.openAmountCents < 0 || !Number.isSafeInteger(row.daysOverdue) || row.daysOverdue < 0) throw new Error(`Invalid aging basis for ${row.invoiceNo}.`);
     const matches = rates.filter((candidate) => row.daysOverdue >= candidate.minDays && (candidate.maxDays === null || row.daysOverdue <= candidate.maxDays));

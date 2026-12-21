@@ -51,6 +51,11 @@ export interface CollectionFollowUpsData {
 }
 
 export interface AgingRecord {
+  invoiceId?: number;
+  customerId?: number;
+  penaltyEligible?: boolean;
+  penaltyRateBps?: number;
+  penaltyAssessedPeriod?: string;
   invoiceNo: string;
   customerName: string;
   customerCode: string;
@@ -66,6 +71,15 @@ export interface PeriodCloseEclData {
   period: string;
   asOfDate: string;
   checks: { key: string; label: string; status: "passed" | "blocked" | "unknown"; detail: string }[];
+  sourceBlockers: string[];
+  recognition: {
+    schedules: import("../period-close-ecl/domain/recognition").RevenueSchedule[];
+    dueCents: number;
+    blockers: string[];
+    canManage: boolean;
+  };
+  writeoffs: import("../period-close-ecl/server/period-close-ecl").ArWriteoff[];
+  writeoffsAvailable: boolean;
   assessment?: {
     assessmentToken: string;
     rates: { minDays: number; maxDays: number | null; rateBps: number }[];
