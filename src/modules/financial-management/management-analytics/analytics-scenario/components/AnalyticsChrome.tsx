@@ -29,6 +29,8 @@ import {
   type CompareMode,
   type CurrencyCode,
 } from "./analytics-screens";
+import { CompanySelector } from "../../shared/CompanySelector";
+import { normalizeCompanyCode } from "../../shared/company";
 
 const PERIODS = recentPeriods();
 const TV_INTERVAL_MS = 20_000;
@@ -93,8 +95,16 @@ export function AnalyticsChrome({ children }: { children: ReactNode }) {
     let changed = false;
 
     if (!hasCompany && persisted.company) {
-      params.set(COMPANY_PARAM, persisted.company);
+      params.set(COMPANY_PARAM, normalizeCompanyCode(persisted.company));
       changed = true;
+    }
+    if (hasCompany) {
+      const rawCompany = query.get(COMPANY_PARAM) ?? "";
+      const normalizedCompany = normalizeCompanyCode(rawCompany);
+      if (rawCompany !== normalizedCompany) {
+        params.set(COMPANY_PARAM, normalizedCompany);
+        changed = true;
+      }
     }
     if (!hasPeriod && persisted.period && isPeriod(persisted.period)) {
       params.set(PERIOD_PARAM, persisted.period);
@@ -115,7 +125,7 @@ export function AnalyticsChrome({ children }: { children: ReactNode }) {
     }
 
     const patch: Record<string, string> = {};
-    if (hasCompany) patch.company = query.get(COMPANY_PARAM)!;
+    if (hasCompany) patch.company = normalizeCompanyCode(query.get(COMPANY_PARAM));
     if (hasPeriod) patch.period = query.get(PERIOD_PARAM)!;
     if (hasCompare) patch.compare = query.get(COMPARE_PARAM)!;
     if (hasCurrency) patch.currency = query.get(CURRENCY_PARAM)!;
@@ -128,7 +138,7 @@ export function AnalyticsChrome({ children }: { children: ReactNode }) {
     (key: string, value: string) => {
       const params = new URLSearchParams(query.toString());
       params.set(key, value);
-      if (key === COMPANY_PARAM) writePersistedMaFilters({ company: value });
+      if (key === COMPANY_PARAM) writePersistedMaFilters({ company: normalizeCompanyCode(value) });
       if (key === PERIOD_PARAM) writePersistedMaFilters({ period: value });
       if (key === COMPARE_PARAM) writePersistedMaFilters({ compare: value as CompareMode });
       if (key === CURRENCY_PARAM) writePersistedMaFilters({ currency: value as CurrencyCode });
@@ -138,7 +148,7 @@ export function AnalyticsChrome({ children }: { children: ReactNode }) {
   );
 
   const qsParams = new URLSearchParams();
-  const activeCompany = query.get(COMPANY_PARAM) ?? persistedInitial.company;
+  const activeCompany = normalizeCompanyCode(query.get(COMPANY_PARAM) ?? persistedInitial.company);
   if (activeCompany) qsParams.set(COMPANY_PARAM, activeCompany);
   qsParams.set(PERIOD_PARAM, period);
   if (compare !== "target") qsParams.set(COMPARE_PARAM, compare);
@@ -282,6 +292,11 @@ export function AnalyticsChrome({ children }: { children: ReactNode }) {
       {/* Unified, compact control strip */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border/60 pb-3">
         <div className="inline-flex flex-wrap items-center divide-x divide-border/70 rounded-lg border border-border/75 bg-card shadow-2xs">
+          <CompanySelector
+            value={activeCompany}
+            onChange={(next) => updateParam(COMPANY_PARAM, next)}
+          />
+
           {/* Period */}
           <div className="flex items-center gap-1.5 px-2.5 py-1">
             <Calendar className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />

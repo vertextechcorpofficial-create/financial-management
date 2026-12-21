@@ -122,9 +122,11 @@ export async function readReceiptByCommand(key: string) {
 }
 
 export async function readLatestReceipts(firstMonth: string, throughMonth: string) {
+  const latest = new Map<string, PayrollReceipt>();
+  if (firstMonth > throughMonth) return latest;
+
   const rows = await readPayrollPages(GOVERNMENT_LOAN_PAYROLL_RECEIPTS, receiptRow, Object.keys(receiptRow.shape).join(","),
     payrollMonthFilter("month", firstMonth, throughMonth), "month,-revision,id");
-  const latest = new Map<string, PayrollReceipt>();
   for (const row of rows) {
     if (!latest.has(row.month)) latest.set(row.month, row);
   }

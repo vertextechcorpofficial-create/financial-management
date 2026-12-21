@@ -1,0 +1,84 @@
+export type WorkflowModule =
+  | "period-close-ecl"
+  | "subscription-plans"
+  | "collection-follow-ups";
+
+export type WorkflowRole = "ADMIN" | "FM" | "AR" | "CSR" | "CASH" | "GM" | "USER";
+
+export interface WorkflowActorView {
+  id: number;
+  name: string;
+  role: WorkflowRole;
+  companyId: number | null;
+}
+
+export interface SubscriptionPlanRecord {
+  id: string;
+  name: string;
+  description: string;
+  monthlyPriceCents: number | null;
+  cycles: number[];
+  status: "Active" | "Inactive";
+}
+
+export interface SubscriptionPlansData {
+  available: true;
+  actor: WorkflowActorView;
+  businessDate: string;
+  plans: SubscriptionPlanRecord[];
+  capabilities: { canEdit: boolean };
+}
+
+export interface FollowUpCustomerRecord {
+  id: string;
+  code: string;
+  name: string;
+  email: string;
+  phone: string;
+  openAmountCents: number;
+  overdueAmountCents: number;
+  overdueInvoiceCount: number;
+  oldestDueDate: string | null;
+}
+
+export interface CollectionFollowUpsData {
+  available: true;
+  actor: WorkflowActorView;
+  businessDate: string;
+  customers: FollowUpCustomerRecord[];
+  followUps: [];
+  capabilities: { canLog: false; reason: string };
+}
+
+export interface AgingRecord {
+  invoiceNo: string;
+  customerName: string;
+  customerCode: string;
+  dueDate: string | null;
+  daysOverdue: number;
+  openAmountCents: number;
+}
+
+export interface PeriodCloseEclData {
+  available: true;
+  actor: WorkflowActorView;
+  businessDate: string;
+  aging: AgingRecord[];
+  buckets: { label: string; openAmountCents: number }[];
+  ecl: { configured: boolean; reason: string; rateCount: number };
+  capabilities: {
+    canAssess: boolean;
+    canPost: boolean;
+    canReopen: boolean;
+    reason: string;
+    blockers: string[];
+    mappingTable: string | null;
+    missingMappings: string[];
+    latestClose: { id: string; status: string; period: string; closedThrough: string | null } | null;
+  };
+}
+
+export type ProductionModuleData =
+  | SubscriptionPlansData
+  | CollectionFollowUpsData
+  | PeriodCloseEclData;

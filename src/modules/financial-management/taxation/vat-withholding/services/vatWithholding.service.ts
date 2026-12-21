@@ -2,7 +2,6 @@ import "server-only";
 
 import type {
   CompanyOption,
-  QuarterFigures,
   RegistryCompany,
   VatSnapshot,
   VatWithholdingData,
@@ -10,8 +9,8 @@ import type {
 import { computeVat } from "./taxEngine";
 import { loadFigures } from "./companyFigures";
 import { loadTaxRates } from "./taxRates.service";
-import { loadMonthlyWithholding, emptyMonthly } from "./monthlyWithholding";
-import { emptyRegister, loadCertificates } from "./certificates.service";
+import { loadMonthlyWithholding } from "./monthlyWithholding";
+import { loadCertificates } from "./certificates.service";
 import { loadProfile } from "./profile.service";
 
 /**
@@ -45,30 +44,6 @@ const FAILED_SOURCE_LABELS: Record<string, string> = {
   sales: "sales invoices",
   purchases: "purchase orders",
 };
-
-function emptyQuarter(): QuarterFigures {
-  return {
-    sales: 0,
-    salesVat: 0,
-    vatFreeSales: 0,
-    discounts: 0,
-    returns: 0,
-    returnsVat: 0,
-    purchases: 0,
-    purchasesVat: 0,
-    cogsProductCost: 0,
-    expenses: 0,
-    cwt: 0,
-    icSales: 0,
-    icPurchases: 0,
-    icSalesByCompany: {},
-    icPurchasesByCompany: {},
-  };
-}
-
-function emptyFigures(): QuarterFigures[] {
-  return [0, 1, 2, 3].map(emptyQuarter);
-}
 
 /**
  * Reading nine companies' registers costs seconds per company-year, and the desk
@@ -109,25 +84,6 @@ async function buildVatWithholding(
 
   const companyOptions = companies.map(toCompanyOption);
   const rates = await loadTaxRates(company, taxYear);
-
-  if (!company.reachable) {
-    const { profile } = await loadProfile(companyId, taxYear);
-    const snapshot: VatSnapshot = {
-      company: toCompanyOption(company),
-      profile,
-      figures: emptyFigures(),
-      notices: [],
-      figuresAvailable: false,
-      failedSources: ["the company instance"],
-    };
-    return {
-      companies: companyOptions,
-      snapshot,
-      vat: computeVat(snapshot.figures, profile, rates),
-      monthly: emptyMonthly(),
-      certificates: emptyRegister(),
-    };
-  }
 
   const [{ profile, stored }, figureResult, monthlyResult] = await Promise.all([
     loadProfile(companyId, taxYear),

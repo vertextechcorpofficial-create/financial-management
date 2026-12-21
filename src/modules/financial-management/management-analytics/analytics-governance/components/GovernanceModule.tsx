@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { Pencil, Plus, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -19,6 +20,8 @@ import { Notice } from "./Notice";
 import { StatusBadge } from "./StatusBadge";
 import { TablePager, pageSlice } from "./TablePager";
 import { phtDisplayStamp } from "../pht";
+import { COMPANY_PARAM } from "./analytics-screens";
+import { normalizeCompanyCode } from "../../shared/company";
 import type {
   AssignmentRow,
   ChangeRequestRow,
@@ -544,7 +547,20 @@ export function GovernanceModule() {
   const [removing, setRemoving] = useState<AssignmentRow | null>(null);
 
   const [kpiSearch, setKpiSearch] = useState("");
-  const [kpiCompany, setKpiCompany] = useState("ALL");
+  const searchParams = useSearchParams();
+  const kpiCompany = normalizeCompanyCode(searchParams.get(COMPANY_PARAM));
+
+  const changeKpiCompany = (next: string) => {
+    const normalized = normalizeCompanyCode(next);
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    params.set(COMPANY_PARAM, normalized);
+    window.history.replaceState(
+      null,
+      "",
+      `${window.location.pathname}?${params.toString()}`,
+    );
+  };
 
   const data = governance.data;
   const assignments = useMemo(() => data?.assignments ?? [], [data]);
@@ -555,7 +571,7 @@ export function GovernanceModule() {
   const filteredKpis = useMemo(() => {
     const q = kpiSearch.trim().toLowerCase();
     return (data?.kpis ?? []).filter((row) => {
-      if (kpiCompany !== "ALL" && row.companyCode !== kpiCompany) return false;
+      if (kpiCompany !== "ALL" && row.companyCode.toLowerCase() !== kpiCompany.toLowerCase()) return false;
       if (!q) return true;
       return `${row.kpiKey} ${row.name} ${row.ownerPosition ?? ""} ${row.companyCode}`.toLowerCase().includes(q);
     });
@@ -804,7 +820,7 @@ export function GovernanceModule() {
                     className="h-9 pl-8 text-xs"
                   />
                 </div>
-                <Select value={kpiCompany} onValueChange={setKpiCompany}>
+                <Select value={kpiCompany} onValueChange={changeKpiCompany}>
                   <SelectTrigger className="h-9 w-[190px] text-xs"><SelectValue placeholder="Every company" /></SelectTrigger>
                   <SelectContent position="popper" sideOffset={4} className="max-h-60 [&_[data-slot=select-item]]:whitespace-nowrap">
                     <SelectItem value="ALL">Every company</SelectItem>

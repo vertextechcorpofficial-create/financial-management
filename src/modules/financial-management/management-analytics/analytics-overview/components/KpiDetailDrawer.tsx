@@ -649,7 +649,7 @@ export function KpiDetailDrawer({
                   </p>
                   {activeException.memo ? <p className="mt-1">{activeException.memo}</p> : null}
                   <Link
-                    href={`/fm/management-analytics/analytics-variance?period=${asOf}`}
+                    href={`/fm/management-analytics/analytics-variance?period=${encodeURIComponent(asOf)}&company=${encodeURIComponent(companyCode || "ALL")}`}
                     className="mt-2 inline-block font-medium text-teal-700 underline dark:text-teal-400"
                   >
                     Manage in Variance Protocol →

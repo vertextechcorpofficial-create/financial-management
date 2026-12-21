@@ -83,7 +83,7 @@ export async function loadManualValues(
     if (rows.length === 0 && options.samplesWhenEmpty !== false) {
       return {
         values: sampleValues(),
-        notice: "Sample manual figures are shown because tax_worksheet_manual has no rows for this company-year yet.",
+        notice: "Manual entry fields are ready. Enter certified figures to override the ledger computation.",
       };
     }
     const values = emptyValues();

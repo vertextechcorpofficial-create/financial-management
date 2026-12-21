@@ -4,6 +4,7 @@ import { asNumber, asNumberOrNull, asString, createItem, listItems, updateItem }
 import { DEFAULT_POLICY, forecast, statusOf } from "./engine";
 import { POLICY_FIELDS } from "../constants";
 import { phtStamp } from "../pht";
+import { normalizeCompanyCode } from "../../shared/company";
 import type {
   AlertPolicyRow,
   AlertRow,
@@ -17,43 +18,6 @@ import type {
 } from "../types";
 
 type Json = Record<string, unknown>;
-
-const ERP_LIVE_KEYS = new Set([
-  "men2.opex",
-  "men2.ncr",
-  "men2.capa",
-  "men2.abs",
-  "men2.tardy",
-  "men2.ot",
-  "men2.fill",
-  "men2.otif",
-  "men2.pick",
-  "men2.freight",
-  "dist.opex",
-  "dist.ncr",
-  "dist.capa",
-  "dist.abs",
-  "dist.tardy",
-  "dist.ot",
-  "dist.fill",
-  "dist.otif",
-  "dist.pick",
-  "dist.freight",
-]);
-
-async function resolveMen2Name(): Promise<string> {
-  try {
-    const res = await listItems<Json>("company_list", {
-      fields: ["company_name"],
-      filter: { company_code: { _eq: "MEN2" }, status: { _eq: "ACTIVE" } },
-      limit: 1,
-    });
-    const name = res.rows[0] ? asString(res.rows[0].company_name) : "";
-    return name || "MEN2";
-  } catch {
-    return "MEN2";
-  }
-}
 
 const KPI_FIELDS = [
   "id",
@@ -147,31 +111,43 @@ export async function loadPolicy(): Promise<Policy> {
   };
 }
 
-export async function loadAlerts(params: { state?: string; type?: string; page?: number; size?: number } = {}): Promise<AlertsPayload> {
-  const [alertRows, policyRows, companyRows, kpiRows, men2Name] = await Promise.all([
+export async function loadAlerts(
+  params: { state?: string; type?: string; page?: number; size?: number; company?: string } = {},
+): Promise<AlertsPayload> {
+  const [alertRows, policyRows, companyRows, kpiRows] = await Promise.all([
     listItems<Json>("ma_alert", { fields: ["*"], sort: "-created_at", limit: 500 }),
     listItems<Json>("ma_alert_policy", { fields: ["*"], sort: "type", limit: 50 }),
-    listItems<Json>("ma_company", { fields: ["id", "code"], limit: 50 }),
-    listItems<Json>("ma_kpi", { fields: ["id", "kpi_key", "name"], limit: 2000 }),
-    resolveMen2Name(),
+    listItems<Json>("ma_company", { fields: ["id", "code", "name", "is_active"], limit: 50 }),
+    listItems<Json>("ma_kpi", { fields: ["id", "kpi_key", "name", "is_active"], limit: 2000 }),
   ]);
 
   const companyCodes = new Map<number, string>();
   for (const row of companyRows.rows) {
-    if (asString(row.code) === "men2" || asString(row.code) === "dist") companyCodes.set(asNumber(row.id), men2Name);
+    const active = row.is_active === undefined || row.is_active === true || row.is_active === 1 || row.is_active === "1";
+    const code = asString(row.code);
+    if (active && code.toLowerCase() !== "grp") {
+      companyCodes.set(asNumber(row.id), code.toLowerCase());
+    }
   }
   const kpiNames = new Map<number, string>();
   for (const row of kpiRows.rows) {
-    if (ERP_LIVE_KEYS.has(asString(row.kpi_key))) kpiNames.set(asNumber(row.id), asString(row.name));
+    const active = row.is_active === undefined || row.is_active === true || row.is_active === 1 || row.is_active === "1";
+    if (active) kpiNames.set(asNumber(row.id), asString(row.name));
   }
 
-  const all = alertRows.rows
+  let all = alertRows.rows
     .map((row) => mapAlert(row, companyCodes, kpiNames))
     .filter((row) => {
       if (row.kpi_id !== null && !kpiNames.has(row.kpi_id)) return false;
       if (row.company_id !== null && !companyCodes.has(row.company_id)) return false;
       return true;
     });
+  const requestedCompany = normalizeCompanyCode(params.company);
+  if (requestedCompany !== "ALL") {
+    all = all.filter(
+      (row) => row.companyCode === "Group" || row.companyCode?.toLowerCase() === requestedCompany,
+    );
+  }
   const counts = {
     unread: all.filter((row) => row.state === "UNREAD").length,
     read: all.filter((row) => row.state === "READ").length,
@@ -241,7 +217,7 @@ export async function generateAlerts(actorId: number | null) {
     ]);
 
   const seen = new Set(existing.rows.map((row) => asString(row.dedupe_key)));
-  const kpis = kpiRows.rows.map(mapKpi).filter((row) => row.is_active && ERP_LIVE_KEYS.has(row.kpi_key));
+  const kpis = kpiRows.rows.map(mapKpi).filter((row) => row.is_active);
   const liveKpiIds = new Set(kpis.map((k) => k.id));
   const targets = new Map<string, number>();
   for (const row of targetRows.rows) {
