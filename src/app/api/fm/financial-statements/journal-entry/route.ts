@@ -33,9 +33,6 @@ export async function GET(request: NextRequest) {
     selectedMonth: parseInt(searchParams.get("selectedMonth") || "0"),
     selectedQuarter: parseInt(searchParams.get("selectedQuarter") || "1"),
     selectedYear: parseInt(searchParams.get("selectedYear") || "2025"),
-    branch: searchParams.get("branch") || "All Branches",
-    division: searchParams.get("division") || "All Divisions",
-    department: searchParams.get("department") || "All Departments",
     coa: searchParams.get("coa") || "All Accounts",
     sourceModule: searchParams.get("sourceModule") || "All Source Modules",
     status: (searchParams.get("showPostedOnly") === "true" && (!searchParams.get("status") || searchParams.get("status") === "All Statuses"))

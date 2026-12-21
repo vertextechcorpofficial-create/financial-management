@@ -6,7 +6,6 @@ import {
   JournalEntryGroup, 
   AnalyticsSummary, 
   FilterState,
-  JournalEntryFilterOptions,
 } from "../types";
 import { toast } from "sonner";
 import { createDefaultFilterState, parseJournalEntryUrlState } from "../utils/filter-state";
@@ -20,9 +19,6 @@ interface JournalEntryContextType {
   filters: FilterState;
   setFilters: React.Dispatch<React.SetStateAction<FilterState>>;
   uniqueSourceModules: string[];
-  filterOptions: JournalEntryFilterOptions;
-  filterOptionsLoading: boolean;
-  filterOptionsError: string | null;
   isLoading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
@@ -37,12 +33,6 @@ interface JournalEntryContextType {
 }
 
 const JournalEntryContext = React.createContext<JournalEntryContextType | undefined>(undefined);
-
-const EMPTY_FILTER_OPTIONS: JournalEntryFilterOptions = {
-  branches: [],
-  divisions: [],
-  departments: [],
-};
 
 export function JournalEntryProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -67,9 +57,6 @@ export function JournalEntryProvider({ children }: { children: React.ReactNode }
   const [analyticsError, setAnalyticsError] = React.useState<string | null>(null);
   const [analyticsScope, setAnalyticsScope] = React.useState("");
   const [uniqueSourceModules, setUniqueSourceModules] = React.useState<string[]>(["All Source Modules"]);
-  const [filterOptions, setFilterOptions] = React.useState<JournalEntryFilterOptions>(EMPTY_FILTER_OPTIONS);
-  const [filterOptionsLoading, setFilterOptionsLoading] = React.useState(true);
-  const [filterOptionsError, setFilterOptionsError] = React.useState<string | null>(null);
   const [totalGroupCount, setTotalGroupCount] = React.useState(0);
   const [pageCount, setPageCount] = React.useState(1);
   const [isLoading, setIsLoading] = React.useState(true);
@@ -94,48 +81,6 @@ export function JournalEntryProvider({ children }: { children: React.ReactNode }
     setReady(true);
     if (urlSearch) router.replace(pathname, { scroll: false });
   }, [urlSearch, pathname, router]);
-
-  React.useEffect(() => {
-    let active = true;
-    const controller = new AbortController();
-
-    const loadFilterOptions = async () => {
-      try {
-        const response = await fetch("/api/fm/financial-statements/journal-entry/lookups", { cache: "no-store", signal: controller.signal });
-        if (!response.ok) throw new Error("Unable to load branch, division, and department options.");
-
-        const data = await response.json() as Partial<JournalEntryFilterOptions>;
-        if (!active || controller.signal.aborted) return;
-
-        const normalizeOptions = (options: JournalEntryFilterOptions["branches"] | undefined) =>
-          Array.isArray(options)
-            ? options
-                .filter((option) => option && option.id != null && option.name?.trim())
-                .map((option) => ({ id: String(option.id), name: option.name.trim() }))
-            : [];
-
-        setFilterOptions({
-          branches: normalizeOptions(data.branches),
-          divisions: normalizeOptions(data.divisions),
-          departments: normalizeOptions(data.departments),
-        });
-        setFilterOptionsError(null);
-      } catch (loadError) {
-        if (!active || controller.signal.aborted) return;
-        const message = loadError instanceof Error ? loadError.message : "Unable to load filter options.";
-        setFilterOptionsError(message);
-        console.error("Journal Entry Filter Options Error:", loadError);
-      } finally {
-        if (active && !controller.signal.aborted) setFilterOptionsLoading(false);
-      }
-    };
-
-    loadFilterOptions();
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, []);
 
   const lastFetchedQueryRef = React.useRef<string>("");
   const activeRequestRef = React.useRef<{ query: string; promise: Promise<void> } | null>(null);
@@ -234,7 +179,7 @@ export function JournalEntryProvider({ children }: { children: React.ReactNode }
   }, [fetchData, cancelActiveRequest]);
 
   const analyticsQuery = new URLSearchParams();
-  for (const key of ["startDate", "endDate", "search", "entryType", "branch", "division", "department", "coa", "accountNumber", "sourceModule", "status"] as const) {
+  for (const key of ["startDate", "endDate", "search", "entryType", "coa", "accountNumber", "sourceModule", "status"] as const) {
     const value = filters[key];
     if (value !== undefined && value !== null) analyticsQuery.set(key, String(value));
   }
@@ -313,9 +258,6 @@ export function JournalEntryProvider({ children }: { children: React.ReactNode }
     filters,
     setFilters,
     uniqueSourceModules,
-    filterOptions,
-    filterOptionsLoading,
-    filterOptionsError,
     isLoading,
     error,
     refresh,
@@ -337,9 +279,6 @@ export function JournalEntryProvider({ children }: { children: React.ReactNode }
     refreshAnalytics,
     filters, 
     uniqueSourceModules,
-    filterOptions,
-    filterOptionsLoading,
-    filterOptionsError,
     isLoading, 
     error, 
     refresh,
