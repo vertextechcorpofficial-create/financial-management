@@ -102,6 +102,38 @@ export async function POST(req: Request) {
         ? Number(body.new_residual_value)
         : null;
 
+    // Server-side validation: prevent posting events with empty / ₱0.00 required amounts
+    if (eventTypeId === 1 && !((fvlcd ?? 0) > 0) && !((viu ?? 0) > 0)) {
+      return NextResponse.json(
+        { error: "Fair Value Less Costs of Disposal or Value in Use must be greater than ₱0.00." },
+        { status: 400 }
+      );
+    }
+    if (eventTypeId === 2 && !((fairValue ?? 0) > 0)) {
+      return NextResponse.json(
+        { error: "New Fair Value must be greater than ₱0.00." },
+        { status: 400 }
+      );
+    }
+    if (eventTypeId === 3 && !((newRemainingMonths ?? 0) > 0) && newResidualValue === null) {
+      return NextResponse.json(
+        { error: "Revised life (months > 0) or revised residual value is required." },
+        { status: 400 }
+      );
+    }
+    if (eventTypeId === 4 && !((amount ?? 0) > 0)) {
+      return NextResponse.json(
+        { error: "Subsequent expenditure amount must be greater than ₱0.00." },
+        { status: 400 }
+      );
+    }
+    if (eventTypeId === 5 && !((fvlcts ?? 0) > 0)) {
+      return NextResponse.json(
+        { error: "Fair Value Less Costs to Sell must be greater than ₱0.00." },
+        { status: 400 }
+      );
+    }
+
     // Compute IAS 16 / IAS 36 financial impact
     let impact = 0;
     if (eventTypeId === 1) {

@@ -22,9 +22,20 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SearchableSelect } from "./SearchableSelect";
 import { LinkAssetModal, type LinkAssetContext } from "./LinkAssetModal";
+import AddAssetModal from "../../registration/components/modals/AddAssetModal";
+import type { AssetTableData } from "../../registration/types";
 import dynamic from "next/dynamic";
 import type { AssetPdfSpec } from "./PdfPreviewModal";
 
@@ -36,6 +47,7 @@ import {
   completeCountApi,
   recordReadApi,
   resolveItemApi,
+  linkCountItemApi,
 } from "../providers/fetchProvider";
 import {
   CountSession,
@@ -204,7 +216,13 @@ export default function CountSessionDetailPage({
         try {
           const res = await recordReadApi(sessionId, { epc: nextEpc, source: "RFID" });
           const firstMatch = res.matches?.[0];
-          if (firstMatch?.matched) {
+          if (firstMatch?.duplicate) {
+            toast.warning(
+              `Duplicate RFID scan ignored: ${nextEpc}${
+                firstMatch.tag ? ` (${firstMatch.tag})` : ""
+              } was already scanned in this session.`
+            );
+          } else if (firstMatch?.matched) {
             toast.success(
               `Matched ${firstMatch.tag}${firstMatch.itemName ? ` · ${firstMatch.itemName}` : ""}`
             );
@@ -231,33 +249,21 @@ export default function CountSessionDetailPage({
       return;
     }
     setTagInput("");
-    scanQueueRef.current.push(epc);
-    focusTagInput();
-    void processScanQueue();
-  };
 
-  // Simulate sweep using real RFIDs from this session's expected assets
-  const handleSimulateSweep = async () => {
-    const sampleEpcs = expectedAssets
-      .filter((a) => a.result_type === "missing" && a.rfid_code && a.rfid_code.trim())
-      .slice(0, 5)
-      .map((a) => a.rfid_code!.trim());
+    const normalized = epc.toLowerCase();
+    const alreadyScanned =
+      recentReads.some((r) => String(r.epc || "").trim().toLowerCase() === normalized) ||
+      scanQueueRef.current.some((queued) => queued.trim().toLowerCase() === normalized);
 
-    if (sampleEpcs.length === 0) {
-      toast.info("No remaining unticked assets with RFID tags to simulate.");
+    if (alreadyScanned) {
+      toast.warning(`Duplicate RFID scan ignored: ${epc} was already scanned in this session.`);
+      focusTagInput();
       return;
     }
 
-    setIsRecordingRead(true);
-    try {
-      await recordReadApi(sessionId, { epcs: sampleEpcs, source: "RFID" });
-      toast.success(`Scanned ${sampleEpcs.length} asset RFID tag(s)`);
-      await loadSession(true);
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to simulate sweep");
-    } finally {
-      setIsRecordingRead(false);
-    }
+    scanQueueRef.current.push(epc);
+    focusTagInput();
+    void processScanQueue();
   };
 
   const handleClearAllReads = async () => {
@@ -348,16 +354,33 @@ export default function CountSessionDetailPage({
     }
   };
 
-  // Ignore unknown/untagged read -> deletes from asset_count_reads in Directus
-  const handleIgnoreUnknown = async (item: CountItemResult) => {
+  // Ignore unknown/untagged read dialog (requires explicit reason)
+  const [ignoreTarget, setIgnoreTarget] = useState<CountItemResult | null>(null);
+  const [ignoreReason, setIgnoreReason] = useState("");
+  const [ignoring, setIgnoring] = useState(false);
+
+  const handleConfirmIgnoreUnknown = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ignoreTarget) return;
+    if (!ignoreReason.trim()) {
+      toast.error("Please enter a reason for ignoring this tag/item.");
+      return;
+    }
+    setIgnoring(true);
     try {
-      await resolveItemApi(sessionId, item.id, {
+      await resolveItemApi(sessionId, ignoreTarget.id, {
         ignoreUnknown: true,
-        epc: item.rfid_code,
+        epc: ignoreTarget.rfid_code,
+        note: ignoreReason.trim(),
       });
+      toast.success("Exception ignored and logged.");
+      setIgnoreTarget(null);
+      setIgnoreReason("");
       await loadSession(true);
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to ignore read");
+    } finally {
+      setIgnoring(false);
     }
   };
 
@@ -415,17 +438,41 @@ export default function CountSessionDetailPage({
     setLinkModalOpen(true);
   };
 
-  const buildRegisterUrl = (params: {
-    rfid?: string;
-    description?: string;
-    serial?: string;
-  }) => {
-    const sp = new URLSearchParams();
-    sp.set("create", "1");
-    if (params.rfid?.trim()) sp.set("rfid", params.rfid.trim());
-    if (params.description?.trim()) sp.set("description", params.description.trim());
-    if (params.serial?.trim()) sp.set("serial", params.serial.trim());
-    return `/fm/asset-management/registration?${sp.toString()}`;
+  // In-page Register Asset modal (keeps user inside the current Asset Count session)
+  const [registerTarget, setRegisterTarget] = useState<CountItemResult | null>(null);
+
+  const registerPrefill = useMemo(() => {
+    if (!registerTarget) return null;
+    return {
+      rfid_code: registerTarget.rfid_code || "",
+      item_name: registerTarget.description || "",
+      serial: registerTarget.serial || "",
+      lockRfid: Boolean(registerTarget.rfid_code?.trim()),
+    };
+  }, [registerTarget]);
+
+  const handleAssetRegisteredInPage = async (created: AssetTableData) => {
+    if (!registerTarget || !created?.id) return;
+    try {
+      await linkCountItemApi(sessionId, {
+        readId: registerTarget.read_id ?? null,
+        sourceEpc: registerTarget.rfid_code || null,
+        targetAssetId: created.id,
+        mode: "link_untagged",
+      });
+      toast.success(
+        `Registered ${created.asset_tag} and linked to this count session.`
+      );
+    } catch (err: unknown) {
+      toast.warning(
+        err instanceof Error
+          ? `Asset ${created.asset_tag} registered, but auto-link returned: ${err.message}`
+          : `Asset ${created.asset_tag} registered.`
+      );
+    } finally {
+      setRegisterTarget(null);
+      await loadSession(true);
+    }
   };
 
   // Complete Count -> writes asset_count_results & marks session completed in Directus
@@ -463,9 +510,16 @@ export default function CountSessionDetailPage({
     0
   );
 
+  const unresolvedMissingCount = allMissingItems.filter((i) => !i.resolution).length;
+  const unresolvedMisplacedCount = misplacedItems.filter((i) => !i.resolution).length;
+  const unresolvedUnknownCount = unknownItems.length;
+  const unresolvedDerecognisedCount = derecognisedItems.filter((i) => !i.resolution).length;
+
   const pendingExceptions =
-    missingItems.filter((i) => !i.resolution).length +
-    misplacedItems.filter((i) => !i.resolution).length;
+    unresolvedMissingCount +
+    unresolvedMisplacedCount +
+    unresolvedUnknownCount +
+    unresolvedDerecognisedCount;
 
   if (loading) {
     return (
@@ -681,15 +735,6 @@ export default function CountSessionDetailPage({
                   }}
                   className="h-10 text-xs font-mono"
                 />
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={handleSimulateSweep}
-                  disabled={isRecordingRead}
-                  className="h-10 px-3 text-xs shrink-0 font-medium"
-                >
-                  Simulate reader sweep
-                </Button>
               </div>
 
               <div className="flex items-center justify-between">
@@ -939,12 +984,17 @@ export default function CountSessionDetailPage({
                       variant="ghost"
                       size="sm"
                       onClick={() =>
-                        router.push(
-                          buildRegisterUrl({
-                            description: untaggedDesc.trim(),
-                            serial: untaggedSerial.trim(),
-                          })
-                        )
+                        setRegisterTarget({
+                          id: "new-untagged",
+                          read_id: null,
+                          asset_id: null,
+                          rfid_code: "",
+                          description: untaggedDesc.trim(),
+                          serial: untaggedSerial.trim(),
+                          carrying_amount: 0,
+                          condition_observed: "Good",
+                          result_type: "unknown",
+                        })
                       }
                       className="h-8 px-3 text-xs gap-1.5"
                     >
@@ -1324,11 +1374,7 @@ export default function CountSessionDetailPage({
                                 <Button
                                   type="button"
                                   variant="outline"
-                                  onClick={() =>
-                                    router.push(
-                                      buildRegisterUrl({ rfid: item.rfid_code })
-                                    )
-                                  }
+                                  onClick={() => setRegisterTarget(item)}
                                   className="h-8 cursor-pointer text-xs font-semibold"
                                 >
                                   Register asset
@@ -1371,14 +1417,7 @@ export default function CountSessionDetailPage({
                                 <Button
                                   type="button"
                                   variant="outline"
-                                  onClick={() =>
-                                    router.push(
-                                      buildRegisterUrl({
-                                        description: item.description,
-                                        serial: item.serial,
-                                      })
-                                    )
-                                  }
+                                  onClick={() => setRegisterTarget(item)}
                                   className="h-8 cursor-pointer text-xs font-semibold"
                                 >
                                   Register new asset
@@ -1388,7 +1427,10 @@ export default function CountSessionDetailPage({
                             <Button
                               type="button"
                               variant="ghost"
-                              onClick={() => handleIgnoreUnknown(item)}
+                              onClick={() => {
+                                setIgnoreReason("");
+                                setIgnoreTarget(item);
+                              }}
                               className="h-8 cursor-pointer text-xs text-muted-foreground hover:text-foreground"
                             >
                               Ignore
@@ -1437,20 +1479,86 @@ export default function CountSessionDetailPage({
           On completion: &ldquo;Confirmed lost&rdquo; items are derecognised with a loss equal to their carrying amount (IAS 16.67(b), 16.71); &ldquo;Transfer&rdquo; items get a dated custody transfer; observed condition changes are saved. Results are frozen and logged.
         </p>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-3 shrink-0 flex-wrap justify-end">
           {pendingExceptions > 0 && (
             <span className="text-xs text-rose-600 font-medium">
-              {pendingExceptions} missing/misplaced item(s) still need a resolution
+              {pendingExceptions} open exception(s) remain (
+              {[
+                unresolvedUnknownCount > 0 ? `${unresolvedUnknownCount} unknown/untagged` : null,
+                unresolvedMissingCount > 0 ? `${unresolvedMissingCount} missing` : null,
+                unresolvedMisplacedCount > 0 ? `${unresolvedMisplacedCount} misplaced` : null,
+                unresolvedDerecognisedCount > 0
+                  ? `${unresolvedDerecognisedCount} derecognised`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(", ")}
+              ) — settle all before completing
             </span>
           )}
           <Button
             onClick={handleCompleteCount}
-            className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium text-xs h-9 px-4"
+            disabled={pendingExceptions > 0 || session?.status === "Completed"}
+            title={
+              pendingExceptions > 0
+                ? "Resolve all unknown/untagged RFID reads and open exceptions before completing this count."
+                : undefined
+            }
+            className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium text-xs h-9 px-4 disabled:opacity-50"
           >
-            Complete count
+            {session?.status === "Completed" ? "Completed" : "Complete count"}
           </Button>
         </div>
       </div>
+
+      {/* Mandatory Reason Dialog for Ignoring Unknown / Untagged RFID Reads */}
+      <Dialog
+        open={Boolean(ignoreTarget)}
+        onOpenChange={(open) => {
+          if (!open) setIgnoreTarget(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base">
+              Ignore exception — {ignoreTarget?.rfid_code || ignoreTarget?.description || "Untagged item"}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Provide a mandatory reason for ignoring this unknown/untagged read. This decision will
+              be recorded in the audit log.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleConfirmIgnoreUnknown} className="space-y-4 pt-2">
+            <Textarea
+              rows={3}
+              placeholder="e.g. Non-company vendor tag, personal item, or duplicate test tag"
+              value={ignoreReason}
+              onChange={(e) => setIgnoreReason(e.target.value)}
+              className="text-xs"
+              required
+            />
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setIgnoreTarget(null)}
+                disabled={ignoring}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={ignoring || !ignoreReason.trim()}
+              >
+                {ignoring && <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />}
+                Confirm Ignore
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {pdfPreviewOpen && (
         <AssetPdfPreviewModal
@@ -1467,6 +1575,18 @@ export default function CountSessionDetailPage({
         context={linkModalContext}
         registerAssets={registerAssets}
         onLinked={() => loadSession(true)}
+      />
+
+      {/* In-Page Register Asset Modal (keeps user inside current Asset Count session) */}
+      <AddAssetModal
+        hideTrigger
+        open={Boolean(registerTarget)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setRegisterTarget(null);
+        }}
+        prefill={registerPrefill}
+        onLocalAppend={(created) => void handleAssetRegisteredInPage(created)}
+        onSuccess={() => void loadSession(true)}
       />
     </div>
   );
