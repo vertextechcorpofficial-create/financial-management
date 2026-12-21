@@ -51,6 +51,11 @@ export interface CollectionFollowUpsData {
 }
 
 export interface AgingRecord {
+  invoiceId?: number;
+  customerId?: number;
+  penaltyEligible?: boolean;
+  penaltyRateBps?: number;
+  penaltyAssessedPeriod?: string;
   invoiceNo: string;
   customerName: string;
   customerCode: string;
@@ -63,6 +68,29 @@ export interface PeriodCloseEclData {
   available: true;
   actor: WorkflowActorView;
   businessDate: string;
+  period: string;
+  asOfDate: string;
+  checks: { key: string; label: string; status: "passed" | "blocked" | "unknown"; detail: string }[];
+  sourceBlockers: string[];
+  recognition: {
+    schedules: import("../period-close-ecl/domain/recognition").RevenueSchedule[];
+    dueCents: number;
+    blockers: string[];
+    canManage: boolean;
+  };
+  writeoffs: import("../period-close-ecl/server/period-close-ecl").ArWriteoff[];
+  writeoffsAvailable: boolean;
+  assessment?: {
+    assessmentToken: string;
+    rates: { minDays: number; maxDays: number | null; rateBps: number }[];
+    totalEclCents: number;
+    totalPenaltyCents: number;
+    existingAllowanceCents: number | null;
+    adjustmentCents: number | null;
+    eclRows: (AgingRecord & { eclCents: number; eclRateBps: number | null })[];
+    penaltyRows: (AgingRecord & { penaltyCents: number })[];
+    journalPreview: { acct: string; dr: number; cr: number; tag: string }[];
+  };
   aging: AgingRecord[];
   buckets: { label: string; openAmountCents: number }[];
   ecl: { configured: boolean; reason: string; rateCount: number };
@@ -75,6 +103,8 @@ export interface PeriodCloseEclData {
     mappingTable: string | null;
     missingMappings: string[];
     latestClose: { id: string; status: string; period: string; closedThrough: string | null } | null;
+    arMappingNamespace: "initialized" | "missing" | "partial";
+    canInitializeArMappings: boolean;
   };
 }
 

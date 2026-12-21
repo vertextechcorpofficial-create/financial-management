@@ -2,7 +2,8 @@ import "server-only";
 
 import {
   extractIsoDate,
-  fetchDirectusRows,
+  CustomerMasterlistHttpError,
+  directusRequest,
   parseFlag,
   toCents,
   type AuthenticatedActor,
@@ -16,7 +17,14 @@ import type {
   SubscriptionPlansData,
   WorkflowActorView,
 } from "../production";
-import { periodCloseCapability } from "../../period-close-ecl/server/period-close-ecl";
+import { periodCloseCapability, ledgerCloseChecks, readRevenueRecognition, readWriteoffs } from "../../period-close-ecl/server/period-close-ecl";
+import { selectedPeriod, receiptBusinessDate } from "../../period-close-ecl/domain/period";
+
+async function fetchDirectusRows<T>(config: DirectusConfig, path: string): Promise<T[]> {
+  const response = await directusRequest<T[]>(config, path);
+  if (!Array.isArray(response.data)) throw new CustomerMasterlistHttpError("Required workflow evidence did not return a row array.", 503);
+  return response.data;
+}
 
 interface RawPlan {
   id: string | number;
@@ -49,13 +57,18 @@ interface RawInvoice {
   net_amount?: number | string | null;
   gross_amount?: number | string | null;
   invoice_type?: string | null;
-  document_type?: string | null;
-  is_debit_memo?: unknown;
+  payment_terms?: number | string | null;
 }
 
 interface RawPayment {
   invoice_id: number | string | null;
   paid_amount?: number | string | null;
+  date_paid?: string | null;
+}
+
+interface RawPaymentTerm {
+  id?: number | string | null;
+  payment_days?: number | string | null;
 }
 
 const ALL_CYCLES = [1, 3, 6, 12];
@@ -92,6 +105,12 @@ function actorView(actor: AuthenticatedActor & WorkflowActorView): WorkflowActor
   return { id: actor.userId, name: actor.userName, role: actor.role, companyId: actor.companyId };
 }
 
+function addDaysIso(date: string, days: number): string {
+  const result = new Date(`${date}T00:00:00Z`);
+  result.setUTCDate(result.getUTCDate() + Math.max(0, Math.trunc(days)));
+  return result.toISOString().slice(0, 10);
+}
+
 export async function readSubscriptionPlans(
   config: DirectusConfig,
   actor: AuthenticatedActor & WorkflowActorView,
@@ -122,49 +141,88 @@ export async function readSubscriptionPlans(
   };
 }
 
-async function readAging(config: DirectusConfig, actor: AuthenticatedActor & WorkflowActorView) {
+async function readAging(config: DirectusConfig, actor: AuthenticatedActor & WorkflowActorView, cutoff?: string) {
+  const businessDate = cutoff ?? actor.businessDate;
+  const evidence: string[] = [];
   const customerFilter = actor.companyId ? `&filter[company_code][_eq]=${actor.companyId}` : "";
-  const [customers, invoices, payments] = await Promise.all([
+  const [customers, invoices, payments, paymentTerms, policies, penalties] = await Promise.all([
     fetchDirectusRows<RawCustomer>(
       config,
       `items/customer?fields=id,customer_code,customer_name,customer_email,contact_number,company_code&limit=-1${customerFilter}`,
     ),
     fetchDirectusRows<RawInvoice>(
       config,
-      "items/sales_invoice?fields=invoice_id,invoice_no,customer_code,invoice_date,due_date,payment_status,transaction_status,total_amount,net_amount,gross_amount,invoice_type,document_type,is_debit_memo&sort=-due_date&limit=5000",
-    ).catch(() => fetchDirectusRows<RawInvoice>(
-      config,
-      "items/sales_invoice?fields=invoice_id,invoice_no,customer_code,invoice_date,due_date,payment_status,transaction_status,total_amount,net_amount,gross_amount&sort=-due_date&limit=5000",
-    )),
+      "items/sales_invoice?fields=invoice_id,invoice_no,customer_code,invoice_date,due_date,payment_terms,payment_status,transaction_status,total_amount,net_amount,gross_amount,invoice_type&sort=-due_date&limit=-1",
+    ).catch(() => {
+      evidence.push("Sales invoice records cannot be read; historical aging cannot be certified.");
+      return [];
+    }),
     fetchDirectusRows<RawPayment>(
       config,
-      "items/sales_invoice_payments?fields=invoice_id,paid_amount&limit=10000",
+      `items/sales_invoice_payments?fields=invoice_id,paid_amount${cutoff ? ",date_paid" : ""}&limit=-1`,
     ),
+    fetchDirectusRows<RawPaymentTerm>(config, "items/payment_terms?fields=id,payment_days&limit=-1").catch(() => {
+      evidence.push("Payment terms cannot be read; missing due dates cannot be derived.");
+      return [];
+    }),
+    fetchDirectusRows<{ customer_id: number; company_id: number; late_penalty_rate_bps?: number | null }>(config, "items/ar_collection_customer_policies?fields=customer_id,company_id,late_penalty_rate_bps&limit=-1").catch(() => { evidence.push("Customer penalty policies cannot be read."); return []; }),
+    fetchDirectusRows<{ invoice_id: number; assessment_period: string }>(config, `items/ar_collection_invoice_penalties?fields=invoice_id,assessment_period&filter[assessment_period][_eq]=${businessDate.slice(0, 7)}&limit=-1`).catch(() => { evidence.push("Existing monthly penalty assessments cannot be read."); return []; }),
   ]);
+  const paymentDaysById = new Map(paymentTerms.map((term) => [String(term.id), Math.max(0, Math.trunc(Number(term.payment_days ?? 0)))]));
   const customersByCode = new Map(customers.map((customer) => [String(customer.customer_code || ""), customer]));
+  const relevantInvoiceIds = new Set(invoices.filter(invoice => (!actor.companyId || customersByCode.has(String(invoice.customer_code || "")))
+    && (!cutoff || !invoice.invoice_date || (extractIsoDate(invoice.invoice_date) ?? "") <= cutoff)).map(invoice => Number(invoice.invoice_id)));
   const paidByInvoice = new Map<number, number>();
   for (const payment of payments) {
     const id = Number(payment.invoice_id);
+    if (!relevantInvoiceIds.has(id)) continue;
+    const paymentDate = receiptBusinessDate(payment.date_paid);
+    if (cutoff && !paymentDate) { evidence.push("Undated invoice payments prevent a complete historical cutoff."); continue; }
+    if (cutoff && paymentDate! > cutoff) continue;
     if (Number.isSafeInteger(id)) paidByInvoice.set(id, (paidByInvoice.get(id) || 0) + toCents(payment.paid_amount));
   }
-  const businessDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Manila" }).format(new Date());
+  let missingInvoiceNumbers = 0;
+  let draftCount = 0;
   const rows: AgingRecord[] = [];
   for (const invoice of invoices) {
-    const status = `${invoice.transaction_status || ""} ${invoice.payment_status || ""}`.toUpperCase();
-    if ([...excludedStatuses].some((excluded) => status.includes(excluded))) continue;
-    const documentType = `${invoice.invoice_type || ""} ${invoice.document_type || ""}`.toUpperCase();
-    if (parseFlag(invoice.is_debit_memo) || documentType.includes("DEBIT MEMO") || documentType.includes("DEBIT_MEMO") || status.includes("DEBIT MEMO") || status.includes("DEBIT_MEMO")) continue;
     const code = String(invoice.customer_code || "");
     if (actor.companyId && !customersByCode.has(code)) continue;
+    const invoiceDate = receiptBusinessDate(invoice.invoice_date);
+    if (cutoff && !invoiceDate) { evidence.push("Invoices without an invoice date cannot be placed at the historical cutoff."); continue; }
+    if (cutoff && invoiceDate! > cutoff) continue;
+    if (!invoice.invoice_no?.trim()) missingInvoiceNumbers++;
+    const status = `${invoice.transaction_status || ""} ${invoice.payment_status || ""}`.toUpperCase();
+    if (status.includes("DRAFT")) {
+      draftCount++;
+      if ((paidByInvoice.get(Number(invoice.invoice_id)) || 0) > 0) evidence.push("Paid draft invoices require reconciliation before closing; they are not automatically posted or voided.");
+    }
+    if (cutoff && cutoff < actor.businessDate && /VOID|CANCEL/.test(status)) evidence.push("Historical cancellation/void dates are unavailable; prior balances cannot be fully reconstructed.");
+    if ([...excludedStatuses].some((excluded) => status.includes(excluded))) continue;
+    // Linked memos do not replace the original invoice principal. Memo records
+    // are separate documents and are never added to the monthly penalty basis.
     const total = Math.max(0, toCents(invoice.total_amount ?? invoice.net_amount ?? invoice.gross_amount));
-    const open = Math.max(0, total - (paidByInvoice.get(invoice.invoice_id) || 0));
+    const open = Math.max(0, total - (paidByInvoice.get(Number(invoice.invoice_id)) || 0));
     if (!open) continue;
-    const dueDate = extractIsoDate(invoice.due_date || invoice.invoice_date);
+    const storedDueDate = receiptBusinessDate(invoice.due_date);
+    if (invoice.due_date && !storedDueDate) evidence.push("An invalid invoice due date prevents certified aging.");
+    const termDays = paymentDaysById.get(String(invoice.payment_terms));
+    const derivedDueDate = !storedDueDate && invoiceDate && termDays !== undefined ? addDaysIso(invoiceDate, termDays) : null;
+    if (!storedDueDate && !derivedDueDate) evidence.push("Some open invoices have no due date or usable payment terms; aging cannot certify a close.");
+    const dueDate = storedDueDate || derivedDueDate || invoiceDate;
     const daysOverdue = dueDate
       ? Math.max(0, Math.floor((Date.parse(`${businessDate}T00:00:00Z`) - Date.parse(`${dueDate}T00:00:00Z`)) / 86_400_000))
       : 0;
     const customer = customersByCode.get(code);
+    const applicablePolicies = policies.filter(row => Number(row.customer_id) === Number(customer?.id) && (!actor.companyId || Number(row.company_id) === actor.companyId));
+    if (applicablePolicies.length > 1) evidence.push("Duplicate customer penalty policies require reconciliation.");
+    const penaltyRateBps = applicablePolicies[0]?.late_penalty_rate_bps;
+    if (penaltyRateBps !== null && penaltyRateBps !== undefined && (!Number.isSafeInteger(Number(penaltyRateBps)) || Number(penaltyRateBps) < 0)) evidence.push("Invalid customer penalty rates prevent certified assessment.");
     rows.push({
+      invoiceId: Number(invoice.invoice_id),
+      customerId: customer?.id,
+      penaltyEligible: !/DEBIT[ _-]?MEMO/i.test(String(invoice.invoice_type || "")),
+      penaltyRateBps: penaltyRateBps === null || penaltyRateBps === undefined ? undefined : Number(penaltyRateBps),
+      penaltyAssessedPeriod: penalties.some(row => Number(row.invoice_id) === Number(invoice.invoice_id) && row.assessment_period === businessDate.slice(0, 7)) ? businessDate.slice(0, 7) : undefined,
       invoiceNo: invoice.invoice_no || String(invoice.invoice_id),
       customerName: customer?.customer_name || code || "Unknown customer",
       customerCode: code,
@@ -173,7 +231,7 @@ async function readAging(config: DirectusConfig, actor: AuthenticatedActor & Wor
       openAmountCents: open,
     });
   }
-  return { businessDate, rows, customers };
+  return { businessDate, rows, customers, evidence: [...new Set(evidence)], missingInvoiceNumbers, draftCount };
 }
 
 export async function readCollectionFollowUps(
@@ -218,11 +276,46 @@ export async function readCollectionFollowUps(
 export async function readPeriodCloseEcl(
   config: DirectusConfig,
   actor: AuthenticatedActor & WorkflowActorView,
+  requestedPeriod?: unknown,
 ): Promise<PeriodCloseEclData> {
-  const [{ businessDate, rows }, capability] = await Promise.all([
-    readAging(config, actor),
-    periodCloseCapability(config, actor),
+  let selection;
+  try { selection = selectedPeriod(requestedPeriod, actor.businessDate); }
+  catch (error) { throw new CustomerMasterlistHttpError((error as Error).message, 422); }
+  const { period, asOfDate } = selection;
+  const [{ rows, customers, evidence, missingInvoiceNumbers, draftCount }, capability, ledgerChecks, approvals, drafts, recognition, writeoffs] = await Promise.all([
+    readAging(config, actor, asOfDate),
+    periodCloseCapability(config, actor, period),
+    ledgerCloseChecks(config, actor, asOfDate),
+    fetchDirectusRows<Record<string, unknown>>(config, "items/ar_collection_approvals?fields=*&limit=-1").catch(() => null),
+    fetchDirectusRows<Record<string, unknown>>(config, "items/ar_collection_drafts?fields=id,customer_id,status,pouch_id.business_date,pouch_id.company_id&limit=-1").catch(() => null),
+    readRevenueRecognition(config, actor, asOfDate).catch(() => ({ schedules: [], dueCents: 0, blockers: ["Authoritative revenue recognition records unavailable."], canManage: false })),
+    readWriteoffs(config, actor).catch(() => null),
   ]);
+  const customerIds = new Set(customers.map(row => Number(row.id)));
+  const pending = approvals?.filter(row => (!row.requested_at || String(row.requested_at).slice(0, 10) <= asOfDate)
+    && (String(row.status).toUpperCase() === "PENDING" || (row.decided_at && String(row.decided_at).slice(0, 10) > asOfDate))
+    && (!actor.companyId || customerIds.has(Number(row.customer_id))));
+  const pendingWriteoffs = writeoffs?.filter(row => String(row.recommended_at ?? row.created_at ?? "").slice(0, 10) <= asOfDate && !["POSTED", "REJECTED", "CANCELLED"].includes(row.status.toUpperCase())).length ?? 0;
+  const openDrafts = drafts?.filter(row => {
+    const pouch = typeof row.pouch_id === "object" && row.pouch_id ? row.pouch_id as Record<string, unknown> : null;
+    return (!actor.companyId || customerIds.has(Number(row.customer_id))) && (!pouch?.business_date || String(pouch.business_date).slice(0, 10) <= asOfDate)
+      && !["POSTED", "VOID", "VOIDED", "CANCELLED", "CANCELED"].includes(String(row.status).toUpperCase());
+  });
+  const checks: PeriodCloseEclData["checks"] = [
+    ledgerChecks[0],
+    { key: "invoice-numbers", label: "Invoice numbers", status: missingInvoiceNumbers ? "blocked" : "passed", detail: `${missingInvoiceNumbers} invoice(s) missing their document number.` },
+    { key: "approvals", label: "Pending approvals", status: approvals === null || writeoffs === null ? "unknown" : pending?.length || pendingWriteoffs ? "blocked" : "passed", detail: approvals === null || writeoffs === null ? "Approval or write-off records are not readable." : `${pending?.length ?? 0} pending collection approval(s), ${pendingWriteoffs} unresolved write-off(s) through the cutoff.` },
+    { key: "drafts", label: "Unposted collection drafts", status: drafts === null ? "unknown" : openDrafts?.length ? "blocked" : "passed", detail: drafts === null ? "Collection draft records are not readable." : `${openDrafts?.length ?? 0} unposted collection draft(s) through the cutoff. ${draftCount} invoice draft(s) are excluded from aging, not automatically posted or voided.` },
+    ledgerChecks[1],
+    { key: "ecl", label: "ECL review", status: "unknown", detail: capability.ecl.configured ? "Run and review an assessment for this selected period." : "No effective ECL policy exists at this cutoff." },
+  ];
+  const blocked = [...evidence, ...checks.filter(check => check.status !== "passed" && check.key !== "ecl").map(check => `${check.label}: ${check.detail}`)];
+  capability.blockers.push(...blocked);
+  if (blocked.length) {
+    capability.canPost = false;
+    capability.reason = capability.blockers[0];
+  }
+  if (evidence.length) capability.canAssess = false;
   const labels = ["Current (0)", "1-30 days", "31-60 days", "61-90 days", "90+ days"];
   const amounts = [0, 0, 0, 0, 0];
   for (const row of rows) {
@@ -232,7 +325,14 @@ export async function readPeriodCloseEcl(
   return {
     available: true,
     actor: actorView(actor),
-    businessDate,
+    businessDate: actor.businessDate,
+    recognition,
+    writeoffs: writeoffs ?? [],
+    writeoffsAvailable: writeoffs !== null,
+    sourceBlockers: evidence,
+    period,
+    asOfDate,
+    checks,
     aging: rows.sort((a, b) => b.openAmountCents - a.openAmountCents),
     buckets: labels.map((label, index) => ({ label, openAmountCents: amounts[index] })),
     ecl: {

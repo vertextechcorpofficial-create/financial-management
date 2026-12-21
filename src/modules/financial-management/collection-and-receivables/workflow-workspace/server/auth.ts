@@ -22,8 +22,8 @@ export interface WorkflowAuth {
 function roleName(value: unknown): WorkflowRole {
   const role = typeof value === "string" ? value.toUpperCase().replace(/[\s-]+/g, "_") : "";
   if (role === "ADMIN" || role.includes("ADMIN")) return "ADMIN";
-  if (role.includes("FINANCE") || role === "FM" || role.includes("MANAGER")) return "FM";
   if (role.includes("GENERAL") || role === "GM") return "GM";
+  if (role.includes("FINANCE") || role === "FM" || role.includes("MANAGER")) return "FM";
   if (role.includes("ACCOUNT") || role === "AR") return "AR";
   if (role.includes("CASH")) return "CASH";
   if (role.includes("CUSTOMER") || role === "CSR") return "CSR";
@@ -66,6 +66,7 @@ export async function authenticateWorkflowActor(modulePath: string): Promise<Wor
     ).catch(() => []);
   }
   const user = users[0];
+  if (!user) throw new CustomerMasterlistHttpError("An active authoritative user record is required.", 403);
   const userId = asPositiveInt(user?.user_id) || claimedUserId;
   if (!userId) throw new CustomerMasterlistHttpError("Sign in again.", 401);
   if (user && (parseFlag(user.is_deleted) || parseFlag(user.is_blocked))) {
@@ -73,11 +74,12 @@ export async function authenticateWorkflowActor(modulePath: string): Promise<Wor
   }
 
   const isAdmin =
-    roleName(claims.role) === "ADMIN" || roleName(user?.role) === "ADMIN" || parseFlag(user?.isAdmin);
+    roleName(user.role) === "ADMIN" || parseFlag(user.isAdmin);
   const moduleRows = await fetchDirectusRows<{ id: number }>(
     config,
     `items/modules?fields=id&filter[base_path][_eq]=${encodeURIComponent(modulePath)}&filter[status][_eq]=active&limit=1`,
   );
+  if (!isAdmin && !moduleRows[0]) throw new CustomerMasterlistHttpError("An active module authorization is required.", 403);
   if (!isAdmin && moduleRows[0]) {
     const access = await fetchDirectusRows<{ module_id: number }>(
       config,
@@ -86,7 +88,7 @@ export async function authenticateWorkflowActor(modulePath: string): Promise<Wor
     if (!access.length) throw new CustomerMasterlistHttpError("Module access is required.", 403);
   }
 
-  const role = isAdmin ? "ADMIN" : roleName(claims.role || user?.role);
+  const role = isAdmin ? "ADMIN" : roleName(user.role);
   const name =
     [user?.user_fname, user?.user_lname].filter((part): part is string => !!part?.trim()).join(" ") ||
     (typeof claims.email === "string" ? claims.email : user?.user_email) ||
