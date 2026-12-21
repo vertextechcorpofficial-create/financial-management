@@ -20,6 +20,9 @@ interface BalanceSheetSearchableSelectProps {
     options: { value: string; label: string }[];
     onValueChange: (value: string) => void;
     placeholder: string;
+    allowClear?: boolean;
+    searchPlaceholder?: string;
+    ariaLabel?: string;
     disabled?: boolean;
     className?: string;
 }
@@ -32,11 +35,16 @@ export function BalanceSheetSearchableSelect({
     options,
     onValueChange,
     placeholder,
+    allowClear = true,
+    searchPlaceholder,
+    ariaLabel,
     disabled = false,
     className,
 }: BalanceSheetSearchableSelectProps) {
     const [open, setOpen] = useState(false);
     const selectedLabel = options.find((option) => option.value === value)?.label || value;
+    const computedAriaLabel = ariaLabel || `${placeholder.replace(/^All /, "")} filter`;
+    const computedSearchPlaceholder = searchPlaceholder || `Search ${placeholder.replace(/^All /, "").toLowerCase()}...`;
 
     return (
         <Popover open={open} onOpenChange={setOpen}>
@@ -47,7 +55,7 @@ export function BalanceSheetSearchableSelect({
                     variant="outline"
                     role="combobox"
                     aria-expanded={open}
-                    aria-label={`${placeholder.replace(/^All /, "")} filter`}
+                    aria-label={computedAriaLabel}
                     title={selectedLabel || placeholder}
                     disabled={disabled}
                     className={cn("h-9 w-full min-w-0 justify-between overflow-hidden text-xs font-medium", className)}
@@ -60,23 +68,25 @@ export function BalanceSheetSearchableSelect({
             </PopoverTrigger>
             <PopoverContent
                 align="start"
-                className="w-[var(--radix-popover-trigger-width)] p-0"
+                className="w-[var(--radix-popover-trigger-width)] min-w-[180px] p-0"
             >
                 <Command>
-                    <CommandInput placeholder={`Search ${placeholder.replace(/^All /, "").toLowerCase()}...`} />
+                    <CommandInput placeholder={computedSearchPlaceholder} />
                     <CommandList>
                         <CommandEmpty>No matching options.</CommandEmpty>
                         <CommandGroup>
-                            <CommandItem
-                                value={`${ALL_OPTION_VALUE} ${placeholder}`}
-                                onSelect={() => {
-                                    onValueChange("");
-                                    setOpen(false);
-                                }}
-                            >
-                                <Check className={cn("h-4 w-4 shrink-0", value ? "opacity-0" : "opacity-100")} />
-                                {placeholder}
-                            </CommandItem>
+                            {allowClear && (
+                                <CommandItem
+                                    value={`${ALL_OPTION_VALUE} ${placeholder}`}
+                                    onSelect={() => {
+                                        onValueChange("");
+                                        setOpen(false);
+                                    }}
+                                >
+                                    <Check className={cn("h-4 w-4 shrink-0", value ? "opacity-0" : "opacity-100")} />
+                                    {placeholder}
+                                </CommandItem>
+                            )}
                             {options.map((option) => (
                                 <CommandItem
                                     key={option.value}
