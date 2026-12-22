@@ -22,6 +22,18 @@ function newCommandId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 }
 
+function formatLongDate(value: string | null | undefined): string {
+  if (!value) return "Not recorded";
+  const match = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (match) {
+    return new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", year: "numeric" }).format(
+      new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])),
+    );
+  }
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", year: "numeric" }).format(date);
+}
+
 function TablePager({ page, pages, total, onPage }: { page: number; pages: number; total: number; onPage: (page: number) => void }) {
   return <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2 text-xs text-muted-foreground"><span>Page {page} of {pages} · {total} invoices</span><div className="flex gap-1"><Button variant="outline" size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>Previous</Button><Button variant="outline" size="sm" disabled={page >= pages} onClick={() => onPage(page + 1)}>Next</Button></div></div>;
 }
@@ -66,34 +78,63 @@ export function PeriodClose({ data, busy, mutate }: ProductionPageContext<Period
     <>
       <div className="flex flex-wrap items-end gap-4 rounded-lg border p-4">
         <label className="grid gap-1 text-sm font-medium">Accounting period<input aria-label="Accounting period" type="month" min="1900-01" max={data.businessDate.slice(0, 7)} value={data.period} disabled={busy} className="rounded-md border bg-background px-3 py-2" onChange={(event) => { const period = event.target.value; if (!period) return; setReviewed(false); setReviewOpen(false); setPostCommandId(undefined); setProvisionCommandId(undefined); setRecognitionCommandId(undefined); setActionStatus(""); void mutate({ action: "capability", period }).catch(() => undefined); }} /></label>
-        <p className="text-sm text-muted-foreground">As of {data.asOfDate}. Current-month assessments are provisional; only completed, unlocked months can close.</p>
+        <p className="text-sm text-muted-foreground">As of {formatLongDate(data.asOfDate)}. Current-month assessments are provisional; only completed, unlocked months can close.</p>
       </div>
-      <Summary items={[["As-of date", data.asOfDate], ["Open receivables", money(totalOpen)], ["Overdue receivables", money(overdueOpen)], ["Aging invoices", data.aging.length]]} />
-      <section className="space-y-4 rounded-lg border border-amber-300/70 bg-amber-50/50 p-4 dark:bg-amber-950/20">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div><h2 className="font-semibold">Period close and ECL controls</h2><p className="mt-1 text-sm text-muted-foreground">{data.capabilities.reason}</p></div>
-          <div className="flex flex-wrap gap-2">
-            <Button disabled={busy || !data.capabilities.canAssess} title={data.capabilities.canAssess ? "Calculate at the selected cutoff using effective ECL rates" : data.capabilities.reason} onClick={() => { setActionStatus(""); setReviewed(false); setPostCommandId(undefined); setProvisionCommandId(undefined); void mutate({ action: "assess", period: data.period }).then(() => { setActionStatus("Read-only assessment completed for the selected cutoff."); setReviewOpen(true); }).catch(() => undefined); }}>Assess penalties and ECL</Button>
+      <Summary items={[["As-of date", formatLongDate(data.asOfDate)], ["Open receivables", money(totalOpen)], ["Overdue receivables", money(overdueOpen)], ["Aging invoices", data.aging.length]]} />
+       <section className="space-y-5 rounded-xl border bg-card p-5 shadow-sm">
+         <div className="flex flex-col gap-4 border-b pb-4 lg:flex-row lg:items-start lg:justify-between">
+           <div className="space-y-1.5">
+             <div className="flex flex-wrap items-center gap-2">
+               <h2 className="text-base font-semibold">Period close and ECL controls</h2>
+               <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${data.capabilities.canAssess ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300" : "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300"}`}>
+                 {data.capabilities.canAssess ? "Ready to assess" : "Action required"}
+               </span>
+             </div>
+             <p className="max-w-2xl text-sm text-muted-foreground">{data.capabilities.reason}</p>
+           </div>
+           <div className="flex shrink-0 flex-wrap gap-2">
+             <Button disabled={busy || !data.capabilities.canAssess} title={data.capabilities.canAssess ? "Calculate at the selected cutoff using effective ECL rates" : data.capabilities.reason} onClick={() => { setActionStatus(""); setReviewed(false); setPostCommandId(undefined); setProvisionCommandId(undefined); void mutate({ action: "assess", period: data.period }).then(() => { setActionStatus("Read-only assessment completed for the selected cutoff."); setReviewOpen(true); }).catch(() => undefined); }}>Assess penalties and ECL</Button>
              <Button variant="outline" disabled={busy || !data.assessment} onClick={() => { setReviewed(false); setReviewOpen(true); }}>Review assessment</Button>
-          </div>
-        </div>
-         <div className="grid gap-3 text-sm sm:grid-cols-2">
-           <div className="rounded-md border bg-background/60 p-3"><p className="font-medium">ECL rates</p><p className="text-muted-foreground">{data.ecl.configured ? `${data.ecl.rateCount} configured rate row(s)` : data.ecl.reason}</p></div>
-           <div className="rounded-md border bg-background/60 p-3"><p className="font-medium">Latest close</p><p className="text-muted-foreground">{data.capabilities.latestClose ? `${data.capabilities.latestClose.period || "Unlabelled period"} · ${data.capabilities.latestClose.status}` : "No period close has been recorded."}</p></div>
+           </div>
          </div>
-           <div className="rounded-md border bg-background/60 p-3 text-sm"><p className="font-medium">AR CGL internal namespace</p><p className="text-muted-foreground">{data.capabilities.arMappingNamespace === "initialized" ? "All required audited AR mappings are present in the authoritative cgl_postings snapshot." : data.capabilities.arMappingNamespace === "partial" ? "AR mappings are partially initialized. Posting remains blocked until the namespace is complete." : "No audited AR internal namespace mappings are present."}</p>{data.capabilities.canInitializeArMappings && <Button className="mt-3" variant="outline" disabled={busy} onClick={() => { const commandId = mappingCommandId ?? newCommandId(); setMappingCommandId(commandId); setActionStatus(""); void mutate({ action: "initialize-mappings", period: data.period, commandId }).then(() => { setMappingCommandId(undefined); setActionStatus("AR ledger mappings were initialized as an audited master event and are ready for review."); }).catch(() => undefined); }}>Initialize missing AR ledger mappings</Button>}</div>
-        {!!data.capabilities.blockers.length && <div className="rounded-md border border-amber-300/70 bg-background/60 p-3"><p className="font-medium">Posting requirements</p><ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-muted-foreground">{data.capabilities.blockers.map((blocker) => <li key={blocker}>{blocker}</li>)}</ul></div>}
-        {data.capabilities.mappingTable && <p className="text-xs text-muted-foreground">Account mappings resolved from {data.capabilities.mappingTable}; account codes are not hardcoded.</p>}
-        {actionStatus && <p role="status" className="text-sm text-emerald-700">{actionStatus}</p>}
-         {data.capabilities.latestClose && !data.capabilities.canReopen && <p className="text-sm text-muted-foreground">FM authorization and the latest closed period are required to reopen. Later closed periods must be reopened first.</p>}
-          {data.capabilities.latestClose && <div className="flex flex-wrap items-end gap-3 border-t pt-3"><TextField label="Reopen reason" value={reopenReason} onChange={value => { setReopenReason(value); setReopenCommandId(undefined); }} /><Button variant="outline" disabled={busy || !data.capabilities.canReopen || !reopenReason.trim()} title={data.capabilities.canReopen ? "Unlock the latest close; reverse its legacy combined-close journal if present. Independent recognition and provision journals remain posted." : data.capabilities.reason} onClick={() => { const commandId = reopenCommandId ?? newCommandId(); setReopenCommandId(commandId); setActionStatus(""); void mutate({ action: "reopen", reason: reopenReason.trim(), closeId: data.capabilities.latestClose!.id, commandId }).then(() => { setReopenCommandId(undefined); setReopenReason(""); setActionStatus("Latest period close was reopened with an audit event. Independent provisions and recognition remain posted."); }).catch(() => undefined); }}>Reopen latest close</Button></div>}
-      </section>
+         <div className="grid gap-3 md:grid-cols-2">
+           <div className="rounded-lg border bg-muted/20 p-4">
+             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">ECL rates</p>
+             <p className="mt-2 text-sm font-medium">{data.ecl.configured ? `${data.ecl.rateCount} configured rate row(s)` : "Not configured"}</p>
+             {!data.ecl.configured && <p className="mt-1 text-sm text-muted-foreground">{data.ecl.reason}</p>}
+           </div>
+           <div className="rounded-lg border bg-muted/20 p-4">
+             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Latest close</p>
+             <p className="mt-2 text-sm font-medium">{data.capabilities.latestClose ? `${data.capabilities.latestClose.period || "Unlabelled period"} · ${data.capabilities.latestClose.status}` : "No period close recorded"}</p>
+             {!data.capabilities.latestClose && <p className="mt-1 text-sm text-muted-foreground">This will be the first close recorded for the company.</p>}
+           </div>
+           <div className="rounded-lg border bg-muted/20 p-4 md:col-span-2">
+             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+               <div>
+                 <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">AR CGL internal namespace</p>
+                 <p className="mt-2 text-sm font-medium">{data.capabilities.arMappingNamespace === "initialized" ? "Initialized and audited" : data.capabilities.arMappingNamespace === "partial" ? "Partially initialized" : "Not initialized"}</p>
+                 <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{data.capabilities.arMappingNamespace === "initialized" ? "All required AR mappings are present in the authoritative cgl_postings snapshot." : data.capabilities.arMappingNamespace === "partial" ? "Posting remains blocked until the AR mapping namespace is complete." : "No audited AR internal namespace mappings are present."}</p>
+               </div>
+               {data.capabilities.canInitializeArMappings && <Button variant="outline" disabled={busy} onClick={() => { const commandId = mappingCommandId ?? newCommandId(); setMappingCommandId(commandId); setActionStatus(""); void mutate({ action: "initialize-mappings", period: data.period, commandId }).then(() => { setMappingCommandId(undefined); setActionStatus("AR ledger mappings were initialized as an audited master event and are ready for review."); }).catch(() => undefined); }}>Initialize mappings</Button>}
+             </div>
+           </div>
+         </div>
+         {!!data.capabilities.blockers.length && <div className="rounded-lg border border-amber-300/70 bg-amber-50/60 p-4 dark:bg-amber-950/20">
+           <div className="flex items-start gap-3">
+             <span className="mt-0.5 text-amber-700 dark:text-amber-300" aria-hidden="true">!</span>
+             <div className="min-w-0"><p className="font-semibold">Posting requirements</p><p className="mt-1 text-sm text-muted-foreground">Resolve these items before the selected period can be posted or closed.</p><ul className="mt-3 grid gap-2 text-sm text-muted-foreground sm:grid-cols-2">{data.capabilities.blockers.map((blocker) => <li className="flex gap-2" key={blocker}><span aria-hidden="true">•</span><span>{blocker}</span></li>)}</ul></div>
+           </div>
+         </div>}
+         {data.capabilities.mappingTable && <p className="text-xs text-muted-foreground">Account mappings resolved from {data.capabilities.mappingTable}; account codes are not hardcoded.</p>}
+         {actionStatus && <p role="status" className="rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-300">{actionStatus}</p>}
+         {data.capabilities.latestClose && <div className="space-y-3 border-t pt-4"><div><p className="font-medium">Reopen latest close</p>{!data.capabilities.canReopen && <p className="mt-1 text-sm text-muted-foreground">FM authorization and the latest closed period are required to reopen. Later closed periods must be reopened first.</p>}</div><div className="flex flex-col gap-3 sm:flex-row sm:items-end"><TextField label="Reopen reason" value={reopenReason} onChange={value => { setReopenReason(value); setReopenCommandId(undefined); }} /><Button className="sm:mb-0.5" variant="outline" disabled={busy || !data.capabilities.canReopen || !reopenReason.trim()} title={data.capabilities.canReopen ? "Unlock the latest close; reverse its legacy combined-close journal if present. Independent recognition and provision journals remain posted." : data.capabilities.reason} onClick={() => { const commandId = reopenCommandId ?? newCommandId(); setReopenCommandId(commandId); setActionStatus(""); void mutate({ action: "reopen", reason: reopenReason.trim(), closeId: data.capabilities.latestClose!.id, commandId }).then(() => { setReopenCommandId(undefined); setReopenReason(""); setActionStatus("Latest period close was reopened with an audit event. Independent provisions and recognition remain posted."); }).catch(() => undefined); }}>Reopen latest close</Button></div></div>}
+       </section>
       <section className="space-y-3 rounded-lg border p-4">
         <h2 className="font-semibold">Daily deferred-revenue recognition</h2>
         <p className="text-sm text-muted-foreground">Create immutable schedules only for existing subscription or service obligations funded by a company-scoped deferred-revenue journal. Recognition is separate from assessment and close. Amounts are whole centavos, allocated over inclusive service dates.</p>
-        <DataTable headers={["Obligation", "Funding journal", "Service dates", "Prepaid amount"]} rows={data.recognition.schedules.map(row => [`${row.obligationKind}: ${row.obligationId}`, row.sourceEntryId, `${row.startDate} to ${row.endDate}`, money(row.amountCents)])} />
+         <DataTable headers={["Obligation", "Funding journal", "Service dates", "Prepaid amount"]} rows={data.recognition.schedules.map(row => [`${row.obligationKind}: ${row.obligationId}`, row.sourceEntryId, `${formatLongDate(row.startDate)} to ${formatLongDate(row.endDate)}`, money(row.amountCents)])} />
         {data.recognition.blockers.length > 0 && <ul className="list-disc pl-5 text-sm text-muted-foreground">{data.recognition.blockers.map(item => <li key={item}>{item}</li>)}</ul>}
-        <p className="text-sm">Due through {data.asOfDate}: {money(data.recognition.dueCents)}</p>
+         <p className="text-sm">Due through {formatLongDate(data.asOfDate)}: {money(data.recognition.dueCents)}</p>
         {data.recognition.canManage && <>
           <details className="rounded-md border p-3"><summary className="cursor-pointer text-sm font-medium">Add funded obligation schedule</summary><div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <TextField label="Funding journal ID" value={schedule.sourceEntryId} onChange={value => { setScheduleCommandId(undefined); setSchedule({ ...schedule, sourceEntryId: value }); }} />
@@ -104,7 +145,7 @@ export function PeriodClose({ data, busy, mutate }: ProductionPageContext<Period
             <TextField label="Prepaid amount (centavos)" value={schedule.amountCents} onChange={value => { setScheduleCommandId(undefined); setSchedule({ ...schedule, amountCents: value }); }} />
             <TextField label="Evidence / reason" value={schedule.reason} onChange={value => { setScheduleCommandId(undefined); setSchedule({ ...schedule, reason: value }); }} />
           </div><Button className="mt-3" variant="outline" disabled={busy || !schedule.reason.trim()} onClick={() => { const commandId = scheduleCommandId ?? newCommandId(); setScheduleCommandId(commandId); void mutate({ action: "schedule", period: data.period, commandId, schedule: { ...schedule, amountCents: Number(schedule.amountCents) } }).then(() => { setScheduleCommandId(undefined); setActionStatus("Funded revenue schedule saved with an audit event."); }).catch(() => undefined); }}>Save funded schedule</Button></details>
-          <Button variant="outline" disabled={busy || data.recognition.blockers.length > 0 || data.recognition.dueCents === 0} onClick={() => { const commandId = recognitionCommandId ?? newCommandId(); setRecognitionCommandId(commandId); void mutate({ action: "recognize", period: data.period, commandId }).then(() => { setRecognitionCommandId(undefined); setReviewed(false); setActionStatus(`Revenue recognized through ${data.asOfDate}. Run a fresh assessment before closing.`); }).catch(() => undefined); }}>Recognize revenue through {data.asOfDate}</Button>
+           <Button variant="outline" disabled={busy || data.recognition.blockers.length > 0 || data.recognition.dueCents === 0} onClick={() => { const commandId = recognitionCommandId ?? newCommandId(); setRecognitionCommandId(commandId); void mutate({ action: "recognize", period: data.period, commandId }).then(() => { setRecognitionCommandId(undefined); setReviewed(false); setActionStatus(`Revenue recognized through ${formatLongDate(data.asOfDate)}. Run a fresh assessment before closing.`); }).catch(() => undefined); }}>Recognize revenue through {formatLongDate(data.asOfDate)}</Button>
         </>}
       </section>
       <DataTable headers={["Close checklist", "Status", "Evidence"]} rows={data.checks.map(check => [check.label, check.status, check.detail])} />
@@ -117,7 +158,7 @@ export function PeriodClose({ data, busy, mutate }: ProductionPageContext<Period
       </section>
       <Dialog open={reviewOpen && Boolean(data.assessment)} onOpenChange={setReviewOpen}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-4xl">
-          <DialogHeader><DialogTitle>Assessment review: {data.period}</DialogTitle><DialogDescription>Cutoff {data.asOfDate}. Reviewing this assessment does not post journals or close the month.</DialogDescription></DialogHeader>
+           <DialogHeader><DialogTitle>Assessment review: {data.period}</DialogTitle><DialogDescription>Cutoff {formatLongDate(data.asOfDate)}. Reviewing this assessment does not post journals or close the month.</DialogDescription></DialogHeader>
           {data.assessment && <>
             <Summary items={[["Required allowance", money(data.assessment.totalEclCents)], ["Existing allowance", data.assessment.existingAllowanceCents === null ? "Not reconciled" : money(data.assessment.existingAllowanceCents)], ["ECL adjustment", data.assessment.adjustmentCents === null ? "Not reconciled" : money(data.assessment.adjustmentCents)], ["Monthly penalties", money(data.assessment.totalPenaltyCents)]]} />
             <DataTable headers={["Days overdue", "Loss rate"]} rows={data.assessment.rates.map(rate => [`${rate.minDays}-${rate.maxDays ?? "above"}`, `${(rate.rateBps / 100).toFixed(2)}%`])} />
@@ -139,7 +180,7 @@ export function PeriodClose({ data, busy, mutate }: ProductionPageContext<Period
       <DataTable headers={["Invoice", "Customer", "Due date", "Days overdue", "Open amount"]} rows={agingPageRows.map((row) => [
         row.invoiceNo,
         <div key={`${row.invoiceNo}-customer`}><strong>{row.customerName}</strong><p className="text-muted-foreground">{row.customerCode || "No customer code"}</p></div>,
-        row.dueDate || "Not recorded",
+         formatLongDate(row.dueDate),
         row.daysOverdue,
         money(row.openAmountCents),
       ])} />
