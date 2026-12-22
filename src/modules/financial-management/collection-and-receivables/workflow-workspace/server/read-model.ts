@@ -12,6 +12,7 @@ import {
 import type {
   AgingRecord,
   CollectionFollowUpsData,
+  CollectionFollowUpRecord,
   FollowUpCustomerRecord,
   PeriodCloseEclData,
   SubscriptionPlansData,
@@ -69,6 +70,25 @@ interface RawPayment {
 interface RawPaymentTerm {
   id?: number | string | null;
   payment_days?: number | string | null;
+}
+
+interface RawCommitment {
+  id: number | string;
+  invoice_id?: number | string | null;
+  invoice_no?: string | null;
+  customer_code?: string | null;
+  commitment_date?: string | null;
+  commitment_type?: string | null;
+  status?: string | null;
+  committed_amount?: number | string | null;
+  assigned_to?: number | string | null;
+  created_at?: string | null;
+  resolved_at?: string | null;
+}
+
+interface RawFollowUpNote {
+  commitment_id?: number | string | null;
+  note_text?: string | null;
 }
 
 const ALL_CYCLES = [1, 3, 6, 12];
@@ -142,7 +162,9 @@ export async function readSubscriptionPlans(
 async function readAging(config: DirectusConfig, actor: AuthenticatedActor & WorkflowActorView, cutoff?: string) {
   const businessDate = cutoff ?? actor.businessDate;
   const evidence: string[] = [];
-  const customerFilter = actor.companyId ? `&filter[company_code][_eq]=${actor.companyId}` : "";
+  // Administrators can review the complete receivables ledger. Non-admin users
+  // remain scoped to the customer company_code assigned to their account.
+  const customerFilter = actor.companyId && !actor.isAdmin ? `&filter[company_code][_eq]=${actor.companyId}` : "";
   const [customers, invoices, payments, paymentTerms, policies, penalties] = await Promise.all([
     fetchDirectusRows<RawCustomer>(
       config,
@@ -237,6 +259,43 @@ export async function readCollectionFollowUps(
   actor: AuthenticatedActor & WorkflowActorView,
 ): Promise<CollectionFollowUpsData> {
   const { businessDate, rows, customers } = await readAging(config, actor);
+  const customerCodes = new Set(rows.map((row) => row.customerCode));
+  const [commitments, notes] = await Promise.all([
+    fetchDirectusRows<RawCommitment>(config, "items/ar_collection_commitments?fields=id,invoice_id,invoice_no,customer_code,commitment_date,commitment_type,status,committed_amount,assigned_to,created_at,resolved_at&sort=-created_at&limit=-1"),
+    fetchDirectusRows<RawFollowUpNote>(config, "items/ar_collection_notes?fields=commitment_id,note_text&sort=-created_at&limit=-1"),
+  ]);
+  const noteCounts = new Map<string, number>();
+  const latestNotes = new Map<string, string>();
+  for (const note of notes) {
+    if (note.commitment_id !== null && note.commitment_id !== undefined) {
+      const key = String(note.commitment_id);
+      noteCounts.set(key, (noteCounts.get(key) || 0) + 1);
+      if (!latestNotes.has(key)) latestNotes.set(key, note.note_text || "");
+    }
+  }
+  const followUps: CollectionFollowUpRecord[] = commitments
+    .filter((commitment) => customerCodes.has(String(commitment.customer_code || "")))
+    .map((commitment) => {
+      const noteText = latestNotes.get(String(commitment.id)) || "";
+      const line = (label: string) => noteText.split("\n").find((value) => value.startsWith(`${label}: `))?.slice(label.length + 2) || "";
+      return {
+      id: String(commitment.id),
+      invoiceId: commitment.invoice_id == null ? null : Number(commitment.invoice_id),
+      invoiceNo: commitment.invoice_no || "",
+      customerCode: String(commitment.customer_code || ""),
+      commitmentDate: extractIsoDate(commitment.commitment_date) || "",
+      commitmentType: commitment.commitment_type || "full",
+      status: commitment.status || "pending",
+      committedAmountCents: toCents(commitment.committed_amount),
+      assignedTo: commitment.assigned_to == null ? null : Number(commitment.assigned_to),
+      createdAt: commitment.created_at || null,
+      resolvedAt: commitment.resolved_at || null,
+      noteCount: noteCounts.get(String(commitment.id)) || 0,
+      channel: line("Channel"),
+      contactPerson: line("Contact"),
+      outcome: line("Outcome"),
+      noteText: noteText.split("\n").filter((value) => !/^(Follow-up date|Channel|Contact|Outcome|Next follow-up): /.test(value)).join("\n"),
+    }; });
   const byCode = new Map<string, FollowUpCustomerRecord>();
   for (const row of rows) {
     if (!row.daysOverdue) continue;
@@ -251,10 +310,18 @@ export async function readCollectionFollowUps(
       overdueAmountCents: 0,
       overdueInvoiceCount: 0,
       oldestDueDate: row.dueDate,
+      invoices: [],
     };
     current.openAmountCents += row.openAmountCents;
     current.overdueAmountCents += row.openAmountCents;
     current.overdueInvoiceCount += 1;
+    current.invoices.push({
+      invoiceId: row.invoiceId || 0,
+      invoiceNo: row.invoiceNo,
+      openAmountCents: row.openAmountCents,
+      dueDate: row.dueDate,
+      daysOverdue: row.daysOverdue,
+    });
     if (row.dueDate && (!current.oldestDueDate || row.dueDate < current.oldestDueDate)) current.oldestDueDate = row.dueDate;
     byCode.set(row.customerCode, current);
   }
@@ -263,10 +330,12 @@ export async function readCollectionFollowUps(
     actor: actorView(actor),
     businessDate,
     customers: [...byCode.values()].sort((a, b) => b.overdueAmountCents - a.overdueAmountCents),
-    followUps: [],
+    followUps,
     capabilities: {
-      canLog: false,
-      reason: "No authorized AR follow-up transaction collection is configured. Contact logging is disabled until that server contract is provisioned.",
+      canLog: actor.isAdmin || ["AR", "FM"].includes(actor.role),
+      reason: actor.isAdmin || ["AR", "FM"].includes(actor.role)
+        ? "Log a contact outcome or payment promise for the overdue invoices assigned to this account."
+        : "Your role is not authorized to log AR follow-ups.",
     },
   };
 }

@@ -39,6 +39,34 @@ export interface FollowUpCustomerRecord {
   overdueAmountCents: number;
   overdueInvoiceCount: number;
   oldestDueDate: string | null;
+  invoices: FollowUpInvoiceRecord[];
+}
+
+export interface FollowUpInvoiceRecord {
+  invoiceId: number;
+  invoiceNo: string;
+  openAmountCents: number;
+  dueDate: string | null;
+  daysOverdue: number;
+}
+
+export interface CollectionFollowUpRecord {
+  id: string;
+  invoiceId: number | null;
+  invoiceNo: string;
+  customerCode: string;
+  commitmentDate: string;
+  commitmentType: string;
+  status: string;
+  committedAmountCents: number;
+  assignedTo: number | null;
+  createdAt: string | null;
+  resolvedAt: string | null;
+  noteCount: number;
+  channel: string;
+  contactPerson: string;
+  outcome: string;
+  noteText: string;
 }
 
 export interface CollectionFollowUpsData {
@@ -46,8 +74,8 @@ export interface CollectionFollowUpsData {
   actor: WorkflowActorView;
   businessDate: string;
   customers: FollowUpCustomerRecord[];
-  followUps: [];
-  capabilities: { canLog: false; reason: string };
+  followUps: CollectionFollowUpRecord[];
+  capabilities: { canLog: boolean; reason: string };
 }
 
 export interface AgingRecord {

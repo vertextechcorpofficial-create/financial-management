@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import type { ProductionModuleData, WorkflowModule } from "../production";
 
@@ -10,16 +9,6 @@ export { DataTable } from "./controls";
 
 export const choices = (values: readonly string[]) => values.map((value) => ({ value, label: value }));
 export const statusBadge = (value: string) => <Badge variant="outline">{value}</Badge>;
-
-function formatLongDate(value: string): string {
-  const match = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (match) {
-    return new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", year: "numeric" }).format(
-      new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])),
-    );
-  }
-  return value;
-}
 
 export function Summary({ items }: { items: [string, string | number][] }) {
   return (
@@ -40,7 +29,7 @@ export interface ProductionPageContext<T extends ProductionModuleData> {
   data: T;
   busy: boolean;
   reload: () => Promise<void>;
-  mutate: (body: Record<string, unknown>) => Promise<T>;
+  mutate: (body: Record<string, unknown>, method?: "POST" | "PATCH") => Promise<T>;
 }
 
 function moduleUrl(module: WorkflowModule) {
@@ -77,12 +66,12 @@ export function ModulePage<T extends ProductionModuleData>({
     }
   }, [module]);
 
-  async function mutate(body: Record<string, unknown>) {
+  async function mutate(body: Record<string, unknown>, method: "POST" | "PATCH" = "POST") {
     setBusy(true);
     setError("");
     try {
       const response = await fetch(moduleUrl(module), {
-        method: "POST",
+        method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
@@ -111,12 +100,7 @@ export function ModulePage<T extends ProductionModuleData>({
           <h1 className="text-xl font-bold tracking-tight text-foreground">{title}</h1>
           <p className="mt-1 text-xs text-muted-foreground">{description}</p>
         </div>
-        <Button variant="outline" disabled={busy} onClick={() => void load()}>Reload live records</Button>
       </header>
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/40 p-3 text-xs">
-         <span>{data ? `Live records connected. Business date: ${formatLongDate(data.businessDate)}.` : "Loading live records..."}</span>
-        {data && <span className="font-medium">Signed-in role: {data.actor.role}</span>}
-      </div>
       {error && <p role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{error}</p>}
       {data && children({ data, busy, reload: load, mutate })}
       {!busy && !data && !error && <Card><CardContent className="p-5">No live records are available.</CardContent></Card>}
