@@ -22,7 +22,7 @@ export function Field({
   label,
   children,
 }: {
-  label: string;
+  label: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -66,11 +66,17 @@ export function MoneyField({
   value,
   onChange,
   nullable = false,
+  hideError = false,
+  onError,
+  required = false,
 }: {
   label: string;
   value: number | null;
   onChange: (value: number | null) => void;
   nullable?: boolean;
+  hideError?: boolean;
+  onError?: (message: string) => void;
+  required?: boolean;
 }) {
   const [text, setText] = useState(
     value === null ? "" : (value / 100).toFixed(2),
@@ -91,7 +97,7 @@ export function MoneyField({
     }
   }
   return (
-    <Field label={label}>
+    <Field label={<>{label}{required && <span className="text-destructive"> *</span>}</>}>
       <Input
         aria-label={label}
         inputMode="decimal"
@@ -104,12 +110,14 @@ export function MoneyField({
             onChange(next === "" && nullable ? null : parseMoney(next));
             setError("");
           } catch {
-            setError("Use a nonnegative amount with up to two decimals.");
+            const message = "Use a nonnegative amount with up to two decimals.";
+            setError(message);
+            onError?.(message);
             onChange(Number.NaN);
           }
         }}
       />
-      {error && (
+      {error && !hideError && (
         <span role="alert" className="text-xs text-red-700">
           {error}
         </span>
