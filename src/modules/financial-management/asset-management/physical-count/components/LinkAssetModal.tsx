@@ -72,6 +72,9 @@ export function LinkAssetModal({
     const q = search.trim().toLowerCase();
     return registerAssets
       .filter((a) => {
+        // Strictly show only eligible assets (not already counted in this session, and no RFID when assigning one)
+        if (a.already_counted) return false;
+        if (requiresUnassignedRfid && a.has_rfid) return false;
         if (!q) return true;
         return (
           a.asset_tag.toLowerCase().includes(q) ||
@@ -83,10 +86,6 @@ export function LinkAssetModal({
         );
       })
       .sort((a, b) => {
-        // Prioritize eligible assets (not counted, without RFID when assigning, in-scope first)
-        const aEligible = !a.already_counted && (!requiresUnassignedRfid || !a.has_rfid);
-        const bEligible = !b.already_counted && (!requiresUnassignedRfid || !b.has_rfid);
-        if (aEligible !== bEligible) return aEligible ? -1 : 1;
         if (a.in_scope !== b.in_scope) return a.in_scope ? -1 : 1;
         return a.asset_tag.localeCompare(b.asset_tag);
       });
@@ -236,31 +235,27 @@ export function LinkAssetModal({
         <ScrollArea className="h-[260px] rounded-xl border">
           {filteredAssets.length === 0 ? (
             <div className="flex h-full items-center justify-center p-8 text-xs text-muted-foreground">
-              No matching assets found in the register.
+              {requiresUnassignedRfid
+                ? "No eligible uncounted assets without RFID found in the register."
+                : "No eligible uncounted assets found in the register."}
             </div>
           ) : (
             <div className="divide-y">
               {filteredAssets.map((asset) => {
-                const blockedByCount = asset.already_counted;
-                const blockedByRfid = requiresUnassignedRfid && asset.has_rfid;
-                const isDisabled = blockedByCount || blockedByRfid;
                 const isSelected = selectedAssetId === asset.id;
 
                 return (
                   <button
                     key={asset.id}
                     type="button"
-                    disabled={isDisabled}
                     onClick={() => {
                       setSelectedAssetId(asset.id);
                       if (errorMsg) setErrorMsg(null);
                     }}
-                    className={`flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors ${
-                      isDisabled
-                        ? "cursor-not-allowed bg-muted/20 opacity-55"
-                        : isSelected
+                    className={`flex w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors ${
+                      isSelected
                         ? "bg-primary/10 ring-1 ring-inset ring-primary"
-                        : "cursor-pointer hover:bg-muted/40"
+                        : "hover:bg-muted/40"
                     }`}
                   >
                     <div className="min-w-0 space-y-0.5">
@@ -298,21 +293,7 @@ export function LinkAssetModal({
                     </div>
 
                     <div className="shrink-0 text-right">
-                      {blockedByCount ? (
-                        <Badge
-                          variant="secondary"
-                          className="text-[10px] text-muted-foreground"
-                        >
-                          Already counted
-                        </Badge>
-                      ) : blockedByRfid ? (
-                        <Badge
-                          variant="secondary"
-                          className="text-[10px] text-muted-foreground"
-                        >
-                          Has RFID
-                        </Badge>
-                      ) : isSelected ? (
+                      {isSelected ? (
                         <CheckCircle2 className="h-4 w-4 text-primary" />
                       ) : (
                         <Badge

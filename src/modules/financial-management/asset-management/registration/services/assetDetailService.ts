@@ -8,6 +8,7 @@ import {
   CostLineRow,
   MaintenanceLogRow,
 } from "../types";
+import { getDisbursementVoucherState } from "@/app/api/fm/asset-management/_lib/disbursementLinks";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
 
@@ -41,7 +42,7 @@ export async function fetchAssetById(id: number | string): Promise<AssetTableDat
   if (!assetId || !API_BASE_URL) return null;
 
   try {
-    const [assetRes, depts, users, classes, itemsList, itemTypes, conds] = await Promise.all([
+    const [assetRes, depts, users, classes, itemsList, itemTypes, conds, disbursementState] = await Promise.all([
       fetch(`${API_BASE_URL}/items/assets_and_equipment/${assetId}`, {
         headers: AUTH_HEADERS,
         cache: "no-store",
@@ -52,6 +53,7 @@ export async function fetchAssetById(id: number | string): Promise<AssetTableDat
       safeDirectusList("/items/items?limit=-1"),
       safeDirectusList("/items/item_type?limit=-1"),
       safeDirectusList("/items/asset_conditions?limit=-1"),
+      getDisbursementVoucherState().catch(() => null),
     ]);
 
     if (!assetRes.ok) return null;
@@ -77,6 +79,23 @@ export async function fetchAssetById(id: number | string): Promise<AssetTableDat
 
     const cost = Number(item.acquisition_cost ?? item.cost_per_item ?? 0);
     const lifeMonths = Number(item.life_months || (Number(item.life_span) ? Number(item.life_span) * 12 : 60));
+    const depMethodId = Number(
+      item.depreciation_method_id ?? matchedClass?.depreciation_method_id ?? 1
+    );
+    const depMethodName = (() => {
+      switch (depMethodId) {
+        case 2:
+          return "Double-declining balance";
+        case 3:
+          return "Sum-of-the-years' digits";
+        case 4:
+          return "Units of production";
+        case 5:
+          return "Non-depreciable";
+        default:
+          return "Straight-line";
+      }
+    })();
 
     return {
       id: Number(item.id),
@@ -95,6 +114,8 @@ export async function fetchAssetById(id: number | string): Promise<AssetTableDat
       acquisition_cost: cost,
       total: Number(item.total ?? cost),
       residual_value: Number(item.residual_value || 0),
+      depreciation_method_id: depMethodId,
+      depreciation_method: depMethodName,
       total_units: item.total_units !== null && item.total_units !== undefined ? Number(item.total_units) : null,
       units_per_year:
         item.units_per_year !== null && item.units_per_year !== undefined ? Number(item.units_per_year) : null,
@@ -122,6 +143,22 @@ export async function fetchAssetById(id: number | string): Promise<AssetTableDat
       item_id: Number(item.item_id || item.id),
       encoder: item.encoder ? Number(item.encoder) : 133,
       is_active_warning: Number(item.is_active_warning || 0),
+      acquisition_source: disbursementState?.assetAcquisitionMap.get(assetId)?.acquisition_source,
+      acquisition_source_label:
+        disbursementState?.assetAcquisitionMap.get(assetId)?.acquisition_source_label,
+      suppress_register_gl:
+        disbursementState?.assetAcquisitionMap.get(assetId)?.suppress_register_gl,
+      primary_voucher_doc_no:
+        disbursementState?.assetAcquisitionMap.get(assetId)?.primary_doc_no ?? null,
+      awaiting_voucher:
+        disbursementState?.assetAcquisitionMap.get(assetId)?.awaiting_voucher ?? false,
+      voucher_reversed_flag:
+        disbursementState?.assetAcquisitionMap.get(assetId)?.voucher_reversed_flag ?? false,
+      over_linked_flag:
+        disbursementState?.assetAcquisitionMap.get(assetId)?.over_linked_flag ?? false,
+      wrong_class_flag:
+        disbursementState?.assetAcquisitionMap.get(assetId)?.wrong_class_flag ?? false,
+      voucher_links: disbursementState?.assetAcquisitionMap.get(assetId)?.links ?? [],
     };
   } catch (error) {
     console.error("fetchAssetById error:", error);

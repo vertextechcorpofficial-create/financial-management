@@ -1,7 +1,6 @@
 "use client";
 
 import React from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { format } from "date-fns";
 import { Calendar as CalendarIcon } from "lucide-react";
@@ -118,12 +117,9 @@ export default function PhysicalCountTable({ data }: PhysicalCountTableProps) {
           Not physically verified in the last 12 months:{" "}
           {data.notVerifiedAssets.slice(0, 10).map((a, idx) => (
             <React.Fragment key={a.id}>
-              <Link
-                href={`/fm/asset-management/registration/${a.id}`}
-                className="text-primary font-mono underline hover:text-primary/80"
-              >
+              <span className="font-mono font-medium text-foreground">
                 {a.asset_tag}
-              </Link>
+              </span>
               {idx < Math.min(data.notVerifiedAssets.length, 10) - 1 ? ", " : ""}
             </React.Fragment>
           ))}

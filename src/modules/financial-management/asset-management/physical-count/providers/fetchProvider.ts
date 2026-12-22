@@ -87,7 +87,14 @@ export async function recordReadApi(
   return data as {
     success: boolean;
     recordedCount?: number;
-    matches?: { epc: string; matched: boolean; tag?: string; itemName?: string }[];
+    duplicateCount?: number;
+    matches?: {
+      epc: string;
+      matched: boolean;
+      duplicate?: boolean;
+      tag?: string;
+      itemName?: string;
+    }[];
   };
 }
 

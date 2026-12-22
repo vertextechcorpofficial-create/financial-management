@@ -6,6 +6,7 @@ import { usePeriodClosing } from "./hooks/usePeriodClosing";
 import PeriodCloseKPICards from "./components/PeriodCloseKPICards";
 import PeriodCloseSection from "./components/PeriodCloseSection";
 import DepreciationPostingTable from "./components/DepreciationPostingTable";
+import DisbursementReconciliationSection from "./components/DisbursementReconciliationSection";
 
 export default function PeriodClosingModule() {
   const {
@@ -82,6 +83,11 @@ export default function PeriodClosingModule() {
         isSubmitting={isSubmitting}
         onClose={handleClose}
         onReopen={handleReopen}
+      />
+
+      {/* Disbursement GL vs. Asset Subledger Reconciliation & Aged Exceptions */}
+      <DisbursementReconciliationSection
+        reconciliation={data.disbursementReconciliation}
       />
 
       {/* Bottom Section: Depreciation Posting Journal Entry */}
