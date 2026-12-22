@@ -57,13 +57,13 @@ export async function authenticateWorkflowActor(modulePath: string): Promise<Wor
   };
   const userFields = "user_id,user_fname,user_lname,user_email,role,isAdmin,is_deleted,is_blocked,company_id";
   let users = claimedUserId
-    ? await fetchDirectusRows<DirectusUser>(config, `items/user?fields=${userFields}&filter[user_id][_eq]=${claimedUserId}&limit=1`).catch(() => [])
+    ? await fetchDirectusRows<DirectusUser>(config, `items/user?fields=${userFields}&filter[user_id][_eq]=${claimedUserId}&limit=1`)
     : [];
   if (!users[0] && typeof claims.email === "string" && claims.email.trim()) {
     users = await fetchDirectusRows<DirectusUser>(
       config,
       `items/user?fields=${userFields}&filter[user_email][_eq]=${encodeURIComponent(claims.email.trim())}&limit=1`,
-    ).catch(() => []);
+    );
   }
   const user = users[0];
   if (!user) throw new CustomerMasterlistHttpError("An active authoritative user record is required.", 403);
@@ -132,7 +132,8 @@ export function workflowError(error: unknown, fallback = "The live workflow is u
   if (status >= 500 && !(error instanceof CustomerMasterlistHttpError)) {
     console.error("[collection-workflow]", error instanceof Error ? error.message : String(error));
   }
-  return NextResponse.json({ ok: false, error: message }, { status, headers: { "Cache-Control": "no-store" } });
+  const code = error instanceof CustomerMasterlistHttpError ? error.code : undefined;
+  return NextResponse.json({ ok: false, error: message, ...(code ? { code } : {}) }, { status, headers: { "Cache-Control": "no-store" } });
 }
 
 export { directusRequest };

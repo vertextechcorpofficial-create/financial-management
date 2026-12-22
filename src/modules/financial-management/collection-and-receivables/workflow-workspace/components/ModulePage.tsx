@@ -11,6 +11,16 @@ export { DataTable } from "./controls";
 export const choices = (values: readonly string[]) => values.map((value) => ({ value, label: value }));
 export const statusBadge = (value: string) => <Badge variant="outline">{value}</Badge>;
 
+function formatLongDate(value: string): string {
+  const match = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (match) {
+    return new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", year: "numeric" }).format(
+      new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])),
+    );
+  }
+  return value;
+}
+
 export function Summary({ items }: { items: [string, string | number][] }) {
   return (
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -104,7 +114,7 @@ export function ModulePage<T extends ProductionModuleData>({
         <Button variant="outline" disabled={busy} onClick={() => void load()}>Reload live records</Button>
       </header>
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/40 p-3 text-xs">
-        <span>{data ? `Live records connected. Business date: ${data.businessDate}.` : "Loading live records..."}</span>
+         <span>{data ? `Live records connected. Business date: ${formatLongDate(data.businessDate)}.` : "Loading live records..."}</span>
         {data && <span className="font-medium">Signed-in role: {data.actor.role}</span>}
       </div>
       {error && <p role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{error}</p>}

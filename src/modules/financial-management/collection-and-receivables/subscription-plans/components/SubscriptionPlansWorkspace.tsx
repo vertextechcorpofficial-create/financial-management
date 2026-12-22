@@ -52,7 +52,9 @@ function Plans({ data, busy, mutate }: ProductionPageContext<SubscriptionPlansDa
   return (
     <>
       <Summary items={[["Plans", data.plans.length], ["Active", data.plans.filter((plan) => plan.status === "Active").length], ["Custom pricing", data.plans.filter((plan) => plan.monthlyPriceCents === null).length]]} />
-      {!data.capabilities.canEdit && <p className="rounded-lg border bg-muted/20 p-3 text-sm text-muted-foreground">Your role has read access. Finance Manager or administrator access is required to change subscription plan records.</p>}
+      {!data.capabilities.canEdit && <p role="status" className="rounded-lg border bg-muted/20 p-3 text-sm text-muted-foreground">{!data.actor.companyId
+        ? "Your account has no assigned company. Ask an administrator to assign your ERP user to the correct company before viewing or changing subscription plans."
+        : "Your role has read access. Finance Manager or administrator access is required to change subscription plan records."}</p>}
       {data.capabilities.canEdit && editing !== undefined && <PlanForm current={editing || undefined} busy={busy} onCancel={() => setEditing(undefined)} onSave={async (body) => { await mutate(body); setEditing(undefined); }} />}
       <div className="flex flex-wrap items-end gap-3">
         <TextField label="Search plans" value={search} onChange={setSearch} />

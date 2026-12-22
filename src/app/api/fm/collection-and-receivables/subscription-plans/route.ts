@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { fetchDirectusRows } from "@/modules/financial-management/collection-and-receivables/customer-masterlist/server/directusClient";
+import { CustomerMasterlistHttpError, fetchDirectusRows } from "@/modules/financial-management/collection-and-receivables/customer-masterlist/server/directusClient";
 import {
   assertMutationOrigin,
   authenticateWorkflowActor,
@@ -56,7 +57,11 @@ export async function POST(request: NextRequest) {
     requireWorkflowRole(actor, ["FM"]);
     const input = bodySchema.parse(await request.json().catch(() => null));
     const companyId = actor.companyId;
-    if (!companyId) throw new Error("An assigned company is required before changing subscription plans.");
+    if (!companyId) throw new CustomerMasterlistHttpError(
+      "Your account has no assigned company. Ask an administrator to assign your ERP user to the correct company before changing subscription plans.",
+      403,
+      "COMPANY_ASSIGNMENT_REQUIRED",
+    );
 
     if (input.action === "status") {
       const existing = await readSubscriptionPlans(config, actor);
@@ -80,7 +85,7 @@ export async function POST(request: NextRequest) {
     const payload = {
       plan_name: input.name,
       description: input.description || null,
-      monthly_price_cents: input.monthlyPriceCents,
+      monthly_price_cents: input.monthlyPriceCents ?? 0,
       is_custom_pricing: input.monthlyPriceCents === null,
       allowed_cycles: input.cycles.map((cycle) => cycleNames[cycle]),
       company_id: companyId,
@@ -93,7 +98,8 @@ export async function POST(request: NextRequest) {
       }
       await directusRequest(config, `items/ar_subscription_plans/${encodeURIComponent(input.id)}`, { method: "PATCH", body: payload });
     } else {
-      await directusRequest(config, "items/ar_subscription_plans", { method: "POST", body: payload });
+      // The string primary key has no database default or Directus generation hook.
+      await directusRequest(config, "items/ar_subscription_plans", { method: "POST", body: { id: randomUUID(), ...payload } });
     }
     return response(await readSubscriptionPlans(config, actor));
   } catch (error) {

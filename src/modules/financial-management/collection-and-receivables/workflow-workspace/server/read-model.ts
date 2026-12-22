@@ -115,13 +115,11 @@ export async function readSubscriptionPlans(
   config: DirectusConfig,
   actor: AuthenticatedActor & WorkflowActorView,
 ): Promise<SubscriptionPlansData> {
-  const companyFilter = actor.companyId
-    ? `&filter[company_id][_eq]=${actor.companyId}`
-    : "";
-  const rows = await fetchDirectusRows<RawPlan>(
+  // Missing tenant scope must never become an unrestricted service-token read.
+  const rows = actor.companyId ? await fetchDirectusRows<RawPlan>(
     config,
-    `items/ar_subscription_plans?fields=id,plan_name,description,is_custom_pricing,monthly_price_cents,allowed_cycles,status&sort=plan_name&limit=-1${companyFilter}`,
-  );
+    `items/ar_subscription_plans?fields=id,plan_name,description,is_custom_pricing,monthly_price_cents,allowed_cycles,status&sort=plan_name&limit=-1&filter[company_id][_eq]=${actor.companyId}`,
+  ) : [];
   return {
     available: true,
     actor: actorView(actor),
@@ -137,7 +135,7 @@ export async function readSubscriptionPlans(
       cycles: parseCycles(row.allowed_cycles),
       status: row.status?.toLowerCase() === "inactive" ? "Inactive" : "Active",
     })),
-    capabilities: { canEdit: actor.isAdmin || ["FM"].includes(actor.role) },
+    capabilities: { canEdit: !!actor.companyId && (actor.isAdmin || ["FM"].includes(actor.role)) },
   };
 }
 

@@ -10,11 +10,13 @@ export const DAY_MS = 86_400_000;
 
 export class CustomerMasterlistHttpError extends Error {
   status: number;
+  readonly code?: string;
 
-  constructor(message: string, status = 400) {
+  constructor(message: string, status = 400, code?: string) {
     super(message);
     this.name = "CustomerMasterlistHttpError";
     this.status = status;
+    this.code = code;
   }
 }
 
