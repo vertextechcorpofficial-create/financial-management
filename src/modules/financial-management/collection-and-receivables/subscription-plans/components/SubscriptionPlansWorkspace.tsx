@@ -60,7 +60,7 @@ function PlanForm({
             </select>
           </label>
           <div className="min-w-0">
-            <MoneyField label="Standard price per month (VAT-incl.)" required={pricing === "standard"} nullable={pricing !== "standard"} hideError onError={(message) => toast.error(message)} value={monthlyPriceCents} onChange={setMonthlyPriceCents} />
+            <MoneyField label="Standard price per month (VAT-incl.)" required nullable={pricing !== "standard"} hideError onError={(message) => toast.error(message)} value={monthlyPriceCents} onChange={setMonthlyPriceCents} />
             <p className="mt-2 text-sm leading-5 text-muted-foreground">For VAT-registered customers; non-VAT and exempt customers are billed the same price net of VAT.</p>
           </div>
           <fieldset className="min-w-0">

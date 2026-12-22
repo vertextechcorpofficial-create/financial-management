@@ -15,6 +15,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { toast } from "sonner";
 import type { CollectionFollowUpsData, FollowUpCustomerRecord } from "../../workflow-workspace/production";
 import { money } from "../../workflow-workspace/domain/money";
 import { DataTable, ModulePage, type ProductionPageContext } from "../../workflow-workspace/components/ModulePage";
@@ -28,6 +29,13 @@ const outcomes = [
   ["left_message", "Left a message"],
   ["unable_to_reach", "Unable to reach"],
 ] as const;
+const outcomeLabels: Record<string, string> = Object.fromEntries(outcomes);
+
+function formatDate(value: string | null | undefined): string {
+  if (!value) return "Not recorded";
+  const date = new Date(`${value.slice(0, 10)}T00:00:00`);
+  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", year: "numeric" }).format(date);
+}
 
 function IconBox({ children, tone = "teal" }: { children: ReactNode; tone?: "teal" | "red" | "amber" | "green" }) {
   const tones = {
@@ -68,7 +76,6 @@ function FollowUpModal({
   const [promiseAmount, setPromiseAmount] = useState("");
   const [noteText, setNoteText] = useState("");
   const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<number[]>(initialCustomer?.invoices.map((invoice) => invoice.invoiceId) || customers[0]?.invoices.map((invoice) => invoice.invoiceId) || []);
-  const [error, setError] = useState("");
   const customer = customers.find((candidate) => candidate.code === customerCode) || null;
 
   const toggleInvoice = (invoiceId: number) => {
@@ -77,10 +84,10 @@ function FollowUpModal({
 
   async function submit() {
     if (!customerCode || !followUpDate || !channel || !outcome || !noteText.trim() || !selectedInvoiceIds.length) {
-      setError("Complete the required fields and select at least one invoice.");
+      toast.error("Complete the required fields and select at least one invoice.");
       return;
     }
-    setError("");
+    const toastId = toast.loading("Saving follow-up...");
     await onSubmit({
       customerCode,
       followUpDate,
@@ -92,6 +99,10 @@ function FollowUpModal({
       promiseAmountCents: promiseAmount ? Math.round(Number(promiseAmount) * 100) : null,
       selectedInvoiceIds,
       noteText: noteText.trim(),
+    }).then(() => {
+      toast.success("Follow-up saved successfully.", { id: toastId });
+    }).catch((reason) => {
+      toast.error(reason instanceof Error ? reason.message : "The follow-up could not be saved.", { id: toastId });
     });
   }
 
@@ -116,10 +127,9 @@ function FollowUpModal({
           </div>
           <div>
             <p className="mb-2 text-sm font-medium">Invoices discussed <span className="text-red-500">*</span></p>
-            <div className="divide-y rounded-lg border">{customer?.invoices.map((invoice) => <label key={invoice.invoiceId} className="flex cursor-pointer items-center gap-3 px-3 py-3 text-sm hover:bg-muted/40"><input className="size-4 accent-teal-600" type="checkbox" checked={selectedInvoiceIds.includes(invoice.invoiceId)} onChange={() => toggleInvoice(invoice.invoiceId)} /><span className="font-mono text-xs">{invoice.invoiceNo}</span><strong>{money(invoice.openAmountCents)}</strong><span className="font-medium text-red-600">{invoice.daysOverdue}d overdue</span></label>) || <p className="p-3 text-sm text-muted-foreground">Select a customer to see overdue invoices.</p>}</div>
+            <div className="divide-y rounded-lg border">{customer?.invoices.map((invoice) => <label key={invoice.invoiceId} className="flex cursor-pointer items-center gap-3 px-3 py-3 text-sm hover:bg-muted/40"><input className="size-4 accent-teal-600" type="checkbox" checked={selectedInvoiceIds.includes(invoice.invoiceId)} onChange={() => toggleInvoice(invoice.invoiceId)} /><span className="font-mono text-xs">{invoice.invoiceNo}</span><strong>{money(invoice.openAmountCents)}</strong><span className="font-medium text-red-600">{invoice.daysOverdue} days overdue</span></label>) || <p className="p-3 text-sm text-muted-foreground">Select a customer to see overdue invoices.</p>}</div>
           </div>
           <label className="grid gap-1.5 text-sm font-medium"><span>What was discussed <span className="text-red-500">*</span></span><Textarea className="min-h-28" value={noteText} onChange={(event) => setNoteText(event.target.value)} placeholder="e.g. Spoke with AP; October bill is scheduled for the next check run." /></label>
-          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         </div>
         <DialogFooter className="border-t px-7 py-4"><Button variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>Cancel</Button><Button disabled={busy} onClick={() => void submit()}>{busy ? "Saving..." : "Save follow-up"}</Button></DialogFooter>
       </DialogContent>
@@ -152,7 +162,13 @@ function FollowUps({ data, busy, mutate }: ProductionPageContext<CollectionFollo
   }
 
   async function updateStatus(id: string, status: string) {
-    await mutate({ commitmentId: id, status }, "PATCH");
+    const toastId = toast.loading(`Marking follow-up ${status}...`);
+    try {
+      await mutate({ commitmentId: id, status }, "PATCH");
+      toast.success(`Follow-up marked ${status}.`, { id: toastId });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "The follow-up status could not be updated.", { id: toastId });
+    }
   }
 
   return (
@@ -162,11 +178,11 @@ function FollowUps({ data, busy, mutate }: ProductionPageContext<CollectionFollo
       </div>
       <section className="rounded-xl border bg-card p-5 shadow-sm">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">Needs follow-up</h2><p className="text-sm text-muted-foreground">Overdue customers with no pending promise</p></div><Button disabled={!data.capabilities.canLog || busy || !followUpCustomers.length} onClick={() => openModal(null)}><Phone className="mr-2 size-4" />Log follow-up</Button></div>
-        <DataTable headers={["Customer", "Overdue", "Oldest", "Last follow-up", "Action"]} rows={needsFollowUp.slice(0, 8).map((customer) => [<div key={customer.id}><strong>{customer.name}</strong><p className="text-xs text-muted-foreground">{customer.overdueInvoiceCount} overdue invoice(s)</p></div>, money(customer.overdueAmountCents), customer.oldestDueDate || "Not recorded", <span key="last" className="text-muted-foreground">No pending follow-up</span>, <Button key="action" size="sm" disabled={!data.capabilities.canLog || busy} onClick={() => openModal(customer)}>Log follow-up</Button>])} />
+        <DataTable headers={["Customer", "Overdue", "Oldest", "Last follow-up", "Action"]} rows={needsFollowUp.slice(0, 8).map((customer) => [<div key={customer.id}><strong>{customer.name}</strong><p className="text-xs text-muted-foreground">{customer.overdueInvoiceCount} overdue invoice(s)</p></div>, money(customer.overdueAmountCents), formatDate(customer.oldestDueDate), <span key="last" className="text-muted-foreground">No pending follow-up</span>, <Button key="action" size="sm" disabled={!data.capabilities.canLog || busy} onClick={() => openModal(customer)}>Log follow-up</Button>])} />
       </section>
       <section className="space-y-4">
         <div className="flex flex-wrap items-center gap-2"><Button disabled={!data.capabilities.canLog || busy} onClick={() => openModal(null)}><Phone className="mr-2 size-4" />Log follow-up</Button><select className="h-10 rounded-md border bg-background px-3 text-sm" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="all">All statuses</option><option value="pending">Pending</option><option value="kept">Kept</option><option value="broken">Broken</option></select><select className="h-10 rounded-md border bg-background px-3 text-sm" value={channelFilter} onChange={(event) => setChannelFilter(event.target.value)}><option value="all">All channels</option>{channels.map((channel) => <option key={channel}>{channel}</option>)}</select><div className="relative min-w-56 flex-1"><Search className="absolute left-3 top-3 size-4 text-muted-foreground" /><Input className="pl-9" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search customer, contact, invoice" /></div></div>
-        <div className="overflow-x-auto rounded-xl border bg-card"><DataTable headers={["Date", "Customer / Contact", "Channel", "Outcome & notes", "Promise to pay", "Next follow-up", "Status", "Action"]} rows={filteredFollowUps.filter((followUp) => !query || `${followUp.customerCode} ${followUp.invoiceNo} ${followUp.contactPerson}`.toLowerCase().includes(query)).map((followUp) => { const customer = data.customers.find((candidate) => candidate.code === followUp.customerCode); return [<div key="date">{followUp.createdAt?.slice(0, 10) || "Not recorded"}<p className="font-mono text-xs text-muted-foreground">FU-{followUp.id}</p></div>, <div key="customer"><strong>{customer?.name || followUp.customerCode}</strong><p className="text-xs text-muted-foreground">{followUp.contactPerson || customer?.email || "No contact recorded"}</p></div>, <span key="channel" className="text-muted-foreground">{followUp.channel || "Contact log"}</span>, <div key="notes"><strong>{followUp.outcome || (followUp.commitmentType === "disputed" ? "Disputed" : "Promise to pay")}</strong><p className="max-w-xs text-xs text-muted-foreground">{followUp.noteText || `${followUp.noteCount} note(s) recorded`}</p></div>, money(followUp.committedAmountCents), followUp.commitmentDate || "—", <StatusPill key="status" status={followUp.status} />, followUp.status === "pending" ? <div key="actions" className="flex gap-1"><Button size="sm" variant="outline" disabled={busy} onClick={() => void updateStatus(followUp.id, "kept")}>Kept</Button><Button size="sm" variant="outline" disabled={busy} onClick={() => void updateStatus(followUp.id, "broken")}>Broken</Button></div> : <span key="resolved" className="text-xs text-muted-foreground">Resolved</span>]; })} /></div>
+        <div className="overflow-x-auto rounded-xl border bg-card"><DataTable headers={["Date", "Customer / Contact", "Channel", "Outcome & notes", "Promise to pay", "Next follow-up", "Status", "Action"]} rows={filteredFollowUps.filter((followUp) => !query || `${followUp.customerCode} ${followUp.invoiceNo} ${followUp.contactPerson}`.toLowerCase().includes(query)).map((followUp) => { const customer = data.customers.find((candidate) => candidate.code === followUp.customerCode); return [<div key="date">{formatDate(followUp.createdAt)}<p className="font-mono text-xs text-muted-foreground">FU-{followUp.id}</p></div>, <div key="customer"><strong>{customer?.name || followUp.customerCode}</strong><p className="text-xs text-muted-foreground">{followUp.contactPerson || customer?.email || "No contact recorded"}</p></div>, <span key="channel" className="text-muted-foreground">{followUp.channel || "Contact log"}</span>, <div key="notes"><strong>{outcomeLabels[followUp.outcome] || followUp.outcome || (followUp.commitmentType === "disputed" ? "Disputed" : "Promise to pay")}</strong><p className="max-w-xs text-xs text-muted-foreground">{followUp.noteText || `${followUp.noteCount} note(s) recorded`}</p></div>, money(followUp.committedAmountCents), formatDate(followUp.commitmentDate), <StatusPill key="status" status={followUp.status} />, followUp.status === "pending" ? <div key="actions" className="flex gap-1"><Button size="sm" variant="outline" disabled={busy} onClick={() => void updateStatus(followUp.id, "kept")}>Kept</Button><Button size="sm" variant="outline" disabled={busy} onClick={() => void updateStatus(followUp.id, "broken")}>Broken</Button></div> : <span key="resolved" className="text-xs text-muted-foreground">Resolved</span>]; })} /></div>
       </section>
       <FollowUpModal key={`${modalOpen ? "open" : "closed"}-${modalCustomer?.code || "all"}`} open={modalOpen} onOpenChange={setModalOpen} customers={followUpCustomers} initialCustomer={modalCustomer} busy={busy} onSubmit={saveFollowUp} />
     </>
