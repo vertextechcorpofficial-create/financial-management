@@ -40,7 +40,7 @@ function requestApi(workspace: "loan-applications" | "my-loans") {
       : request<LoanRequest>("", json("POST", { form }, key)),
     submitDraft: (record: LoanRequest, key: string) =>
       request<LoanRequest>("/" + record.id + "/submit", json("POST", { expectedRevision: record.revision }, key)),
-    cancelRequest: (record: LoanRequest, reason: string, key: string) =>
+    cancelRequest: (record: Pick<LoanRequest, "id" | "revision">, reason: string, key: string) =>
       request<LoanRequest>("/" + record.id + "/cancel", json("POST", { expectedRevision: record.revision, reason }, key)),
     requestDocumentUrl: (id: number, kind: DocumentKind) => endpoint + documentPath(id, kind),
     uploadRequestDocument(record: LoanRequest, kind: DocumentKind, file: File, key: string) {

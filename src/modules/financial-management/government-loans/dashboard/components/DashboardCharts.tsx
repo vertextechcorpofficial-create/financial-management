@@ -119,7 +119,18 @@ export function MonthlyTrendChart({ points }: { points: LoanTrendPoint[] }) {
         <CartesianGrid vertical={false} strokeDasharray="3 3" />
         <XAxis dataKey="label" tickLine={false} axisLine={false} />
         <YAxis tickFormatter={value => compactFormat.format(Number(value))} tickLine={false} axisLine={false} width={52} />
-        <ChartTooltip content={<ChartTooltipContent formatter={value => peso(Number(value))} />} />
+        <ChartTooltip content={
+          <ChartTooltipContent formatter={(value, _name, item) => {
+            const series = trendConfig[item.dataKey as keyof typeof trendConfig];
+            return (
+              <>
+                <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: series.color }} />
+                <span className="text-muted-foreground">{series.label}:</span>
+                <span className="ml-auto font-mono font-medium tabular-nums">{peso(Number(value))}</span>
+              </>
+            );
+          }} />
+        } />
         <ChartLegend content={<ChartLegendContent />} />
         <Bar dataKey="amortization" fill="var(--color-amortization)" radius={[4, 4, 0, 0]} />
         <Bar dataKey="withheld" fill="var(--color-withheld)" radius={[4, 4, 0, 0]} />

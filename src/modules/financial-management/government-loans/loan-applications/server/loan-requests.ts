@@ -138,7 +138,7 @@ export async function requestDetails(row: Stored, documents?: StoredLoanDocument
 
 export async function getLoanRequest(id: number, owner?: number): Promise<LoanRequest> {
   const row = await readRequest(id, owner);
-  if (!row.requested_at && row.status !== "DRAFT") throw new LoanRequestError(404, "Loan request could not be found.");
+  if (!row.requested_at && row.status !== "DRAFT" && row.status !== "CANCELLED") throw new LoanRequestError(404, "Loan request could not be found.");
   return requestDetails(row);
 }
 
@@ -155,7 +155,7 @@ async function requestSummary(owner: number | undefined, agency: number | undefi
   const filter = {
     ...(agency ? { agency_id: { _eq: agency } } : {}),
     ...(owner === undefined ? {} : { employee_user_id: { _eq: owner } }),
-    _and: [{ _or: [{ requested_at: { _nnull: true } }, { status: { _eq: "DRAFT" } }] }],
+    _and: [{ _or: [{ requested_at: { _nnull: true } }, { status: { _in: ["DRAFT", "CANCELLED"] } }] }],
   };
   const query = new URLSearchParams({ "groupBy[]": "status", "aggregate[count]": "id", limit: "100", filter: JSON.stringify(filter) });
   try {
@@ -212,7 +212,7 @@ export async function listLoanRequests(params: URLSearchParams, owner?: number):
   const filter = {
     status: statusFilter, ...(agency ? { agency_id: { _eq: agency } } : {}),
     ...(owner === undefined ? {} : { employee_user_id: { _eq: owner } }),
-    _and: [{ _or: [{ requested_at: { _nnull: true } }, { status: { _eq: "DRAFT" } }] }],
+    _and: [{ _or: [{ requested_at: { _nnull: true } }, { status: { _in: ["DRAFT", "CANCELLED"] } }] }],
     ...(q ? { _or: [{ employee_name: { _icontains: q } }, { agency_name: { _icontains: q } },
       ...(ref ? [{ id: { _eq: Number(ref) } }] : [])] } : {}),
   };
@@ -403,6 +403,10 @@ export async function cancelLoanRequest(id: number, body: unknown, key: string |
 
   const current = owned ?? await readRequest(id);
   if (current.revision !== expectedRevision) throw staleRequest();
+  if (current.status === "DRAFT" && !current.enrollment) {
+    return writeRequestRevision(command, "REQUEST_CANCELLED", current, { status: "CANCELLED" },
+      { status: current.status }, { status: "CANCELLED", reason }, undefined, owner);
+  }
   const month = current.enrollment ? await readOpenMonth() : null;
   if (!month && ["ACTIVE", "ACTIVATING"].includes(current.status)) {
     throw new LoanRequestError(409, "Verify the open Payroll month before cancelling this loan.");

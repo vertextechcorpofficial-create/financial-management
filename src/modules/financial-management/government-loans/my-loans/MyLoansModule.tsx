@@ -15,7 +15,7 @@ import { DetailSkeleton, EmptyState, MetricButton, MetricCard, MetricCardsSkelet
 import { statusLabel } from "./components/status";
 import { PostingDisputesModule, PostingProblemDialog } from "./components/PostingDisputesModule";
 import { useRetainedLifecycleRead } from "./components/lifecycle-client";
-import { RequestReview } from "./components/RequestReview";
+import { CancelDraftDialog, RequestReview } from "./components/RequestReview";
 import { employeeRequestApi } from "./components/request-api";
 import type { AgencyChoice, EmployeeChoice, LoanRequest, RequestView } from "./components/types";
 import type { listOwnLoanLedger, readOwnLoan } from "./server/loan-reports";
@@ -245,6 +245,7 @@ export function MyLoansModule({ applicant }: { applicant: Pick<EmployeeChoice, "
   const [refresh, reload] = useState(0);
   const [tab, setTab] = useState<LedgerTab>("active");
   const [selected, setSelected] = useState<LedgerRow>();
+  const [cancelDraft, setCancelDraft] = useState<LedgerRow>();
   const [detail, setDetail] = useState<{ id: number | null; editor: boolean }>();
   const [reportOpen, setReportOpen] = useState(false);
   const [reportFiled, setReportFiled] = useState<string>();
@@ -361,7 +362,7 @@ export function MyLoansModule({ applicant }: { applicant: Pick<EmployeeChoice, "
           description="Choose another tab to see your other loans and applications." /></div>}
         {visible.length > 0 && <div className={cn("hidden overflow-x-auto rounded-lg border md:block", loaded.pending && "opacity-60")}><Table>
           <TableHeader><TableRow>
-            {["Loan", "Agency", "Program", "Status", "Monthly amortization", "Paid", "Next deduction", "Balance"].map((label, index) =>
+            {["Loan", "Agency", "Program", "Status", "Monthly amortization", "Paid", "Next deduction", "Balance", ...(["draft", "all"].includes(tab) ? ["Actions"] : [])].map((label, index) =>
               <TableHead key={label} className={index >= 4 ? "text-right" : undefined}>{label}</TableHead>)}
           </TableRow></TableHeader>
           <TableBody>{visible.map(row => <TableRow key={row.id} className="cursor-pointer hover:bg-muted/50" onClick={() => openRow(row)}>
@@ -377,6 +378,13 @@ export function MyLoansModule({ applicant }: { applicant: Pick<EmployeeChoice, "
             <TableCell className="text-right tabular-nums">{paidLabel(row)}</TableCell>
             <TableCell className="text-right tabular-nums">{displayAmount(row.next)}</TableCell>
             <TableCell className="text-right tabular-nums">{displayAmount(row.estimate)}</TableCell>
+            {["draft", "all"].includes(tab) && <TableCell className="text-right">
+              {row.status === "DRAFT" && <>
+                <Button type="button" size="sm" variant="outline" onClick={event => { event.stopPropagation(); openRow(row); }}>Continue</Button>
+                <Button type="button" size="sm" variant="outline" className="ml-2 text-destructive"
+                  onClick={event => { event.stopPropagation(); setCancelDraft(row); }}>Cancel</Button>
+              </>}
+            </TableCell>}
           </TableRow>)}</TableBody>
         </Table></div>}
         {visible.length > 0 && <div className={cn("space-y-2 md:hidden", loaded.pending && "opacity-60")}>{visible.map(row => {
@@ -401,6 +409,8 @@ export function MyLoansModule({ applicant }: { applicant: Pick<EmployeeChoice, "
               : row.appliedOn ? "No deductions yet" : "Not filed yet"}</p>
             <Button type="button" size="sm" variant="outline"
               onClick={event => { event.stopPropagation(); openRow(row); }}>{rowAction(row)}</Button>
+            {row.status === "DRAFT" && <Button type="button" size="sm" variant="outline" className="ml-2 text-destructive"
+              onClick={event => { event.stopPropagation(); setCancelDraft(row); }}>Cancel</Button>}
           </article>;
         })}</div>}
       </section>
@@ -418,6 +428,14 @@ export function MyLoansModule({ applicant }: { applicant: Pick<EmployeeChoice, "
         {selected && <LoanHistory key={selected.id} loan={selected} />}
       </DialogContent>
     </Dialog>
+    {cancelDraft && <CancelDraftDialog draft={cancelDraft} api={employeeRequestApi} onClose={cancelled => {
+      setCancelDraft(undefined);
+      if (cancelled) {
+        toast.success(cancelDraft.reference + " cancelled.");
+        reload(value => value + 1);
+        setTab("closed");
+      }
+    }} />}
     {detail && <RequestDialog key={`${detail.id ?? "new"}-${detail.editor}`} id={detail.id} editor={detail.editor}
       applicant={applicant} onClose={(view, notice) => {
         setDetail(undefined);

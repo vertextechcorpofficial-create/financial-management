@@ -282,7 +282,8 @@ export function RequestEditor({ initial, agencies, applicant, onBack, onReload, 
 
       {bank && <Section step={3} title="Co-maker">
         <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-1.5" data-field="coMakerId">
+          <div className="min-w-0 space-y-1.5 text-sm" data-field="coMakerId">
+            <span className="block font-medium">Co-maker</span>
             <RequestEmployeePicker label="Co-maker" value={coMaker} exclude={form.employeeId} disabled={busy}
               lookup={api.employeeOptions} invalid={Boolean(shownErrors.coMakerId)}
               onChange={choice => { setCoMaker(choice); change("coMakerId", choice.id); }} />

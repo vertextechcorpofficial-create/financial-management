@@ -79,6 +79,14 @@ export function GovernmentLoansWorkspaceShell({ workspace, tabs, transferEmploye
 
   const [applicationTab, setApplicationTab] = useState(transferEmployee ? "enrollment" : initialTab ?? "requests");
   const [enrollmentId, setEnrollmentId] = useState<number>();
+  const [loansTab, setLoansTab] = useState(initialTab ?? "register");
+  const [changeLoan, setChangeLoan] = useState<{ reference: string; active: boolean }>();
+  const requestedLoanTab = hasLoans ? searchParams.get("tab") : null;
+  if (requestedLoanTab && (requestedLoanTab !== loansTab || changeLoan) && tabs.some(tab => tab.key === requestedLoanTab)) {
+    setLoansTab(requestedLoanTab);
+    setChangeLoan(undefined);
+  }
+
   useEffect(() => {
     if (!tabs.length || !searchParams.has("tab")) return;
     const params = new URLSearchParams(searchParams.toString());
@@ -117,8 +125,9 @@ export function GovernmentLoansWorkspaceShell({ workspace, tabs, transferEmploye
       </div>}
 
       {tabs.length ? <Tabs key={initialTab} defaultValue={initialTab ?? tabs[0].key}
-        value={hasRequests ? applicationTab : undefined}
-        onValueChange={hasRequests ? tab => { setEnrollmentId(undefined); setApplicationTab(tab); } : undefined} className={isScaffold ? "mt-4 gap-4" : "gap-4"}>
+        value={hasRequests ? applicationTab : hasLoans ? loansTab : undefined}
+        onValueChange={hasRequests ? tab => { setEnrollmentId(undefined); setApplicationTab(tab); }
+          : hasLoans ? tab => { setChangeLoan(undefined); setLoansTab(tab); } : undefined} className={isScaffold ? "mt-4 gap-4" : "gap-4"}>
         <div className="overflow-x-auto">
           <TabsList aria-label={`${workspace.title} tabs`} className="flex h-auto w-full max-w-full min-w-0 justify-start gap-1 overflow-x-auto rounded-lg bg-muted/50 p-1">
             {tabs.map(tab => <TabsTrigger key={tab.key} value={tab.key} className={tabTriggerClass}>
@@ -135,8 +144,9 @@ export function GovernmentLoansWorkspaceShell({ workspace, tabs, transferEmploye
             hasRequests && tab.key === "enrollment" ? <LoanEnrollmentModule initialRequestId={enrollmentId} transferEmployee={transferEmployee} canOpenSetup={canOpenSetup} /> :
             hasApprovals && tab.key === "loan-requests" ? <LoanApprovalModule /> :
             hasApprovals && tab.key === "enrollment-verification" ? <LoanVerificationModule /> :
-            hasLoans && (tab.key === "register" || tab.key === "agency-balances") ? <LoanRegisterModule tab={tab.key} /> :
-            hasLoans && tab.key === "changes" ? <LoanChangesModule /> :
+            hasLoans && (tab.key === "register" || tab.key === "agency-balances") ? <LoanRegisterModule tab={tab.key}
+              onOpenChanges={(reference, active) => { setChangeLoan({ reference, active }); setLoansTab("changes"); }} /> :
+            hasLoans && tab.key === "changes" ? <LoanChangesModule initialLoan={changeLoan} /> :
             hasLoans && tab.key === "onboarding-exits" ? <OnboardingExitsModule /> :
             hasLoans && tab.key === "posting-disputes" ? <PostingDisputesModule /> :
             hasLoans && tab.key === "payroll-instructions" ? <PayrollInstructionsModule canOpenSetup={canOpenSetup} /> :
