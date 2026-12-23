@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { SearchX } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList, ComboboxTrigger } from "@/components/ui/combobox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -282,6 +283,19 @@ export function RemittanceReport({ actorId }: { actorId?: number }) {
   const month = filters.month ?? "";
   const openMonth = data?.openMonth;
   const years = openMonth ? Array.from({ length: 6 }, (_, offset) => String(Number(openMonth.slice(0, 4)) - offset)) : [];
+  const allAgencies = { id: "", name: "All agencies" };
+  const agencies = (data?.agencies ?? []).map(row => ({ id: String(row.id), name: row.name }));
+  const selectedAgency = filters.agency ? agencies.find(row => row.id === filters.agency) : allAgencies;
+  const [agencySearch, setAgencySearch] = useState("");
+  const [agencyPage, setAgencyPage] = useState(1);
+  const agencyPageSize = 10;
+  const query = agencySearch.trim().toLowerCase();
+  const matches = agencies.filter(row => row.name.toLowerCase().includes(query));
+  const agencyPages = Math.ceil(matches.length / agencyPageSize);
+  const currentPage = Math.min(agencyPage, agencyPages || 1);
+  const start = (currentPage - 1) * agencyPageSize;
+  const visibleAgencies = matches.slice(start, start + agencyPageSize);
+  if (!query) visibleAgencies.unshift(allAgencies);
 
   // Every control writes straight to the view, carrying the current sort forward so a filter
   // change never resets how the table is ordered.
@@ -336,12 +350,33 @@ export function RemittanceReport({ actorId }: { actorId?: number }) {
           return <option key={value} value={value} disabled={Boolean(openMonth && value > openMonth)}>{name}</option>;
         })}
       </NativeSelect></label>
-      <label className="grid gap-1 text-sm">Agency<NativeSelect aria-label="Agency" value={filters.agency ?? ""}
-        onChange={event => setFilters({ ...filters, agency: event.target.value })}>
-        <option value="">All agencies</option>
-        {!data && filters.agency && <option value={filters.agency}>{filters.agency}</option>}
-        {data?.agencies.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
-      </NativeSelect></label>
+      <div className="grid w-full min-w-0 gap-1 text-sm sm:w-60">
+        <label htmlFor="remittance-agency">Agency</label>
+        <Combobox items={[allAgencies, ...agencies]} filteredItems={visibleAgencies}
+          value={selectedAgency ?? null} itemToStringLabel={row => row.name}
+          inputValue={agencySearch} onInputValueChange={value => { setAgencySearch(value); setAgencyPage(1); }}
+          onOpenChange={open => { if (!open) { setAgencySearch(""); setAgencyPage(1); } }}
+          isItemEqualToValue={(a, b) => a.id === b.id}
+          onValueChange={row => setFilters({ ...filters, agency: row?.id ?? "" })}>
+          <ComboboxTrigger id="remittance-agency" render={<Button variant="outline" className="w-full min-w-0 justify-between font-normal" />}>
+            <span className="truncate">{selectedAgency?.name ?? filters.agency}</span>
+          </ComboboxTrigger>
+          <ComboboxContent className="flex max-h-[min(24rem,var(--available-height))] min-w-0 flex-col">
+            <ComboboxInput aria-label="Search agency" placeholder="Search agency..." showTrigger={false} />
+            <ComboboxEmpty>No agencies found</ComboboxEmpty>
+            <ComboboxList className="min-h-0">
+              {row => <ComboboxItem key={row.id} value={row}>{row.name}</ComboboxItem>}
+            </ComboboxList>
+            {agencyPages > 1 && <nav aria-label="Agency pages" className="flex shrink-0 items-center justify-between gap-1 border-t p-1 text-xs">
+              <Button type="button" variant="outline" size="sm" disabled={currentPage === 1}
+                onClick={() => setAgencyPage(currentPage - 1)}>Previous</Button>
+              <span aria-live="polite">Page {currentPage} of {agencyPages}</span>
+              <Button type="button" variant="outline" size="sm" disabled={currentPage === agencyPages}
+                onClick={() => setAgencyPage(currentPage + 1)}>Next</Button>
+            </nav>}
+          </ComboboxContent>
+        </Combobox>
+      </div>
       <label className="grid gap-1 text-sm">Remittance status<NativeSelect aria-label="Remittance status" value={filters.status ?? ""}
         onChange={event => setFilters({ ...filters, status: event.target.value })}>
         <option value="">All statuses</option>

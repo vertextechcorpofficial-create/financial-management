@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 import { date, dateTime, peso } from "@/modules/financial-management/cooperative/members/format";
 import { MetricCard } from "./components/ui";
 import { useLifecycleCommand } from "./components/lifecycle-client";
-import type { PayrollCoverageValidation, PeriodSetupView } from "./setup-types";
+import type { FailureReferences, PayrollCoverageValidation, PeriodSetupView } from "./setup-types";
 
 const endpoint = "/api/fm/government-loans/period-setup";
 const monthLabel = (value: string) => new Intl.DateTimeFormat("en-PH", {
@@ -26,13 +26,17 @@ function Metric({ label, value }: { label: string; value: string }) {
   return <MetricCard label={label} value={value} />;
 }
 
-function FailedDeductions({ items }: { items: { payrollLoanId: number; reference: string }[] }) {
+function FailedDeductions({ items, references }: {
+  items: { payrollLoanId: number; runId: number }[];
+  references?: FailureReferences;
+}) {
   if (!items.length) return null;
   return <details className="rounded-md border p-2 text-sm">
     <summary className="cursor-pointer font-medium">Failed deductions ({items.length})</summary>
     <ul className="mt-2 space-y-1">
-      {items.map(item => <li key={item.payrollLoanId}>
-        Not deducted · Payroll loan #{item.payrollLoanId} · {item.reference}
+      {items.map(item => <li key={`${item.payrollLoanId}-${item.runId}`} className="break-words">
+        Not deducted · {references?.loans[item.payrollLoanId] ?? "Loan reference unavailable"} ·{" "}
+        {references?.runs[item.runId] ? `Payroll run ${references.runs[item.runId]}` : "Payroll run reference unavailable"}
       </li>)}
     </ul>
   </details>;
@@ -145,7 +149,7 @@ export function PayrollCoveragePanel({ data, onChanged }: { data: PeriodSetupVie
         <Metric label="Failed deductions" value={String(recordedFailures.length)} />
         <Metric label="Payroll settled" value={data.contract.settled ? "Yes" : "No"} />
       </div>
-      <FailedDeductions items={recordedFailures} />
+      <FailedDeductions items={recordedFailures} references={data.failureReferences} />
       {!data.contractMatchesOpenMonth && <p role="status" className="rounded-md border border-amber-300 bg-amber-50/60 p-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
         The recorded coverage is for {monthLabel(data.contract.month)}, but the open month is {data.openMonth ? monthLabel(data.openMonth) : "not set"}.
       </p>}
@@ -214,7 +218,7 @@ export function PayrollCoveragePanel({ data, onChanged }: { data: PeriodSetupVie
         <Metric label="Failed deductions" value={String(previewFailures.length)} />
         <Metric label="Refund payouts" value={String(preview.summary.refunds)} />
       </div>
-      <FailedDeductions items={previewFailures} />
+      <FailedDeductions items={previewFailures} references={preview.failureReferences} />
       {preview.warnings.length > 0 && <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50/60 p-3 text-sm dark:border-amber-900 dark:bg-amber-950/20">
         <p className="font-medium text-amber-900 dark:text-amber-200">Payroll receipt confirmation will be blocked until these are resolved:</p>
         <ul className="list-disc space-y-1 pl-5 text-amber-900/90 dark:text-amber-100/90">
