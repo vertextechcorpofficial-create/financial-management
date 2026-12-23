@@ -78,7 +78,6 @@ export function RequestEditor({ initial, agencies, applicant, onBack, onReload, 
   const [savedSnapshot, setSavedSnapshot] = useState(() => JSON.stringify(initialForm));
   const [record, setRecord] = useState(initial);
   const [selectedEmployee, setEmployee] = useState<EmployeeChoice | null>(null);
-  const [selectedCoMaker, setCoMaker] = useState<EmployeeChoice | null>(null);
   const [preview, setPreview] = useState<{ key: string; data?: RequestAssessment; error?: string }>();
   const [previewAttempt, retryPreview] = useState(0);
   const [files, setFiles] = useState<Partial<Record<DocumentKind, PendingFile>>>({});
@@ -129,7 +128,6 @@ export function RequestEditor({ initial, agencies, applicant, onBack, onReload, 
   const employee = data?.employee ?? (selectedEmployee?.id === form.employeeId ? selectedEmployee : null) ??
     (record?.form.employeeId === form.employeeId && record.employeeName && form.employeeId
       ? { id: form.employeeId, name: record.employeeName, department: null } : null);
-  const coMaker = data?.coMaker ?? (selectedCoMaker?.id === form.coMakerId ? selectedCoMaker : null);
   const missing = data?.fieldErrors ?? (initial && JSON.stringify(initial.form) === serialized ? initial.missing : {});
   const shownErrors = { ...fieldErrors };
   const missingCount = Object.keys(missing).length;
@@ -209,7 +207,7 @@ export function RequestEditor({ initial, agencies, applicant, onBack, onReload, 
     setConfirmSubmit(true);
   }
 
-  function textField(key: "amount" | "term" | "agencyAmortization" | "agencyReference" | "agencyFiledOn" | "coMakerRelationship",
+  function textField(key: "amount" | "term" | "agencyAmortization" | "agencyReference" | "agencyFiledOn" | "coMakerName" | "coMakerRelationship",
     label: string, props: { max?: number; type?: string; inputMode?: "decimal" | "numeric"; placeholder?: string; required?: boolean } = {}) {
     const { max, required, ...inputProps } = props;
     return <label className="min-w-0 space-y-1.5 text-sm">
@@ -282,14 +280,8 @@ export function RequestEditor({ initial, agencies, applicant, onBack, onReload, 
 
       {bank && <Section step={3} title="Co-maker">
         <div className="grid gap-4 sm:grid-cols-2">
-          <div className="min-w-0 space-y-1.5 text-sm" data-field="coMakerId">
-            <span className="block font-medium">Co-maker</span>
-            <RequestEmployeePicker label="Co-maker" value={coMaker} exclude={form.employeeId} disabled={busy}
-              lookup={api.employeeOptions} invalid={Boolean(shownErrors.coMakerId)}
-              onChange={choice => { setCoMaker(choice); change("coMakerId", choice.id); }} />
-            <MissingField text={shownErrors.coMakerId} />
-          </div>
-          {textField("coMakerRelationship", "Relationship", { max: 160 })}
+          {textField("coMakerName", "Co-maker (optional)", { max: 160 })}
+          {textField("coMakerRelationship", "Relationship (optional)", { max: 160 })}
         </div>
       </Section>}
       <Section step={bank ? 4 : 3} title="Deduction capacity and checks">

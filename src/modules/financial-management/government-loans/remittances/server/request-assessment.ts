@@ -185,13 +185,12 @@ async function employeeLoans(employeeId: number): Promise<PayrollLoan[]> {
 
 export async function assessRequest(form: RequestForm): Promise<RequestAssessment> {
   const day = todayManila();
-  const [employee, agency, coMaker] = await Promise.all([
+  const [employee, agency] = await Promise.all([
     activeEmployee(form.employeeId, day),
     activeAgency(form.agencyId),
-    form.coMakerId && form.coMakerId !== form.employeeId ? activeEmployee(form.coMakerId, day) : null,
   ]);
   const [names, statuses, loanSource, wage] = await Promise.all([
-    getDepartments([employee, coMaker].filter(row => row !== null)),
+    getDepartments(employee ? [employee] : []),
     employee?.employment_status_id ? rows("employment_status", employmentStatus, "id,name", {
       id: { _eq: employee.employment_status_id },
     }, { limit: 1 }).catch(() => []) : [],
@@ -232,10 +231,10 @@ export async function assessRequest(form: RequestForm): Promise<RequestAssessmen
     phone: employee.user_contact, email: employee.user_email,
   } : null;
   return {
-    employee: summary, agency, coMaker: coMaker ? employeeChoice(coMaker, names) : null, loans,
+    employee: summary, agency, loans,
     renewalUnavailable: Boolean(employee && agency && !loanSourceVerified), capacity, checks,
     fieldErrors: {
-      ...requiredFields(form, { employeeActive: Boolean(employee), agency, coMakerActive: Boolean(coMaker), renewalValid }),
+      ...requiredFields(form, { employeeActive: Boolean(employee), agency, renewalValid }),
       ...invalidDraftFields(form),
     },
   };

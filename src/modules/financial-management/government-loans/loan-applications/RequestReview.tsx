@@ -135,7 +135,7 @@ export function RequestDetails({ record, documentHref }: { record: LoanRequest; 
         <p>{record.employeeName} · {form.employeeId}</p><p>{record.agencyName} · {form.program}</p>
         <p>{form.applicationType && applicationTypes[form.applicationType]} · {peso(form.amount)} · {form.term} months</p>
         {form.renewalLoanId && <p>Renewal loan {form.renewalLoanId}</p>}
-        {form.coMakerId && <p>Co-maker {form.coMakerId}{form.coMakerRelationship && " · " + form.coMakerRelationship}</p>}
+        {form.coMakerName && <p>Co-maker {form.coMakerName}{form.coMakerRelationship && " · " + form.coMakerRelationship}</p>}
         {form.purpose && <p>{form.purpose}</p>}{form.payout && <p>{form.payout}</p>}
         {form.agencyReference && <p>Agency application {form.agencyReference}</p>}
         {form.agencyFiledOn && <p>Filed with agency {date(form.agencyFiledOn)}</p>}
