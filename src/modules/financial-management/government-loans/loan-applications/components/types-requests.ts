@@ -38,7 +38,7 @@ export type RequestForm = {
   purpose: string;
   payout: string;
   remarks: string;
-  coMakerId: number | null;
+  coMakerName: string;
   coMakerRelationship: string;
   deductionConsent: boolean;
   dataSharingConsent: boolean;
@@ -47,7 +47,7 @@ export type RequestForm = {
 export const emptyRequest: RequestForm = {
   employeeId: null, agencyId: null, program: "", applicationType: "", renewalLoanId: null,
   amount: "", term: "", agencyAmortization: "", agencyReference: "", agencyFiledOn: "",
-  purpose: "", payout: "", remarks: "", coMakerId: null, coMakerRelationship: "",
+  purpose: "", payout: "", remarks: "", coMakerName: "", coMakerRelationship: "",
   deductionConsent: false, dataSharingConsent: false,
 };
 
@@ -169,7 +169,6 @@ export type RequestCheck = { label: string; result: "pass" | "review"; detail: s
 export type RequestAssessment = {
   employee: EmployeeSummary | null;
   agency: AgencyChoice | null;
-  coMaker: EmployeeChoice | null;
   loans: PayrollLoan[];
   renewalUnavailable: boolean;
   fieldErrors: FieldErrors;
