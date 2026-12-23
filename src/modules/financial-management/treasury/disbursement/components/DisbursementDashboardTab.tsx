@@ -28,6 +28,7 @@ import { generateReportExcel } from "../utils/reportExcelGenerator";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { AiInsightsPanel } from "./AiInsightsPanel";
 import { QUICK_RANGES, detectQuickRange } from "../utils/dateRangeHelper";
+import { fileLink } from "@/lib/file-link";
 
 const PIE_COLORS = [
     "hsl(var(--primary))",
@@ -44,9 +45,7 @@ const PIE_COLORS = [
 
 function AttachmentPreview({ docUrl }: { docUrl: string }) {
     const [contentType, setContentType] = useState<string>("");
-    const cleanBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/+$/, "");
-    const token = process.env.NEXT_PUBLIC_DIRECTUS_STATIC_TOKEN || "AAKv73dkIV8DfAIA5vEt3eXVdIebzmBW";
-    const viewUrl = docUrl.startsWith("http") ? docUrl : `${cleanBase}/assets/${docUrl}?access_token=${token}`;
+    const viewUrl = fileLink(docUrl);
 
     useEffect(() => {
         if (!viewUrl) return;
