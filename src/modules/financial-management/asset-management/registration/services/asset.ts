@@ -1,5 +1,18 @@
 import crypto from "crypto";
 import { cachedDirectusList } from "@/app/api/fm/asset-management/_lib/lookupCache";
+import {
+  assertEmployeeAssignable,
+  getEmployeeClearanceStates,
+} from "@/app/api/fm/asset-management/_lib/clearanceStatus";
+import {
+  ACQUISITION_SOURCES,
+  getDisbursementVoucherState,
+  linkAssetToVoucherLine,
+  releaseVoucherLinksOnVoid,
+  resolveCurrentActor,
+  writeStructuredAuditLog,
+  type AcquisitionSourceCode,
+} from "@/app/api/fm/asset-management/_lib/disbursementLinks";
 import { recalculateAssetLedger } from "./assetCalculationEngine";
 import {
   AssetTableData,
@@ -292,12 +305,13 @@ export async function fetchItems() {
 export async function fetchRegistrationLookups() {
   const [
     departments,
-    users,
+    rawUsers,
     itemTypes,
     classifications,
     conditions,
     items,
     depreciationMethods,
+    clearanceStates,
   ] = await Promise.all([
     fetchDepartments(),
     fetchUsers(),
@@ -306,7 +320,13 @@ export async function fetchRegistrationLookups() {
     fetchConditions(),
     fetchItems(),
     fetchDepreciationMethods(),
+    getEmployeeClearanceStates(),
   ]);
+
+  const users = rawUsers.map((u) => ({
+    ...u,
+    clearance_status: clearanceStates.statusByUserId.get(u.user_id) ?? "Active",
+  }));
 
   return {
     departments,
@@ -390,6 +410,8 @@ export async function fetchAssets(): Promise<AssetTableData[]> {
     usersRes,
     condsRes,
     disposalsRes,
+    postingsRes,
+    disbursementState,
   ] = await Promise.all([
     fetch(`${API_BASE_URL}/items/assets_and_equipment?limit=-1&sort=-id`, {
       headers: AUTH_HEADERS,
@@ -406,6 +428,11 @@ export async function fetchAssets(): Promise<AssetTableData[]> {
       `${API_BASE_URL}/items/asset_events?filter[event_type_id][_eq]=6&filter[status_id][_eq]=2&fields=asset_id&limit=1000`,
       { headers: AUTH_HEADERS, cache: "no-store" }
     ),
+    fetch(
+      `${API_BASE_URL}/items/asset_depreciation_postings?fields=asset_id,period,carrying_amount_after,is_posted&sort=-period,-id&limit=-1`,
+      { headers: AUTH_HEADERS, cache: "no-store" }
+    ),
+    getDisbursementVoucherState().catch(() => null),
   ]);
 
   if (!assetsRes.ok) {
@@ -431,6 +458,28 @@ export async function fetchAssets(): Promise<AssetTableData[]> {
   const disposedAssetIds = new Set<number>(
     (disposalsJson.data || []).map((e) => Number(e.asset_id)).filter((n) => n > 0)
   );
+
+  const postingsJson = postingsRes.ok
+    ? ((await postingsRes.json()) as {
+        data?: Array<{
+          asset_id?: number | string | null;
+          period?: string | null;
+          carrying_amount_after?: number | string | null;
+          is_posted?: number | boolean | null;
+        }>;
+      })
+    : { data: [] };
+  const latestCarryingMap = new Map<number, number>();
+  for (const p of postingsJson.data || []) {
+    const assetId = Number(p.asset_id);
+    if (!assetId || latestCarryingMap.has(assetId)) continue;
+    if (p.is_posted === 0 || p.is_posted === false) continue;
+    if (p.carrying_amount_after === null || p.carrying_amount_after === undefined) continue;
+    const carrying = Number(p.carrying_amount_after);
+    if (Number.isFinite(carrying)) {
+      latestCarryingMap.set(assetId, carrying);
+    }
+  }
 
   const itemMap = new Map<number, DirectusRecord>();
   (itemsJson.data || []).forEach((i) => itemMap.set(Number(i.id), i));
@@ -477,6 +526,17 @@ export async function fetchAssets(): Promise<AssetTableData[]> {
     const cost = Number(row.acquisition_cost ?? row.cost_per_item ?? 0);
     const lifeMonths = Number(row.life_months || (Number(row.life_span) ? Number(row.life_span) * 12 : 60));
     const lifeYears = Number(row.life_span || Math.max(1, Math.round(lifeMonths / 12)));
+    const recordStatus = mapRecordStatus(row.record_status_id, row.is_active);
+    const isDisposed = disposedAssetIds.has(id);
+    const latestCarrying = latestCarryingMap.get(id);
+    const currentCarrying =
+      recordStatus === "voided" || isDisposed
+        ? 0
+        : latestCarrying !== undefined
+        ? latestCarrying
+        : Number(row.projected_value ?? cost);
+
+    const acqInfo = disbursementState?.assetAcquisitionMap.get(id);
 
     return {
       id,
@@ -500,7 +560,7 @@ export async function fetchAssets(): Promise<AssetTableData[]> {
       total_units: row.total_units !== null && row.total_units !== undefined ? Number(row.total_units) : null,
       units_per_year:
         row.units_per_year !== null && row.units_per_year !== undefined ? Number(row.units_per_year) : null,
-      projected_value: Number(row.projected_value ?? cost),
+      projected_value: currentCarrying,
       date_acquired: String(row.date_acquired || "").split("T")[0] || new Date().toISOString().split("T")[0],
       available_for_use_date: row.available_for_use_date
         ? String(row.available_for_use_date).split("T")[0]
@@ -508,8 +568,8 @@ export async function fetchAssets(): Promise<AssetTableData[]> {
       warranty_until: row.warranty_until ? String(row.warranty_until).split("T")[0] : null,
       life_span: lifeYears,
       life_months: lifeMonths,
-      record_status: mapRecordStatus(row.record_status_id, row.is_active),
-      is_disposed: disposedAssetIds.has(id),
+      record_status: recordStatus,
+      is_disposed: isDisposed,
       supplier_name: null,
       invoice_no: (row.invoice_no as string) || null,
       po_no: (row.po_no as string) || null,
@@ -525,6 +585,15 @@ export async function fetchAssets(): Promise<AssetTableData[]> {
       item_id: Number(row.item_id || id),
       encoder: row.encoder ? Number(row.encoder) : null,
       is_active_warning: Number(row.is_active_warning || 0),
+      acquisition_source: acqInfo?.acquisition_source,
+      acquisition_source_label: acqInfo?.acquisition_source_label,
+      suppress_register_gl: acqInfo?.suppress_register_gl,
+      primary_voucher_doc_no: acqInfo?.primary_doc_no ?? null,
+      awaiting_voucher: acqInfo?.awaiting_voucher ?? false,
+      voucher_reversed_flag: acqInfo?.voucher_reversed_flag ?? false,
+      over_linked_flag: acqInfo?.over_linked_flag ?? false,
+      wrong_class_flag: acqInfo?.wrong_class_flag ?? false,
+      voucher_links: acqInfo?.links ?? [],
     };
   });
 }
@@ -756,8 +825,37 @@ export async function createAsset(body: Record<string, unknown>): Promise<AssetT
     matchedClass?.depreciation_method_id ||
     1;
 
+  const rawAcqSource = String(body.acquisition_source || "").trim() as AcquisitionSourceCode;
+  if (!rawAcqSource || !(rawAcqSource in ACQUISITION_SOURCES)) {
+    throw new Error(
+      "Acquisition source is required (Disbursement (linked), Disbursement (pending link), Opening balance, Donation / government grant, Transfer from another branch or company, Exchange or trade-in (IAS 16.24), or Self-constructed asset)."
+    );
+  }
+
+  const voucherLineId = body.voucher_line_id ? Number(body.voucher_line_id) : null;
+  const linkedAmount =
+    body.voucher_linked_amount !== undefined && body.voucher_linked_amount !== null
+      ? Number(body.voucher_linked_amount)
+      : cost;
+  if (rawAcqSource === "disbursement_linked" && !voucherLineId) {
+    throw new Error("A posted Disbursement voucher line must be selected when Acquisition Source is 'Disbursement (linked)'.");
+  }
+
+  const sharedCostVoucherLineId = body.shared_cost_voucher_line_id
+    ? Number(body.shared_cost_voucher_line_id)
+    : null;
+  const sharedCostAmount = body.shared_cost_amount ? Number(body.shared_cost_amount) : 0;
+  const sharedCostBasis =
+    body.shared_cost_basis === "equal" || body.shared_cost_basis === "by_cost"
+      ? body.shared_cost_basis
+      : "direct";
+
   const deptId = body.department ? Number(body.department) : null;
   const empId = body.employee ? Number(body.employee) : null;
+
+  if (empId) {
+    await assertEmployeeAssignable(empId, "assign this asset");
+  }
 
   const dbPayload: Record<string, unknown> = {
     item_id: itemId,
@@ -810,6 +908,64 @@ export async function createAsset(body: Record<string, unknown>): Promise<AssetT
   }
 
   const newAssetId = Number(createJson.data.id);
+  const actor = await resolveCurrentActor();
+
+  // Record mandatory Acquisition Source in immutable audit log
+  await writeStructuredAuditLog({
+    actionId: 1,
+    assetId: newAssetId,
+    actor,
+    detailsObject: {
+      kind: "ASSET_ACQUISITION_SOURCE",
+      asset_id: newAssetId,
+      acquisition_source: rawAcqSource,
+      acquisition_source_label: ACQUISITION_SOURCES[rawAcqSource].label,
+    },
+  }).catch((err) => console.warn("Acquisition source log skipped:", err));
+
+  // Link primary posted Disbursement voucher line if Disbursement (linked)
+  let linkedDocNo: string | null = null;
+  if (rawAcqSource === "disbursement_linked" && voucherLineId) {
+    const linked = await linkAssetToVoucherLine({
+      assetId: newAssetId,
+      assetClassName: classification,
+      voucherLineId,
+      linkedAmount,
+      linkType: "primary",
+      allocationBasis: "direct",
+      reason: `Primary acquisition link for ${assetTag}`,
+      adminOverride: Boolean(body.admin_override),
+      actor,
+    });
+    linkedDocNo = linked.docNo;
+  }
+
+  // Optional IAS 16.16-17 shared-cost voucher link (e.g., freight / installation)
+  if (sharedCostVoucherLineId && sharedCostAmount > 0) {
+    await linkAssetToVoucherLine({
+      assetId: newAssetId,
+      assetClassName: classification,
+      voucherLineId: sharedCostVoucherLineId,
+      linkedAmount: sharedCostAmount,
+      linkType: "shared_cost",
+      allocationBasis: sharedCostBasis,
+      reason: `IAS 16.16-17 shared cost allocation (${sharedCostBasis}) for ${assetTag}`,
+      adminOverride: Boolean(body.admin_override),
+      actor,
+    });
+
+    await fetch(`${API_BASE_URL}/items/asset_cost_lines`, {
+      method: "POST",
+      headers: AUTH_HEADERS,
+      body: JSON.stringify({
+        asset_id: newAssetId,
+        cost_component_id: 2,
+        amount: sharedCostAmount,
+        remarks: `Shared cost allocated (${sharedCostBasis}) — IAS 16.16–17`,
+        created_by: Number(body.encoder || encoderId),
+      }),
+    }).catch(() => null);
+  }
 
   // Create initial custody transfer record (is_initial = 1) per DOCX
   if (deptId) {
@@ -857,7 +1013,9 @@ export async function createAsset(body: Record<string, unknown>): Promise<AssetT
     action_id: 1,
     asset_id: newAssetId,
     user_id: Number(body.encoder || encoderId),
-    details: `Registered asset ${assetTag} (${itemName}) at ₱${cost.toLocaleString()}`,
+    details: `Registered asset ${assetTag} (${itemName}) at ₱${cost.toLocaleString()} · Source: ${
+      ACQUISITION_SOURCES[rawAcqSource].label
+    }${linkedDocNo ? ` (${linkedDocNo})` : ""}`,
   });
 
   const [depts, users] = await Promise.all([fetchDepartments(), fetchUsers()]);
@@ -978,6 +1136,29 @@ export async function updateAsset(body: Record<string, unknown>): Promise<AssetT
     body.life_span !== undefined ? Number(body.life_span) : Number(existing.life_span || 5);
   const lifeMonths =
     body.life_months !== undefined ? Number(body.life_months) : lifeYears * 12;
+
+  const existingEmpId = existing.employee ? Number(existing.employee) : null;
+  const nextEmpId =
+    body.employee !== undefined
+      ? body.employee
+        ? Number(body.employee)
+        : null
+      : existingEmpId;
+
+  if (nextEmpId !== existingEmpId) {
+    if (existingEmpId) {
+      const states = await getEmployeeClearanceStates();
+      const existingEmpStatus = states.statusByUserId.get(existingEmpId) ?? "Active";
+      if (existingEmpStatus === "In clearance" || existingEmpStatus === "Cleared") {
+        throw new Error(
+          `Existing asset held by an employee who is ${existingEmpStatus} can only be updated via Transfer or Employee Clearance.`
+        );
+      }
+    }
+    if (nextEmpId) {
+      await assertEmployeeAssignable(nextEmpId, "assign this asset");
+    }
+  }
 
   const patchPayload: Record<string, unknown> = {
     item_id: itemId,
@@ -1124,6 +1305,12 @@ export async function deactivateAsset(id: number, reason?: string): Promise<bool
     throw new Error(extractDirectusError(errJson, "Failed to deactivate asset in database."));
   }
 
+  // Release linked voucher amounts ONLY on Void (registration error) — never on archive, dispose, write-off, or held-for-sale
+  await releaseVoucherLinksOnVoid({
+    assetId: id,
+    reason: reason || "Voided due to registration error",
+  }).catch((err) => console.warn("Voucher link release on void skipped:", err));
+
   // Append audit log (15 = DEACTIVATED)
   await appendAuditLog({
     action_id: 15,
@@ -1162,6 +1349,9 @@ export async function recordTransfer(body: Record<string, unknown>): Promise<Rec
   if (!newDeptId) throw new Error("Target department is required.");
 
   const newUserId = body.to_user_id ? Number(body.to_user_id) : null;
+  if (newUserId) {
+    await assertEmployeeAssignable(newUserId, "transfer this asset");
+  }
   const newLocation = String(body.to_location || "").trim() || null;
   const newCondition = String(body.condition_on_handover || existing.condition || "Good");
   const reason = String(body.reason || "").trim();

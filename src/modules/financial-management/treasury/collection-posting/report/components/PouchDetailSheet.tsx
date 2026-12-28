@@ -23,6 +23,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { PouchReportDto } from "../types";
+import { overageAdjustmentLabel } from "../../settlement/utils/settlement-printable-data";
 import { usePouchCashBreakdown } from "../hooks/usePouchCashBreakdown";
 
 interface PouchDetailSheetProps {
@@ -428,11 +429,14 @@ export function PouchDetailSheet({ pouch, isOpen, onClose, onPrint, isPrinting =
                                         <tbody>
                                             {variances.length === 0 ? (
                                                 <tr><td colSpan={5} className="py-10 text-center italic text-muted-foreground">No variances logged.</td></tr>
-                                            ) : variances.map((variance, index) => (
+                                            ) : variances.map((variance, index) => {
+                                                const overageSource = /^adj-overage:[^:]+:(.+)$/i.exec(variance.remarks || "")?.[1]?.trim();
+                                                const varianceTypeLabel = overageSource ? overageAdjustmentLabel(overageSource) : variance.type;
+                                                return (
                                                 <tr key={index} className="border-b border-border/40 transition-colors hover:bg-muted/40">
                                                     <td className="pl-5">
                                                         <Badge variant="secondary" className={`border-none px-2.5 py-1 text-[10px] font-bold uppercase tracking-widest ${variance.type.includes("Shortage") ? "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400" : "bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400"}`}>
-                                                            {variance.type}
+                                                            {varianceTypeLabel}
                                                         </Badge>
                                                     </td>
                                                     <td className="font-medium text-foreground">{displayIdentifier(variance.customerName)}</td>
@@ -443,7 +447,8 @@ export function PouchDetailSheet({ pouch, isOpen, onClose, onPrint, isPrinting =
                                                     </td>
                                                     <td className="pr-5 text-right font-mono font-black text-foreground">{formatMoney(variance.amount)}</td>
                                                 </tr>
-                                            ))}
+                                                );
+                                            })}
                                         </tbody>
                                     </table>
                                 </Card>

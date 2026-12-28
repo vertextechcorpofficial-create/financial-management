@@ -54,14 +54,11 @@ test("flat filtering includes posted AJEs and preserves regular journal statuses
   assert.deepEqual(filterJournalEntries(rows, { ...filters, sourceModule: "Adjusting Entry", status: "Posted" }).map(row => row.jeNo), ["AJE-002"]);
 });
 
-test("AJEs follow their own date, search, account and organizational criteria", () => {
+test("AJEs follow their own date, search, and account criteria", () => {
   const adjustment = line({ jeNo: "AJE-002", sourceModule: "Adjusting Entry" });
   const rows = [line({ transactionDate: "2026-09-20" }), adjustment];
   assert.deepEqual(filterJournalEntries(rows, filters), [adjustment]);
-  assert.deepEqual(filterJournalEntries(rows, { ...filters, search: "AJE-002", division: "1", department: "2", accountNumber: "1000" }), [adjustment]);
-  assert.deepEqual(filterJournalEntries(rows, { ...filters, division: "Division One", department: "Department Two" }), [adjustment]);
-  assert.deepEqual(filterJournalEntries(rows, { ...filters, branch: "9" }), []);
-  assert.deepEqual(filterJournalEntries(rows, { ...filters, department: "9" }), []);
+  assert.deepEqual(filterJournalEntries(rows, { ...filters, search: "AJE-002", accountNumber: "1000" }), [adjustment]);
   assert.deepEqual(filterJournalEntries(rows, { ...filters, accountNumber: "9999" }), []);
 });
 

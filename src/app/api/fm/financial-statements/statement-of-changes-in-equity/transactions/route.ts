@@ -23,9 +23,37 @@ export async function GET(request: NextRequest) {
       fetchEntriesForAccount(glCode, startDate, endDate, token, "company"),
       fetchEntriesForAccount(glCode, startDate, endDate, token, "cgl"),
     ]);
-    const liveEntries = [...(companyEntries || []), ...(cglEntries || [])].sort((a, b) =>
-      (a.transactionDate || a.postingDate || "").localeCompare(b.transactionDate || b.postingDate || "")
-    );
+
+    const normalizedGlCode = glCode.trim();
+    const seenKeys = new Set<string>();
+    const liveEntries = [...(companyEntries || []), ...(cglEntries || [])]
+      .filter((e) => {
+        if (!normalizedGlCode) return true;
+        const accNum = (e.accountNumber || "").trim();
+        const sceCode = (e.sceCode || "").trim();
+        // Match on sceCode (dynamic statement code from chart_of_accounts.sce_code / cgl_sce_mappings)
+        // since accountNumber holds the main COA code (e.g., 46/47); fall back to accountNumber only if sceCode is absent.
+        if (sceCode) {
+          return sceCode === normalizedGlCode;
+        }
+        return accNum === normalizedGlCode;
+      })
+      .filter((e) => {
+        const dedupKey = [
+          (e.transactionDate || e.postingDate || "").slice(0, 10),
+          e.jeNo || "",
+          e.accountNumber || e.sceCode || "",
+          e.debit || 0,
+          e.credit || 0,
+          e.description || "",
+        ].join("|");
+        if (seenKeys.has(dedupKey)) return false;
+        seenKeys.add(dedupKey);
+        return true;
+      })
+      .sort((a, b) =>
+        (a.transactionDate || a.postingDate || "").localeCompare(b.transactionDate || b.postingDate || "")
+      );
 
     const lines: SCEJournalLine[] = (liveEntries || []).map((e, index) => ({
       id: `jl-live-${index}`,

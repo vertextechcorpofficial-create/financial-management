@@ -1,11 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { Plus , ArrowLeftRight} from "lucide-react";
+import { Plus, ArrowLeftRight, Banknote } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 import { CancelMemoDialog } from "./components/CancelMemoDialog";
+import { GatewayPayoutDialog } from "./components/GatewayPayoutDialog";
 import { InlineAlert } from "./components/InlineAlert";
 import { NewTransactionDialog } from "./components/NewTransactionDialog";
 import { TransactionDetailDialog } from "./components/TransactionDetailDialog";
@@ -41,6 +42,7 @@ export function TransactionsModule() {
     error,
     createMemo,
     createTransfer,
+    createGatewayPayout,
     settle,
     settleMany,
     postEntry,
@@ -56,6 +58,7 @@ export function TransactionsModule() {
     filters.bankAccountId != null;
 
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [gatewayDialogOpen, setGatewayDialogOpen] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<TransactionRow | null>(null);
   const [openRow, setOpenRow] = useState<TransactionRow | null>(null);
   const [tab, setTab] = useState("transactions");
@@ -86,10 +89,20 @@ export function TransactionsModule() {
             Money in and out of the group&apos;s bank accounts, each posted as a journal entry.
           </p>
         </div>
-        <Button onClick={() => setDialogOpen(true)} className="min-h-11 shrink-0 md:min-h-0">
-          <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
-          New transaction
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={() => setGatewayDialogOpen(true)}
+            className="min-h-11 shrink-0 md:min-h-0"
+          >
+            <Banknote className="mr-2 h-4 w-4" aria-hidden="true" />
+            Gateway payout
+          </Button>
+          <Button onClick={() => setDialogOpen(true)} className="min-h-11 shrink-0 md:min-h-0">
+            <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
+            New transaction
+          </Button>
+        </div>
       </div>
 
       {notice ? <InlineAlert tone="info">{notice}</InlineAlert> : null}
@@ -186,6 +199,17 @@ export function TransactionsModule() {
         onCreateTransfer={createTransfer}
         onPosted={() => setDialogOpen(false)}
       />
+
+      {gatewayDialogOpen ? (
+        <GatewayPayoutDialog
+          open={gatewayDialogOpen}
+          onOpenChange={setGatewayDialogOpen}
+          accounts={accounts}
+          isSaving={isSaving}
+          onCreate={createGatewayPayout}
+          onPosted={() => setGatewayDialogOpen(false)}
+        />
+      ) : null}
 
       <CancelMemoDialog
         key={cancelTarget?.key ?? "cancel-memo"}

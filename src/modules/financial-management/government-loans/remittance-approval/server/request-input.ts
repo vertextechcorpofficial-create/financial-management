@@ -31,11 +31,25 @@ export const requestForm = z.strictObject({
   purpose: z.enum(["", ...purposes]),
   payout: text(160),
   remarks: text(500),
-  coMakerId: positiveId.nullable(),
+  coMakerName: text(160),
   coMakerRelationship: text(160),
   deductionConsent: z.boolean(),
   dataSharingConsent: z.boolean(),
 });
+
+export type StoredRequestForm = RequestForm & { legacyCoMakerId?: number };
+
+const legacyRequestForm = requestForm.omit({ coMakerName: true }).extend({
+  coMakerName: text(160).optional(),
+  coMakerId: positiveId.nullable(),
+});
+
+export const storedRequestForm: z.ZodType<StoredRequestForm> = z.union([
+  requestForm,
+  legacyRequestForm.transform(({ coMakerId, coMakerName = "", ...form }) => ({
+    ...form, coMakerName, ...(coMakerId ? { legacyCoMakerId: coMakerId } : {}),
+  })),
+]);
 
 export function invalidDraftFields(form: RequestForm): FieldErrors {
   const errors: FieldErrors = {};

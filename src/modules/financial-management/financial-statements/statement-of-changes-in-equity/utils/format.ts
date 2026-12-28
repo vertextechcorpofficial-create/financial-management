@@ -35,7 +35,8 @@ export function formatCurrency(
   });
 
   if (isNegative) {
-    if (options?.useParenthesesForNegative) {
+    const useParens = options?.useParenthesesForNegative ?? true;
+    if (useParens) {
       return `(${symbol}${formattedNum})`;
     }
     // Using standard hyphen directly attached without any breaking space
@@ -46,7 +47,7 @@ export function formatCurrency(
 }
 
 export function formatPercent(val: number | null | undefined): string {
-  if (val === null || val === undefined || isNaN(val)) return "0.0%";
+  if (val === null || val === undefined || isNaN(val)) return "N/A";
   const sign = val > 0 ? "+" : val < 0 ? "-" : "";
   return `${sign}${Math.abs(val).toFixed(1)}%`;
 }

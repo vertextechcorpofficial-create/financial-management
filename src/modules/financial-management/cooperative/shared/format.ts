@@ -1,4 +1,4 @@
-﻿export type MemberRegisterStatus = "MEMBER" | "NON_MEMBER" | "SEPARATED";
+﻿export type MemberRegisterStatus = "MEMBER" | "INCOMPLETE" | "NON_MEMBER" | "SEPARATED";
 
 export type SavingsEntry = {
   id: number;
@@ -52,12 +52,14 @@ export function isCalendarDate(value: string) {
 
 export const MEMBER_STATUS_LABEL: Record<MemberRegisterStatus, string> = {
   MEMBER: "Member",
+  INCOMPLETE: "Incomplete",
   NON_MEMBER: "Not a member",
   SEPARATED: "Separated",
 };
 
 export const MEMBER_STATUS_CHIP: Record<MemberRegisterStatus, string> = {
   MEMBER: "ACTIVE",
+  INCOMPLETE: "PARTIAL",
   NON_MEMBER: "NON_MEMBER",
   SEPARATED: "SEPARATED",
 };

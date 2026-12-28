@@ -1,13 +1,11 @@
-import { NextRequest } from "next/server";
-import { readConsignment } from "../_spring";
+import { withConsignees } from "@/modules/financial-management/consignment/consignees/server/access";
+import { register } from "@/modules/financial-management/consignment/consignees/server/reads";
+import { createDraft } from "@/modules/financial-management/consignment/consignees/server/creation";
 
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
-
-export function GET(request: NextRequest) {
-  return readConsignment(`/api/consignment/consignees?${request.nextUrl.searchParams.toString()}`);
+export function GET(request: Request) {
+  return withConsignees(actor => register(new URL(request.url).searchParams, actor));
 }
 
-export async function POST(request: NextRequest) {
-  return readConsignment("/api/consignment/consignees", { method: "POST", body: await request.text() });
+export function POST(request: Request) {
+  return withConsignees(async actor => createDraft(actor, await request.json().catch(() => null)));
 }

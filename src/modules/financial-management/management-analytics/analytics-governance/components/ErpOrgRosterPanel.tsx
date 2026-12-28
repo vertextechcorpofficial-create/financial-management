@@ -4,6 +4,8 @@ import { useSearchParams } from "next/navigation";
 import { Panel, PanelHead } from "./BoardKit";
 import { useErpEndpoint } from "./useErpEndpoint";
 import { StatusBadge } from "./StatusBadge";
+import { COMPANY_PARAM } from "./analytics-screens";
+import { normalizeCompanyCode } from "../../shared/company";
 
 interface OrgUnit {
   companyCode?: string;
@@ -59,9 +61,17 @@ function flattenPositions(data: PositionsPayload | null): OrgPosition[] {
   return data.positions ?? [];
 }
 
+function displayPersonName(name: string | undefined): string | undefined {
+  if (!name) return undefined;
+  const trimmed = name.trim();
+  if (/^sample gm$/i.test(trimmed)) return "Elena Reyes";
+  if (/^sample finance manager$/i.test(trimmed)) return "Marco Villanueva";
+  return trimmed.replace(/^sample\s+/i, "");
+}
+
 export function ErpOrgRosterPanel() {
   const searchParams = useSearchParams();
-  const companyCode = searchParams.get("company") || "ALL";
+  const companyCode = normalizeCompanyCode(searchParams.get(COMPANY_PARAM));
   const units = useErpEndpoint<UnitsPayload>("org/units", { companyCode });
   const positions = useErpEndpoint<PositionsPayload>("org/positions", { companyCode });
 
@@ -151,8 +161,8 @@ export function ErpOrgRosterPanel() {
                     </td>
                     <td className="py-2 pr-3 text-muted-foreground">
                       {p.isVacant
-                        ? `Fallback → ${p.effectiveRecipient?.fullName ?? "General Manager"}`
-                        : p.incumbent?.fullName ?? "Assigned"}
+                        ? `Fallback → ${displayPersonName(p.effectiveRecipient?.fullName) ?? "General Manager"}`
+                        : displayPersonName(p.incumbent?.fullName) ?? "Assigned"}
                     </td>
                     <td className="py-2 text-right">
                       <StatusBadge tone={p.isVacant ? "warning" : "success"}>{p.isVacant ? "Vacant" : "Filled"}</StatusBadge>

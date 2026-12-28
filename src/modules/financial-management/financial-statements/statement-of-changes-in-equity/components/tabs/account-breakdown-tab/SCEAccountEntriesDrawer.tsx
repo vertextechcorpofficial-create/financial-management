@@ -29,15 +29,16 @@ export function SCEAccountEntriesDrawer() {
   }, [data, glCode]);
 
   const beginningBalance = accountInfo?.beginningBalance || 0;
-  const netMovement = accountInfo?.netMovement || 0;
-  const endingBalance = accountInfo?.endingBalance || 0;
+  const isDebitNormal = glCode === "3410" || glCode === "3510";
 
   // Compute Running Balance for each line
   const linesWithBalance = useMemo(() => {
     let running = beginningBalance;
     const computed = [];
     for (const line of drillDownLines) {
-      const net = (line.credit || 0) - (line.debit || 0);
+      const net = isDebitNormal
+        ? (line.debit || 0) - (line.credit || 0)
+        : (line.credit || 0) - (line.debit || 0);
       running += net;
       computed.push({
         ...line,
@@ -45,10 +46,20 @@ export function SCEAccountEntriesDrawer() {
       });
     }
     return computed;
-  }, [drillDownLines, beginningBalance]);
+  }, [drillDownLines, beginningBalance, isDebitNormal]);
 
   const totalDebit = drillDownLines.reduce((acc, l) => acc + (l.debit || 0), 0);
   const totalCredit = drillDownLines.reduce((acc, l) => acc + (l.credit || 0), 0);
+
+  // Reconcile KPI cards and footer strictly with the displayed ledger entries once loaded
+  const netMovement = isDrillDownLoading
+    ? (accountInfo?.netMovement || 0)
+    : (isDebitNormal ? totalDebit - totalCredit : totalCredit - totalDebit);
+  const endingBalance = isDrillDownLoading
+    ? (accountInfo?.endingBalance || 0)
+    : (linesWithBalance.length > 0
+        ? linesWithBalance[linesWithBalance.length - 1].runningBalance
+        : beginningBalance);
 
   return (
     <Sheet open={isOpen} onOpenChange={(open) => !open && closeDrillDown()}>

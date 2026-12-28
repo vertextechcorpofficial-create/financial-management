@@ -18,9 +18,6 @@ export function useJournalEntries() {
     analyticsError: context.analyticsError,
     refreshAnalytics: context.refreshAnalytics,
     uniqueSourceModules: context.uniqueSourceModules,
-    filterOptions: context.filterOptions,
-    filterOptionsLoading: context.filterOptionsLoading,
-    filterOptionsError: context.filterOptionsError,
     
     // State
     filters: context.filters,

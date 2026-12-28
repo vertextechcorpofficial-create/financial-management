@@ -80,6 +80,12 @@ export const STATEMENT_ROWS_STRUCTURE: MovementRowConfig[] = [
     indent: 1,
   },
   {
+    id: "row-dffs",
+    tag: "dffs_received",
+    label: "Deposits for future stock subscriptions received",
+    indent: 1,
+  },
+  {
     id: "row-dividends",
     tag: "dividends_cash",
     label: "Dividends declared",

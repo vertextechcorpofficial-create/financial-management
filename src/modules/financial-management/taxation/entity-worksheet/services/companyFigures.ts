@@ -28,6 +28,10 @@ import { fetchErpExpenseBreakdown, fetchErpQuarterlyFigures } from "./erpTaxatio
 
 const CANCELLED_SALES = ["Cancelled", "Void", "cancelled", "void"];
 
+function springBaseConfigured(): boolean {
+  return Boolean((process.env.SPRING_API_BASE_URL || "").trim());
+}
+
 const AMOUNT = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP", minimumFractionDigits: 2 });
 const COUNT = new Intl.NumberFormat("en-PH");
 
@@ -121,7 +125,7 @@ async function loadAccountDirectory(company: RegistryCompany): Promise<AccountDi
       const id = Number(row.coa_id);
       if (!Number.isFinite(id) || id <= 0) continue;
       typeById.set(id, String(row.account_type ?? "").trim());
-      titleById.set(id, String(row.account_title ?? "").trim());
+      titleById.set(id, String(row.account_title ?? "").trim().replace(/^Dummy\s+/i, ""));
     }
     return typeById.size > 0 ? { typeById, titleById } : null;
   } catch {
@@ -154,7 +158,7 @@ export async function loadExpenseBreakdown(
 
   // The itemized view needs its own token; without one the ledger below answers instead.
   const spring =
-    company.springUrl && options.springToken
+    springBaseConfigured() && options.springToken
       ? await loadSpringExpenses(company, options.springToken, taxYear)
       : { lines: null };
 
@@ -756,7 +760,7 @@ export async function loadFigures(
   const deductibleAccounts = await loadDeductibleAccounts(company);
   let expenseBooked = false;
 
-  if (deductibleAccounts && company.springUrl && options.springToken) {
+  if (deductibleAccounts && springBaseConfigured() && options.springToken) {
     const spring = await loadSpringExpenses(company, options.springToken, taxYear);
     if (spring.lines && spring.lines.length > 0) {
       const allowed = new Set(deductibleAccounts.ids);

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { ArrowDownUp, ChevronDown, ChevronUp, FileText, Eye, Search, Filter, FilterX } from "lucide-react";
+import { ArrowDownUp, ChevronDown, ChevronUp, FileText, Eye, Search, Filter, FilterX, Landmark } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +15,7 @@ import type { PouchReportDto } from "../types";
 import { ReportHeader } from "./ReportHeader";
 import { KpiCards } from "./KpiCards";
 import { PouchDetailSheet } from "./PouchDetailSheet";
+import { OverpaymentReclassificationDialog } from "./OverpaymentReclassificationDialog";
 import { exportCollectionReportToExcel } from "../utils/exportUtils";
 import { generateCollectionPDF } from "../utils/pdf-generator";
 import { fetchProvider } from "../providers/fetchProvider";
@@ -55,6 +56,7 @@ export default function CollectionSummaryDashboard() {
     } = useCollectionReport();
     const [selectedPouch, setSelectedPouch] = useState<PouchReportDto | null>(null);
     const [printingPouchId, setPrintingPouchId] = useState<number | null>(null);
+    const [reclassificationOpen, setReclassificationOpen] = useState(false);
 
     const [searchQuery, setSearchQuery] = useState("");
     const [statusFilter, setStatusFilter] = useState("ALL");
@@ -291,6 +293,15 @@ export default function CollectionSummaryDashboard() {
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground" aria-live="polite">
                                     Showing {visiblePouches.length} of {reportData.pouches.length}
                                 </span>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-9 rounded-lg text-xs font-bold gap-2 border-border/60 shadow-sm bg-background"
+                                    onClick={() => setReclassificationOpen(true)}
+                                >
+                                    <Landmark size={14} /> Overpayment reclassification
+                                </Button>
                                 <Popover>
                                     <PopoverTrigger asChild>
                                         <Button type="button" variant="outline" size="sm" className="h-9 rounded-lg text-xs font-bold gap-2 text-muted-foreground border-border/60 shadow-sm bg-background">
@@ -430,6 +441,11 @@ export default function CollectionSummaryDashboard() {
                 onClose={() => setSelectedPouch(null)}
                 onPrint={handlePrintRecord}
                 isPrinting={printingPouchId === selectedPouch?.id}
+            />
+
+            <OverpaymentReclassificationDialog
+                open={reclassificationOpen}
+                onOpenChange={setReclassificationOpen}
             />
         </div>
     );

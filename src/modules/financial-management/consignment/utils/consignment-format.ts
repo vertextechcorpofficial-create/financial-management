@@ -32,8 +32,8 @@ export function isOlderThanDays(value: string | null | undefined, days = 2) {
   return Boolean(date && Date.now() - date.getTime() >= days * 86_400_000);
 }
 
-export function consigneeActionLabel(workspace: ConsignmentWorkspace, status: string, createdByMe = false) {
-  if (workspace === "approvals") return createdByMe ? "View" : "Review";
+export function consigneeActionLabel(workspace: ConsignmentWorkspace, status: string) {
+  if (workspace === "approvals") return status === "PENDING" ? "Review" : "View";
   if (workspace === "my-submissions" && status === "DRAFT") return "Continue";
   return "View";
 }

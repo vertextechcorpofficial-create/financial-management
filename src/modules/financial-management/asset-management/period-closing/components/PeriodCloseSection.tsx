@@ -81,19 +81,26 @@ export default function PeriodCloseSection({
   const targetLabel =
     data.closeOptions.find((o) => o.value === selectedCloseTarget)?.label || selectedCloseTarget;
 
-  // Options for closed months that can be reopened
-  const closedMonths = data.months.filter((m) => m.status === "Closed");
-  const closedMonthsOptions = closedMonths.map((m) => ({
-    label: m.label,
-    value: m.ym,
-  }));
-
-  const activeReopenYm =
-    selectedReopenYm || (closedMonths.length > 0 ? closedMonths[0].ym : data.closedThrough || "");
+  // Restrict Reopen strictly to the latest closed month (one month at a time)
+  const activeReopenYm = data.closedThrough || "";
   const targetReopenMonth = data.months.find((m) => m.ym === activeReopenYm);
-  const reopenLabel = targetReopenMonth?.label || (activeReopenYm ? formatYm(activeReopenYm) : data.closedThroughLabel);
+  const reopenLabel =
+    targetReopenMonth?.label || (activeReopenYm ? formatYm(activeReopenYm) : data.closedThroughLabel);
   const prevYm = activeReopenYm ? getPreviousMonth(activeReopenYm) : null;
   const prevMonthLabel = prevYm ? formatYm(prevYm) : "no closed periods";
+  const reopenYear = activeReopenYm.slice(0, 4);
+  const isReopenYearAudited = Boolean(
+    activeReopenYm &&
+      (activeReopenYm.endsWith("-12") || activeReopenYm >= `${reopenYear}-12`) &&
+      (data.signedYears || []).includes(reopenYear)
+  );
+
+  // Keep parent selectedReopenYm synced to latest closed month
+  React.useEffect(() => {
+    if (activeReopenYm && selectedReopenYm !== activeReopenYm) {
+      onSelectReopenYm(activeReopenYm);
+    }
+  }, [activeReopenYm, selectedReopenYm, onSelectReopenYm]);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -177,47 +184,46 @@ export default function PeriodCloseSection({
           </p>
         )}
 
-        {/* Reopen section if there is at least one closed period */}
+        {/* Reopen section — restricted strictly to latest closed month only */}
         {data.closedThrough && (
           <div className="pt-4 border-t space-y-2">
             <div className="flex items-center justify-between gap-2">
               <h4 className="text-xs font-bold text-foreground">
                 Reopen {reopenLabel}
               </h4>
-              {closedMonthsOptions.length > 1 && (
-                <div className="w-32">
-                  <SearchableSelect
-                    options={closedMonthsOptions}
-                    value={activeReopenYm}
-                    onChange={onSelectReopenYm}
-                    placeholder="Select month..."
-                    searchPlaceholder="Search..."
-                    className="h-7 text-xs"
+              <span className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                <Lock className="h-2.5 w-2.5" /> Latest closed month only
+              </span>
+            </div>
+            {isReopenYearAudited ? (
+              <p className="text-[11px] text-destructive font-medium">
+                FY {reopenYear} has a signed-off impairment review and is locked for audit. Reopening is blocked.
+              </p>
+            ) : (
+              <>
+                <p className="text-[11px] text-muted-foreground">
+                  Admin only. Reopens {reopenLabel} one month at a time and rolls back closed periods to{" "}
+                  {prevMonthLabel}. The reason is logged.
+                </p>
+                <div className="flex items-center gap-2 pt-1">
+                  <Input
+                    placeholder="Reason for reopening (required)"
+                    value={reopenReason}
+                    onChange={(e) => onReopenReasonChange(e.target.value)}
                     disabled={isSubmitting}
+                    className="h-8 text-xs bg-background flex-1"
                   />
+                  <Button
+                    variant="outline"
+                    onClick={onReopen}
+                    disabled={isSubmitting || !reopenReason.trim()}
+                    className="h-8 text-xs text-destructive hover:text-destructive hover:bg-destructive/10 border-destructive/30 shrink-0"
+                  >
+                    Reopen
+                  </Button>
                 </div>
-              )}
-            </div>
-            <p className="text-[11px] text-muted-foreground">
-              Admin only. Reopens {reopenLabel} and rolls back closed periods to {prevMonthLabel}. The reason is logged.
-            </p>
-            <div className="flex items-center gap-2 pt-1">
-              <Input
-                placeholder="Reason for reopening (required)"
-                value={reopenReason}
-                onChange={(e) => onReopenReasonChange(e.target.value)}
-                disabled={isSubmitting}
-                className="h-8 text-xs bg-background flex-1"
-              />
-              <Button
-                variant="outline"
-                onClick={onReopen}
-                disabled={isSubmitting || !reopenReason.trim()}
-                className="h-8 text-xs text-destructive hover:text-destructive hover:bg-destructive/10 border-destructive/30 shrink-0"
-              >
-                Reopen
-              </Button>
-            </div>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -295,7 +301,7 @@ export default function PeriodCloseSection({
                             : "text-primary/80 hover:text-primary"
                         }`}
                       >
-                        Posting
+                        View entries
                       </button>
                     </td>
                   </tr>

@@ -7,7 +7,7 @@ import { loadTaxRates } from "./taxRates.service";
 import { loadCarryoverInput } from "./carryovers.service";
 import { applyManualValues, loadManualValues, manualFlags } from "./manual.service";
 import { buildLines, computeTax, computeVat } from "./taxEngine";
-import type { EntitySnapshot, QuarterFigures, RegistryCompany } from "../types";
+import type { EntitySnapshot, RegistryCompany } from "../types";
 
 /**
  * One company, one tax year: registry row + profile + the figures summed from that
@@ -49,26 +49,6 @@ export function publicCompany(company: RegistryCompany): Omit<RegistryCompany, "
     reachable: company.reachable,
     unreachableReason: company.unreachableReason,
   };
-}
-
-function emptyFigures(): QuarterFigures[] {
-  return [0, 1, 2, 3].map(() => ({
-    sales: 0,
-    salesVat: 0,
-    discounts: 0,
-    returns: 0,
-    returnsVat: 0,
-    purchases: 0,
-    purchasesVat: 0,
-    cogsProductCost: 0,
-    cogsLedger: 0,
-    expenses: 0,
-    cwt: 0,
-    icSales: 0,
-    icPurchases: 0,
-    icSalesByCompany: {},
-    icPurchasesByCompany: {},
-  }));
 }
 
 // The itemized sales view costs a few minutes a year, so a snapshot lives long enough to be worth keeping; Refresh bypasses it.
@@ -136,29 +116,6 @@ async function buildEntitySnapshot(
   const profile = await loadProfile(companyId, taxYear);
   const rates = await loadTaxRates(company, taxYear);
   const carryovers = await loadCarryoverInput(companyId, taxYear);
-
-  if (!company.reachable) {
-    const notices = [
-      `${company.code} is unreachable (${company.unreachableReason ?? "no answer"}). Figures are not shown rather than guessed.`,
-    ];
-    const empty = emptyFigures();
-    const computation = computeTax(empty, profile, rates, carryovers.input);
-    return {
-      company,
-      profile,
-      figures: empty,
-      computation,
-      vat: computeVat(empty, profile, rates),
-      lines: buildLines(empty, computation, profile),
-      matches: [],
-      notices: [...notices, ...(carryovers.notice ? [carryovers.notice] : []), ...computation.notices],
-      figuresAvailable: false,
-      failedSources: ["the company instance"],
-      salesSource: "INVOICE_HEADERS",
-      expenseBreakdown: null,
-      carryovers: carryovers.panel,
-    };
-  }
 
   const expenseBreakdown = await loadExpenseBreakdown(company, taxYear, { springToken });
   const loaded = await loadFigures(company, taxYear, peers, {

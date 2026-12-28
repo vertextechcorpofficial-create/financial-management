@@ -97,7 +97,10 @@ function Kpi({ label, value, icon, tone, alert }: {
   return <MetricCard icon={icon} label={label} value={value} tone={tone} alert={alert} />;
 }
 
-export function LoanRegisterModule({ tab }: { tab: RegisterTab }) {
+export function LoanRegisterModule({ tab, onOpenChanges }: {
+  tab: RegisterTab;
+  onOpenChanges: (reference: string, active: boolean) => void;
+}) {
   const balances = tab === "agency-balances";
   const searchParams = useSearchParams();
   const [seed] = useState(() => seedFrom(searchParams));
@@ -436,6 +439,13 @@ export function LoanRegisterModule({ tab }: { tab: RegisterTab }) {
 
     {selected && <LoanRegisterDialog key={selected.id} id={selected.id} startRecording={selected.record}
       panel={panel} onPanelChange={setPanel} onClose={() => selectLoan(null)}
+      onOpenChanges={(reference, active) => {
+        const url = new URL(window.location.href);
+        for (const key of ["loan", "panel", "record"]) url.searchParams.delete(key);
+        window.history.replaceState(window.history.state, "", url);
+        selectLoan(null);
+        onOpenChanges(reference, active);
+      }}
       onSaved={() => { setPage(1); reload(); }} />}
   </div>;
 

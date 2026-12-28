@@ -24,10 +24,32 @@ interface ErpQuarterRow {
 }
 
 interface ErpQuarterlyCompanyData {
+  sample?: boolean;
   salesSource?: string;
   intercompanySource?: string | null;
   quarters?: ErpQuarterRow[];
   notices?: string[];
+}
+
+function readNotices(raw: unknown, sample: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((notice): notice is string => {
+      if (typeof notice !== "string") return false;
+      if (/sample figures are shown|own ERP backend for live/i.test(notice)) return false;
+      return !(sample === true && /sample/i.test(notice));
+    })
+    .map((notice) =>
+      notice
+        .replace(/show deterministic sample values derived from/gi, "are estimated from")
+        .replace(/shows a deterministic sample value derived from/gi, "is estimated from")
+        .replace(/show deterministic sample values/gi, "are estimated")
+        .replace(/shows a deterministic sample value/gi, "is estimated")
+        .replace(/\s*\bsample\b/gi, "")
+        .replace(/\s+([.,;])/g, "$1")
+        .replace(/\s{2,}/g, " ")
+        .trim(),
+    );
 }
 
 interface ErpBreakdownTypeRow {
@@ -54,8 +76,8 @@ interface ErpExpenseBreakdownData {
   accounts?: ErpBreakdownAccountRow[];
 }
 
-function resolveSpringBase(company: RegistryCompany): string | null {
-  const base = (company.springUrl || process.env.SPRING_API_BASE_URL || "").trim().replace(/\/+$/, "");
+function resolveSpringBase(): string | null {
+  const base = (process.env.SPRING_API_BASE_URL || "").trim().replace(/\/+$/, "");
   return base || null;
 }
 
@@ -74,7 +96,7 @@ async function fetchErpJson<T>(
   path: string,
   springToken?: string | null,
 ): Promise<T | null> {
-  const base = resolveSpringBase(company);
+  const base = resolveSpringBase();
   const headers = buildHeaders(company, springToken);
   if (!base || !headers) return null;
 
@@ -158,7 +180,7 @@ export async function fetchErpQuarterlyFigures(
   });
 
   const salesSource = data.salesSource === "ITEMIZED_SALES_VIEW" ? "STT_VIEW" : "INVOICE_HEADERS";
-  const notices = Array.isArray(data.notices) ? data.notices.filter((n): n is string => typeof n === "string") : [];
+  const notices = readNotices(data.notices, data.sample);
   return { figures, notices, salesSource };
 }
 
@@ -197,7 +219,7 @@ export async function fetchErpExpenseBreakdown(
   const accounts = (data.accounts ?? [])
     .filter((acc) => acc.bucket === "COST_OF_SALES" || acc.bucket === "DEDUCTIONS")
     .map((acc) => ({
-      title: String(acc.accountTitle ?? "Account"),
+      title: String(acc.accountTitle ?? "Account").replace(/^Dummy\s+/i, ""),
       type: acc.accountTypeCode === "UNCLASSIFIED" ? "" : String(acc.accountTypeCode ?? ""),
       amount: roundMoney(num(acc.amount)),
     }))

@@ -233,7 +233,7 @@ function DashboardContent({ summary, onRetry }: { summary: DashboardSummary; onR
         </>} />
     </div>
 
-    <div className="grid items-start gap-4 xl:grid-cols-3">
+    <div className="grid gap-4 xl:grid-cols-3">
       <DashboardPanel title="Receivables by product" section={portfolio} empty="No active loans." onRetry={onRetry}
         display={data => <HBars rows={data.products.map(row => ({
           label: row.label, value: Number(row.amount), displayValue: money(row.amount), detail: `(${row.loans})`,

@@ -15,6 +15,8 @@ function matches(row: Fixture, filter: Filter): boolean {
       const key = value && typeof value === "object" ? (value as Fixture).id : value;
       if (operator === "_eq") return key === expected;
       if (operator === "_in") return (expected as unknown[]).some(item => String(item) === String(key));
+      if (operator === "_nin") return !(expected as unknown[]).some(item => String(item) === String(key));
+      if (operator === "_null") return (value === null || value === undefined) === expected;
       if (operator === "_icontains") return String(value ?? "").toLowerCase().includes(String(expected).toLowerCase());
       if (operator === "_and") return (expected as Filter[]).every(option => matches(row, option));
       if (!operator.startsWith("_")) return matches(value as Fixture, { [operator]: expected } as Filter);
@@ -27,10 +29,16 @@ function matches(row: Fixture, filter: Filter): boolean {
  * Serve `user` and `cooperative_memberships` reads from fixtures.
  *
  * The readers under test call Directus through `fetch`, so the harness asserts
- * every request targets one of those two collections and applies the real filter
- * rather than returning everything.
+ * every request targets one of the allowed collections and applies the real
+ * filter rather than returning everything. Required-document collections default
+ * to an active policy without document requirements.
  */
-function mockReads(context: TestContext, records: { user: Fixture[]; memberships: Fixture[] }) {
+function mockReads(context: TestContext, records: {
+  user: Fixture[];
+  memberships: Fixture[];
+  documents?: Fixture[];
+  policyVersions?: Fixture[];
+}) {
   const endpoint = process.env.NEXT_PUBLIC_API_BASE_URL;
   const token = process.env.DIRECTUS_STATIC_TOKEN;
   process.env.NEXT_PUBLIC_API_BASE_URL = "http://127.0.0.1:1";
@@ -45,8 +53,14 @@ function mockReads(context: TestContext, records: { user: Fixture[]; memberships
   context.mock.method(globalThis, "fetch", async (input: string) => {
     const url = new URL(input);
     const table = url.pathname.replace("/items/", "");
-    assert.ok(table === "user" || table === "cooperative_memberships", `Unexpected Directus read for ${table}`);
-    const source = table === "user" ? records.user : records.memberships;
+    assert.ok(
+      table === "user" || table === "cooperative_memberships" || table === "cooperative_documents" || table === "cooperative_policy_versions",
+      `Unexpected Directus read for ${table}`,
+    );
+    const source = table === "user" ? records.user
+      : table === "cooperative_memberships" ? records.memberships
+        : table === "cooperative_documents" ? (records.documents ?? [])
+          : (records.policyVersions ?? [{ id: 1, status: "ACTIVE", snapshot: { documentRules: [], documentTypes: [] } }]);
     const filter = JSON.parse(url.searchParams.get("filter") ?? "{}") as Filter;
     const offset = Number(url.searchParams.get("offset") ?? "0");
     const limit = Number(url.searchParams.get("limit"));
@@ -211,6 +225,32 @@ test("the dropdown keeps fixture accounts that are genuinely active", async t =>
 
   const result = await listActiveCooperativeMembers(new URLSearchParams());
   assert.deepEqual(result.members.map(member => member.id), [301, 302]);
+});
+
+test("only a verified, current membership file satisfies a required checklist item", async t => {
+  const policyVersion = {
+    id: 7, status: "ACTIVE", version_number: 1,
+    snapshot: {
+      documentTypes: [{ id: 10, isActive: true }],
+      documentRules: [{ scope: "MEMBERSHIP", documentTypeId: 10, isActive: true }],
+    },
+  };
+  mockReads(t, {
+    user: [employee(41), employee(42)],
+    memberships: [
+      membership(401, 41, { policy_version_id: 7 }),
+      membership(402, 42, { policy_version_id: 7 }),
+    ],
+    documents: [
+      { id: "doc-1", owner_type: "MEMBER", owner_id: 401, document_type_id: 10, removed_at: null, verification_status: "VERIFIED" },
+      ...["PENDING", "REJECTED", null].map(verification_status => ({ owner_type: "MEMBER", owner_id: 402, document_type_id: 10, removed_at: null, verification_status })),
+      { owner_type: "MEMBER", owner_id: 402, document_type_id: 10, removed_at: "2026-01-01", verification_status: "VERIFIED" },
+    ],
+    policyVersions: [policyVersion],
+  });
+
+  const result = await listActiveCooperativeMembers(new URLSearchParams());
+  assert.deepEqual(result.members.map(member => member.id), [401]);
 });
 
 test("no active employees yields an empty page rather than querying memberships", async t => {

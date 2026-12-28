@@ -11,6 +11,7 @@ import { peso } from "../../shared/format";
 import { calculateLoanExample, createLoanTermsSnapshot } from "../policies/loan-terms";
 import { money, type Product, type Settings } from "../policies/policy-types";
 import { readDirectusItems } from "../../server/directus";
+import { incompleteMembershipIds, isMembershipIncomplete } from "./member-documents";
 import { loanPostingEnabled } from "./loan-commands";
 import { LoanError, loanInstallmentAmount, readLoanAssessmentRecords, type MemberLoanView } from "./loans";
 import { amountToCents, latestPayrollReference, percentOfCents, readActiveEmployeeUserIds, readCooperativePayrollDeductions, signedCentsToAmount, todayManila } from "../members/server/member-read";
@@ -21,6 +22,7 @@ const id = z.number().int().positive().max(4_294_967_295);
 const memberFields = z.object({
   id, user_id: id, employee_name: z.string(), department_name: z.string().nullable(),
   status: z.enum(["ACTIVE", "SEPARATED"]), joined_at: z.iso.date(),
+  policy_version_id: z.coerce.number().int().positive().nullable().optional().transform(value => value ?? null),
   savings_balance: z.coerce.string().pipe(money), savings_per_cutoff: z.coerce.string().pipe(money),
 });
 type Borrower = z.infer<typeof memberFields>;
@@ -59,9 +61,23 @@ export async function listActiveCooperativeMembers(params: URLSearchParams) {
   const activeUserIds = await readActiveEmployeeUserIds();
   if (activeUserIds.length === 0) return { members: [], page, hasMore: false };
 
+  // Members whose required onboarding documents are still missing are not yet
+  // eligible for operational modules. Excluding their ids in the query keeps
+  // pagination and `hasMore` accurate.
+  const activeMemberships = await readDirectusItems("cooperative_memberships", new URLSearchParams({
+    fields: "id,policy_version_id",
+    filter: JSON.stringify({ status: { _eq: "ACTIVE" }, user_id: { _in: activeUserIds } }),
+    limit: "-1",
+  }));
+  const activeRows = z.object({
+    data: z.array(z.object({ id, policy_version_id: z.coerce.number().int().positive().nullable().optional() })),
+  }).parse(activeMemberships).data;
+  const incompleteIds = await incompleteMembershipIds(activeRows.map(row => ({ id: row.id, policy_version_id: row.policy_version_id ?? null })));
+
   const filter = {
     status: { _eq: "ACTIVE" },
     user_id: { _in: activeUserIds },
+    ...(incompleteIds.size ? { id: { _nin: [...incompleteIds] } } : {}),
     ...(term ? {
       _or: [
         { employee_name: { _icontains: term } },
@@ -104,6 +120,9 @@ async function readBorrower(memberId: number) {
   const activeUserIds = await readActiveEmployeeUserIds();
   if (!activeUserIds.includes(member.user_id)) {
     throw new LoanError(409, "Choose an active Cooperative member.", "MEMBER_INACTIVE");
+  }
+  if (await isMembershipIncomplete({ id: member.id, policy_version_id: member.policy_version_id })) {
+    throw new LoanError(409, "Verify the member's required documents in Members before enrolling a loan.", "MEMBER_DOCUMENTS_INCOMPLETE");
   }
   return member;
 }

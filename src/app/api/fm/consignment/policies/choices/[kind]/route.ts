@@ -1,8 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
-import { readConsignment } from "../../../_spring";
+import { withPolicies } from "@/modules/financial-management/consignment/policies/server/access";
+import { policyChoices } from "@/modules/financial-management/consignment/policies/server/policy-choices";
+
+export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export async function GET(request: NextRequest, { params }: { params: Promise<{ kind: string }> }) {
-  const { kind } = await params;
-  if (!["branches","accounts"].includes(kind)) return NextResponse.json({message:"Unknown choice type."},{status:400});
-  return readConsignment(`/api/consignment/policies/choices/${kind}?${request.nextUrl.searchParams}`);
+
+export function GET(request: Request, { params }: { params: Promise<{ kind: string }> }) {
+  return withPolicies(async () => policyChoices((await params).kind, new URL(request.url).searchParams));
 }

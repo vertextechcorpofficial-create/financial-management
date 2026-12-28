@@ -74,26 +74,12 @@ export interface FilterState {
   selectedMonth: number;
   selectedQuarter: number;
   selectedYear: number;
-  branch: string;
-  division: string;
-  department: string;
   coa: string;
   sourceModule: string;
   status: string;
   accountNumber?: string;
   sortField: string;
   sortOrder: "asc" | "desc" | null;
-}
-
-export interface JournalEntryFilterOption {
-  id: string;
-  name: string;
-}
-
-export interface JournalEntryFilterOptions {
-  branches: JournalEntryFilterOption[];
-  divisions: JournalEntryFilterOption[];
-  departments: JournalEntryFilterOption[];
 }
 
 export interface HighRiskEntry {

@@ -11,6 +11,7 @@ export async function GET(request: Request) {
       await loadAlerts({
         state: url.searchParams.get("state") ?? undefined,
         type: url.searchParams.get("type") ?? undefined,
+        company: url.searchParams.get("company") ?? undefined,
         page: Number(url.searchParams.get("page") ?? 1) || 1,
         size: Number(url.searchParams.get("size") ?? 10) || 10,
       }),

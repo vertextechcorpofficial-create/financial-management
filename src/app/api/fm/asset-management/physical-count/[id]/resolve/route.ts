@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { appendAuditLog } from "@/modules/financial-management/asset-management/registration/services/asset";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
 const AUTH_HEADERS = {
@@ -51,8 +52,16 @@ export async function POST(
       ignoreUnknown?: boolean;
     };
 
-    // 1. Ignore unknown/untagged read -> delete from asset_count_reads in Directus
+    // 1. Ignore unknown/untagged read -> require explicit reason, delete from asset_count_reads, and audit-log
     if (body.ignoreUnknown) {
+      const ignoreReason = String(body.note || "").trim();
+      if (!ignoreReason) {
+        return NextResponse.json(
+          { error: "A reason is required to ignore an unknown or untagged RFID read." },
+          { status: 400 }
+        );
+      }
+
       const readIdMatch = String(body.itemId).match(/^unknown-(\d+)$/);
       const idsToDelete: number[] = [];
 
@@ -86,6 +95,14 @@ export async function POST(
           throw new Error(`Failed to delete ignored read: ${errText}`);
         }
       }
+
+      await appendAuditLog({
+        action_id: 1,
+        asset_id: null,
+        details: `Physical Count Session #${sessionId}: Ignored unknown/untagged read (${
+          body.epc?.trim() || String(body.itemId)
+        }). Reason: ${ignoreReason}`,
+      }).catch(() => null);
 
       return NextResponse.json({ success: true, sessionId, deletedReadIds: idsToDelete });
     }

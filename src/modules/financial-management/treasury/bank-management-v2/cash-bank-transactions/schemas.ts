@@ -178,8 +178,79 @@ export const settleTransferBodySchema = z.object({
   note: z.string().trim().max(300).optional(),
 });
 
+// Gateway payout: payment methods 2 (Credit Card) and 5 (Online Payment) settle through a gateway.
+const gatewayPayoutItemSchema = z
+  .object({
+    collectionInvoiceId: z.number().int().positive().nullable().optional(),
+    collectionDetailId: z.number().int().positive().nullable().optional(),
+    grossAmount: money,
+  })
+  .refine((item) => Boolean(item.collectionInvoiceId || item.collectionDetailId), {
+    message: "Choose a gateway collection payment to cover.",
+    path: ["collectionDetailId"],
+  });
+
+export const gatewayPayoutBodySchema = z
+  .object({
+    payoutNo: z
+      .string()
+      .trim()
+      .min(1, "Enter the payout reference number.")
+      .max(100, "Keep the reference within 100 characters."),
+    provider: z
+      .string()
+      .trim()
+      .min(1, "Enter the gateway provider.")
+      .max(120, "Keep the provider within 120 characters."),
+    paymentMethodId: z
+      .number()
+      .int()
+      .refine((value) => value === 2 || value === 5, "Choose Credit Card or Online Payment."),
+    bankAccountId,
+    payoutDate: dateOnly,
+    grossAmount: money,
+    feeAmount: z
+      .number()
+      .finite()
+      .min(0, "The fee cannot be negative.")
+      .max(MAX_AMOUNT, "The fee is too large."),
+    netAmount: z
+      .number()
+      .finite()
+      .min(0, "Net amount cannot be negative.")
+      .max(MAX_AMOUNT, "The amount is too large."),
+    remarks: z.string().max(500, "Keep the remarks within 500 characters.").optional(),
+    items: z.array(gatewayPayoutItemSchema).min(1, "Choose at least one gateway collection payment."),
+  })
+  .superRefine((body, ctx) => {
+    const expectedNet = Math.round((body.grossAmount - body.feeAmount) * 100) / 100;
+    if (body.feeAmount > body.grossAmount + 0.005) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["feeAmount"],
+        message: "The fee cannot exceed the gross amount.",
+      });
+    } else if (Math.abs(body.netAmount - expectedNet) > 0.005) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["netAmount"],
+        message: "Net amount must equal gross amount minus fee.",
+      });
+    }
+
+    const itemsTotal = Math.round(body.items.reduce((sum, item) => sum + item.grossAmount, 0) * 100) / 100;
+    if (Math.abs(itemsTotal - body.grossAmount) > 0.005) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["items"],
+        message: `Selected collection payments total ${itemsTotal.toFixed(2)} but the gross amount is ${body.grossAmount.toFixed(2)}.`,
+      });
+    }
+  });
+
 export type MemoBody = z.infer<typeof memoBodySchema>;
 export type TransferBody = z.infer<typeof transferBodySchema>;
+export type GatewayPayoutBody = z.infer<typeof gatewayPayoutBodySchema>;
 
 /** Zod issues flattened to `{ field: message }` for the dialog's inline errors. */
 export function fieldErrorsFromZod(error: z.ZodError): Record<string, string> {

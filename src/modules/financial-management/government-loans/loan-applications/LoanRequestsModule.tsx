@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { dateTime, peso } from "@/modules/financial-management/cooperative/members/format";
 import { EmptyState, DetailSkeleton, PersonAvatar, StatusChip, TableRowsSkeleton } from "./components/ui";
 import { employeeRequestApi, staffRequestApi } from "./request-api";
+import { CancelDraftDialog } from "./RequestReview";
 import {
   applicationPageSizes, requestSorts, requestStatusLabels, requestViews,
   type AgencyChoice, type EmployeeChoice, type LoanRequest, type RequestPage, type RequestSort, type RequestSummary,
@@ -102,6 +103,7 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary, onEnroll 
   const [page, setPage] = useState(seed.page);
   const [selected, setSelected] = useState<number | "new" | null>(initialNew ? "new" : null);
   const [attempt, setAttempt] = useState(0);
+  const [cancelDraft, setCancelDraft] = useState<Pick<LoanRequest, "id" | "reference" | "revision">>();
   const [agencyAttempt, setAgencyAttempt] = useState(0);
   const [agencies, setAgencies] = useState<{ items: AgencyChoice[]; error?: string }>({ items: [] });
   const [loaded, setLoaded] = useState<Loaded>();
@@ -292,7 +294,7 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary, onEnroll 
           {isDrafts ? <TableHead>Missing fields</TableHead>
             : <SortHeader label={dateLabel} sortKey={view === "in-progress" ? "filed" : "updated"} sort={sort} direction={direction} onSort={toggleSort} />}
           <SortHeader label="Status" sortKey="status" sort={sort} direction={direction} onSort={toggleSort} />
-          {isDrafts && <TableHead className="text-right">Action</TableHead>}
+          {isDrafts && <TableHead className="text-right">Actions</TableHead>}
         </TableRow></TableHeader>
         <TableBody>
           {firstLoad && <TableRowsSkeleton rows={6} columns={(applicant ? 6 : 7) + (isDrafts ? 1 : 0)} />}
@@ -315,7 +317,10 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary, onEnroll 
             </TableCell> : <TableCell className="whitespace-nowrap">{dateTime(view === "in-progress" ? item.requestedAt ?? item.updatedAt : item.updatedAt)}</TableCell>}
             <TableCell><StatusChip status={item.status} label={requestStatusLabels[item.status]} /></TableCell>
             {isDrafts && <TableCell className="text-right"><Button type="button" variant="outline" size="sm"
-              onClick={event => { event.stopPropagation(); setSelected(item.id); }}>Continue</Button></TableCell>}
+              onClick={event => { event.stopPropagation(); setSelected(item.id); }}>Continue</Button>
+              {item.status === "DRAFT" && <Button type="button" className="ml-2 text-destructive" variant="outline" size="sm"
+                onClick={event => { event.stopPropagation(); setCancelDraft(item); }}>Cancel</Button>}
+            </TableCell>}
           </TableRow>)}
           {!firstLoad && current?.data && !rows.length && <TableRow><TableCell colSpan={applicant ? (isDrafts ? 7 : 6) : isDrafts ? 8 : 7} className="p-0">
             <EmptyState icon={SearchX}
@@ -338,6 +343,11 @@ export function LoanRequestsModule({ applicant, initialNew, onSummary, onEnroll 
         </div>
       </nav>}
     </div>
+    {cancelDraft && <CancelDraftDialog draft={cancelDraft} api={applicant ? employeeRequestApi : staffRequestApi}
+      onClose={cancelled => {
+        setCancelDraft(undefined);
+        if (cancelled) showList("decided", cancelDraft.reference + " cancelled.");
+      }} />}
     {applyInDialog && <Dialog open onOpenChange={open => {
       if (open) return;
       if (!editorDirty || window.confirm("Discard unsaved changes?")) showList();

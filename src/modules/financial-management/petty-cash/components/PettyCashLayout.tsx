@@ -30,6 +30,7 @@ function PettyCashPageAccess({ children, headerUser }: { children: ReactNode; he
   const [loading, setLoading] = useState(true); const [retry, setRetry] = useState(0);
   const key = pathname.slice(PETTY_CASH_ROOT.length + 1);
   const title = isPettyCashWorkspace(key) ? PETTY_CASH_WORKSPACES[key].title : "Petty Cash";
+  const allowed = context !== null && (key === "" ? context.workspaces.length > 0 : isPettyCashWorkspace(key) && context.workspaces.some(item => item.key === key));
   useEffect(() => {
     const controller = new AbortController();
     loadPettyCashContext(controller.signal).then(data => { if (!controller.signal.aborted) setContext(data); })
@@ -56,7 +57,8 @@ function PettyCashPageAccess({ children, headerUser }: { children: ReactNode; he
           <div role="alert" className="rounded-xl border p-5"><h1 className="text-xl font-semibold">{error.status === 403 ? "Access denied" : "Petty Cash unavailable"}</h1>
             <p className="mt-2 text-sm">{error.message}</p>{error.requestId && <p className="mt-2 text-xs text-muted-foreground">Reference: {error.requestId}</p>}
             {error.status !== 403 && <Button variant="outline" className="mt-4" onClick={() => { setLoading(true); setError(null); setContext(null); setRetry(value => value + 1); }}>Retry</Button>}</div> :
-          <Context.Provider value={context}>{children}</Context.Provider>}
+          context && allowed ? <Context.Provider value={context}>{children}</Context.Provider> :
+          <div role="alert" className="rounded-xl border p-5"><h1 className="text-xl font-semibold">Access denied</h1><p className="mt-2 text-sm">You do not have access to this Petty Cash workspace. Ask your administrator to assign the required submodule.</p></div>}
       </main>
     </div>
   </PettyCashReloadProvider>;

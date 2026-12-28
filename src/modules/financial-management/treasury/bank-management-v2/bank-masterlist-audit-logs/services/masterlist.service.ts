@@ -86,7 +86,7 @@ export type AccountsFilter = {
 
 export type AccountsResult = { accounts: BankAccountV2[]; notice?: string };
 
-/** Cash deposited to each bank account, ignoring cancelled slips. */
+/** Cash deposited to each bank account: only slips the bank has actually taken. */
 async function loadDepositTotals(): Promise<Map<number, number>> {
   const { rows } = await listItems<{ target_bank_id: number | null; total_cash: number | string | null; status: string | null }>(
     "bank_deposit",
@@ -95,12 +95,134 @@ async function loadDepositTotals(): Promise<Map<number, number>> {
 
   const totals = new Map<number, number>();
   for (const row of rows) {
-    if (asString(row.status).toUpperCase() === "CANCELLED") continue;
+    const status = asString(row.status).toUpperCase();
+    if (status === "CANCELLED" || status === "PREPARED") continue;
     const bankId = asNumber(row.target_bank_id);
     if (!bankId) continue;
     totals.set(bankId, (totals.get(bankId) ?? 0) + asNumber(row.total_cash));
   }
   return totals;
+}
+
+/** Cleared received checks, which reach the bank on their clearing date. */
+async function loadClearedCheckTotals(): Promise<Map<number, number>> {
+  try {
+    const { rows } = await listItems<{ bank_account_id: number | string | null; amount: number | string | null }>(
+      "bank_checks",
+      {
+        fields: ["bank_account_id", "amount"],
+        filter: { direction: { _eq: "RECEIVED" }, status: { _eq: "CLEARED" } },
+        limit: -1,
+      },
+    );
+    const totals = new Map<number, number>();
+    for (const row of rows) {
+      const bankId = asNumber(row.bank_account_id);
+      if (!bankId) continue;
+      totals.set(bankId, roundMoney((totals.get(bankId) ?? 0) + asNumber(row.amount)));
+    }
+    return totals;
+  } catch (error) {
+    if (error instanceof DirectusError) return new Map();
+    throw error;
+  }
+}
+
+/** Bank GL `coa_id` → `bank_accounts.bank_id`, so collection tender lines can find their account. */
+async function loadBankGlMap(): Promise<Map<number, number>> {
+  try {
+    const { rows } = await listItems<{ bank_id: number | string | null; gl_coa_id: number | string | null }>(
+      "bank_accounts",
+      { fields: ["bank_id", "gl_coa_id"], limit: -1 },
+    );
+    const map = new Map<number, number>();
+    for (const row of rows) {
+      const bankId = asNumber(row.bank_id);
+      const glCoaId = asNumber(row.gl_coa_id);
+      if (bankId > 0 && glCoaId > 0) map.set(glCoaId, bankId);
+    }
+    return map;
+  } catch (error) {
+    if (error instanceof DirectusError) return new Map();
+    throw error;
+  }
+}
+
+/** Posted direct-bank collection receipts (payment methods 3, 6 and 9) by receiving account. */
+async function loadDirectBankCollectionTotals(glToBank: Map<number, number>): Promise<Map<number, number>> {
+  if (!glToBank.size) return new Map();
+  try {
+    const { rows: details } = await listItems<{
+      id: number | string | null;
+      collection_id: number | string | null;
+      type: number | string | null;
+      amount: number | string | null;
+    }>("collection_details", {
+      fields: ["id", "collection_id", "type", "amount"],
+      filter: { payment_method: { _in: [3, 6, 9] } },
+      limit: -1,
+    });
+    const candidates = details
+      .map((row) => ({
+        collectionId: asNumber(row.collection_id),
+        bankId: glToBank.get(asNumber(row.type)) ?? 0,
+        amount: Math.abs(asNumber(row.amount)),
+      }))
+      .filter((row) => row.collectionId > 0 && row.bankId > 0 && row.amount > 0);
+    if (!candidates.length) return new Map();
+
+    const postedCollections = new Set<number>();
+    const ids = [...new Set(candidates.map((row) => row.collectionId))];
+    for (let start = 0; start < ids.length; start += 200) {
+      const chunk = ids.slice(start, start + 200);
+      const { rows: collections } = await listItems<{ id: number | string | null; isPosted: unknown; isCancelled: unknown }>(
+        "collection",
+        {
+          fields: ["id", "isPosted", "isCancelled"],
+          filter: { id: { _in: chunk } },
+          limit: chunk.length,
+        },
+      );
+      for (const row of collections) {
+        if (asFlag(row.isPosted) && !asFlag(row.isCancelled)) postedCollections.add(asNumber(row.id));
+      }
+    }
+
+    const totals = new Map<number, number>();
+    for (const row of candidates) {
+      if (!postedCollections.has(row.collectionId)) continue;
+      totals.set(row.bankId, roundMoney((totals.get(row.bankId) ?? 0) + row.amount));
+    }
+    return totals;
+  } catch (error) {
+    if (error instanceof DirectusError) return new Map();
+    throw error;
+  }
+}
+
+/** Posted gateway payouts credit the receiving bank account with their net amount. */
+async function loadGatewayPayoutTotals(): Promise<Map<number, number>> {
+  try {
+    const { rows } = await listItems<{
+      bank_account_id: number | string | null;
+      net_amount: number | string | null;
+      status: string | null;
+    }>("bank_gateway_payouts", {
+      fields: ["bank_account_id", "net_amount", "status"],
+      limit: -1,
+    });
+    const totals = new Map<number, number>();
+    for (const row of rows) {
+      if (asString(row.status).toUpperCase() !== "POSTED") continue;
+      const bankId = asNumber(row.bank_account_id);
+      if (!bankId) continue;
+      totals.set(bankId, roundMoney((totals.get(bankId) ?? 0) + asNumber(row.net_amount)));
+    }
+    return totals;
+  } catch (error) {
+    if (error instanceof DirectusError) return new Map();
+    throw error;
+  }
 }
 
 /** Money paid out of each bank account. Optional: the balance still renders without it. */
@@ -143,18 +265,20 @@ async function loadLastReconciled(): Promise<Map<number, string>> {
 
 /**
  * bookBalance = opening_balance
- *   + cash deposited to the account (`bank_deposit.total_cash` where
- *     `target_bank_id` is the account and the slip is not CANCELLED)
+ *   + cash on deposited/cleared slips (`total_cash`; PREPARED and CANCELLED slips are excluded)
+ *   + cleared received checks (`bank_checks` with direction RECEIVED and status CLEARED)
+ *   + posted direct-bank collection receipts (`collection_details` payment methods 3, 6 and 9)
+ *   + posted gateway payout net amounts (`bank_gateway_payouts`)
  *   − disbursement payments drawn on the account, when `disbursement_payments` is
  *     readable (skipped silently otherwise).
- *
- * Deposited checks are excluded on purpose: `bank_deposit.total_checks` is not money
- * in the account until the check clears, which Check & Clearing tracks separately.
  */
 function toAccount(
   row: AccountRow,
   depositTotals: Map<number, number>,
+  clearedCheckTotals: Map<number, number>,
   disbursementTotals: Map<number, number> | null,
+  directBankCollectionTotals: Map<number, number>,
+  gatewayPayoutTotals: Map<number, number>,
   lastReconciled: Map<number, string>,
 ): BankAccountV2 {
   const bankId = asNumber(row.bank_id);
@@ -179,7 +303,14 @@ function toAccount(
     status: normaliseStatus(row.account_status, isActive),
     isActive,
     openingBalance,
-    bookBalance: roundMoney(openingBalance + (depositTotals.get(bankId) ?? 0) - (disbursementTotals?.get(bankId) ?? 0)),
+    bookBalance: roundMoney(
+      openingBalance
+      + (depositTotals.get(bankId) ?? 0)
+      + (clearedCheckTotals.get(bankId) ?? 0)
+      + (directBankCollectionTotals.get(bankId) ?? 0)
+      + (gatewayPayoutTotals.get(bankId) ?? 0)
+      - (disbursementTotals?.get(bankId) ?? 0),
+    ),
     effectiveDate: null,
     lastReconciledAt: lastReconciled.get(bankId) ?? null,
     createdAt,
@@ -202,16 +333,32 @@ function matchesAccount(account: BankAccountV2, filter: AccountsFilter, needle: 
 }
 
 export async function listAccounts(filter: AccountsFilter = {}): Promise<AccountsResult> {
-  const [{ rows }, depositTotals, disbursementTotals, lastReconciled] = await Promise.all([
+  const [{ rows }, depositTotals, clearedCheckTotals, disbursementTotals, lastReconciled, glToBank] = await Promise.all([
     listItems<AccountRow>("bank_accounts", { fields: ACCOUNT_FIELDS, sort: "bank_name,bank_id", limit: -1 }),
     loadDepositTotals(),
+    loadClearedCheckTotals(),
     loadDisbursementTotals(),
     loadLastReconciled(),
+    loadBankGlMap(),
+  ]);
+  const [directBankCollectionTotals, gatewayPayoutTotals] = await Promise.all([
+    loadDirectBankCollectionTotals(glToBank),
+    loadGatewayPayoutTotals(),
   ]);
 
   const needle = asString(filter.q).toLowerCase();
   const accounts = rows
-    .map((row) => toAccount(row, depositTotals, disbursementTotals, lastReconciled))
+    .map((row) =>
+      toAccount(
+        row,
+        depositTotals,
+        clearedCheckTotals,
+        disbursementTotals,
+        directBankCollectionTotals,
+        gatewayPayoutTotals,
+        lastReconciled,
+      ),
+    )
     .filter((account) => account.bankId > 0 && matchesAccount(account, filter, needle));
 
   return { accounts };

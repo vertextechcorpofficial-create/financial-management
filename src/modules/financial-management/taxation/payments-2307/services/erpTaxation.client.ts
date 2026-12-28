@@ -31,7 +31,7 @@ export async function fetchErp2307Candidates(
   taxYear: number,
   springToken?: string | null,
 ): Promise<Erp2307Candidate[] | null> {
-  const base = (company.springUrl || process.env.SPRING_API_BASE_URL || "").trim().replace(/\/+$/, "");
+  const base = (process.env.SPRING_API_BASE_URL || "").trim().replace(/\/+$/, "");
   const bearer = springToken?.trim();
   const serviceToken = (company.springToken || process.env.ERP_SERVICE_TOKEN || "").trim();
   if (!base || (!bearer && !serviceToken)) return null;

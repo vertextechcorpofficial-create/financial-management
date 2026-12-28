@@ -70,7 +70,7 @@ export default function ConsigneesModule({ workspace = "consignees" }: { workspa
       {!snapshot && loading && <div aria-hidden="true" className="space-y-3 rounded-lg border p-4">{[0, 1, 2, 3].map(row => <div key={row} className="h-12 animate-pulse rounded bg-muted" />)}</div>}
       {data && <section className="overflow-hidden rounded-lg border" aria-label="Consignee register" aria-busy={pending}>
         <div className="space-y-1 border-b p-3 text-sm"><p>Showing {first}–{last} of {data.total} consignees</p>
-          <p className="flex flex-wrap items-center gap-1.5 text-muted-foreground"><span>Applied status:</span><ConsignmentStatusBadge status={applied?.status ?? status} />{workspace !== "consignees" && <span>{workspace === "my-submissions" ? "Your consignee records, including draft corrections." : "Pending and reviewed consignees. Self-review is blocked."}</span>}</p>
+          <p className="flex flex-wrap items-center gap-1.5 text-muted-foreground"><span>Applied status:</span><ConsignmentStatusBadge status={applied?.status ?? status} />{workspace !== "consignees" && <span>{workspace === "my-submissions" ? "Your consignee records, including draft corrections." : "Pending and reviewed consignees."}</span>}</p>
           {applied?.search && <p className="break-words text-muted-foreground">Applied search: {applied.search}</p>}
           {pending && <p className="text-muted-foreground">Updating the requested page. The scope above describes the displayed results.</p>}
         </div>
@@ -79,7 +79,7 @@ export default function ConsigneesModule({ workspace = "consignees" }: { workspa
           <thead className="border-b bg-muted/50"><tr>{["Code / Name", "VAT treatment", "Contact", "Status", workspace === "approvals" ? "Requester / Waiting" : workspace === "my-submissions" ? "Submitted" : "Updated", "Actions"].map(label => <th key={label} scope="col" className="px-4 py-3 font-medium">{label}</th>)}</tr></thead>
           <tbody>{data.items.map(item => {
             const overdue = workspace === "approvals" && item.status === "PENDING" && isOlderThanDays(item.submittedAt);
-            const actionLabel = consigneeActionLabel(workspace, item.status, item.createdByMe);
+            const actionLabel = consigneeActionLabel(workspace, item.status);
             return <tr key={item.id} className="border-b last:border-0">
               <td className="px-4 py-3"><p className="font-medium">{item.name}</p><p className="mt-1 text-xs text-muted-foreground">{item.code}</p></td>
               <td className="px-4 py-3">{formatVatTreatment(item.vatTreatment)}</td>
@@ -87,7 +87,6 @@ export default function ConsigneesModule({ workspace = "consignees" }: { workspa
               <td className="px-4 py-3">
                 <ConsignmentStatusBadge status={item.status} />
                 {item.status === "REJECTED" && item.rejectionReason && <p className="mt-1 max-w-56 truncate text-xs text-rose-700" title={item.rejectionReason}>Rejection: {item.rejectionReason}</p>}
-                {workspace === "approvals" && item.status === "PENDING" && item.createdByMe && <p className="mt-1 text-xs text-amber-700">Awaiting another reviewer</p>}
               </td>
               <td className="px-4 py-3 text-sm text-muted-foreground">
                 {workspace === "approvals" ? <>

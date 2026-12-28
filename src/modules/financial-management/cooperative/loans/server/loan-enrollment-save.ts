@@ -5,7 +5,7 @@ import { z } from "zod";
 import { cooperativeAuditEvent, cooperativeAuditTime } from "../../server/audit";
 import { cooperativeDirectus, CooperativeDirectusError, readDirectusItems } from "../../server/directus";
 import { assessLoanEnrollment, loanDraftError, loanDraftSchema } from "./loan-enrollment";
-import { hasBlockingDocumentGap, LoanError } from "./loans";
+import { LoanError } from "./loans";
 
 const commandType = "LOAN_ENROLLMENT";
 const resultSchema = z.object({
@@ -80,9 +80,9 @@ export async function saveLoanEnrollment(payload: unknown, actor: Actor) {
 
     const series = await numbers(Number(snapshot.signingDate.slice(0, 4)), snapshot.prefix);
     const id = randomInt(100_000_000, 2_000_000_000);
-    // A loan with mandatory documents still outstanding waits in DRAFT, so it never
-    // reaches the approval queue until the member's file is complete.
-    const status = hasBlockingDocumentGap(snapshot) ? "DRAFT" as const : "PENDING" as const;
+    // Every new loan waits in DRAFT; the preparer submits it explicitly for approval
+    // once the required documents are on file.
+    const status = "DRAFT" as const;
     const result: LoanEnrollmentResult = { id, loanNo: series.loan.number, agreementNo: series.agreement.number, status };
     const createdAt = cooperativeAuditTime();
     const audit = cooperativeAuditEvent(actor, {

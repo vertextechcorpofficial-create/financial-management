@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { BellRing, CheckCheck, ClipboardCopy, Lock, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
@@ -25,6 +26,8 @@ import { StackBar } from "./Charts";
 import { useAlerts } from "../hooks/useAlerts";
 import { POLICY_FIELDS, type PolicyField } from "../constants";
 import { phtDisplayStamp } from "../pht";
+import { COMPANY_PARAM, PERIOD_PARAM, isPeriod } from "./analytics-screens";
+import { normalizeCompanyCode } from "../../shared/company";
 import type { AlertPolicyRow, AlertSeverity, AlertRow, Policy } from "../types";
 
 const SEVERITY_TONE: Record<AlertSeverity, "danger" | "warning" | "neutral"> = {
@@ -62,15 +65,17 @@ function subject(row: AlertRow): string {
   return `${row.severity} · ${TYPE_LABEL[row.type] ?? row.type}${row.companyCode ? ` · ${row.companyCode}` : ""}`;
 }
 
-function alertDeepLink(row: AlertRow): { href: string; label: string } {
+function alertDeepLink(row: AlertRow, period?: string): { href: string; label: string } {
   if (row.type === "STALE_DATA") {
     return { href: "/fm/management-analytics/analytics-data", label: "Inspect feeds →" };
   }
   if (row.type === "SIGN_OFF") {
     return { href: "/fm/management-analytics/analytics-governance?tab=changes", label: "Open Sign-offs →" };
   }
-  const company = row.companyCode && row.companyCode !== "Group" ? `?company=${encodeURIComponent(row.companyCode)}` : "";
-  return { href: `/fm/management-analytics/analytics-variance${company}`, label: "Open Variance →" };
+  const params = new URLSearchParams();
+  params.set("company", row.companyCode && row.companyCode !== "Group" ? row.companyCode.toLowerCase() : "ALL");
+  if (period) params.set("period", period);
+  return { href: `/fm/management-analytics/analytics-variance?${params.toString()}`, label: "Open Variance →" };
 }
 
 function unpackChannels(policy: AlertPolicyRow): { inApp: boolean; email: boolean; chat: boolean; recipients: string } {
@@ -158,7 +163,11 @@ function readInitialTab(): string {
 }
 
 export function AlertsModule() {
-  const alerts = useAlerts();
+  const searchParams = useSearchParams();
+  const reqPeriod = searchParams.get(PERIOD_PARAM);
+  const period = isPeriod(reqPeriod) ? reqPeriod : undefined;
+  const companyCode = normalizeCompanyCode(searchParams.get(COMPANY_PARAM));
+  const alerts = useAlerts(companyCode);
   const payload = alerts.data;
   const rows = payload?.alerts ?? [];
   const [tab, setTab] = useState(readInitialTab);
@@ -328,7 +337,7 @@ export function AlertsModule() {
             </div>
             <div className="divide-y divide-border/50">
               {rows.map((row) => {
-                const target = alertDeepLink(row);
+                const target = alertDeepLink(row, period);
                 return (
                   <div key={row.id} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
                     <div className="min-w-0 flex-1 space-y-1">
@@ -561,7 +570,7 @@ export function AlertsModule() {
           <Panel>
             <PanelHead
               title="Message Preview"
-              description="Sample email and chat webhook payload."
+              description="Example email and chat webhook payload."
               right={
                 rows.length > 0 ? (
                   <Select value={String(previewRow?.id ?? "")} onValueChange={(next) => setPreviewId(Number(next))}>

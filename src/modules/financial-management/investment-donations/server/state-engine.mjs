@@ -81,7 +81,7 @@ function normalizeEvents(snapshot) {
   };
 }
 
-function validateEntry(entry, ids, numbers) {
+function validateEntry(entry, ids, numbers, registeredArAccounts = new Set()) {
   if (!isObject(entry) || !key(entry.id) || !Number.isSafeInteger(entry.no) || entry.no < 1 || !dateOK(entry.date) ||
       typeof entry.type !== "string" || !entry.type || !Array.isArray(entry.lines) || !isObject(entry.data ?? {})) fail("Invalid journal entry.");
   if (ids.has(entry.id) || numbers.has(entry.no)) fail("Journal entry identifiers must be unique.");
@@ -89,7 +89,7 @@ function validateEntry(entry, ids, numbers) {
   if (!entry.lines.length) fail("Journal entries require balanced lines.");
   let total = 0;
   for (const line of entry.lines) {
-    if (!isObject(line) || typeof line.acct !== "string" || !ACCOUNTS.has(line.acct) || !Number.isFinite(line.dr) || !Number.isFinite(line.cr) ||
+    if (!isObject(line) || typeof line.acct !== "string" || (!ACCOUNTS.has(line.acct) && !registeredArAccounts.has(line.acct)) || !Number.isFinite(line.dr) || !Number.isFinite(line.cr) ||
         line.dr < 0 || line.cr < 0 || (line.dr > 0 && line.cr > 0) || cents(line.dr) / 100 !== line.dr || cents(line.cr) / 100 !== line.cr) {
       fail("Each journal line must have one valid debit or credit.");
     }
@@ -98,9 +98,12 @@ function validateEntry(entry, ids, numbers) {
   if (total !== 0) fail("Debits and credits must balance to the centavo.");
 }
 
-function validateJournal(journal) {
+function validateJournal(journal, accountMappings = []) {
   const ids = new Set(), numbers = new Set();
-  for (const entry of [...journal].sort((a, b) => a.no - b.no)) validateEntry(entry, ids, numbers);
+  // AR shares the immutable ledger, not Investment's native account namespace.
+  // Only previously registered AR accounts may enter a loaded snapshot.
+  const registeredArAccounts = new Set(arrays(accountMappings).filter(row => /^AR_/.test(row.id ?? "") && /^AR:\d{4}$/.test(row.account ?? "") && typeof row.coaCode === "string" && row.coaCode.trim()).map(row => row.account));
+  for (const entry of [...journal].sort((a, b) => a.no - b.no)) validateEntry(entry, ids, numbers, registeredArAccounts);
   for (const entry of journal) if (entry.type === "reversal") {
     const original = journal.find(row => row.id === entry.data?.reverses);
     if (!original || original.type === "reversal" || !entry.data?.reverses) fail("Invalid reversal reference.");
@@ -130,7 +133,7 @@ export function createLedgerState(source = {}) {
     recons: clone(normalizeRecons(source.recons ?? source.reconciliations ?? source.registers?.recons)),
     ...Object.fromEntries(Object.entries(events).map(([name, value]) => [name, clone(value)])),
   };
-  validateJournal(state.journal);
+  validateJournal(state.journal, state.registers.accountMappings);
   for (const period of state.periods) if (!monthOK(String(period.month_start).slice(0, 7))) fail("Invalid period month.");
   return freeze(state);
 }

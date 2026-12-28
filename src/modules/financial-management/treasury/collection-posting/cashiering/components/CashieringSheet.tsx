@@ -13,7 +13,7 @@ import {Input} from "@/components/ui/input";
 import {Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetFooter} from "@/components/ui/sheet";
 import {Popover, PopoverTrigger} from "@/components/ui/popover";
 import {Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList} from "@/components/ui/command";
-import {getCheckValidationErrors} from "../hooks/useCashiering";
+import {getCheckValidationErrors, isDirectBankPaymentMethod} from "../hooks/useCashiering";
 import {CashieringPopoverContent} from "./CashieringPopoverContent";
 
 export default function CashieringSheet({state}: { state: CashieringState }) {
@@ -80,7 +80,10 @@ export default function CashieringSheet({state}: { state: CashieringState }) {
     // 🚀 STRICT VALIDATION
     const checkValidationErrors = checks.map((check: CheckDetail) => getCheckValidationErrors(check));
     const hasInvalidCheckLines = checkValidationErrors.some(errors => Object.values(errors).some(Boolean));
-    const firstInvalidCheck = checkValidationErrors.find(errors => Object.values(errors).some(Boolean));
+    const firstInvalidCheckIndex = checkValidationErrors.findIndex(errors => Object.values(errors).some(Boolean));
+    const firstInvalidCheck = firstInvalidCheckIndex >= 0 ? checkValidationErrors[firstInvalidCheckIndex] : undefined;
+    const firstInvalidCheckLine = firstInvalidCheckIndex >= 0 ? checks[firstInvalidCheckIndex] : undefined;
+    const firstInvalidIsDirectBank = isDirectBankPaymentMethod(firstInvalidCheckLine?.paymentMethodId);
     const hasInvalidDenominations = Object.values(denominations).some(quantity => !Number.isInteger(quantity) || quantity < 0);
     const isFormValid = !isSheetLoading && !isLookupsLoading && salesmanId !== "" && grandTotal > 0 && !hasInvalidDenominations && !hasInvalidCheckLines;
     const lineValidationMessage = firstInvalidCheck?.paymentMethod
@@ -92,7 +95,9 @@ export default function CashieringSheet({state}: { state: CashieringState }) {
                 : firstInvalidCheck?.chequeDate
                     ? "Date on check required"
                 : firstInvalidCheck?.reference
-                    ? "Reference or check number required"
+                    ? firstInvalidIsDirectBank
+                        ? "Transfer reference required for direct bank payments"
+                        : "Reference or check number required"
                     : firstInvalidCheck?.amount
                             ? "Each non-cash amount must be greater than 0.00"
                             : null;
@@ -335,6 +340,7 @@ export default function CashieringSheet({state}: { state: CashieringState }) {
                                             const lineErrors = getCheckValidationErrors(check);
                                             const isSpecialLine = check.tempId?.startsWith("adj-") || check.tempId?.startsWith("ewt-");
                                             const requiresBank = !isSpecialLine;
+                                            const isDirectBank = isDirectBankPaymentMethod(check.paymentMethodId);
 
                                             return (
                                                 <div key={check.tempId}
@@ -596,14 +602,22 @@ export default function CashieringSheet({state}: { state: CashieringState }) {
                                                         className="grid grid-cols-1 sm:grid-cols-3 gap-3 border-t border-border/40 pt-3 bg-muted/5 -mx-4 px-4 pb-1 rounded-b-xl">
                                                         <div className="space-y-1.5">
                                                             <label
-                                                                className="text-[9px] font-black text-muted-foreground uppercase tracking-widest">Ref
-                                                                / Check No <span
-                                                                    className="text-destructive">*</span></label>
+                                                                className="text-[9px] font-black text-muted-foreground uppercase tracking-widest">
+                                                                {isDirectBank ? "Transfer Reference No" : "Ref / Check No"}{" "}
+                                                                <span className="text-destructive">*</span></label>
                                                             <Input
                                                                 aria-invalid={lineErrors.reference}
                                                                 className={cn("h-8 text-xs font-bold placeholder:font-normal bg-background", lineErrors.reference && "border-destructive focus-visible:ring-destructive")}
-                                                                placeholder="00001234" value={check.checkNo}
+                                                                placeholder={isDirectBank ? "PESONet / bank transfer reference" : "00001234"}
+                                                                value={check.checkNo}
                                                                 onChange={(e) => updateCheck(i, "checkNo", e.target.value)}/>
+                                                            {lineErrors.reference && (
+                                                                <p className="text-[10px] font-bold text-destructive" role="alert">
+                                                                    {isDirectBank
+                                                                        ? "Transfer reference number is required for direct bank payments."
+                                                                        : "Reference or check number is required."}
+                                                                </p>
+                                                            )}
                                                         </div>
                                                         <div className="space-y-1.5">
                                                             <label

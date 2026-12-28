@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { appendAuditLog } from "@/modules/financial-management/asset-management/registration/services/asset";
 import { resolveMakerUserId } from "@/app/api/fm/asset-management/_lib/approvalPolicy";
+import { validateReviewLine } from "@/modules/financial-management/asset-management/impairment-review/validation";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
 const AUTH_HEADERS = {
@@ -11,10 +12,16 @@ const AUTH_HEADERS = {
 interface DirectusLineRow {
   id: number;
   asset_id: number;
+  carrying_amount?: number | string | null;
   is_obsolete?: number | boolean | null;
   conclusion_id?: number | null;
   event_id?: number | null;
+  fvlcd?: number | string | null;
+  viu?: number | string | null;
+  fvlcts?: number | string | null;
   cgu_name?: string | null;
+  new_remaining_months?: number | null;
+  new_residual_value?: number | string | null;
   note?: string | null;
 }
 
@@ -73,13 +80,30 @@ export async function POST(req: Request) {
           if (!line.conclusion_id) return true;
           const con = conMap.get(line.conclusion_id);
           if (!con) return true;
-          if (con.event_type_id) {
-            return !line.event_id;
-          }
-          if (con.code === "CGU_NO_IMPAIRMENT") {
-            return !line.cgu_name?.trim() || !line.note?.trim();
-          }
-          return !line.note?.trim();
+          const validation = validateReviewLine(
+            {
+              conclusion_id: line.conclusion_id,
+              conclusion_code: con.code,
+              event_id: line.event_id ?? null,
+              carrying_amount: Number(line.carrying_amount || 0),
+              is_obsolete: Boolean(line.is_obsolete),
+              fvlcd: line.fvlcd !== null && line.fvlcd !== undefined ? Number(line.fvlcd) : null,
+              viu: line.viu !== null && line.viu !== undefined ? Number(line.viu) : null,
+              fvlcts: line.fvlcts !== null && line.fvlcts !== undefined ? Number(line.fvlcts) : null,
+              cgu_name: line.cgu_name || null,
+              new_remaining_months:
+                line.new_remaining_months !== null && line.new_remaining_months !== undefined
+                  ? Number(line.new_remaining_months)
+                  : null,
+              new_residual_value:
+                line.new_residual_value !== null && line.new_residual_value !== undefined
+                  ? Number(line.new_residual_value)
+                  : null,
+              notes: line.note || null,
+            },
+            con.code
+          );
+          return !validation.isConcluded;
         }).length;
 
         if (incompleteCount > 0) {

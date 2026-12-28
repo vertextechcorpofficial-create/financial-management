@@ -6,7 +6,6 @@ import { parseJournalEntryUrlState } from "@/modules/financial-management/financ
 import { getAppliedFilterChips } from "@/modules/financial-management/financial-statements/journal-entry/utils/applied-filter-chips";
 import { loadJournalExportGroups } from "@/modules/financial-management/financial-statements/journal-entry/services/export-data";
 import { generateJournalExcel, generateJournalPdf } from "@/modules/financial-management/financial-statements/journal-entry/services/export.service";
-import type { JournalEntryFilterOptions } from "@/modules/financial-management/financial-statements/journal-entry/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -75,18 +74,7 @@ export async function GET(request: NextRequest) {
       return readSpring(`/api/view-general-ledger-master/grouped?${query}`);
     }, request.signal);
 
-    let options: JournalEntryFilterOptions = { branches: [], divisions: [], departments: [] };
-    if (filters.branch !== "All Branches" || filters.division !== "All Divisions" || filters.department !== "All Departments") {
-      options = await readSpring("/api/view-general-ledger-master/filter-options");
-      if (![options?.branches, options?.divisions, options?.departments].every(Array.isArray)) {
-        throw new ExportError("Filter labels could not be loaded. Please retry the export.", 502);
-      }
-      for (const key of ["branches", "divisions", "departments"] as const) {
-        options[key] = options[key].filter(item => item && item.id != null && typeof item.name === "string")
-          .map(item => ({ id: String(item.id), name: item.name }));
-      }
-    }
-    const labels = getAppliedFilterChips(filters, options).filter(chip => chip.key !== "period").map(chip => chip.label);
+    const labels = getAppliedFilterChips(filters).filter(chip => chip.key !== "period").map(chip => chip.label);
     const dateRange = `${format(new Date(`${filters.startDate}T00:00:00`), "MMM d, yyyy")} to ${format(new Date(`${filters.endDate}T00:00:00`), "MMM d, yyyy")}`;
     request.signal.throwIfAborted();
     const bytes = output === "pdf" ? generateJournalPdf(groups, dateRange, labels, timeZone) : generateJournalExcel(groups, dateRange, labels, timeZone);

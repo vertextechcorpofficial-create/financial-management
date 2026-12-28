@@ -44,7 +44,7 @@ function storeSize(key: string, value: number): void {
 
 const SIZE_KEY = "fm.management-analytics.alerts.rows";
 
-export function useAlerts() {
+export function useAlerts(company = "ALL") {
   const initial = useRef(readUrl()).current;
   const [state, setState] = useState(initial.state);
   const [type, setType] = useState(initial.type);
@@ -60,7 +60,7 @@ export function useAlerts() {
     const mine = ++seq.current;
     setIsLoading(true);
     try {
-      const payload = await fetchAlerts(nextState, nextType, nextPage, nextSize);
+      const payload = await fetchAlerts(nextState, nextType, nextPage, nextSize, company);
       if (mine !== seq.current) return;
       setData(payload);
       setError(null);
@@ -70,7 +70,7 @@ export function useAlerts() {
     } finally {
       if (mine === seq.current) setIsLoading(false);
     }
-  }, []);
+  }, [company]);
 
   useEffect(() => {
     void load(state, type, page, size);

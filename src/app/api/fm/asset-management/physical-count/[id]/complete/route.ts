@@ -45,6 +45,52 @@ export async function POST(
       // Optional body
     }
 
+    // 0. Block completion while any unknown/untagged RFID reads or open exceptions remain unresolved
+    const unknownReadsRes = await fetch(
+      `${API_BASE_URL}/items/asset_count_reads?filter[session_id][_eq]=${sessionId}&filter[asset_id][_null]=true&fields=id&limit=1000`,
+      { headers: AUTH_HEADERS, cache: "no-store" }
+    ).catch(() => null);
+
+    let liveUnknownCount = 0;
+    if (unknownReadsRes && unknownReadsRes.ok) {
+      const urJson = (await unknownReadsRes.json()) as { data?: Array<{ id: number }> };
+      liveUnknownCount = (urJson.data || []).length;
+    }
+
+    const unresolvedUnknown = Math.max(
+      liveUnknownCount,
+      items.filter((i) => i.result_type === "unknown").length
+    );
+    const unresolvedMissing = items.filter(
+      (i) => i.result_type === "missing" && !i.resolution
+    ).length;
+    const unresolvedMisplaced = items.filter(
+      (i) => i.result_type === "misplaced" && !i.resolution
+    ).length;
+    const unresolvedDerecognised = items.filter(
+      (i) => i.result_type === "derecognised" && !i.resolution
+    ).length;
+
+    const totalUnresolved =
+      unresolvedUnknown + unresolvedMissing + unresolvedMisplaced + unresolvedDerecognised;
+
+    if (totalUnresolved > 0) {
+      const parts: string[] = [];
+      if (unresolvedUnknown > 0) parts.push(`${unresolvedUnknown} unknown/untagged RFID read(s)`);
+      if (unresolvedMissing > 0) parts.push(`${unresolvedMissing} unresolved missing asset(s)`);
+      if (unresolvedMisplaced > 0) parts.push(`${unresolvedMisplaced} unresolved misplaced asset(s)`);
+      if (unresolvedDerecognised > 0)
+        parts.push(`${unresolvedDerecognised} unresolved derecognised-found item(s)`);
+      return NextResponse.json(
+        {
+          error: `Cannot complete count session: ${totalUnresolved} open exception(s) remain (${parts.join(
+            ", "
+          )}). Every exception must be linked, registered, resolved, or explicitly ignored with a reason first.`,
+        },
+        { status: 409 }
+      );
+    }
+
     // 1. Snapshot final count results into asset_count_results
     if (items.length > 0) {
       // Clear previous results for this session if re-completing

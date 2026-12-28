@@ -25,10 +25,9 @@ function roundedDivision(value: bigint, divisor: bigint) {
 export function requiredFields(form: RequestForm, context: {
   employeeActive: boolean;
   agency: AgencyChoice | null;
-  coMakerActive: boolean;
   renewalValid: boolean;
 }): FieldErrors {
-  const { employeeActive, agency, coMakerActive, renewalValid } = context;
+  const { employeeActive, agency, renewalValid } = context;
   const errors: FieldErrors = {};
   if (!form.employeeId || !employeeActive) errors.employeeId = "Choose an active employee.";
   if (!agency) errors.agencyId = "Choose an active agency or lender.";
@@ -42,7 +41,6 @@ export function requiredFields(form: RequestForm, context: {
     if (!(policy?.payoutOptions ?? agency.payoutOptions).includes(form.payout)) errors.payout = "Choose a payout option for the selected program.";
   }
   if (form.applicationType === "RENEWAL" && !renewalValid) errors.renewalLoanId = "Choose an active loan for this employee and agency.";
-  if (agency?.agencyType === "BANK" && (!coMakerActive || form.coMakerId === form.employeeId)) errors.coMakerId = "Choose another active employee as co-maker.";
   if (!form.deductionConsent) errors.deductionConsent = "Confirm the authority to deduct.";
   if (!form.dataSharingConsent) errors.dataSharingConsent = "Confirm the consent to share data.";
   return errors;
@@ -75,7 +73,7 @@ export function changeRequestField<K extends keyof RequestForm>(form: RequestFor
     next.program = "";
     next.payout = "";
     next.renewalLoanId = null;
-    next.coMakerId = null;
+    next.coMakerName = "";
     next.coMakerRelationship = "";
     next.agencyReference = "";
     next.agencyFiledOn = "";
@@ -96,12 +94,11 @@ export function changeRequestField<K extends keyof RequestForm>(form: RequestFor
     next.agencyFiledOn = emptyRequest.agencyFiledOn;
     next.purpose = emptyRequest.purpose;
     next.payout = emptyRequest.payout;
-    next.coMakerId = emptyRequest.coMakerId;
+    next.coMakerName = emptyRequest.coMakerName;
     next.coMakerRelationship = emptyRequest.coMakerRelationship;
     next.deductionConsent = emptyRequest.deductionConsent;
     next.dataSharingConsent = emptyRequest.dataSharingConsent;
   }
   if (key === "applicationType") next.renewalLoanId = null;
-  if (key === "coMakerId") next.coMakerRelationship = "";
   return next;
 }

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { accounts } from "../ledger.ts";
 import { statutoryRateKeys } from "../rates.ts";
+import { AR_INTERNAL_CODES, AR_MAPPING_KEYS, validateArNamespaceMappings } from "../../collection-and-receivables/period-close-ecl/server/ar-mappings.ts";
 
 export class MasterDataError extends Error {}
 const invalid = message => { throw new MasterDataError(message); };
@@ -34,7 +35,7 @@ const schemas = {
   debts: z.object({ id, scheduled: z.boolean() }).strict(),
   capitalIncreases: z.object({ id: id.optional(), date: calendarDate, to: z.number().int().positive().max(1e12),
     secRef: text(), secApprovedDate: calendarDate.optional() }).strict(),
-  accountMappings: z.object({ id, account: z.string().refine(value => Object.hasOwn(accounts, value)),
+  accountMappings: z.object({ id, account: z.string().refine(value => Object.hasOwn(accounts, value) || /^AR:\d{4}$/.test(value)),
     coaCode: optionalText(100), description: optionalText(200) }).strict(),
 };
 const policyShape = {
@@ -164,6 +165,19 @@ export function applyMasterCommand(registers, raw, journal = [], today = current
     after = next.classes;
     key = key ?? "allocation";
   } else {
+    if (entity === "accountMappings" && Array.isArray(command.value)) {
+      if (operation !== "upsert" || key) invalid("AR namespace mappings use one atomic upsert command.");
+      const rows = parse(z.array(schemas.accountMappings).length(AR_MAPPING_KEYS.length), command.value);
+      if (rows.some(row => !AR_MAPPING_KEYS.includes(row.id) || row.account !== AR_INTERNAL_CODES[row.id] || !row.coaCode)) invalid("AR namespace mappings require approved chart codes and fixed internal AR account codes.");
+      validateArNamespaceMappings(rows, next.accountMappings ?? []);
+      if ((next.accountMappings ?? []).some(row => AR_MAPPING_KEYS.includes(row.id))) invalid("AR namespace mappings already exist; refresh before retrying.");
+      before = (next.accountMappings ?? []).filter(row => AR_MAPPING_KEYS.includes(row.id));
+      after = rows;
+      next.accountMappings = [...(next.accountMappings ?? []), ...rows];
+      key = "AR_NAMESPACE";
+      next.masterRevisions = { ...next.masterRevisions, [entity]: revision + 1 };
+      return { registers: next, entity, id: key, before, after, revision: revision + 1 };
+    }
     const dict = entity === "securities";
     const original = dict ? Object.values(next.securities) : next[entity] ?? [];
     const value = operation === "upsert" ? parse(schemas[entity], command.value) : null;

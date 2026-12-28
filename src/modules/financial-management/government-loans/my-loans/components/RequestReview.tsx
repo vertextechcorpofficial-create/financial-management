@@ -53,6 +53,49 @@ const nextStep: Record<RequestStatus, string> = {
   AGENCY_DECLINED: "The agency did not approve the loan.",
 };
 
+export function CancelDraftDialog({ draft, api, onClose }: {
+  draft: Pick<LoanRequest, "id" | "reference" | "revision">;
+  api: typeof staffRequestApi;
+  onClose: (cancelled: boolean) => void;
+}) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const attempt = useRef<{ reason: string; key: string } | null>(null);
+
+  async function cancel() {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const text = reason.trim();
+      if (attempt.current?.reason !== text) attempt.current = { reason: text, key: consignmentRequestId() };
+      await api.cancelRequest(draft, text, attempt.current.key);
+      onClose(true);
+    } catch (cause) {
+      setError(cause instanceof RequestApiError ? cause.message : "Could not cancel the draft. Try again.");
+      setBusy(false);
+    }
+  }
+
+  return <AlertDialog open onOpenChange={open => { if (!open && !busy) onClose(false); }}>
+    <AlertDialogContent>
+      <AlertDialogHeader>
+        <AlertDialogTitle>Cancel draft {draft.reference}?</AlertDialogTitle>
+        <AlertDialogDescription>This draft will be cancelled and removed from your active drafts. You will no longer be able to edit or submit it.</AlertDialogDescription>
+      </AlertDialogHeader>
+      <label className="space-y-1.5 text-sm">Reason for cancellation (optional)
+        <Textarea value={reason} maxLength={500} disabled={busy} onChange={event => setReason(event.target.value)} />
+      </label>
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      <AlertDialogFooter>
+        <AlertDialogCancel disabled={busy}>Keep draft</AlertDialogCancel>
+        <Button type="button" variant="destructive" disabled={busy} onClick={cancel}>{busy ? "Cancelling..." : "Cancel draft"}</Button>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>;
+}
+
 export function RequestStatusSummary({ record, reason }: { record: LoanRequest; reason?: string | null }) {
   const current = requestStage[record.status] ?? -1;
   const terminal = terminalStatuses.includes(record.status);
@@ -90,7 +133,7 @@ export function RequestDetails({ record, documentHref }: { record: LoanRequest; 
         <p>{record.employeeName} · {form.employeeId}</p><p>{record.agencyName} · {form.program}</p>
         <p>{form.applicationType && applicationTypes[form.applicationType]} · {peso(form.amount)} · {form.term} months</p>
         {form.renewalLoanId && <p>Renewal loan {form.renewalLoanId}</p>}
-        {form.coMakerId && <p>Co-maker {form.coMakerId}{form.coMakerRelationship && " · " + form.coMakerRelationship}</p>}
+        {form.coMakerName && <p>Co-maker {form.coMakerName}{form.coMakerRelationship && " · " + form.coMakerRelationship}</p>}
         {form.purpose && <p>{form.purpose}</p>}{form.payout && <p>{form.payout}</p>}
         {form.agencyReference && <p>Agency application {form.agencyReference}</p>}
         {form.agencyFiledOn && <p>Filed with agency {date(form.agencyFiledOn)}</p>}

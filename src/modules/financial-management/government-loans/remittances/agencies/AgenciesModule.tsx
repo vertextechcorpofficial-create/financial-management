@@ -12,7 +12,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { EmptyState } from "../components/ui";
-import { AgencyRequestError, fetchAgencies, saveAgency } from "./agencies-api";
+import { AgencyRequestError, confirmNonPayroll, fetchAgencies, saveAgency } from "./agencies-api";
 import { AGENCY_TYPES, DEADLINE_RULES, PENALTY_BASES, type Agency, type AgencyPage } from "./types";
 
 const AgencyForm = dynamic(() => import("./AgencyForm").then(module => module.AgencyForm), {
@@ -156,10 +156,13 @@ export function AgenciesModule() {
 
   async function toggleAgency(agency: Agency) {
     if (toggling !== null) return;
+    const confirm = agency.isActive && agency.requiresNonPayrollConfirmation;
+    if (confirm && !confirmNonPayroll(agency)) return;
     setToggling(agency.id);
     try {
       const saved = await saveAgency({
         expectedRevision: agency.revision,
+        nonPayrollConfirmed: confirm || undefined,
         isActive: !agency.isActive,
         displayName: agency.displayName,
         fullName: agency.fullName,

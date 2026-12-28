@@ -1,15 +1,18 @@
-import { NextRequest, NextResponse } from "next/server";
-import { readConsignment } from "../../_spring";
+import { withAgreements } from "@/modules/financial-management/consignment/agreements/server/access";
+import { updateAgreement } from "@/modules/financial-management/consignment/agreements/server/commands";
+import { validId } from "@/modules/financial-management/consignment/agreements/server/directus";
+import { agreementDetail } from "@/modules/financial-management/consignment/agreements/server/reads";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export async function GET(_request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const { id } = await context.params;
-  if (!/^[1-9]\d*$/.test(id)) return NextResponse.json({ message: "Invalid agreement ID." }, { status: 400 });
-  return readConsignment(`/api/consignment/agreements/${encodeURIComponent(id)}`);
+
+type Context = { params: Promise<{ id: string }> };
+
+export function GET(_request: Request, { params }: Context) {
+  return withAgreements(async actor => agreementDetail(validId((await params).id), actor));
 }
-export async function PUT(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const { id } = await context.params;
-  if (!/^[1-9]\d*$/.test(id)) return NextResponse.json({ message: "Invalid agreement ID." }, { status: 400 });
-  return readConsignment(`/api/consignment/agreements/${encodeURIComponent(id)}`, { method: "PUT", body: await request.text() });
+
+export function PUT(request: Request, { params }: Context) {
+  return withAgreements(async actor =>
+    updateAgreement(actor, validId((await params).id), await request.json().catch(() => null)));
 }

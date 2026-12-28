@@ -98,22 +98,6 @@ async function buildCompanyInput(
   const profile = await loadProfile(company.companyId, taxYear);
   const carryover = await loadCarryoverInput(company.companyId, taxYear);
 
-  if (!company.reachable) {
-    const empty = [0, 1, 2, 3].map(emptyQuarter);
-    return {
-      input: {
-        company,
-        profile,
-        computation: computeTax(empty, profile, undefined, carryover.input),
-        vat: computeVat(empty, profile),
-        monthlyWithholding: new Array<number | null>(12).fill(null),
-        quarterlySales: [0, 0, 0, 0],
-      },
-      notice: carryover.notice,
-      failure: company.unreachableReason ?? "no answer",
-    };
-  }
-
   const [{ figures, failed, notices }, monthlyWithholding, rates] = await Promise.all([
     loadFigures(company, taxYear, [], { springToken }),
     loadMonthlyWithholding(company, taxYear, springToken),

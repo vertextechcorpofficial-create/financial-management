@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -199,12 +198,13 @@ function InstructionsPanel({ state }: { state: ReturnType<typeof useLoanChanges>
   </div>;
 }
 
-export function LoanRegisterDialog({ id, startRecording, panel, onPanelChange, onClose, onSaved }: {
+export function LoanRegisterDialog({ id, startRecording, panel, onPanelChange, onClose, onSaved, onOpenChanges }: {
   id: number;
   startRecording: boolean;
   panel: LoanPanel;
   onPanelChange: (panel: LoanPanel) => void;
   onClose: () => void;
+  onOpenChanges: (reference: string, active: boolean) => void;
   onSaved: () => void;
 }) {
   const [recording, setRecording] = useState(startRecording);
@@ -270,7 +270,7 @@ export function LoanRegisterDialog({ id, startRecording, panel, onPanelChange, o
           </TabsList>
         </div>
         <div className={cn("min-h-0 flex-1 overflow-y-auto pr-1 transition-opacity", pending && "opacity-60")} aria-busy={pending}>
-          <TabsContent value="overview" className="space-y-4">
+          <TabsContent value="overview" forceMount className="space-y-4 data-[state=inactive]:hidden">
             <div className="flex flex-wrap items-center gap-2">
               {loan.active && loan.awaitingPayroll && <StatusChip status="pending" label="Awaiting Payroll results" />}
               {loan.agencyBalance.stale && <StatusChip status="warning" label="Stale statement" />}
@@ -348,14 +348,13 @@ export function LoanRegisterDialog({ id, startRecording, panel, onPanelChange, o
 
           <TabsContent value="changes" className="space-y-3">
             <ChangesPanel state={changes} />
-            <p className="text-sm text-muted-foreground">Need to record or reverse a change? <Link className="underline"
-              href="/fm/government-loans/loans?tab=changes">Open Changes</Link>.</p>
+            <p className="text-sm text-muted-foreground">Need to record or reverse a change? <button type="button"
+              className="cursor-pointer underline disabled:cursor-not-allowed disabled:opacity-50" disabled={busy}
+              onClick={() => onOpenChanges(loan.reference, loan.active)}>Open Changes</button>.</p>
           </TabsContent>
 
           <TabsContent value="instructions" className="space-y-3">
             <InstructionsPanel state={changes} />
-            <p className="text-sm text-muted-foreground">Instruction delivery and acknowledgements are managed in <Link className="underline"
-              href="/fm/government-loans/loans?tab=payroll-instructions">Payroll instructions</Link>.</p>
           </TabsContent>
         </div>
       </Tabs>}

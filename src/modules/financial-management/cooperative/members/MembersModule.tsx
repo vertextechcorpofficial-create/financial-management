@@ -17,7 +17,8 @@ import { MemberDetailDialog } from "./MemberDetailDialog";
 import { MemberPolicyDialog } from "./MemberPolicyDialog";
 import { MetricCard, PersonAvatar } from "./components";
 import { memberFetch } from "../shared/client";
-import { date, MEMBER_STATUS_CHIP, MEMBER_STATUS_LABEL, peso } from "../shared/format";
+import { MEMBER_STATUS_CHIP, MEMBER_STATUS_LABEL } from "./types";
+import { date, peso } from "../shared/format";
 import { memberLoanAccountFilters, memberWithdrawalAccountFilter } from "./types";
 import type { EnrollmentResult, RegisterItem, RegisterResponse } from "./types";
 
@@ -239,9 +240,9 @@ export default function MembersModule() {
           >
             <MetricCard
               icon={FileWarning}
-              label="Missing documents"
+              label="Documents needing review"
               value={counts.documentsMissing}
-              detail="Current members needing required files"
+              detail="Missing, rejected or pending verification"
               tone={counts.documentsMissing ? "amber" : "slate"}
               alert={counts.documentsMissing > 0}
             />
@@ -286,7 +287,7 @@ export default function MembersModule() {
                 <option value={memberWithdrawalAccountFilter} disabled={!withdrawalSource || withdrawalSource.state === "pending_rollout"}>
                   With withdrawal request
                 </option>
-                <option value="documents">Missing documents</option>
+                <option value="documents">Documents needing review</option>
               </NativeSelect>
             </div>
             <div className="flex items-end justify-between gap-2 sm:col-span-2">
@@ -495,7 +496,7 @@ function MemberRow({ item, selected, onToggle, onOpen }: {
       <TableCell className="hidden xl:table-cell">
         {!item.documents ? <span className="text-xs text-muted-foreground">-</span>
           : item.documents.required === 0 ? <span className="text-xs text-muted-foreground">None required</span>
-          : missing > 0 ? <StatusChip status="PARTIAL" label={`${item.documents.onFile}/${item.documents.required}`} />
+          : missing > 0 ? <StatusChip status="PARTIAL" label={`${item.documents.verified}/${item.documents.required} verified`} />
           : <StatusChip status="ACTIVE" label="Complete" />}
       </TableCell>
       <TableCell className="text-right font-mono font-medium tabular-nums">

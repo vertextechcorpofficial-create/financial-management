@@ -19,9 +19,9 @@ import type { GroupCompanyRow } from "../types";
 import { StatusBadge } from "./StatusBadge";
 
 const SOURCE_NOTE: Record<GroupCompanyRow["source"], string> = {
-  STT_VIEW: "Sales read from the itemized sales view, the same source the sales report sums.",
-  INVOICE_LINES: "Sales read from the invoice register line by line; the sales view was not available.",
-  INVOICE_HEADERS: "Sales read from invoice headers, without the Spring session that reads the sales view.",
+  STT_VIEW: "Sales read from the itemized sales view.",
+  INVOICE_LINES: "Sales read from the invoice register line by line.",
+  INVOICE_HEADERS: "Sales read from invoice headers.",
 };
 
 function Row({

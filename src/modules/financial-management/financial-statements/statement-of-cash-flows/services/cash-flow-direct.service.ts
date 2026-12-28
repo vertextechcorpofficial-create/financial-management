@@ -2,6 +2,7 @@ import {
   CFSSummaryResponse,
   CFSEntriesResponse,
   CFSJournalDetails,
+  CFSFinancingLiabilitiesResponse,
 } from "../types";
 
 export interface FetchSummaryParams {
@@ -118,6 +119,45 @@ export async function getLiveCashFlowTransactionDetails(
   if (!res.ok) {
     const errorBody = await res.json().catch(() => ({}));
     throw new Error(errorBody.message || `Transaction details failed (${res.status})`);
+  }
+
+  return res.json();
+}
+
+export interface FetchFinancingLiabilitiesParams {
+  startDate: string;
+  endDate: string;
+  companyCode?: string;
+  signal?: AbortSignal;
+}
+
+/**
+ * Fetch PAS 7.44A-44E Financing Liabilities reconciliation from backend BFF
+ */
+export async function getLiveFinancingLiabilities(
+  params: FetchFinancingLiabilitiesParams,
+): Promise<CFSFinancingLiabilitiesResponse> {
+  const query = new URLSearchParams({
+    startDate: params.startDate,
+    endDate: params.endDate,
+  });
+
+  if (params.companyCode) {
+    query.set("companyCode", params.companyCode);
+  }
+
+  const res = await fetch(
+    `/api/fm/financial-statements/statement-of-cash-flow/financing-liabilities?${query.toString()}`,
+    {
+      method: "GET",
+      cache: "no-store",
+      signal: params.signal,
+    },
+  );
+
+  if (!res.ok) {
+    const errorBody = await res.json().catch(() => ({}));
+    throw new Error(errorBody.message || `Financing liabilities request failed (${res.status})`);
   }
 
   return res.json();

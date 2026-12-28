@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { AgencyRequestError, saveAgency } from "./agencies-api";
+import { AgencyRequestError, confirmNonPayroll, saveAgency } from "./agencies-api";
 import { AGENCY_TYPES, DEADLINE_RULES, PENALTY_BASES, parseAgencyList, type Agency, type AgencyProgramPolicy } from "./types";
 
 function Field({ label, hint, error, required, children }: {
@@ -115,12 +115,15 @@ export function AgencyForm({ agency, onCancel, onSaved, onReload }: {
       reminderDays: row.reminderDays ? Number(row.reminderDays) : 5,
     }));
     const first = programPolicies[0];
+    const confirm = agency?.isActive && status === "inactive" && agency.requiresNonPayrollConfirmation;
+    if (confirm && !confirmNonPayroll(agency)) return;
     setSaving(true);
     setError(undefined);
     try {
       const saved = await saveAgency({
         ...(agency ? { expectedRevision: agency.revision } : { shortCode: text("shortCode") }),
         isActive: status === "active",
+        nonPayrollConfirmed: confirm || undefined,
         displayName: text("displayName"),
         fullName: text("fullName"),
         agencyType: text("agencyType"),

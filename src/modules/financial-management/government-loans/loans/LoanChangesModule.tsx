@@ -192,9 +192,9 @@ function SortHeader({ label, sortKey, sort, direction, align, onSort }: {
   </TableHead>;
 }
 
-export function LoanChangesModule() {
-  const [view, setView] = useState<"active" | "closed">("active");
-  const [filters, setFilters] = useState(defaultFilters);
+export function LoanChangesModule({ initialLoan }: { initialLoan?: { reference: string; active: boolean } }) {
+  const [view, setView] = useState<"active" | "closed">(initialLoan?.active === false ? "closed" : "active");
+  const [filters, setFilters] = useState({ ...defaultFilters, q: initialLoan?.reference ?? "" });
   const [sort, setSort] = useState<RegisterSort>("reference");
   const [direction, setDirection] = useState<"asc" | "desc">("desc");
   const [page, setPage] = useState(1);

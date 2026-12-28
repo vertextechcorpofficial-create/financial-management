@@ -15,6 +15,7 @@ const membershipRow = z.object({
   status: z.enum(["ACTIVE", "SEPARATED"]),
   policy_revision: z.coerce.number().int().nonnegative(),
   policy_version_id: z.coerce.number().int().positive().nullable(),
+  joined_at: z.string().nullable(),
 });
 type Membership = z.output<typeof membershipRow>;
 type Actor = { actorId: number; actorName: string; actorRole: string | null };
@@ -95,8 +96,35 @@ async function writeAssignment(membership: Membership, target: { id: number; lab
   }, 15_000).then(saved => saved.body?.cancel()).catch(() => undefined);
 }
 
-export async function getMemberPolicyVersions() {
-  return { items: (await listPolicyVersions()).map(toMemberVersion) };
+const dayOf = (value: string) => value.slice(0, 10);
+
+/**
+ * An active version is always selectable. An archived version is only selectable
+ * for the members it applies to: those already assigned to it, or those who
+ * joined on or before its effective date (so newer archived versions took effect
+ * during their membership). Newer members never see older archived versions.
+ */
+function versionEligibleForMember(
+  membership: Membership,
+  version: Pick<PolicyVersionRecord, "id" | "status" | "effectiveAt">,
+) {
+  if (version.status === "ACTIVE") return true;
+  if (membership.policy_version_id === version.id) return true;
+  return Boolean(membership.joined_at) && dayOf(version.effectiveAt) >= dayOf(membership.joined_at!);
+}
+
+export async function getMemberPolicyVersions(userIds: number[] = []) {
+  const versions = await listPolicyVersions();
+  const active = versions.filter(version => version.status === "ACTIVE");
+  const ids = [...new Set(userIds)];
+  if (!ids.length) return { items: active.map(toMemberVersion) };
+  const memberships = await membershipsForUsers(ids);
+  if (!memberships.length) return { items: active.map(toMemberVersion) };
+  return {
+    items: versions
+      .filter(version => memberships.every(membership => versionEligibleForMember(membership, version)))
+      .map(toMemberVersion),
+  };
 }
 
 export async function assignMemberPolicyVersion(userId: number, payload: unknown, actor: Actor) {
@@ -115,6 +143,13 @@ export async function assignMemberPolicyVersion(userId: number, payload: unknown
   }
   if (membership.policy_version_id === target.id) {
     return { changed: false, version: toMemberVersion(target) };
+  }
+  if (!versionEligibleForMember(membership, target)) {
+    throw new MemberError(
+      409,
+      "Archived policy versions are only available to members who were already governed by them.",
+      "POLICY_VERSION_ARCHIVED",
+    );
   }
   await writeAssignment(membership, target, actor, input.reason);
   return { changed: true, version: toMemberVersion(target) };
@@ -143,6 +178,10 @@ export async function assignMemberPolicyVersions(payload: unknown, actor: Actor)
     }
     if (membership.policy_version_id === target.id) {
       skipped.push({ userId, reason: "already_assigned" });
+      continue;
+    }
+    if (!versionEligibleForMember(membership, target)) {
+      skipped.push({ userId, reason: "archived_ineligible" });
       continue;
     }
     try {

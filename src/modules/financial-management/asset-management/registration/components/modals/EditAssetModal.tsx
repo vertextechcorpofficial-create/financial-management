@@ -221,6 +221,17 @@ export default function EditAssetModal({
     [depreciationMethods]
   );
 
+  const currentHolderUser = useMemo(() => {
+    if (!asset?.employee) return null;
+    return users.find((u) => Number(u.user_id) === Number(asset.employee)) || null;
+  }, [asset, users]);
+
+  const isCurrentHolderRestricted = Boolean(
+    currentHolderUser &&
+      (currentHolderUser.clearance_status === "In clearance" ||
+        currentHolderUser.clearance_status === "Cleared")
+  );
+
   const departmentUserOptions = useMemo(() => {
     const base = [{ label: "Unassigned", value: "unassigned" }];
     const deptId = Number(formData.department || 0);
@@ -228,7 +239,12 @@ export default function EditAssetModal({
     return [
       ...base,
       ...users
-        .filter((u) => Number(u.department_id) === deptId)
+        .filter(
+          (u) =>
+            Number(u.department_id) === deptId &&
+            u.clearance_status !== "In clearance" &&
+            u.clearance_status !== "Cleared"
+        )
         .map((u) => ({
           label: `${u.user_fname} ${u.user_lname}`.trim(),
           value: String(u.user_id),
@@ -628,7 +644,7 @@ export default function EditAssetModal({
                   const nextDeptId = Number(val);
                   setFormData((prev) => {
                     let nextEmployee = prev.employee;
-                    if (nextEmployee) {
+                    if (nextEmployee && !isCurrentHolderRestricted) {
                       const matchedUser = users.find((u) => u.user_id === Number(nextEmployee));
                       if (!matchedUser || Number(matchedUser.department_id) !== nextDeptId) {
                         nextEmployee = null;
@@ -644,18 +660,35 @@ export default function EditAssetModal({
 
             <div className="space-y-1">
               <label className="text-xs font-semibold text-foreground">Assigned To</label>
-              <SearchableSelect
-                options={departmentUserOptions}
-                value={formData.employee ? String(formData.employee) : "unassigned"}
-                onChange={(val) =>
-                  setFormData((prev) => ({
-                    ...prev,
-                    employee: val === "unassigned" ? null : Number(val),
-                  }))
-                }
-                placeholder="Unassigned"
-                searchPlaceholder="Search employee..."
-              />
+              {isCurrentHolderRestricted ? (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 h-9 px-3 rounded-md border bg-muted/60 text-xs text-foreground">
+                    <span className="truncate font-medium">
+                      {asset?.assigned_to_name ||
+                        `${currentHolderUser?.user_fname || ""} ${currentHolderUser?.user_lname || ""}`.trim()}
+                    </span>
+                    <span className="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30">
+                      {currentHolderUser?.clearance_status}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Read-only while employee is {currentHolderUser?.clearance_status}. Update via Transfer or Employee Clearance.
+                  </p>
+                </div>
+              ) : (
+                <SearchableSelect
+                  options={departmentUserOptions}
+                  value={formData.employee ? String(formData.employee) : "unassigned"}
+                  onChange={(val) =>
+                    setFormData((prev) => ({
+                      ...prev,
+                      employee: val === "unassigned" ? null : Number(val),
+                    }))
+                  }
+                  placeholder="Unassigned"
+                  searchPlaceholder="Search employee..."
+                />
+              )}
             </div>
 
             <div className="space-y-1">

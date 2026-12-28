@@ -16,7 +16,7 @@ import {
 } from "./directus";
 import {
   addRequestInput, cancelRequestInput, employeeRequestForm, invalidDraftFields, LoanRequestError, pageNumber, parseInput, positiveId, requestForm,
-  submitRequestInput, updateRequestInput,
+  storedRequestForm, submitRequestInput, updateRequestInput,
 } from "./request-input";
 
 const statuses = z.enum(Object.keys(requestStatusLabels) as RequestStatus[]);
@@ -32,12 +32,16 @@ const documentRow = z.object({
 });
 export type StoredLoanDocument = z.output<typeof documentRow>;
 export const requestRow = z.object({
-  id: positiveId, status: statuses, revision: positiveId, form: requestForm,
+  id: positiveId, status: statuses, revision: positiveId, form: storedRequestForm,
   employee_name: z.string().nullable(), agency_name: z.string().nullable(),
   missing_fields: z.preprocess(
     value => Array.isArray(value) && value.length === 0 ? null : value,
-    z.partialRecord(z.enum(Object.keys(requestForm.shape) as Array<keyof RequestForm>), z.string())
-      .nullish().transform(value => value ?? {}),
+    z.partialRecord(z.enum([...Object.keys(requestForm.shape), "coMakerId"] as Array<keyof RequestForm | "coMakerId">), z.string())
+      .nullish().transform(value => {
+        const fields = { ...(value ?? {}) };
+        delete fields.coMakerId;
+        return fields;
+      }),
   ),
   updated_at: z.string(), requested_at: z.string().nullable(),
 });
@@ -51,6 +55,30 @@ const listFields = Object.keys(requestRow.shape).join(",");
 const detailFields = Object.keys(requestDetailRow.shape).join(",");
 const documentFields = Object.keys(documentRow.shape).join(",");
 export const referenceFor = (id: number) => "GLR-" + String(id).padStart(6, "0");
+
+const legacyEmployeeRow = z.object({
+  user_fname: z.string().nullable(), user_mname: z.string().nullable(), user_lname: z.string().nullable(),
+});
+
+async function canonicalRequestForm(form: z.output<typeof storedRequestForm>): Promise<RequestForm> {
+  if (form.legacyCoMakerId === undefined) return form;
+  const { legacyCoMakerId, ...canonical } = form;
+  const fallback = "Employee " + legacyCoMakerId;
+  const query = new URLSearchParams({
+    fields: "user_fname,user_mname,user_lname",
+    filter: JSON.stringify({ user_id: { _eq: legacyCoMakerId } }),
+    limit: "1",
+  });
+  try {
+    const { data } = z.object({ data: z.array(legacyEmployeeRow).max(1) })
+      .parse(await readGovernmentLoansItems("user", query));
+    const name = data[0] ? [data[0].user_fname, data[0].user_mname, data[0].user_lname]
+      .filter(part => part?.trim()).join(" ") : "";
+    return { ...canonical, coMakerName: name || fallback };
+  } catch {
+    return { ...canonical, coMakerName: fallback };
+  }
+}
 
 type Stored = z.output<typeof requestDetailRow>;
 type RevisionSource = Pick<Stored, "id" | "revision" | "status">;
@@ -120,11 +148,12 @@ async function readRequestDecisions(id: number, revision: number): Promise<Reque
 }
 
 export async function requestDetails(row: Stored, documents?: StoredLoanDocument[]): Promise<LoanRequest> {
-  const [storedDocuments, decisionHistory] = await Promise.all([
+  const [form, storedDocuments, decisionHistory] = await Promise.all([
+    canonicalRequestForm(row.form),
     documents ?? readRequestDocuments(row.id),
     row.status === "DRAFT" ? [] : readRequestDecisions(row.id, row.revision),
   ]);
-  return { ...listItem(row), hasEnrollment: Boolean(row.enrollment), form: row.form, documents: storedDocuments.flatMap(document => {
+  return { ...listItem(row), hasEnrollment: Boolean(row.enrollment), form, documents: storedDocuments.flatMap(document => {
     const kind = documentKind.safeParse(document.kind);
     return kind.success ? [{ id: document.id, kind: kind.data, name: document.file_name, size: document.size_bytes }] : [];
   }), filedAssessment: row.filed_assessment, decisionHistory };
@@ -132,7 +161,7 @@ export async function requestDetails(row: Stored, documents?: StoredLoanDocument
 
 export async function getLoanRequest(id: number, owner?: number): Promise<LoanRequest> {
   const row = await readRequest(id, owner);
-  if (!row.requested_at && row.status !== "DRAFT") throw new LoanRequestError(404, "Loan request could not be found.");
+  if (!row.requested_at && row.status !== "DRAFT" && row.status !== "CANCELLED") throw new LoanRequestError(404, "Loan request could not be found.");
   return requestDetails(row);
 }
 
@@ -149,7 +178,7 @@ async function requestSummary(owner: number | undefined, agency: number | undefi
   const filter = {
     ...(agency ? { agency_id: { _eq: agency } } : {}),
     ...(owner === undefined ? {} : { employee_user_id: { _eq: owner } }),
-    _and: [{ _or: [{ requested_at: { _nnull: true } }, { status: { _eq: "DRAFT" } }] }],
+    _and: [{ _or: [{ requested_at: { _nnull: true } }, { status: { _in: ["DRAFT", "CANCELLED"] } }] }],
   };
   const query = new URLSearchParams({ "groupBy[]": "status", "aggregate[count]": "id", limit: "100", filter: JSON.stringify(filter) });
   try {
@@ -206,7 +235,7 @@ export async function listLoanRequests(params: URLSearchParams, owner?: number):
   const filter = {
     status: statusFilter, ...(agency ? { agency_id: { _eq: agency } } : {}),
     ...(owner === undefined ? {} : { employee_user_id: { _eq: owner } }),
-    _and: [{ _or: [{ requested_at: { _nnull: true } }, { status: { _eq: "DRAFT" } }] }],
+    _and: [{ _or: [{ requested_at: { _nnull: true } }, { status: { _in: ["DRAFT", "CANCELLED"] } }] }],
     ...(q ? { _or: [{ employee_name: { _icontains: q } }, { agency_name: { _icontains: q } },
       ...(ref ? [{ id: { _eq: Number(ref) } }] : [])] } : {}),
   };
@@ -370,7 +399,7 @@ export async function submitLoanRequest(id: number, body: unknown, key: string |
   if (replay) return replay;
   const current = owned ?? await readRequest(id);
   assertDraft(current, input.expectedRevision);
-  const form = current.form;
+  const form = await canonicalRequestForm(current.form);
   const assessment = await assessRequest(form);
   if (Object.keys(assessment.fieldErrors).length) {
     throw new LoanRequestError(422, "Complete the required request fields.", assessment.fieldErrors);
@@ -397,7 +426,7 @@ export async function cancelLoanRequest(id: number, body: unknown, key: string |
 
   const current = owned ?? await readRequest(id);
   if (current.revision !== expectedRevision) throw staleRequest();
-  if (current.enrollment || !canCancelRequest(current.status)) {
+  if (current.enrollment || (current.status !== "DRAFT" && !canCancelRequest(current.status))) {
     throw new LoanRequestError(409, "Only requested or approved loans can be cancelled before enrollment.");
   }
   return writeRequestRevision(command, "REQUEST_CANCELLED", current, { status: "CANCELLED" },

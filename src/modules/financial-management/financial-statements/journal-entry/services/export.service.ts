@@ -2,7 +2,7 @@ import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { format } from "date-fns";
-import { JournalEntryGroup } from "../types";
+import type { JournalEntryGroup } from "../types";
 import { collectionReference } from "../utils/collection-reference";
 import { formatJournalAmount } from "../utils/formatters";
 

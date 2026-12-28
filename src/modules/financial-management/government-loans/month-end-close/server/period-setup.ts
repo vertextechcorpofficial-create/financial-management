@@ -16,7 +16,7 @@ import {
 } from "./directus";
 import { readEnrollmentRows } from "./enrollment-sources";
 import { readMonthlyLoanSchedules } from "./loan-register";
-import { loanCommand } from "./loan-requests";
+import { loanCommand, referenceFor } from "./loan-requests";
 import { LoanRequestError, positiveId } from "./request-input";
 import { readPayrollEvidence, reconcilePayrollEvidence } from "./payroll-month-source";
 import { payrollContract, payrollMonth, payrollMoney, readPayrollPages, type PayrollContract } from "./payroll-month-store";
@@ -182,6 +182,33 @@ async function postedRuns(month: string): Promise<PostedRuns> {
   return { cutoffs, totalRuns: runs.length, totalBenefit: amountFromCentavos(totalCents) };
 }
 
+async function failureReferences(contract: PayrollContract | null) {
+  const failures = contract?.outcomes.filter(row => row.status === "F") ?? [];
+  const loans: Record<number, string | null> = {};
+  const runs: Record<number, string> = {};
+  const loanIds = [...new Set(failures.map(row => row.payrollLoanId))];
+  const runIds = [...new Set(failures.map(row => row.runId))];
+
+  for (let i = 0; i < loanIds.length; i += 100) {
+    const rows = await readPayrollPages(GOVERNMENT_LOAN_REQUESTS,
+      z.object({ id: positiveId, payroll_loan_id: positiveId }), "id,payroll_loan_id",
+      { payroll_loan_id: { _in: loanIds.slice(i, i + 100) } }, "id");
+    for (const row of rows) {
+      // Never attribute a failure to an ambiguous Payroll loan mapping.
+      loans[row.payroll_loan_id] = row.payroll_loan_id in loans ? null : referenceFor(row.id);
+    }
+  }
+  for (let i = 0; i < runIds.length; i += 100) {
+    const rows = await readPayrollPages("payroll_run",
+      z.object({ payroll_run_id: positiveId, payroll_ref_no: z.string().nullish() }), "payroll_run_id,payroll_ref_no",
+      { payroll_run_id: { _in: runIds.slice(i, i + 100) } }, "payroll_run_id");
+    for (const row of rows) {
+      if (row.payroll_ref_no?.trim()) runs[row.payroll_run_id] = row.payroll_ref_no.trim();
+    }
+  }
+  return { loans, runs };
+}
+
 function contractSummary(contract: PayrollContract) {
   const controlTotal = contract.employeeControls.reduce((sum, control) => sum + centavos(control.actual), 0n);
   return {
@@ -194,6 +221,7 @@ function contractSummary(contract: PayrollContract) {
     outcomes: contract.outcomes.length,
     outcomeDetails: contract.outcomes.map(outcome => ({
       status: outcome.status,
+      runId: outcome.runId,
       payrollLoanId: outcome.payrollLoanId,
       reference: outcome.reference,
       balance: outcome.status === "X" ? outcome.balance : null,
@@ -378,6 +406,7 @@ export async function readPeriodSetup() {
     businessDate: todayManila(),
     settingsInstalled: true,
     contract,
+    failureReferences: await failureReferences(contract),
     contractHash: contract ? digest(contract) : null,
     contractMonth: contract?.month ?? null,
     contractMatchesOpenMonth: !!contract && contract.month === openMonth,
@@ -435,7 +464,8 @@ export async function previewPayrollCoverage(body: unknown) {
   const current = settings?.payroll_receipt_contract == null ? null : payrollContract.safeParse(settings.payroll_receipt_contract);
   const currentContract = current?.success ? current.data : null;
   const result = await coverageForInput(input, openMonth, currentContract);
-  return { summary: result.summary, warnings: result.warnings, contractHash: result.contractHash, token: result.token, openMonth };
+  return { summary: result.summary, failureReferences: await failureReferences(result.contract),
+    warnings: result.warnings, contractHash: result.contractHash, token: result.token, openMonth };
 }
 
 export async function savePayrollCoverage(body: unknown, key: string | null, actor: AgencyActor) {

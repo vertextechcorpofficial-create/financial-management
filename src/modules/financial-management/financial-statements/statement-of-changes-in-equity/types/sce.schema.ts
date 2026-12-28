@@ -36,6 +36,7 @@ export const SCEMovementTagSchema = z.enum([
   "oci_fvoci",
   "total_comprehensive_income",
   "share_issuance",
+  "dffs_received",
   "dividends_cash",
   "dividends_stock",
   "appropriation_transfer",
@@ -129,7 +130,7 @@ export const SCEAccountBreakdownItemSchema = z.object({
   beginningBalance: z.number(),
   netMovement: z.number(),
   endingBalance: z.number(),
-  movementPercent: z.number(),
+  movementPercent: z.number().nullable(),
   comparisonBalance: z.number().optional(),
   comparisonChange: z.number().optional(),
 });

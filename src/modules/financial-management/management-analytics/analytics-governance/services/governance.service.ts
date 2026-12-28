@@ -23,51 +23,8 @@ const num = (value: unknown): number => {
 
 const str = (value: unknown): string => (typeof value === "string" ? value : value === null || value === undefined ? "" : String(value));
 
-const ERP_LIVE_KEYS = new Set([
-  "men2.opex",
-  "men2.ncr",
-  "men2.capa",
-  "men2.abs",
-  "men2.tardy",
-  "men2.ot",
-  "men2.fill",
-  "men2.otif",
-  "men2.pick",
-  "men2.freight",
-  "dist.opex",
-  "dist.ncr",
-  "dist.capa",
-  "dist.abs",
-  "dist.tardy",
-  "dist.ot",
-  "dist.fill",
-  "dist.otif",
-  "dist.pick",
-  "dist.freight",
-]);
-
-async function resolveMen2Info(): Promise<{ id: number | null; name: string }> {
-  try {
-    const res = await listItems<Row>("company_list", {
-      fields: ["company_id", "company_name"],
-      filter: { company_code: { _eq: "MEN2" }, status: { _eq: "ACTIVE" } },
-      limit: 1,
-    });
-    const row = res.rows[0];
-    if (row) {
-      return {
-        id: row.company_id !== null && row.company_id !== undefined ? num(row.company_id) : null,
-        name: str(row.company_name) || "MEN2",
-      };
-    }
-  } catch {
-    // Fallback if company_list cannot be read
-  }
-  return { id: null, name: "MEN2" };
-}
-
 export async function loadGovernance(): Promise<GovernancePayload> {
-  const [companiesRes, rolesRes, grantsRes, assignmentsRes, settingsRes, changesRes, usersRes, unitsRes, kpisRes, men2] = await Promise.all([
+  const [companiesRes, rolesRes, grantsRes, assignmentsRes, settingsRes, changesRes, usersRes, unitsRes, kpisRes] = await Promise.all([
     listItems<Row>("ma_company", { fields: ["id", "code", "name", "kind", "currency", "revenue_weight", "headcount", "erp_company_id", "is_active"], sort: "sort", limit: 100 }),
     listItems<Row>("ma_role", { fields: ["id", "code", "name", "scope", "description"], sort: "id", limit: 50 }),
     listItems<Row>("ma_role_grant", { fields: ["id", "role_id", "company_id", "domain"], limit: 500 }),
@@ -81,12 +38,13 @@ export async function loadGovernance(): Promise<GovernancePayload> {
       sort: "kpi_key",
       limit: 500,
     }),
-    resolveMen2Info(),
   ]);
 
-  const distCompanies = companiesRes.rows.filter((row) => str(row.code) === "men2" || str(row.code) === "dist");
+  const distCompanies = companiesRes.rows.filter(
+    (row) => (row.is_active === true || row.is_active === 1 || row.is_active === "1") && str(row.code).toLowerCase() !== "grp",
+  );
   const companies = new Map<number, { code: string; name: string }>();
-  for (const row of distCompanies) companies.set(num(row.id), { code: str(row.code), name: str(row.name).trim() || men2.name });
+  for (const row of distCompanies) companies.set(num(row.id), { code: str(row.code), name: str(row.name).trim() || str(row.code) });
 
   const unitsPerCompany = new Map<number, number>();
   for (const unit of unitsRes.rows) {
@@ -162,7 +120,7 @@ export async function loadGovernance(): Promise<GovernancePayload> {
   const kpiOptions: GovernanceKpiRuleRow[] = kpisRes.rows
     .filter(
       (row) =>
-        ERP_LIVE_KEYS.has(str(row.kpi_key)) &&
+        companies.has(num(row.company_id)) &&
         (row.is_active === undefined || row.is_active === true || row.is_active === 1 || row.is_active === "1"),
     )
     .map((row) => {
@@ -177,8 +135,8 @@ export async function loadGovernance(): Promise<GovernancePayload> {
         name,
         domain: str(row.domain),
         tier: str(row.tier),
-        companyCode: co?.code ?? "men2",
-        companyName: co?.name ?? men2.name,
+        companyCode: co?.code ?? "group",
+        companyName: co?.name ?? "",
         unit: row.unit ? str(row.unit) : null,
         polarity: str(row.polarity),
         ruleType: str(row.rule_type),
@@ -192,12 +150,12 @@ export async function loadGovernance(): Promise<GovernancePayload> {
   const orgCompanies: OrgCompanyRow[] = distCompanies.map((row) => ({
     id: num(row.id),
     code: str(row.code),
-    name: str(row.name).trim() || men2.name,
+    name: str(row.name).trim() || str(row.code),
     kind: str(row.kind),
     currency: str(row.currency),
     revenueWeight: num(row.revenue_weight),
     headcount: num(row.headcount),
-    erpCompanyId: men2.id ?? (row.erp_company_id === null ? null : num(row.erp_company_id)),
+    erpCompanyId: row.erp_company_id === null || row.erp_company_id === undefined ? null : num(row.erp_company_id),
     isActive: Boolean(row.is_active),
     units: unitsPerCompany.get(num(row.id)) ?? 0,
   }));

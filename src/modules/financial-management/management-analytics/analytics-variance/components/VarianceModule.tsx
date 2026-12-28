@@ -113,7 +113,7 @@ export function VarianceModule() {
         }
       />
 
-      <ErpSlaContextStrip period={period} companyCode={searchParams.get("company") || "ALL"} />
+      <ErpSlaContextStrip period={period} companyCode={variance.filters.company} />
 
       {variance.error ? (
         <Callout tone="danger" title="Unable to load exception register">

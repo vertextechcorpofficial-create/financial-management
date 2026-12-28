@@ -37,10 +37,13 @@ export type CountResultType =
 
 export interface CountItemResult {
   id: number | string;
+  read_id?: number | null;
   asset_id?: number | null;
   asset_tag?: string;
   item_name?: string;
   rfid_code?: string;
+  has_rfid?: boolean;
+  verification_method?: "RFID" | "Manual";
   barcode?: string;
   serial?: string;
   brand?: string;
@@ -60,6 +63,30 @@ export interface CountItemResult {
   note?: string;
   // For unknown/untagged:
   description?: string;
+}
+
+export interface RegisterAssetCandidate {
+  id: number;
+  asset_tag: string;
+  item_name: string;
+  rfid_code: string;
+  has_rfid: boolean;
+  barcode: string;
+  serial: string;
+  brand: string;
+  model: string;
+  department_name: string;
+  holder_name: string;
+  carrying_amount: number;
+  in_scope: boolean;
+  already_counted: boolean;
+}
+
+export interface CountPoolSummary {
+  taggedExpected: number;
+  taggedFound: number;
+  untaggedExpected: number;
+  untaggedFound: number;
 }
 
 export interface PhysicalCountOverviewData {

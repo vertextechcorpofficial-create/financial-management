@@ -1,16 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { cookies } from "next/headers";
 import {
   asBoolean,
   asNumber,
   asString,
   directusFetch,
-  DirectusItem,
   DirectusList,
-  getTokenUserId,
   isFieldAccessError,
   jsonError,
-  parseMoney,
 } from "./_utils";
 
 export const runtime = "nodejs";
@@ -61,20 +57,6 @@ type DisbursementPaymentRow = {
 type DisbursementRow = {
   id?: unknown;
   status?: unknown;
-};
-
-type BankTransferPayload = {
-  transfer_no: string;
-  reference_number: string;
-  transaction_type: number;
-  transfer_date: string;
-  source_bank_id: number;
-  destination_bank_id: number;
-  amount: number;
-  transfer_fee: number;
-  status: "PREPARED";
-  prepared_by: number;
-  remarks: string | null;
 };
 
 const transferFields = [
@@ -184,14 +166,6 @@ function normalizeTransfer(
     datePrepared: asString(row.date_prepared),
     remarks: asString(row.remarks),
   };
-}
-
-function buildTransferNo() {
-  const now = new Date();
-  const pad = (value: number) => String(value).padStart(2, "0");
-  const date = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
-  const time = `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-  return `BT-${date}-${time}`;
 }
 
 function buildTransferParams(searchParams: URLSearchParams) {
@@ -470,70 +444,6 @@ async function addCurrentBalances(
   );
 }
 
-function normalizeCreatePayload(
-  body: Record<string, unknown>,
-  banks: Array<ReturnType<typeof normalizeBank>>,
-  paymentMethods: Array<ReturnType<typeof normalizePaymentMethod>>,
-  userId: number | null,
-): BankTransferPayload {
-  const sourceBankId = asNumber(body.sourceBankId ?? body.source_bank_id);
-  const destinationBankId = asNumber(
-    body.destinationBankId ?? body.destination_bank_id,
-  );
-  const amount = parseMoney(body.amount);
-  const transferFee = parseMoney(body.transferFee ?? body.transfer_fee) ?? 0;
-  const transferDate = asString(body.transferDate ?? body.transfer_date);
-  const referenceNumber = asString(body.referenceNumber ?? body.reference_number);
-  const transactionType = asNumber(
-    body.transactionTypeId ?? body.transactionType ?? body.transaction_type,
-  );
-  const bankIds = new Set(banks.map((bank) => bank.bankId));
-  const paymentMethodIds = new Set(
-    paymentMethods.map((method) => method.methodId),
-  );
-
-  if (!userId) throw new Error("Unable to identify the current user");
-  if (!transferDate) throw new Error("Transfer date is required");
-  if (!referenceNumber) throw new Error("Reference number is required");
-  if (!/^[A-Za-z0-9]+$/.test(referenceNumber)) {
-    throw new Error("Reference number must contain letters and numbers only");
-  }
-  if (referenceNumber.length > 50) {
-    throw new Error("Reference number must be 50 characters or fewer");
-  }
-  if (!transactionType) throw new Error("Transaction type is required");
-  if (!paymentMethodIds.has(transactionType)) {
-    throw new Error("Select a valid transaction type");
-  }
-  if (!sourceBankId) throw new Error("Source bank is required");
-  if (!destinationBankId) throw new Error("Destination bank is required");
-  if (sourceBankId === destinationBankId) {
-    throw new Error("Source and destination banks must be different");
-  }
-  if (!bankIds.has(sourceBankId)) throw new Error("Select a valid source bank");
-  if (!bankIds.has(destinationBankId)) {
-    throw new Error("Select a valid destination bank");
-  }
-  if (amount === null || amount <= 0) {
-    throw new Error("Amount must be greater than zero");
-  }
-  if (transferFee < 0) throw new Error("Transfer fee cannot be negative");
-
-  return {
-    transfer_no: buildTransferNo(),
-    reference_number: referenceNumber,
-    transaction_type: transactionType,
-    transfer_date: transferDate,
-    source_bank_id: sourceBankId,
-    destination_bank_id: destinationBankId,
-    amount,
-    transfer_fee: transferFee,
-    status: "PREPARED",
-    prepared_by: userId,
-    remarks: asString(body.remarks) || null,
-  };
-}
-
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
@@ -574,50 +484,13 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
-  try {
-    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
-    const cookieStore = await cookies();
-    const userId = getTokenUserId(cookieStore.get("vos_access_token")?.value);
-    const [banks, paymentMethods] = await Promise.all([
-      getActiveBanks(),
-      getActivePaymentMethods(),
-    ]);
-    const payload = normalizeCreatePayload(body, banks, paymentMethods, userId);
-    const sourceBank = banks.find((bank) => bank.bankId === payload.source_bank_id);
-    const sourceBalance = sourceBank ? await getCurrentBankBalance(sourceBank) : 0;
-    const totalOutflow = roundMoney(payload.amount + payload.transfer_fee);
-
-    if (sourceBalance < 0) {
-      return NextResponse.json(
-        { error: "Source bank has a negative current balance" },
-        { status: 400 },
-      );
-    }
-    if (totalOutflow > sourceBalance) {
-      return NextResponse.json(
-        { error: "Total cash outflow cannot exceed source current balance" },
-        { status: 400 },
-      );
-    }
-
-    const res = await directusFetch<DirectusItem<BankTransferRow>>(
-      "/items/bank_transfers",
-      {
-        method: "POST",
-        body: JSON.stringify(payload),
-      },
-    );
-    const bankMap = new Map(banks.map((bank) => [bank.bankId, bank]));
-    const paymentMethodMap = new Map(
-      paymentMethods.map((method) => [method.methodId, method]),
-    );
-
-    return NextResponse.json(
-      { transfer: normalizeTransfer(res.data ?? payload, bankMap, paymentMethodMap) },
-      { status: 201 },
-    );
-  } catch (error) {
-    return jsonError(error);
-  }
+/** Retired: legacy Bank Management can no longer create transfers. */
+export async function POST() {
+  return NextResponse.json(
+    {
+      error:
+        "Bank Transfer processing has been retired. Use Bank Management V2 Cash & Bank Transactions for fund transfers.",
+    },
+    { status: 410 },
+  );
 }

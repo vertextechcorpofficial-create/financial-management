@@ -84,9 +84,10 @@ export function CapitalActions({ registers, defaultDate, entries, revision = 0, 
         const target = text("target");
         result = await submitLedger("cash", { type, date, account: text("account"), target,
           amount: text("amount") ? number("amount") : entries && target ? balance(entries, "3020", target, date) : 0,
-          memo: text("memo"), source, secCriteriaMet: form.has("secCriteriaMet"),
-          secApplicationRef: source === "deposit" ? text("secApplicationRef") : undefined,
-          requestedShares: source === "deposit" ? number("requestedShares") : undefined });
+           memo: text("memo"), source: type === "contribution" ? source : undefined,
+           secCriteriaMet: type === "contribution" && form.has("secCriteriaMet"),
+           secApplicationRef: type === "contribution" && source === "deposit" ? text("secApplicationRef") : undefined,
+           requestedShares: type === "contribution" && source === "deposit" ? number("requestedShares") : undefined });
       } else {
         const input = type === "shareTransfer" ? {
           targets: form.getAll("targets"), toId: text("toId"), shares: number("shares"), price: text("price") ? number("price") : undefined,

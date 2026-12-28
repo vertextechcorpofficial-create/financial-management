@@ -199,23 +199,25 @@ export function AddMemberDialog({
                   <Input type="date" className="text-foreground" value={signedAt} onChange={event => { setSignedAt(event.target.value); changed(); }} />
                   {fields.signedAt && <span className="block text-xs font-normal text-destructive">{fields.signedAt}</span>}
                 </label>
-                <div className="space-y-1.5">
-                  <label htmlFor="cooperative-agreement-preview" className="text-xs font-medium text-muted-foreground">Agreement no. (preview)</label>
-                  <Input
+                <div>
+                  <span id="cooperative-agreement-preview-label" className="block text-xs font-medium leading-4 text-muted-foreground">Agreement no. (preview)</span>
+                  <output
                     id="cooperative-agreement-preview"
-                    className="font-mono bg-muted/40 text-muted-foreground dark:bg-muted/40"
-                    value={agreementPreview?.state === "available" ? agreementPreview.number : ""}
-                    placeholder={checking ? "Checking…" : "Unavailable"}
+                    aria-labelledby="cooperative-agreement-preview-label"
                     aria-describedby="cooperative-agreement-preview-status"
-                    readOnly
-                  />
-                  <p id="cooperative-agreement-preview-status" aria-live="polite" className="text-xs text-muted-foreground">
+                    className="flex h-9 w-full min-w-0 select-none items-center truncate rounded-md border border-input bg-muted/40 px-3 py-1 font-mono text-base text-muted-foreground shadow-xs md:text-sm dark:bg-muted/40"
+                  >
+                    {agreementPreview?.state === "available"
+                      ? agreementPreview.number
+                      : <span className="text-muted-foreground/70">{checking ? "Checking…" : "Unavailable"}</span>}
+                  </output>
+                  <p id="cooperative-agreement-preview-status" aria-live="polite" className="mt-1.5 text-xs text-muted-foreground">
                     {agreementPreview && agreementPreview.state !== "available"
                       ? agreementPreview.message
                       : "The final number is assigned when you save."}
                   </p>
                   {!checking && (!check || agreementPreview?.state === "unavailable") && (
-                    <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => setCheckAttempt(value => value + 1)}>
+                    <Button type="button" variant="link" size="sm" className="mt-1.5 h-auto p-0" onClick={() => setCheckAttempt(value => value + 1)}>
                       Retry preview
                     </Button>
                   )}

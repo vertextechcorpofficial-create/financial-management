@@ -4,6 +4,10 @@ import {
   resolveMakerUserId,
   shouldRequireApproval,
 } from "@/app/api/fm/asset-management/_lib/approvalPolicy";
+import {
+  hasPas1654Warning,
+  validateReviewLine,
+} from "@/modules/financial-management/asset-management/impairment-review/validation";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
 const AUTH_HEADERS = {
@@ -16,10 +20,12 @@ interface DirectusLineItem {
   review_id: number;
   asset_id: number;
   carrying_amount?: number | string | null;
+  is_obsolete?: number | boolean | null;
   conclusion_id?: number | null;
   fvlcd?: number | string | null;
   viu?: number | string | null;
   fvlcts?: number | string | null;
+  cgu_name?: string | null;
   new_remaining_months?: number | null;
   new_residual_value?: number | string | null;
   event_id?: number | null;
@@ -28,6 +34,7 @@ interface DirectusLineItem {
 
 interface DirectusConclusionItem {
   id: number;
+  code?: string;
   name: string;
   event_type_id?: number | null;
 }
@@ -87,22 +94,37 @@ export async function POST(req: Request) {
           const fvlcd = line.fvlcd !== null && line.fvlcd !== undefined ? Number(line.fvlcd) : null;
           const viu = line.viu !== null && line.viu !== undefined ? Number(line.viu) : null;
           const fvlcts = line.fvlcts !== null && line.fvlcts !== undefined ? Number(line.fvlcts) : null;
+          const newRemainingMonths =
+            line.new_remaining_months !== null && line.new_remaining_months !== undefined
+              ? Number(line.new_remaining_months)
+              : null;
+          const newResidualValue =
+            line.new_residual_value !== null && line.new_residual_value !== undefined
+              ? Number(line.new_residual_value)
+              : null;
 
-          // PAS 16.54: Reject new residual value >= carrying amount on Change in Estimate
-          if (
-            eventTypeId === 3 &&
-            line.new_residual_value !== null &&
-            line.new_residual_value !== undefined &&
-            Number(line.new_residual_value) >= carryingAmount
-          ) {
+          // Strict Validation Alignment: Never post a row that fails validation
+          const validation = validateReviewLine(
+            {
+              conclusion_id: line.conclusion_id,
+              conclusion_code: con?.code || null,
+              event_id: line.event_id ?? null,
+              carrying_amount: carryingAmount,
+              is_obsolete: Boolean(line.is_obsolete),
+              fvlcd,
+              viu,
+              fvlcts,
+              cgu_name: line.cgu_name || null,
+              new_remaining_months: newRemainingMonths,
+              new_residual_value: newResidualValue,
+              notes: line.note || null,
+            },
+            con?.code || null
+          );
+          if (!validation.isValid) {
             return NextResponse.json(
               {
-                error: `PAS 16.54 violation on asset #${line.asset_id}: New residual value (₱${Number(
-                  line.new_residual_value
-                ).toLocaleString("en-US", { minimumFractionDigits: 2 })}) must be less than Carrying amount (₱${carryingAmount.toLocaleString(
-                  "en-US",
-                  { minimumFractionDigits: 2 }
-                )}).`,
+                error: `Validation failed on asset #${line.asset_id}: ${validation.errors[0] || "Incomplete or invalid conclusion."}`,
               },
               { status: 400 }
             );
@@ -112,6 +134,10 @@ export async function POST(req: Request) {
           let impact = 0;
           if (eventTypeId === 1) {
             const recoverable = Math.max(fvlcd ?? 0, viu ?? 0);
+            // If recoverable >= carrying amount -> No impairment loss; no accounting entry is required
+            if (recoverable >= carryingAmount) {
+              continue;
+            }
             impact = Number((recoverable - carryingAmount).toFixed(2));
           } else if (eventTypeId === 5) {
             impact = Number(Math.min(0, (fvlcts ?? carryingAmount) - carryingAmount).toFixed(2));
@@ -121,6 +147,14 @@ export async function POST(req: Request) {
 
           const needsApproval = await shouldRequireApproval(eventTypeId, impact);
           const statusId = needsApproval ? 1 : 2; // 1 = PENDING, 2 = APPROVED
+          const pas1654Note =
+            eventTypeId === 3 &&
+            hasPas1654Warning(
+              { carrying_amount: carryingAmount, new_residual_value: newResidualValue },
+              "REVISE_ESTIMATE"
+            )
+              ? " [PAS 16.54: Depreciation halted while residual >= carrying amount]"
+              : "";
 
           const evBody: Record<string, unknown> = {
             asset_id: line.asset_id,
@@ -130,7 +164,7 @@ export async function POST(req: Request) {
             status_id: statusId,
             carrying_amount_before: carryingAmount,
             impact,
-            remarks: line.note || `Impairment review: ${con?.name || "Concluded"}`,
+            remarks: `${line.note || `Impairment review: ${con?.name || "Concluded"}`}${pas1654Note}`,
             maker_id: validUserId,
             row_version: 0,
           };

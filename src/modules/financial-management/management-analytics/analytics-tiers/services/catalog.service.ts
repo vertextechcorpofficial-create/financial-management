@@ -16,42 +16,6 @@ import type {
 
 const HISTORY = 24;
 const SETTING_KEYS = ["seasonal_targets", "sustained_rule", "confirm_periods", "spike_multiple"];
-const ERP_LIVE_KEYS = new Set([
-  "men2.opex",
-  "men2.ncr",
-  "men2.capa",
-  "men2.abs",
-  "men2.tardy",
-  "men2.ot",
-  "men2.fill",
-  "men2.otif",
-  "men2.pick",
-  "men2.freight",
-  "dist.opex",
-  "dist.ncr",
-  "dist.capa",
-  "dist.abs",
-  "dist.tardy",
-  "dist.ot",
-  "dist.fill",
-  "dist.otif",
-  "dist.pick",
-  "dist.freight",
-]);
-
-async function resolveMen2Name(): Promise<string> {
-  try {
-    const res = await listItems<Json>("company_list", {
-      fields: ["company_name"],
-      filter: { company_code: { _eq: "MEN2" }, status: { _eq: "ACTIVE" } },
-      limit: 1,
-    });
-    const name = res.rows[0] ? asString(res.rows[0].company_name) : "";
-    return name || "MEN2";
-  } catch {
-    return "MEN2";
-  }
-}
 
 type Json = Record<string, unknown>;
 
@@ -210,7 +174,7 @@ export async function loadCatalog(query: CatalogQuery): Promise<CatalogPayload> 
   const page = Math.max(1, Math.trunc(query.page ?? 1));
   const size = Math.min(100, Math.max(5, Math.trunc(query.size ?? 20)));
 
-  const [companyRows, kpiRows, policy, men2Name] = await Promise.all([
+  const [companyRows, kpiRows, policy] = await Promise.all([
     listItems<Json>("ma_company", { fields: ["*"], sort: "sort", limit: 50 }),
     listItems<Json>("ma_kpi", {
       fields: ["*"],
@@ -219,17 +183,13 @@ export async function loadCatalog(query: CatalogQuery): Promise<CatalogPayload> 
       limit: 400,
     }),
     loadPolicy(),
-    resolveMen2Name(),
   ]);
 
   const mappedCompanies = companyRows.rows
     .map((row) => mapCompany(row))
-    .filter((company) => company.is_active && (company.code === "men2" || company.code === "dist"))
-    .map((company) => ({ ...company, name: men2Name, industry: "Distribution" }));
+    .filter((company) => company.is_active && company.code.toLowerCase() !== "grp");
   const companies = new Map(mappedCompanies.map((company) => [company.id, company]));
-  const liveKpiRows = kpiRows.rows.filter(
-    (row) => ERP_LIVE_KEYS.has(asString(row.kpi_key)) && (companies.size === 0 || companies.has(asNumber(row.company_id))),
-  );
+  const liveKpiRows = kpiRows.rows.filter((row) => companies.has(asNumber(row.company_id)));
   const rows = await buildRows(liveKpiRows, companies, policy);
 
   const counts: CatalogCounts = { CORE: 0, WORKFORCE: 0, INDUSTRY: 0, HOLDINGS: 0 };
@@ -311,15 +271,13 @@ export async function loadCatalogDetail(kpiId: number): Promise<CatalogDetail | 
   const raw = await listItems<Json>("ma_kpi", { fields: ["*"], filter: { id: { _eq: kpiId } }, limit: 1 });
   if (raw.rows.length === 0) return null;
 
-  const [companyRows, men2Name, policy] = await Promise.all([
+  const [companyRows, policy] = await Promise.all([
     listItems<Json>("ma_company", { fields: ["*"], sort: "sort", limit: 50 }),
-    resolveMen2Name(),
     loadPolicy(),
   ]);
   const mappedCompanies = companyRows.rows
     .map((row) => mapCompany(row))
-    .filter((company) => company.code === "men2" || company.code === "dist")
-    .map((company) => ({ ...company, name: men2Name, industry: "Distribution" }));
+    .filter((company) => company.is_active && company.code.toLowerCase() !== "grp");
   const companies = new Map(mappedCompanies.map((company) => [company.id, company]));
   const [row] = await buildRows(raw.rows, companies, policy);
   if (!row) return null;

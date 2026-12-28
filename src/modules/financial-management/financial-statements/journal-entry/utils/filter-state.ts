@@ -1,4 +1,4 @@
-import { FilterState, PresetRange } from "../types";
+import type { FilterState, PresetRange } from "../types";
 
 export function createDefaultFilterState(now = new Date()): FilterState {
   const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
@@ -13,9 +13,6 @@ export function createDefaultFilterState(now = new Date()): FilterState {
     selectedMonth: now.getMonth(),
     selectedQuarter: Math.floor(now.getMonth() / 3) + 1,
     selectedYear: now.getFullYear(),
-    branch: "All Branches",
-    division: "All Divisions",
-    department: "All Departments",
     coa: "All Accounts",
     sourceModule: "All Source Modules",
     status: "All Statuses",
@@ -61,9 +58,6 @@ export function parseJournalEntryUrlState(params: URLSearchParams, now = new Dat
       selectedMonth: clamp(parseNonNegativeInteger(params.get("selectedMonth"), defaults.selectedMonth), 0, 11),
       selectedQuarter: clamp(parseNonNegativeInteger(params.get("selectedQuarter"), defaults.selectedQuarter), 1, 4),
       selectedYear: parsePositiveInteger(params.get("selectedYear"), defaults.selectedYear),
-      branch: params.get("branch") ?? defaults.branch,
-      division: params.get("division") ?? defaults.division,
-      department: params.get("department") ?? defaults.department,
       coa: params.get("coa") ?? defaults.coa,
       sourceModule: params.get("sourceModule") ?? defaults.sourceModule,
       status: oldPostedOnly && (!status || status === "All Statuses")
@@ -97,9 +91,6 @@ export function serializeJournalEntryUrlState(filters: FilterState, page: number
   if (filters.entryType && filters.entryType !== "All Entry Types") params.set("entryType", filters.entryType);
   if (filters.search.trim()) params.set("search", filters.search.trim());
   if (filters.status !== "All Statuses") params.set("status", filters.status);
-  if (filters.branch !== "All Branches") params.set("branch", filters.branch);
-  if (filters.division !== "All Divisions") params.set("division", filters.division);
-  if (filters.department !== "All Departments") params.set("department", filters.department);
   if (filters.coa !== "All Accounts") params.set("coa", filters.coa);
   if (filters.sourceModule !== "All Source Modules") params.set("sourceModule", filters.sourceModule);
   if (filters.accountNumber) params.set("accountNumber", filters.accountNumber);

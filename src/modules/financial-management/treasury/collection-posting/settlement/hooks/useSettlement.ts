@@ -7,7 +7,7 @@ import { fetchCompanyProfile } from "@/modules/financial-management/treasury/col
 import type { CompanyProfile } from "@/modules/financial-management/treasury/collection-posting/company-profile";
 import { toast } from "sonner";
 import {
-    mapRawPouchToSettlementPrintableData, invoiceOveragePrefix,
+    mapRawPouchToSettlementPrintableData, invoiceOveragePrefix, overageAdjustmentLabel,
 } from "../utils/settlement-printable-data";
 import type { RawTreasuryPouch, SettlementPrintableWalletItem } from "../utils/settlement-printable-data";
 import {
@@ -631,7 +631,7 @@ export function useSettlement(pouchId: string | number, activeInvoiceId: number 
                 const rest = prev.filter(item => item.id !== overageId);
                 return excess > 0 && finding ? [...rest, {
                     id: overageId, overageSourceId: sourceId, invoiceId, type: "ADJUSTMENT",
-                    label: "Overage", originalAmount: excess, findingId: finding.id, balanceTypeId: 1,
+                    label: overageAdjustmentLabel(sourceId), originalAmount: excess, findingId: finding.id, balanceTypeId: 1,
                     customerName: invoice.customerName, isLocal: true,
                 }] : rest;
             });

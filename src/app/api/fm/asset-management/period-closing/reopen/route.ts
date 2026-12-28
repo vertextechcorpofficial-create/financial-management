@@ -66,7 +66,45 @@ export async function POST(req: Request) {
     }
 
     const activeClose = latestCloses[0];
-    const monthToReopen = targetYm || activeClose.closed_through;
+    const latestClosedYm = activeClose.closed_through;
+
+    // Restrict Reopen to ONLY the latest closed month (one month at a time)
+    if (targetYm && targetYm !== latestClosedYm) {
+      return NextResponse.json(
+        {
+          error: `Only the latest closed month (${latestClosedYm}) can be reopened. Reopen one month at a time.`,
+        },
+        { status: 400 }
+      );
+    }
+
+    const monthToReopen = latestClosedYm;
+    const targetYear = monthToReopen.slice(0, 4);
+
+    // Block reopening any period in a signed/audited year (signed impairment review + Dec closed)
+    if (monthToReopen.endsWith("-12") || latestClosedYm >= `${targetYear}-12`) {
+      const signedRevRes = await fetch(
+        `${API_BASE_URL}/items/asset_impairment_reviews?filter[status_id][_eq]=2&fields=id,review_date&limit=50`,
+        { headers: AUTH_HEADERS, cache: "no-store" }
+      ).catch(() => null);
+      if (signedRevRes && signedRevRes.ok) {
+        const signedRevJson = (await signedRevRes.json().catch(() => ({}))) as {
+          data?: Array<{ review_date?: string | null }>;
+        };
+        const isYearSigned = (signedRevJson.data || []).some(
+          (r) => r.review_date && r.review_date.slice(0, 4) === targetYear
+        );
+        if (isYearSigned) {
+          return NextResponse.json(
+            {
+              error: `Cannot reopen ${monthToReopen}: FY ${targetYear} is signed off and locked for audit.`,
+            },
+            { status: 403 }
+          );
+        }
+      }
+    }
+
     const nowIso = new Date().toISOString();
 
     // 2. Mark the active close as reopened (logs reason and who reopened it)

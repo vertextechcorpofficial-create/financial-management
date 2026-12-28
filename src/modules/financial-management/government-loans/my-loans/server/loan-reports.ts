@@ -79,19 +79,19 @@ function ownLoanSummary(selected: Loan, open: string) {
 }
 
 const ownRequestRow = z.object({
-  id: positiveId, status: z.string(), agency_name: z.string().nullable(),
+  id: positiveId, revision: positiveId, status: z.string(), agency_name: z.string().nullable(),
   requested_at: z.string().nullable(),
   form: z.object({ program: z.string().nullish(), amount: z.string().nullish() }).loose().nullish(),
   enrollment: z.unknown().nullable(),
 });
 
 async function readOwnRequestRows(owner: number) {
-  const fields = "id,status,agency_name,requested_at,form,enrollment";
+  const fields = "id,revision,status,agency_name,requested_at,form,enrollment";
   const rows: z.output<typeof ownRequestRow>[] = [];
   for (let offset = 0; ; offset += 100) {
     const page = await readEnrollmentRows(GOVERNMENT_LOAN_REQUESTS, ownRequestRow, fields, {
       employee_user_id: { _eq: owner },
-      _or: [{ requested_at: { _nnull: true } }, { status: { _eq: "DRAFT" } }],
+      _or: [{ requested_at: { _nnull: true } }, { status: { _in: ["DRAFT", "CANCELLED"] } }],
     }, 100, "-id", offset);
     rows.push(...page);
     if (page.length < 100) return rows;
@@ -120,7 +120,7 @@ export async function listOwnLoanLedger(owner: number) {
     const loan = byId.get(request.id);
     const lifecycle = lifecycleOf(request.status, loan ? loan.active : null);
     return {
-      id: request.id,
+      id: request.id, revision: request.revision,
       reference: loan?.reference ?? referenceFor(request.id),
       agency: loan?.agency ?? request.agency_name ?? "Agency",
       program: loan?.program ?? request.form?.program ?? "Loan application",

@@ -117,8 +117,8 @@ export function MasterData({ registers, revision = 0, kind, hideLauncher = false
           <label>SEC registration no.<Input name="reg" required maxLength={200} defaultValue={charity?.reg} /></label>
           <label>TIN<Input name="tin" required pattern="[0-9]{3}-[0-9]{3}-[0-9]{3}(-[0-9]{3})?" maxLength={15} defaultValue={String(charity?.tin ?? "")} onChange={event => { event.target.value = formatTin(event.target.value); }} placeholder="123-456-789-000" inputMode="numeric" /></label>
           <label>Jurisdiction<Input name="jurisdiction" required maxLength={100} defaultValue={charity?.jurisdiction ?? "Philippines"} /></label>
-          <label className="grid gap-1">Focus area<select name="focus" required className={selectClass} defaultValue={charity?.focus ?? ""}>
-            <option value="">Choose focus area</option>{[...new Set([...registers.policy.focusAreas.split(",").map(row => row.trim()).filter(Boolean), ...(charity?.focus ? [charity.focus] : [])])].map(value => <option key={value}>{value}</option>)}
+           <label className="grid gap-1">Focus area<select name="focus" required className={selectClass} defaultValue={charity?.focus ?? ""}>
+             <option value="">Choose focus area</option>{[...new Set([...(registers.policy.focusAreas || "Education, Healthcare, Local Community Development, Environmental Conservation").split(",").map(row => row.trim()).filter(Boolean), ...(charity?.focus ? [charity.focus] : [])])].map(value => <option key={value}>{value}</option>)}
           </select></label>
           <label className="grid gap-1">Donee status<select required className={selectClass} value={donee} onChange={event => setDonee(event.target.value)}>
             <option value="accredited">Accredited NGO (PCNC / BIR)</option><option value="government">Government (priority program)</option><option value="nonaccredited">Not accredited</option>

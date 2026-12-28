@@ -58,7 +58,7 @@ export async function GET(request: NextRequest) {
       if (isOwn) {
         eligibleRoutings.push({
           type: "user_session",
-          baseUrl: (c.springboot || process.env.SPRING_API_BASE_URL || "http://localhost:8080").replace(/\/+$/, ""),
+          baseUrl: (process.env.SPRING_API_BASE_URL || c.springboot || "http://localhost:8080").replace(/\/+$/, ""),
           companyCode: code,
           companyName: c.company_name || code,
         });

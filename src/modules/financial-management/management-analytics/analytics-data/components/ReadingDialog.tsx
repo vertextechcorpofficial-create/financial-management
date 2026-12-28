@@ -34,7 +34,7 @@ export function ReadingDialog({
   defaultPeriod: string;
   onSaved: () => void;
 }) {
-  const [companyCode, setCompanyCode] = useState(defaultCompanyCode ?? "men2");
+  const [companyCode, setCompanyCode] = useState(defaultCompanyCode ?? "");
   const [kpiId, setKpiId] = useState<number | null>(null);
   const [period, setPeriod] = useState(defaultPeriod);
   const [value, setValue] = useState("");
@@ -48,7 +48,8 @@ export function ReadingDialog({
     if (!open) return;
     setPeriod(defaultPeriod);
     if (defaultCompanyCode) setCompanyCode(defaultCompanyCode);
-  }, [open, defaultPeriod, defaultCompanyCode]);
+    else setCompanyCode((current) => current || data?.companies[0]?.code || "");
+  }, [open, defaultPeriod, defaultCompanyCode, data]);
 
   const companies = useMemo(
     () => (data?.companies ?? []).map((company) => ({ value: company.code, label: company.name, description: company.code })),

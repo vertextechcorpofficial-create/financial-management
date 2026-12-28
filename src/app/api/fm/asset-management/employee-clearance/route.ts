@@ -5,12 +5,15 @@ import {
   fetchDepartments,
   fetchUsers,
 } from "@/modules/financial-management/asset-management/registration/services/asset";
+import { getEmployeeClearanceStates } from "@/app/api/fm/asset-management/_lib/clearanceStatus";
 import type {
   ClearanceActionCode,
   ClearanceAssetItem,
+  ClearanceLineApprovalStatus,
   EmployeeClearanceData,
   EmployeeClearanceRecord,
   EmployeeClearanceStatus,
+  PriorClearanceRecord,
   ProcessedClearanceLine,
 } from "@/modules/financial-management/asset-management/employee-clearance/types";
 
@@ -19,17 +22,6 @@ const AUTH_HEADERS = {
   "Content-Type": "application/json",
   Authorization: `Bearer ${process.env.DIRECTUS_STATIC_TOKEN}`,
 };
-
-interface DirectusClearanceRequest {
-  id: number;
-  employee_id?: number | null;
-  user_id?: number | null;
-  status?: string | null;
-  last_day?: string | null;
-  effective_date?: string | null;
-  reason?: string | null;
-  cleared_at?: string | null;
-}
 
 interface DirectusClearanceLine {
   id: number;
@@ -61,20 +53,20 @@ function mapActionId(actionId?: number | null): { code: ClearanceActionCode | nu
   }
 }
 
-function mapClearanceStatus(rawStatus?: string | null): EmployeeClearanceStatus {
-  const s = String(rawStatus || "").toLowerCase().trim();
-  if (s === "cleared" || s === "completed" || s === "approved") return "Cleared";
-  return "In clearance";
-}
-
-export async function GET() {
+export async function GET(req: Request) {
   try {
-    const [assets, users, depts, conditions] = await Promise.all([
+    const { searchParams } = new URL(req.url);
+    const requestedEmployeeIdRaw = searchParams.get("employeeId")?.trim() || "";
+    const requestedEmployeeId = requestedEmployeeIdRaw ? Number(requestedEmployeeIdRaw) : null;
+
+    const [assets, fetchedUsers, depts, conditions] = await Promise.all([
       fetchAssets(),
       fetchUsers(),
       fetchDepartments(),
       fetchConditions(),
     ]);
+
+    const users = [...fetchedUsers];
 
     const deptMap = new Map<number, string>();
     depts.forEach((d) => deptMap.set(d.department_id, d.department_name));
@@ -93,25 +85,64 @@ export async function GET() {
       })
     );
 
-    // Query clearance_request and asset_clearance_lines from Directus
-    const clearanceRequestsMap = new Map<
-      number,
-      {
-        status: EmployeeClearanceStatus;
-        last_day: string | null;
-        reason: string | null;
-        cleared_at: string | null;
-        request_id: number;
-      }
-    >();
+    // Query clearance states, lines, resignation records, and recovery logs from Directus
     const linesByRequestId = new Map<number, ProcessedClearanceLine[]>();
+    const resigMap = new Map<number, { resignation_date?: string | null; reason?: string | null }>();
+    const recoveredAssetIds = new Set<number>();
+
+    const clearanceStates = await getEmployeeClearanceStates();
+
+    // Ensure requestedEmployeeId (or clearance_request_id) is resolved even if not in initial users list
+    let resolvedRequestedEmpId =
+      requestedEmployeeId && Number.isFinite(requestedEmployeeId) && requestedEmployeeId > 0
+        ? requestedEmployeeId
+        : null;
+
+    if (resolvedRequestedEmpId) {
+      // Check if requestedEmployeeId actually refers to a clearance_request.id
+      for (const [uid, cr] of clearanceStates.latestRequestByUserId.entries()) {
+        if (Number(cr.id) === resolvedRequestedEmpId && !users.some((u) => u.user_id === resolvedRequestedEmpId)) {
+          resolvedRequestedEmpId = uid;
+          break;
+        }
+      }
+
+      // If still missing from users list, fetch directly from Directus
+      if (API_BASE_URL && !users.some((u) => u.user_id === resolvedRequestedEmpId)) {
+        const directUserRes = await fetch(
+          `${API_BASE_URL}/items/user?filter[user_id][_eq]=${resolvedRequestedEmpId}&fields=user_id,user_fname,user_mname,user_lname,user_department&limit=1`,
+          { headers: AUTH_HEADERS, cache: "no-store" }
+        ).catch(() => null);
+        if (directUserRes && directUserRes.ok) {
+          const directUserJson = (await directUserRes.json().catch(() => ({}))) as {
+            data?: Array<{
+              user_id: number;
+              user_fname?: string | null;
+              user_mname?: string | null;
+              user_lname?: string | null;
+              user_department?: number | null;
+            }>;
+          };
+          const foundU = directUserJson.data?.[0];
+          if (foundU) {
+            users.push({
+              user_id: Number(foundU.user_id),
+              user_fname: String(foundU.user_fname || ""),
+              user_mname: foundU.user_mname ? String(foundU.user_mname) : null,
+              user_lname: String(foundU.user_lname || ""),
+              department_id: foundU.user_department ? Number(foundU.user_department) : null,
+            });
+            userMap.set(
+              Number(foundU.user_id),
+              `${foundU.user_fname || ""} ${foundU.user_lname || ""}`.trim() || `Employee #${foundU.user_id}`
+            );
+          }
+        }
+      }
+    }
 
     if (API_BASE_URL) {
-      const [crRes, linesRes, resigRes] = await Promise.all([
-        fetch(`${API_BASE_URL}/items/clearance_request?fields=*&sort=-id&limit=-1`, {
-          headers: AUTH_HEADERS,
-          cache: "no-store",
-        }).catch(() => null),
+      const [linesRes, resigRes, recoveryRes, eventsRes] = await Promise.all([
         fetch(`${API_BASE_URL}/items/asset_clearance_lines?fields=*&sort=-processed_at,-id&limit=-1`, {
           headers: AUTH_HEADERS,
           cache: "no-store",
@@ -123,9 +154,52 @@ export async function GET() {
             cache: "no-store",
           }
         ).catch(() => null),
+        fetch(
+          `${API_BASE_URL}/items/asset_audit_log?filter[details][_contains]=POST_CLEARANCE_RECOVERY&fields=asset_id&limit=500`,
+          {
+            headers: AUTH_HEADERS,
+            cache: "no-store",
+          }
+        ).catch(() => null),
+        fetch(
+          `${API_BASE_URL}/items/asset_events?fields=id,status_id&limit=-1`,
+          {
+            headers: AUTH_HEADERS,
+            cache: "no-store",
+          }
+        ).catch(() => null),
       ]);
 
-      const resigMap = new Map<number, { resignation_date?: string | null; reason?: string | null }>();
+      const eventStatusMap = new Map<number, number>();
+      if (eventsRes && eventsRes.ok) {
+        const evJson = (await eventsRes.json()) as {
+          data?: Array<{ id?: number; status_id?: number }>;
+        };
+        (evJson.data || []).forEach((ev) => {
+          if (ev.id) eventStatusMap.set(Number(ev.id), Number(ev.status_id || 0));
+        });
+      }
+
+      const mapEventApprovalStatus = (eventId: number | null): {
+        eventStatusId: number | null;
+        approvalStatus: ClearanceLineApprovalStatus;
+      } => {
+        if (!eventId) {
+          return { eventStatusId: null, approvalStatus: "Not required" };
+        }
+        const statusId = eventStatusMap.get(eventId) ?? null;
+        if (statusId === 1) {
+          return { eventStatusId: 1, approvalStatus: "Pending approval" };
+        }
+        if (statusId === 2) {
+          return { eventStatusId: 2, approvalStatus: "Approved" };
+        }
+        if (statusId === 3) {
+          return { eventStatusId: 3, approvalStatus: "Rejected" };
+        }
+        return { eventStatusId: statusId, approvalStatus: "Pending approval" };
+      };
+
       if (resigRes && resigRes.ok) {
         const rJson = (await resigRes.json()) as {
           data?: Array<{ id: number; resignation_date?: string | null; reason?: string | null }>;
@@ -133,30 +207,13 @@ export async function GET() {
         (rJson.data || []).forEach((r) => resigMap.set(Number(r.id), r));
       }
 
-      if (crRes && crRes.ok) {
-        const json = (await crRes.json()) as {
-          data?: Array<DirectusClearanceRequest & { resignation_id?: number; confirmed_at?: string | null }>;
+      if (recoveryRes && recoveryRes.ok) {
+        const recJson = (await recoveryRes.json()) as {
+          data?: Array<{ asset_id?: number | null }>;
         };
-        if (Array.isArray(json.data)) {
-          json.data.forEach((cr) => {
-            const empId = Number(cr.employee_id ?? cr.user_id ?? 0);
-            if (empId > 0 && !clearanceRequestsMap.has(empId)) {
-              const resig = cr.resignation_id ? resigMap.get(Number(cr.resignation_id)) : undefined;
-              const rawDate = cr.last_day || cr.effective_date || resig?.resignation_date || null;
-              clearanceRequestsMap.set(empId, {
-                status: mapClearanceStatus(cr.status),
-                last_day: rawDate ? String(rawDate).split("T")[0] : null,
-                reason: cr.reason ? String(cr.reason) : resig?.reason ? String(resig.reason) : null,
-                cleared_at: cr.cleared_at
-                  ? String(cr.cleared_at)
-                  : cr.confirmed_at
-                  ? String(cr.confirmed_at)
-                  : null,
-                request_id: Number(cr.id),
-              });
-            }
-          });
-        }
+        (recJson.data || []).forEach((r) => {
+          if (r.asset_id) recoveredAssetIds.add(Number(r.asset_id));
+        });
       }
 
       if (linesRes && linesRes.ok) {
@@ -194,6 +251,13 @@ export async function GET() {
               processed_by: line.processed_by ? Number(line.processed_by) : null,
               processed_at: line.processed_at ? String(line.processed_at) : null,
               remarks: line.remarks ? String(line.remarks) : null,
+              event_status_id: mapEventApprovalStatus(
+                line.event_id ? Number(line.event_id) : null
+              ).eventStatusId,
+              approval_status: mapEventApprovalStatus(
+                line.event_id ? Number(line.event_id) : null
+              ).approvalStatus,
+              is_recovered: actionInfo.code === "LOST" && recoveredAssetIds.has(Number(line.asset_id)),
             };
             const list = linesByRequestId.get(reqId) || [];
             list.push(mapped);
@@ -229,6 +293,28 @@ export async function GET() {
       }
     });
 
+    // Also ensure any employee with assets or clearance requests who wasn't in `users` is still represented
+    const knownUserIds = new Set(users.map((u) => u.user_id));
+    const missingEmpIds = new Set<number>();
+    for (const empId of employeeAssetsMap.keys()) {
+      if (!knownUserIds.has(empId)) missingEmpIds.add(empId);
+    }
+    for (const empId of clearanceStates.latestRequestByUserId.keys()) {
+      if (!knownUserIds.has(empId)) missingEmpIds.add(empId);
+    }
+    if (resolvedRequestedEmpId && !knownUserIds.has(resolvedRequestedEmpId)) {
+      missingEmpIds.add(resolvedRequestedEmpId);
+    }
+    for (const empId of missingEmpIds) {
+      users.push({
+        user_id: empId,
+        user_fname: `Employee`,
+        user_mname: null,
+        user_lname: `#${empId}`,
+        department_id: null,
+      });
+    }
+
     const records: EmployeeClearanceRecord[] = [];
     const activeUsers: EmployeeClearanceData["activeUsers"] = [];
     let inClearanceCount = 0;
@@ -243,25 +329,63 @@ export async function GET() {
 
       const totalCA = heldAssets.reduce((sum, item) => sum + item.carrying_amount, 0);
 
-      let status: EmployeeClearanceStatus = "Active";
+      const status: EmployeeClearanceStatus = clearanceStates.statusByUserId.get(empId) ?? "Active";
+      const latestCr = clearanceStates.latestRequestByUserId.get(empId);
+      const reactivations = clearanceStates.reactivationsByUserId.get(empId) || [];
+      const latestReactivationRaw = reactivations[0] || null;
+
       let lastDay: string | null = null;
       let clearanceReason: string | null = null;
       let clearedAt: string | null = null;
       let reqId: number | null = null;
 
-      if (clearanceRequestsMap.has(empId)) {
-        const cr = clearanceRequestsMap.get(empId)!;
-        status = cr.status;
-        lastDay = cr.last_day;
-        clearanceReason = cr.reason;
-        clearedAt = cr.cleared_at;
-        reqId = cr.request_id;
+      if (latestCr && status !== "Active") {
+        const resig = latestCr.resignation_id
+          ? resigMap.get(Number(latestCr.resignation_id))
+          : undefined;
+        const rawDate =
+          latestCr.last_day || latestCr.effective_date || resig?.resignation_date || null;
+        lastDay = rawDate ? String(rawDate).split("T")[0] : null;
+        clearanceReason = latestCr.reason
+          ? String(latestCr.reason)
+          : resig?.reason
+          ? String(resig.reason)
+          : null;
+        clearedAt = latestCr.cleared_at
+          ? String(latestCr.cleared_at)
+          : latestCr.confirmed_at
+          ? String(latestCr.confirmed_at)
+          : null;
+        reqId = Number(latestCr.id);
       }
+
+      const priorClearedRows = clearanceStates.priorClearedByUserId.get(empId) || [];
+      const priorClearances: PriorClearanceRecord[] = priorClearedRows
+        .filter((p) => Number(p.id) !== reqId)
+        .map((p) => {
+          const resig = p.resignation_id ? resigMap.get(Number(p.resignation_id)) : undefined;
+          const rawDate = p.last_day || p.effective_date || resig?.resignation_date || null;
+          return {
+            clearance_request_id: Number(p.id),
+            last_day: rawDate ? String(rawDate).split("T")[0] : null,
+            reason: p.reason ? String(p.reason) : resig?.reason ? String(resig.reason) : null,
+            cleared_at: p.cleared_at
+              ? String(p.cleared_at)
+              : p.confirmed_at
+              ? String(p.confirmed_at)
+              : null,
+            processed_lines: linesByRequestId.get(Number(p.id)) || [],
+          };
+        });
 
       if (status === "In clearance") inClearanceCount++;
       if (status === "Cleared") clearedCount++;
 
-      const deptName = u.department_id ? deptMap.get(u.department_id) || "General" : "Unassigned";
+      const effectiveDeptId =
+        status === "Active" && latestReactivationRaw?.department_id
+          ? latestReactivationRaw.department_id
+          : u.department_id || null;
+      const deptName = effectiveDeptId ? deptMap.get(effectiveDeptId) || "General" : "Unassigned";
       const fullName = `${u.user_fname} ${u.user_lname}`.trim();
 
       // PDF §16: From "In clearance" onward the employee cannot be selected as a holder anywhere
@@ -269,18 +393,31 @@ export async function GET() {
         activeUsers.push({
           user_id: empId,
           user_name: fullName,
-          department_id: u.department_id ?? null,
+          department_id: effectiveDeptId,
           department_name: deptName,
         });
       }
 
       const processedLines = reqId ? linesByRequestId.get(reqId) || [] : [];
+      const pendingApprovalsCount = processedLines.filter(
+        (l) => l.approval_status === "Pending approval"
+      ).length;
+      const rejectedApprovalsCount = processedLines.filter(
+        (l) => l.approval_status === "Rejected"
+      ).length;
 
-      if (assetsCount > 0 || status === "In clearance" || status === "Cleared") {
+      if (
+        assetsCount > 0 ||
+        status === "In clearance" ||
+        status === "Cleared" ||
+        priorClearances.length > 0 ||
+        Boolean(latestCr) ||
+        (resolvedRequestedEmpId !== null && empId === resolvedRequestedEmpId)
+      ) {
         records.push({
           employee_id: empId,
           employee_name: fullName,
-          department_id: u.department_id || null,
+          department_id: effectiveDeptId,
           department_name: deptName,
           assets_held_count: assetsCount,
           total_carrying_amount: totalCA,
@@ -291,6 +428,21 @@ export async function GET() {
           clearance_request_id: reqId,
           assets: heldAssets,
           processed_lines: processedLines,
+          pending_approvals_count: pendingApprovalsCount,
+          rejected_approvals_count: rejectedApprovalsCount,
+          prior_clearances: priorClearances,
+          latest_reactivation:
+            status === "Active" && latestReactivationRaw
+              ? {
+                  effective_date: latestReactivationRaw.effective_date,
+                  department_id: latestReactivationRaw.department_id,
+                  department_name: latestReactivationRaw.department_id
+                    ? deptMap.get(latestReactivationRaw.department_id) || "General"
+                    : deptName,
+                  reason: latestReactivationRaw.reason,
+                  reactivated_at: latestReactivationRaw.reactivated_at,
+                }
+              : null,
         });
       }
     });

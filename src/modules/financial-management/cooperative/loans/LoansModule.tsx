@@ -229,7 +229,7 @@ export default function LoansModule() {
     },
     {
       key: "DRAFT", icon: FileWarning, label: "Draft", value: data.tiles.draft.count,
-      detail: data.tiles.draft.count ? "Waiting on required documents" : "No loans held for documents",
+      detail: data.tiles.draft.count ? "Awaiting documents or submission" : "No drafts waiting",
       tone: "slate" as const, alert: false,
     },
     {
@@ -275,10 +275,10 @@ export default function LoansModule() {
           <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
           <div className="min-w-0 flex-1">
             <p className="font-semibold">{saved.result.status === "DRAFT"
-              ? "Loan saved as a draft until its required documents are on file"
+              ? "Loan saved as a draft"
               : saved.revised ? "Loan resubmitted for approval" : "Loan saved for approval"}</p>
             {saved.result.status === "DRAFT" && (
-              <p className="mt-1 text-xs">Open the loan and upload the missing documents to submit it to Approvals.</p>
+              <p className="mt-1 text-xs">Open the loan, upload the required documents, then click Submit for approval.</p>
             )}
             <div className="mt-2 flex flex-wrap gap-2 font-mono text-[11px]">
               <span className="rounded-md border border-emerald-200 bg-background/70 px-2 py-1">{saved.result.loanNo}</span>
@@ -453,6 +453,7 @@ export default function LoansModule() {
       }} />}
       {selected && <LoanDialog key={selected.id} id={selected.id} initialTab={selected.tab}
         paymentEndpoint={`/api/fm/cooperative/loans/${selected.id}/payments`} onPayment={() => setAttempt(value => value + 1)}
+        submitEndpoint={`/api/fm/cooperative/loans/${selected.id}/submit`}
         onDocumentsChanged={() => setAttempt(value => value + 1)}
         onRevise={id => { setSelected(undefined); setRevising(id); }}
         onClose={() => setSelected(undefined)} />}
@@ -534,11 +535,12 @@ function LoanRegisterRow({ loan, onOpen }: { loan: LoanRow; onOpen: () => void }
 }
 
 export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, initialTab = "summary",
-  paymentEndpoint, onPayment, onDocumentsChanged, onRevise, onClose }: {
+  paymentEndpoint, submitEndpoint, onPayment, onDocumentsChanged, onRevise, onClose }: {
   id: number;
   endpoint?: string;
   initialTab?: "summary" | "documents";
   paymentEndpoint?: string;
+  submitEndpoint?: string;
   onPayment?: () => void;
   onDocumentsChanged?: () => void;
   onRevise?: (id: number) => void;
@@ -550,6 +552,28 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
   const [attempt, setAttempt] = useState(0);
   const [tab, setTab] = useState<string>(initialTab);
   const [paying, setPaying] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+  const [submitNotice, setSubmitNotice] = useState("");
+
+  async function submit() {
+    if (submitting || !submitEndpoint) return;
+    setSubmitting(true);
+    setSubmitError("");
+    setSubmitNotice("");
+    try {
+      const response = await fetch(submitEndpoint, { method: "POST", cache: "no-store" });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(payload?.message || "Unable to submit this loan for approval.");
+      setSubmitNotice("Loan submitted for approval.");
+      setAttempt(value => value + 1);
+      onDocumentsChanged?.();
+    } catch (cause) {
+      setSubmitError(cause instanceof Error ? cause.message : "Unable to submit this loan for approval.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -596,6 +620,16 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
       footerClassName="backdrop-blur"
       footer={<>
         <Button variant="outline" className="sm:mr-auto" onClick={onClose}>Close</Button>
+        {status === "DRAFT" && submitEndpoint && !loading && !error && (
+          <Button
+            type="button"
+            onClick={() => void submit()}
+            disabled={submitting || (docs?.blocks.length ?? 0) > 0}
+            title={(docs?.blocks.length ?? 0) > 0 ? "Upload all required documents before submitting for approval." : undefined}
+          >
+            {submitting ? "Submitting…" : "Submit for approval"}
+          </Button>
+        )}
         {status === "REJECTED" && onRevise && !loading && !error && (
           <Button onClick={() => onRevise(id)}><HandCoins className="size-4" /> Revise loan</Button>
         )}
@@ -611,6 +645,17 @@ export function LoanDialog({ id, endpoint = "/api/fm/cooperative/loans/" + id, i
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
           <p className="flex-1">{error}</p>
           <Button variant="outline" size="sm" type="button" onClick={() => setAttempt(value => value + 1)}>Retry loan details</Button>
+        </div>
+      )}
+      {submitNotice && (
+        <p role="status" className="mb-3 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">
+          <CheckCircle2 className="mt-0.5 size-4 shrink-0" /> {submitNotice}
+        </p>
+      )}
+      {submitError && (
+        <div role="alert" className="mb-3 flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+          <p className="flex-1">{submitError}</p>
         </div>
       )}
       {detail && loan && (

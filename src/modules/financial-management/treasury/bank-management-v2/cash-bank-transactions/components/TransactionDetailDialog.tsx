@@ -68,12 +68,14 @@ export function TransactionDetailDialog({
 }: Props) {
   const [journalNo, setJournalNo] = useState<string | null>(null);
   const isTransfer = row?.kind === "TRANSFER";
+  const isGatewayPayout = row?.kind === "GATEWAY_PAYOUT";
   const blocked = mappingMissing.length > 0;
   const postBlocked = Boolean(row && row.missingEntryKeys.length > 0);
   const canSettle = Boolean(
     row && isTransfer && row.status === "PENDING" && row.valueDate <= phtToday(),
   );
-  const canCancel = Boolean(row && !isTransfer && row.status === "POSTED");
+  const isMemo = row?.kind === "CREDIT" || row?.kind === "DEBIT" || row?.kind === "INTEREST";
+  const canCancel = Boolean(row && isMemo && row.status === "POSTED");
   const net = row ? (row.direction === "IN" ? row.amount : row.amount + row.fee) : 0;
 
   return (
@@ -105,7 +107,7 @@ export function TransactionDetailDialog({
                 <Detail label="Amount">
                   <span className="tabular-nums">{formatCurrency(row.amount)}</span>
                 </Detail>
-                <Detail label="Transfer fee">
+                <Detail label={isGatewayPayout ? "Gateway fee" : "Transfer fee"}>
                   <span className="tabular-nums">{row.fee ? formatCurrency(row.fee) : "—"}</span>
                 </Detail>
                 <Detail label={row.direction === "IN" ? "Addition to the account" : "Deduction from the account"}>
@@ -153,13 +155,44 @@ export function TransactionDetailDialog({
                       )}
                     </Detail>
                   </>
-                ) : (
+                ) : row.kind === "CREDIT" || row.kind === "DEBIT" || row.kind === "INTEREST" ? (
                   <Detail label="Journal entry">
                     {row.jeNo ? <JournalLink jeNo={row.jeNo} onOpen={setJournalNo} /> : <span className="text-muted-foreground">Not posted</span>}
+                  </Detail>
+                ) : (
+                  <Detail label="Journal entry">
+                    <span className="text-muted-foreground">Read-only bank receipt</span>
                   </Detail>
                 )}
                 <Detail label="Description">{row.description ?? "—"}</Detail>
               </dl>
+
+              {isGatewayPayout ? (
+                <div className="mt-6 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Covered gateway collections
+                    </h3>
+                    <Badge variant="outline" className="tabular-nums text-[11px]">
+                      {row.payoutItems?.length ?? 0}
+                    </Badge>
+                  </div>
+                  {row.payoutItems && row.payoutItems.length > 0 ? (
+                    <ul className="divide-y divide-border rounded-lg border border-border/60">
+                      {row.payoutItems.map((item) => (
+                        <li key={item.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
+                          <span className="min-w-0 truncate" title={item.reference ?? undefined}>
+                            {item.reference ?? "Collection payment"}
+                          </span>
+                          <span className="shrink-0 tabular-nums">{formatCurrency(item.grossAmount)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">No covered collection lines were recorded.</p>
+                  )}
+                </div>
+              ) : null}
             </div>
 
             <DialogFooter className="border-t bg-muted/20 px-6 py-4">

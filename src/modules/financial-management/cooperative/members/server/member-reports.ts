@@ -5,7 +5,8 @@ import { z } from "zod";
 import { monthPeriod } from "../reports/report-dates";
 import { reportLoanStatuses, reportMenu, reportPageSize, reportRecordTypes, sectionPageParams, type ReportColumn, type ReportResult,
   type MemberReportKey, type ReportPage, type ReportRow, type ReportSection } from "../reports/types";
-import { isCalendarDate, feeChannelLabel, MEMBER_STATUS_LABEL, peso, savingsKindLabel, statusText } from "../../shared/format";
+import { MEMBER_STATUS_LABEL } from "../types";
+import { isCalendarDate, feeChannelLabel, peso, savingsKindLabel, statusText } from "../../shared/format";
 import { loanActivityChannels, loanStatementColumns, statementPeriods } from "../statement";
 import type { MemberPolicy, MemberRegisterStatus, StatementPeriod } from "../types";
 import { transactionChannels } from "../transactions/entries";

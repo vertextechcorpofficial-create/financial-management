@@ -12,6 +12,7 @@ import { transactionChannels } from "../../transactions/entries";
 import { getAuditReport } from "../../server/audit-report";
 import { getCollectionsReport } from "../../server/collections-report";
 import { readDirectusItems } from "../../../server/directus";
+import { incompleteMembershipIds, isMembershipIncomplete, readIncompleteActiveMembershipIds } from "../../server/member-documents";
 import { getDocumentReport, type ComplianceSource } from "../../server/document-compliance-report";
 import { getTrialBalanceReport } from "../../server/ledger-report";
 import { getLoanReport } from "../../loans/server/loan-reports";
@@ -33,6 +34,7 @@ const membership = z.object({
   id, user_id: id, employee_name: z.string(), department_name: z.string().nullable(),
   status: z.enum(["ACTIVE", "SEPARATED"]), joined_at: z.iso.date(), savings_per_cutoff: decimal, savings_balance: decimal,
   membership_fee: decimal,
+  policy_version_id: z.coerce.number().int().positive().nullable().optional().transform(value => value ?? null),
 });
 const choice = membership.pick({ user_id: true, employee_name: true, department_name: true });
 const agreement = z.object({ id, membership_id: id, agreement_no: z.string() });
@@ -63,11 +65,15 @@ export async function getReportMemberChoices(params: URLSearchParams) {
   const size = 10;
   const page = pageNumber(params.get("page"), size);
   const term = params.get("q")?.trim().slice(0, 120);
-  const filter = term ? { _or: [
-    { employee_name: { _icontains: term } },
-    { department_name: { _icontains: term } },
-    ...(/^[1-9]\d{0,9}$/.test(term) ? [{ user_id: { _eq: Number(term) } }] : []),
-  ] } : {};
+  const incompleteIds = await readIncompleteActiveMembershipIds();
+  const filter = {
+    ...(term ? { _or: [
+      { employee_name: { _icontains: term } },
+      { department_name: { _icontains: term } },
+      ...(/^[1-9]\d{0,9}$/.test(term) ? [{ user_id: { _eq: Number(term) } }] : []),
+    ] } : {}),
+    ...(incompleteIds.size ? { id: { _nin: [...incompleteIds] } } : {}),
+  };
   const query = new URLSearchParams({ fields: Object.keys(choice.shape).join(","), filter: JSON.stringify(filter),
     sort: "employee_name,user_id", limit: String(size + 1), offset: String((page - 1) * size) });
   const { data } = z.object({ data: choice.array() }).parse(await readDirectusItems("cooperative_memberships", query));
@@ -172,10 +178,15 @@ function monthsSince(from: string, to: string) {
 async function statement(userId: number, period: StatementPeriod): Promise<ReportResult> {
   const member = await readStatementMember(userId);
   if (!member) throw new MemberError(404, "The selected member is unavailable.");
-  const [result, loans, posting] = await Promise.all([
+  if (member.status === "ACTIVE" && await isMembershipIncomplete({ id: member.id, policy_version_id: member.policy_version_id })) {
+    throw new MemberError(409, "Verify the member's required documents in Members before generating the Statement of Account.", "MEMBER_DOCUMENTS_INCOMPLETE");
+  }
+  const [result, loans, posting, loanViews] = await Promise.all([
     readSavingsStatement(userId, member, period), readMemberLoanStatement(member.id, period.from, period.to),
     Number(member.membership_fee) > 0 ? readMembershipPosting(member.journal_id) : Promise.resolve({ journalNo: null, orNo: null }),
+    readMemberLoans([member.id], period.to),
   ]);
+  const loanSummary = loanViews.state === "ready" ? memberLoanBalances(loanViews.data) : null;
   const sections: ReportSection[] = [];
   if (loans.state === "ready") {
     const { data } = loans;
@@ -209,6 +220,13 @@ async function statement(userId: number, period: StatementPeriod): Promise<Repor
         ["Fee official receipt", posting.orNo ?? "—"],
       ] as Array<[string, string]> : []),
       ["Status", statusText(result.member.status)],
+      ["Opening savings", result.openingBalance],
+      ["Ending savings", result.closingBalance],
+      ...(loanSummary ? [
+        ["Loan balance", loanSummary.loanBalance],
+        ["Past due", loanSummary.pastDue],
+        ["Penalties", loanSummary.penalties],
+      ] as Array<[string, string]> : []),
       ["From", result.from], ["To", result.to],
     ],
     opening: [period.from, "Opening balance", null, null, null, result.openingBalance],
@@ -222,7 +240,13 @@ async function statement(userId: number, period: StatementPeriod): Promise<Repor
 async function selectMembers(key: Exclude<MemberReportKey, "soa">, filters: Filters, period?: StatementPeriod) {
   const all = await cohort(key, period);
   const departments = [...new Set(all.flatMap(row => row.department ? [row.department] : []))].sort((a, b) => a.localeCompare(b, "en-PH"));
-  const scoped = all.filter(row => (!filters.department || row.department === filters.department) && (!filters.status || row.status === filters.status));
+  let scoped = all.filter(row => (!filters.department || row.department === filters.department) && (!filters.status || row.status === filters.status));
+  if (key === "savings") {
+    const incompleteIds = await incompleteMembershipIds(
+      scoped.flatMap(row => row.member ? [{ id: row.member.id, policy_version_id: row.member.policy_version_id ?? null }] : []),
+    );
+    scoped = scoped.filter(row => !row.member || !incompleteIds.has(row.member.id));
+  }
   const memberIds = (rows: CohortRow[]) => rows.flatMap(row => row.member ? [row.member.id] : []);
   const agreements = key !== "savings" ? await agreementNumbers(memberIds(scoped)) : new Map<number, string>();
   const matches = scoped.filter(row => !filters.q || [row.name, String(row.userId), row.member ? agreements.get(row.member.id) : undefined]

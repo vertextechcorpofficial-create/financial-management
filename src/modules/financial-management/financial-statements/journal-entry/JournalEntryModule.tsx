@@ -44,9 +44,6 @@ function JournalEntryDashboard() {
     filters, 
     setFilters, 
     uniqueSourceModules,
-    filterOptions,
-    filterOptionsLoading,
-    filterOptionsError,
     isLoading, 
     error, 
     refresh,
@@ -225,7 +222,7 @@ function JournalEntryDashboard() {
     ...Object.keys(analytics.statusBreakdown || {}),
     filters.status,
   ]));
-  const appliedFilterChips = getAppliedFilterChips(filters, filterOptions);
+  const appliedFilterChips = getAppliedFilterChips(filters);
 
   if (error) {
     return <ErrorPage message={error} onRefresh={refresh} />;
@@ -273,9 +270,6 @@ function JournalEntryDashboard() {
           setFilters={setDraftFilters}
           uniqueSourceModules={uniqueSourceModules}
           statusOptions={statusOptions}
-          filterOptions={filterOptions}
-          filterOptionsLoading={filterOptionsLoading}
-          filterOptionsError={filterOptionsError}
         />
 
         {/* Results remain vertically scrollable; the table owns horizontal scrolling. */}

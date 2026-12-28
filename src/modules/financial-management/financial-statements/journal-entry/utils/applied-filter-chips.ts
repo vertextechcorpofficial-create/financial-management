@@ -1,9 +1,9 @@
 import { format } from "date-fns";
-import type { FilterState, JournalEntryFilterOption, JournalEntryFilterOptions } from "../types";
+import type { FilterState } from "../types";
 
-export type AppliedFilterKey = "search" | "period" | "entryType" | "status" | "branch" | "division" | "department" | "sourceModule" | "coa" | "accountNumber";
+export type AppliedFilterKey = "search" | "period" | "entryType" | "status" | "sourceModule" | "coa" | "accountNumber";
 
-export function getAppliedFilterChips(filters: FilterState, options: JournalEntryFilterOptions) {
+export function getAppliedFilterChips(filters: FilterState) {
   const chips: { key: AppliedFilterKey; label: string }[] = [];
   const now = new Date();
   const currentMonthStart = format(new Date(now.getFullYear(), now.getMonth(), 1), "yyyy-MM-dd");
@@ -26,16 +26,6 @@ export function getAppliedFilterChips(filters: FilterState, options: JournalEntr
     chips.push({ key: "period", label: `Period: ${period}` });
   }
   if (filters.status !== "All Statuses") chips.push({ key: "status", label: `Status: ${filters.status}` });
-
-  const addLookupChip = (key: "branch" | "division" | "department", allLabel: string, label: string, lookup: JournalEntryFilterOption[]) => {
-    if (filters[key] === allLabel) return;
-    const option = lookup.find((item) => item.id === filters[key]);
-    chips.push({ key, label: `${label}: ${option?.name ?? filters[key]}` });
-  };
-
-  addLookupChip("branch", "All Branches", "Branch", options.branches);
-  addLookupChip("division", "All Divisions", "Division", options.divisions);
-  addLookupChip("department", "All Departments", "Department", options.departments);
   if (filters.entryType && filters.entryType !== "All Entry Types") chips.push({ key: "entryType", label: `Type: ${filters.entryType}` });
   if (filters.sourceModule !== "All Source Modules") chips.push({ key: "sourceModule", label: `Source: ${filters.sourceModule}` });
   if (filters.coa !== "All Accounts") chips.push({ key: "coa", label: `Account: ${filters.coa}` });

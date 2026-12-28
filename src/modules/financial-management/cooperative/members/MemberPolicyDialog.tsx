@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/native-select";
 import { ConsoleDialog } from "./components/ui";
+import { PolicyVersionSelect } from "./PolicyVersionSelect";
 import { memberFetch } from "../shared/client";
 import { dateTime } from "../shared/format";
 import type { MemberPolicyVersion } from "./types";
@@ -22,10 +22,11 @@ export function MemberPolicyDialog({ userIds, currentVersionId, onClose, onAssig
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [userIdsQuery] = useState(() => userIds.join(","));
 
   useEffect(() => {
     const controller = new AbortController();
-    memberFetch<{ items: MemberPolicyVersion[] }>("/api/fm/cooperative/members/policy-versions", { signal: controller.signal })
+    memberFetch<{ items: MemberPolicyVersion[] }>(`/api/fm/cooperative/members/policy-versions?userIds=${encodeURIComponent(userIdsQuery)}`, { signal: controller.signal })
       .then(payload => {
         if (controller.signal.aborted) return;
         setVersions(payload.items);
@@ -38,7 +39,7 @@ export function MemberPolicyDialog({ userIds, currentVersionId, onClose, onAssig
         }
       });
     return () => controller.abort();
-  }, []);
+  }, [userIdsQuery]);
 
   const chosen = versions?.find(version => String(version.id) === selected);
 
@@ -95,15 +96,15 @@ export function MemberPolicyDialog({ userIds, currentVersionId, onClose, onAssig
         <AlertTriangle className="mt-0.5 size-4 shrink-0" />
         <p>{error}</p>
       </div>}
-      <label className="block space-y-1.5">
-        <span className="text-xs font-medium text-muted-foreground">Policy version</span>
-        <NativeSelect value={selected} onChange={event => setSelected(event.target.value)} disabled={!versions?.length || busy} className="w-full">
-          {!versions?.length && <option value="">Loading versions…</option>}
-          {versions?.map(version => <option key={version.id} value={version.id}>
-            {version.label} · {version.status === "ACTIVE" ? "Active" : "Archived"} · {dateTime(version.effectiveAt)}
-          </option>)}
-        </NativeSelect>
-      </label>
+      <div className="space-y-1.5">
+        <span id="cooperative-policy-version-label" className="block text-xs font-medium text-muted-foreground">Policy version</span>
+        <PolicyVersionSelect
+          value={selected}
+          versions={versions ?? []}
+          onChange={setSelected}
+          disabled={!versions?.length || busy}
+        />
+      </div>
       {chosen && <div className="rounded-lg border bg-muted/20 p-3 text-xs text-muted-foreground">
         <p>Effective {dateTime(chosen.effectiveAt)} · Modified by {chosen.createdByName ?? "System migration"}</p>
         {chosen.summary && <p className="mt-1 line-clamp-3 whitespace-pre-line">{chosen.summary}</p>}

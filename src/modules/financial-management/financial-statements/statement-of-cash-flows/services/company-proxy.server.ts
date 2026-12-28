@@ -37,7 +37,7 @@ export async function resolveTargetRouting(requestedCompany?: string | null): Pr
   // 1. Is this the user's own home company?
   const isOwnCompany = userCompanyCode && userCompanyCode.toUpperCase() === targetCode;
   if (isOwnCompany) {
-    const baseUrl = (companyRecord?.springboot || process.env.SPRING_API_BASE_URL || "http://localhost:8080").replace(/\/+$/, "");
+    const baseUrl = (process.env.SPRING_API_BASE_URL || companyRecord?.springboot || "http://localhost:8080").replace(/\/+$/, "");
     return {
       type: "user_session",
       baseUrl,
@@ -57,15 +57,14 @@ export async function resolveTargetRouting(requestedCompany?: string | null): Pr
     };
   }
 
-  // Address from company_list.springboot (fallback to default dummy MEN2 port if not populated)
-  let baseUrl = (companyRecord?.springboot || "").trim().replace(/\/+$/, "");
-  if (!baseUrl && targetCode === "MEN2") {
-    baseUrl = "http://goatedcodoer:8076";
-  }
+  // Address from company_list.springboot (fallback to SPRING_API_BASE_URL if not populated)
+  const baseUrl = (companyRecord?.springboot || process.env.SPRING_API_BASE_URL || "")
+    .trim()
+    .replace(/\/+$/, "");
 
   return {
     type: "service_token",
-    baseUrl: baseUrl || "http://goatedcodoer:8076",
+    baseUrl,
     token: serviceKey,
     companyCode: targetCode,
     companyName,

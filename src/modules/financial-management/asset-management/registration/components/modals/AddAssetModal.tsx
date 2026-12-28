@@ -3,7 +3,8 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import imageCompression from "browser-image-compression";
 import Image from "next/image";
-import React, { useEffect, useState, useMemo, useCallback } from "react";
+import { useSearchParams } from "next/navigation";
+import React, { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import { useForm, type Resolver } from "react-hook-form";
 import { toast } from "sonner";
 import { format } from "date-fns";
@@ -49,6 +50,11 @@ import {
 import { SearchableSelect } from "../SearchableSelect";
 import { DualDateInput } from "../DualDateInput";
 import { CurrencyInput } from "../CurrencyInput";
+import {
+  AcquisitionSourceSection,
+  allocateSharedCost,
+  type AcquisitionSectionState,
+} from "../AcquisitionSourceSection";
 import { assetService } from "../../services/assetService";
 import {
   assetFormSchema,
@@ -62,9 +68,20 @@ import {
   DepreciationMethodOption,
 } from "../../types";
 
+interface AddAssetModalPrefill {
+  rfid_code?: string;
+  item_name?: string;
+  serial?: string;
+  lockRfid?: boolean;
+}
+
 interface AddAssetModalProps {
   onSuccess: () => void;
   onLocalAppend: (asset: AssetTableData) => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideTrigger?: boolean;
+  prefill?: AddAssetModalPrefill | null;
 }
 
 interface AssetItem {
@@ -123,8 +140,25 @@ function getInitialFormValues(): AssetFormValues {
 export default function AddAssetModal({
   onSuccess,
   onLocalAppend,
+  open: controlledOpen,
+  onOpenChange: controlledOnOpenChange,
+  hideTrigger = false,
+  prefill = null,
 }: AddAssetModalProps) {
-  const [open, setOpen] = useState(false);
+  const searchParams = useSearchParams();
+  const hasAppliedQueryPrefillRef = useRef(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen !== undefined ? controlledOpen : internalOpen;
+  const setOpen = useCallback(
+    (next: boolean) => {
+      if (controlledOnOpenChange) {
+        controlledOnOpenChange(next);
+      } else {
+        setInternalOpen(next);
+      }
+    },
+    [controlledOnOpenChange]
+  );
   const [loading, setLoading] = useState(false);
   const [lookupsLoading, setLookupsLoading] = useState(false);
 
@@ -145,6 +179,19 @@ export default function AddAssetModal({
   const [purchaseDetailsOpen, setPurchaseDetailsOpen] = useState(false);
   const [depreciationOpen, setDepreciationOpen] = useState(false);
 
+  const [acqState, setAcqState] = useState<AcquisitionSectionState>({
+    acquisitionSource: "",
+    voucherLineId: null,
+    selectedVoucher: null,
+    batchEnabled: false,
+    unitCount: 1,
+    units: [],
+    sharedCostVoucherLineId: null,
+    sharedCostAmount: 0,
+    sharedCostBasis: "equal",
+    adminOverride: false,
+  });
+
   const form = useForm<AssetFormValues>({
     resolver: zodResolver(assetFormSchema) as unknown as Resolver<
       AssetFormValues,
@@ -160,19 +207,62 @@ export default function AddAssetModal({
     setPreviewUrl(null);
     setPurchaseDetailsOpen(false);
     setDepreciationOpen(false);
+    setAcqState({
+      acquisitionSource: "",
+      voucherLineId: null,
+      selectedVoucher: null,
+      batchEnabled: false,
+      unitCount: 1,
+      units: [],
+      sharedCostVoucherLineId: null,
+      sharedCostAmount: 0,
+      sharedCostBasis: "equal",
+      adminOverride: false,
+    });
   }, [form]);
 
   const handleOpenChange = useCallback(
     (nextOpen: boolean) => {
-      if (!nextOpen) {
-        resetModalState();
-      } else {
-        resetModalState();
-      }
+      resetModalState();
       setOpen(nextOpen);
     },
-    [resetModalState]
+    [resetModalState, setOpen]
   );
+
+  // Apply external in-page prefill (e.g., from Asset Count "Register asset") whenever modal opens
+  useEffect(() => {
+    if (!open || !prefill) return;
+    resetModalState();
+    if (prefill.rfid_code?.trim()) {
+      form.setValue("rfid_code", prefill.rfid_code.trim());
+      form.setValue("security_tag", "Activated");
+    }
+    if (prefill.item_name?.trim()) {
+      form.setValue("item_name", prefill.item_name.trim());
+    }
+    if (prefill.serial?.trim()) {
+      form.setValue("serial", prefill.serial.trim());
+    }
+  }, [open, prefill, resetModalState, form]);
+
+  // Auto-open & pre-populate when navigated from Asset Count (Register asset / Register new asset)
+  useEffect(() => {
+    if (hasAppliedQueryPrefillRef.current) return;
+    const shouldCreate = searchParams.get("create");
+    const rfidParam = searchParams.get("rfid")?.trim() || "";
+    const descParam = searchParams.get("description")?.trim() || "";
+    const serialParam = searchParams.get("serial")?.trim() || "";
+
+    if (shouldCreate === "1" || rfidParam || descParam || serialParam) {
+      hasAppliedQueryPrefillRef.current = true;
+      const initial = getInitialFormValues();
+      if (rfidParam) initial.rfid_code = rfidParam;
+      if (descParam) initial.item_name = descParam;
+      if (serialParam) initial.serial = serialParam;
+      form.reset(initial);
+      setOpen(true);
+    }
+  }, [searchParams, form, setOpen]);
 
   const watchValues = form.watch();
   const cost = Number(watchValues.cost_per_item || 0);
@@ -270,7 +360,12 @@ export default function AddAssetModal({
     return [
       ...base,
       ...users
-        .filter((u) => Number(u.department_id) === selectedDepartmentId)
+        .filter(
+          (u) =>
+            Number(u.department_id) === selectedDepartmentId &&
+            u.clearance_status !== "In clearance" &&
+            u.clearance_status !== "Cleared"
+        )
         .map((u) => ({
           label: `${u.user_fname} ${u.user_lname}`.trim(),
           value: String(u.user_id),
@@ -456,11 +551,92 @@ export default function AddAssetModal({
       return;
     }
 
+    // 4. Mandatory Acquisition Source & Disbursement voucher linking rules
+    if (!acqState.acquisitionSource) {
+      toast.error("Acquisition Source is required before registering an asset.");
+      return;
+    }
+    if (acqState.acquisitionSource === "disbursement_linked" && !acqState.voucherLineId) {
+      toast.error(
+        "Please select a posted Disbursement voucher line or switch to 'Disbursement (pending link)'."
+      );
+      return;
+    }
+    if (acqState.acquisitionSource === "disbursement_linked" && acqState.selectedVoucher) {
+      const requestedTotal = acqState.batchEnabled
+        ? acqState.units.reduce((s, u) => s + Number(u.unitCost || 0), 0)
+        : Number(values.cost_per_item || 0);
+      if (requestedTotal > acqState.selectedVoucher.remaining_amount + 0.005) {
+        toast.error(
+          `Overdraw blocked: total linked amount exceeds remaining voucher balance (₱${acqState.selectedVoucher.remaining_amount.toLocaleString("en-US", { minimumFractionDigits: 2 })}).`
+        );
+        return;
+      }
+    }
+
     setLoading(true);
     try {
       let uploadedImageId = null;
       if (selectedFile) {
         uploadedImageId = await uploadToDirectus(selectedFile);
+      }
+
+      if (acqState.acquisitionSource === "disbursement_linked" && acqState.batchEnabled && acqState.units.length > 1) {
+        const sharedAllocations =
+          acqState.sharedCostVoucherLineId && acqState.sharedCostAmount > 0
+            ? allocateSharedCost(
+                acqState.sharedCostAmount,
+                acqState.units.map((u) => Number(u.unitCost || 0)),
+                acqState.sharedCostBasis
+              )
+            : acqState.units.map(() => 0);
+
+        let createdCount = 0;
+        for (let i = 0; i < acqState.units.length; i++) {
+          const unit = acqState.units[i];
+          const unitShared = sharedAllocations[i] || 0;
+          const unitTotalCost = Math.round((Number(unit.unitCost || 0) + unitShared) * 100) / 100;
+
+          const unitPayload = {
+            ...values,
+            asset_tag: "",
+            cost_per_item: unitTotalCost,
+            rfid_code: unit.rfidCode.trim() || null,
+            serial: unit.serial.trim() || null,
+            security_tag: values.security_tag?.trim() || "Deactivated",
+            quantity: 1,
+            date_acquired: format(values.date_acquired, "yyyy-MM-dd"),
+            available_for_use_date: format(values.available_for_use_date, "yyyy-MM-dd"),
+            warranty_until: values.warranty_until ? format(values.warranty_until, "yyyy-MM-dd") : null,
+            item_image: uploadedImageId,
+            acquisition_source: acqState.acquisitionSource,
+            voucher_line_id: acqState.voucherLineId,
+            voucher_linked_amount: Number(unit.unitCost || 0),
+            shared_cost_voucher_line_id: unitShared > 0 ? acqState.sharedCostVoucherLineId : null,
+            shared_cost_amount: unitShared,
+            shared_cost_basis: acqState.sharedCostBasis,
+            admin_override: acqState.adminOverride,
+          };
+
+          const res = await fetch("/api/fm/asset-management/registration", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(unitPayload),
+          });
+          const json = await res.json();
+          if (!res.ok) {
+            throw new Error(json.error || `Failed to register unit #${unit.unitIndex}`);
+          }
+          onLocalAppend(json.data);
+          createdCount++;
+        }
+
+        toast.success(
+          `Registered ${createdCount} asset unit(s) linked to ${acqState.selectedVoucher?.doc_no || "Disbursement"}.`
+        );
+        onSuccess();
+        handleOpenChange(false);
+        return;
       }
 
       const payload = {
@@ -472,6 +648,11 @@ export default function AddAssetModal({
         available_for_use_date: format(values.available_for_use_date, "yyyy-MM-dd"),
         warranty_until: values.warranty_until ? format(values.warranty_until, "yyyy-MM-dd") : null,
         item_image: uploadedImageId,
+        acquisition_source: acqState.acquisitionSource,
+        voucher_line_id:
+          acqState.acquisitionSource === "disbursement_linked" ? acqState.voucherLineId : null,
+        voucher_linked_amount: Number(values.cost_per_item || 0),
+        admin_override: acqState.adminOverride,
       };
 
       const res = await fetch("/api/fm/asset-management/registration", {
@@ -497,13 +678,17 @@ export default function AddAssetModal({
     }
   };
 
+  const isRfidLocked = Boolean(prefill?.lockRfid && prefill?.rfid_code?.trim());
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogTrigger asChild>
-        <Button className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium">
-          <Plus className="mr-2 h-4 w-4" /> Add New Asset
-        </Button>
-      </DialogTrigger>
+      {!hideTrigger && (
+        <DialogTrigger asChild>
+          <Button className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium">
+            <Plus className="mr-2 h-4 w-4" /> Add New Asset
+          </Button>
+        </DialogTrigger>
+      )}
       <DialogContent className="sm:max-w-3xl w-full max-h-[92vh] overflow-y-auto p-0 gap-0">
         <DialogHeader className="p-6 pb-2">
           <DialogTitle className="text-xl font-bold">Create New Asset</DialogTitle>
@@ -559,6 +744,19 @@ export default function AddAssetModal({
 
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="p-6 pt-2 space-y-4">
+            {/* Mandatory Acquisition Source & Disbursement Voucher Picker */}
+            <AcquisitionSourceSection
+              assetClass={watchValues.item_classification}
+              currentCost={Number(watchValues.cost_per_item || 0)}
+              state={acqState}
+              onChange={setAcqState}
+              onAutoFillCost={(cost) => {
+                if (cost > 0) {
+                  form.setValue("cost_per_item", cost, { shouldValidate: true });
+                }
+              }}
+            />
+
             {/* Row 1: Item Name */}
             <FormField
               control={form.control}
@@ -674,11 +872,16 @@ export default function AddAssetModal({
                         placeholder="Optional — scan or type tag ID"
                         {...field}
                         value={field.value || ""}
-                        className="h-10 text-sm"
+                        readOnly={isRfidLocked}
+                        className={`h-10 text-sm font-mono ${
+                          isRfidLocked ? "bg-muted text-muted-foreground cursor-not-allowed" : ""
+                        }`}
                       />
                     </FormControl>
                     <p className="text-[10px] text-muted-foreground h-4 leading-4">
-                      Optional · one tag per asset
+                      {isRfidLocked
+                        ? "Pre-filled & locked from Asset Count scan"
+                        : "Optional · one tag per asset"}
                     </p>
                     <FormMessage />
                   </FormItem>

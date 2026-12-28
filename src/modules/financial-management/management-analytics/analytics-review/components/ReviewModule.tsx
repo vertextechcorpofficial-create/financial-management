@@ -16,8 +16,9 @@ import { cn } from "@/lib/utils";
 import { BoardHeader, ErpTags, MicroLabel, Panel, Stat } from "./BoardKit";
 import { TrendChart } from "./Charts";
 import { ErpFormulaPanel } from "./ErpFormulaPanel";
-import { PERIOD_PARAM } from "./analytics-screens";
+import { COMPANY_PARAM, PERIOD_PARAM } from "./analytics-screens";
 import { displayDay } from "./dates";
+import { normalizeCompanyCode } from "../../shared/company";
 import type { PeriodPoint } from "../types";
 
 import { DateField } from "./DateField";
@@ -58,19 +59,14 @@ function readUrlPeriod(): string {
   return readUrlParam("period") ?? phtToday().slice(0, 7);
 }
 
-function readUrlCompany(): string {
-  return readUrlParam("company") ?? "ALL";
-}
-
 function writeUrl(period: string, company: string) {
   if (typeof window === "undefined") return;
   const params = new URLSearchParams(window.location.search);
   if (MONTH.test(period)) params.set("period", period);
   else params.delete("period");
-  if (company && company !== "ALL") params.set("company", company);
-  else params.delete("company");
-  const query = params.toString();
-  window.history.replaceState(null, "", query ? `?${query}` : window.location.pathname);
+  const normalized = normalizeCompanyCode(company);
+  params.set("company", normalized);
+  window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
 }
 
 function defaultActionDueDate(): string {
@@ -602,7 +598,7 @@ function ActiveItemWorkspace({
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
             {exception ? (
               <Link
-                href={`/fm/management-analytics/analytics-variance?company=${encodeURIComponent(exception.companyCode)}`}
+                href={`/fm/management-analytics/analytics-variance?company=${encodeURIComponent(normalizeCompanyCode(exception.companyCode))}&period=${encodeURIComponent(period)}`}
                 className="text-xs font-medium text-primary hover:underline"
               >
                 Open in Variance Protocol →
@@ -653,10 +649,9 @@ export function ReviewModule() {
   const searchParams = useSearchParams();
   const urlPeriod = searchParams.get(PERIOD_PARAM);
   const period = urlPeriod && MONTH.test(urlPeriod) ? urlPeriod : readUrlPeriod();
-  const [company, setCompanyState] = useState(readUrlCompany);
+  const company = normalizeCompanyCode(searchParams.get(COMPANY_PARAM));
   const setCompany = (next: string) => {
-    setCompanyState(next);
-    writeUrl(period, next);
+    writeUrl(period, normalizeCompanyCode(next));
   };
 
   const review = useReview(period, company);

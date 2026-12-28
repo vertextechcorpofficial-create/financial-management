@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
 import { COOKIE_NAME } from "@/lib/auth-utils";
+import { sanitizeErpPayload } from "../_lib/sanitizeErp";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -147,7 +148,7 @@ export async function GET(request: Request) {
       );
     }
 
-    const data = body.data ?? null;
+    const data = sanitizeErpPayload(body.data ?? null);
     const isSample = Boolean(data && typeof data === "object" && (data as { sample?: unknown }).sample === true);
 
     return NextResponse.json({

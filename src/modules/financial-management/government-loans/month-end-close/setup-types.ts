@@ -19,7 +19,13 @@ export type SetupPostedRun = {
   employees: number;
 };
 
+export type FailureReferences = {
+  loans: Record<number, string | null>;
+  runs: Record<number, string>;
+};
+
 export type PeriodSetupView = {
+  failureReferences?: FailureReferences;
   installed: boolean;
   openMonth: string | null;
   businessDate: string;
@@ -55,12 +61,13 @@ export type PayrollCoverageSummary = {
   controls: number;
   controlTotal: string;
   outcomes: number;
-  outcomeDetails: { status: "F" | "X"; payrollLoanId: number; reference: string; balance: string | null }[];
+  outcomeDetails: { status: "F" | "X"; runId: number; payrollLoanId: number; reference: string; balance: string | null }[];
   refunds: number;
   settled: boolean;
 };
 
 export type PayrollCoverageValidation = {
+  failureReferences?: FailureReferences;
   summary: PayrollCoverageSummary;
   warnings: string[];
   contractHash: string;

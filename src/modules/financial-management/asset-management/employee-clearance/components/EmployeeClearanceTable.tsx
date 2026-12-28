@@ -142,6 +142,14 @@ export default function EmployeeClearanceTable({
                             </span>
                           )}
                         </div>
+                      ) : emp.status === "Active" ? (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30">
+                          Active
+                        </span>
+                      ) : emp.status === "Cleared" ? (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                          Cleared
+                        </span>
                       ) : (
                         <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-muted text-muted-foreground">
                           {emp.status}

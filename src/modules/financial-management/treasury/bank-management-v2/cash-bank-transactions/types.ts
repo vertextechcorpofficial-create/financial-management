@@ -6,12 +6,34 @@
  * dates are PHT wall-clock `YYYY-MM-DD`.
  */
 
-export type TransactionKind = "CREDIT" | "DEBIT" | "INTEREST" | "TRANSFER";
+export type TransactionKind =
+  | "CREDIT"
+  | "DEBIT"
+  | "INTEREST"
+  | "TRANSFER"
+  | "DIRECT_BANK_COLLECTION"
+  | "GATEWAY_PAYOUT";
+
+/** Kinds this lane creates and posts itself; collection receipts and payouts are read-only. */
+export const POSTABLE_TRANSACTION_KINDS: readonly TransactionKind[] = [
+  "CREDIT",
+  "DEBIT",
+  "INTEREST",
+  "TRANSFER",
+] as const;
 
 /** Which way the row moved the bank account's balance. */
 export type TransactionDirection = "IN" | "OUT";
 
 export type MemoType = "CREDIT" | "DEBIT" | "INTEREST";
+
+export interface PayoutItemSummary {
+  id: number;
+  collectionInvoiceId: number | null;
+  collectionDetailId: number | null;
+  grossAmount: number;
+  reference: string | null;
+}
 
 export interface TransactionRow {
   /** Stable React key: `memo-12` or `transfer-7`. */
@@ -40,6 +62,8 @@ export interface TransactionRow {
   canPost: boolean;
   /** Mapping keys that row's entry needs and this instance has not mapped yet. */
   missingEntryKeys: string[];
+  /** Gateway payouts only: the collection payment lines the payout covered. */
+  payoutItems?: PayoutItemSummary[];
 }
 
 export interface AccountOption {
@@ -87,6 +111,57 @@ export interface TransactionFilters {
   page: number;
   /** Rows per page; the server falls back to `PAGE_SIZE` when it is missing. */
   pageSize?: number;
+}
+
+// ---------------------------------------------------------------------------
+// Gateway payout register (unmatched gateway collections, posted payouts, clearing summary)
+// ---------------------------------------------------------------------------
+
+export interface GatewayPaymentCandidate {
+  collectionDetailId: number;
+  collectionId: number;
+  collectionInvoiceId: number | null;
+  paymentMethodId: number;
+  paymentMethodLabel: string;
+  date: string;
+  reference: string;
+  customer: string | null;
+  amount: number;
+}
+
+export interface GatewayPayoutSummary {
+  /** Every posted, non-cancelled gateway collection payment line on record. */
+  totalGatewayCollections: number;
+  /** Gross amount of collection payment lines already covered by posted gateway payouts. */
+  grossPayoutsMatched: number;
+  /** Gateway collections not yet matched to a payout (clearing balance to zero out). */
+  remainingClearingBalance: number;
+  unmatchedCount: number;
+  unmatchedAmount: number;
+  payoutCount: number;
+}
+
+export interface GatewayPayoutRecord {
+  id: number;
+  payoutNo: string;
+  provider: string;
+  paymentMethodId: number | null;
+  bankAccountId: number;
+  payoutDate: string;
+  grossAmount: number;
+  feeAmount: number;
+  netAmount: number;
+  status: string;
+  journalEntryId: number | null;
+  remarks: string | null;
+  items: PayoutItemSummary[];
+}
+
+export interface GatewayPayoutsPayload {
+  candidates: GatewayPaymentCandidate[];
+  payouts: GatewayPayoutRecord[];
+  summary: GatewayPayoutSummary;
+  notice: string | null;
 }
 
 // ---------------------------------------------------------------------------

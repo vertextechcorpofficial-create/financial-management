@@ -64,7 +64,7 @@ export default function SettingsModule() {
           <p className="font-semibold text-sm">{error || "Failed to load settings."}</p>
         </div>
         <div>
-          <Button variant="outline" size="sm" onClick={refresh}>
+          <Button variant="outline" size="sm" onClick={() => void refresh()}>
             Retry
           </Button>
         </div>

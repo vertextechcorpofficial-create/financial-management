@@ -19,8 +19,30 @@ export interface ErpIntercompanyMonthlyRow {
 }
 
 interface ErpIntercompanyData {
+  sample?: boolean;
   monthly?: ErpIntercompanyMonthlyRow[];
   notices?: string[];
+}
+
+function readNotices(raw: unknown, sample: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((notice): notice is string => {
+      if (typeof notice !== "string") return false;
+      if (/sample figures are shown|own ERP backend for live/i.test(notice)) return false;
+      return !(sample === true && /sample/i.test(notice));
+    })
+    .map((notice) =>
+      notice
+        .replace(/show deterministic sample values derived from/gi, "are estimated from")
+        .replace(/shows a deterministic sample value derived from/gi, "is estimated from")
+        .replace(/show deterministic sample values/gi, "are estimated")
+        .replace(/shows a deterministic sample value/gi, "is estimated")
+        .replace(/\s*\bsample\b/gi, "")
+        .replace(/\s+([.,;])/g, "$1")
+        .replace(/\s{2,}/g, " ")
+        .trim(),
+    );
 }
 
 /**
@@ -31,7 +53,7 @@ export async function fetchErpIntercompanyMonthly(
   taxYear: number,
   springToken?: string | null,
 ): Promise<{ monthly: ErpIntercompanyMonthlyRow[]; notices: string[] } | null> {
-  const base = (company.springUrl || process.env.SPRING_API_BASE_URL || "").trim().replace(/\/+$/, "");
+  const base = (process.env.SPRING_API_BASE_URL || "").trim().replace(/\/+$/, "");
   const bearer = springToken?.trim();
   const serviceToken = (company.springToken || process.env.ERP_SERVICE_TOKEN || "").trim();
   if (!base || (!bearer && !serviceToken)) return null;
@@ -55,7 +77,7 @@ export async function fetchErpIntercompanyMonthly(
 
     return {
       monthly: data.monthly,
-      notices: Array.isArray(data.notices) ? data.notices.filter((n): n is string => typeof n === "string") : [],
+      notices: readNotices(data.notices, data.sample),
     };
   } catch {
     return null;

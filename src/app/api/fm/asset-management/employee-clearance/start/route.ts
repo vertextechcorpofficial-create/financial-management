@@ -4,6 +4,7 @@ import {
   fetchUsers,
   getDefaultUserId,
 } from "@/modules/financial-management/asset-management/registration/services/asset";
+import { getEmployeeClearanceStates } from "@/app/api/fm/asset-management/_lib/clearanceStatus";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
 const AUTH_HEADERS = {
@@ -49,22 +50,20 @@ export async function POST(req: Request) {
       ? `${targetUser.user_fname} ${targetUser.user_lname}`.trim()
       : `Employee #${employeeId}`;
 
-    // 1. Check if an open clearance_request already exists for this user_id
-    const existingRes = await fetch(
-      `${API_BASE_URL}/items/clearance_request?filter[user_id][_eq]=${employeeId}&sort=-id&limit=1`,
-      { headers: AUTH_HEADERS, cache: "no-store" }
-    );
-
-    if (existingRes.ok) {
-      const existingJson = (await existingRes.json()) as { data?: Array<Record<string, unknown>> };
-      const latest = existingJson.data?.[0];
-      const latestStatus = String(latest?.status || "").toLowerCase();
-      if (latest && latestStatus !== "cleared" && latestStatus !== "completed") {
-        return NextResponse.json(
-          { error: `${empName} is already in clearance.` },
-          { status: 409 }
-        );
-      }
+    // 1. Check live clearance status (allow Active employees, including cancelled/reactivated; block In clearance or Cleared)
+    const states = await getEmployeeClearanceStates();
+    const currentStatus = states.statusByUserId.get(employeeId) ?? "Active";
+    if (currentStatus === "In clearance") {
+      return NextResponse.json(
+        { error: `${empName} is already in clearance.` },
+        { status: 409 }
+      );
+    }
+    if (currentStatus === "Cleared") {
+      return NextResponse.json(
+        { error: `${empName} is already cleared. Reactivate the employee first before starting a new clearance.` },
+        { status: 409 }
+      );
     }
 
     // 2. Find or create a valid resignation_request (required FK resignation_id on clearance_request)
