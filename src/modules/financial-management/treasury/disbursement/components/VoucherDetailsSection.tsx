@@ -9,6 +9,7 @@ import { Plus, DownloadCloud, Paperclip, Trash2, UploadCloud, Loader2 } from "lu
 import { cn } from "@/lib/utils";
 import { SupplierDto, DepartmentDto } from "../types";
 import { toast } from "sonner";
+import { fileLink } from "@/lib/file-link";
 
 interface VoucherDetailsSectionProps {
     transactionTypeId: number | "";
@@ -182,7 +183,7 @@ export function VoucherDetailsSection({
                         <div className="flex items-center gap-2 truncate max-w-[80%]">
                             <Paperclip className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-500 shrink-0" />
                             <a 
-                                href={supportingDocumentsUrl.startsWith("http") ? supportingDocumentsUrl : `${(process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/+$/, "")}/assets/${supportingDocumentsUrl}?access_token=${process.env.NEXT_PUBLIC_DIRECTUS_STATIC_TOKEN || "AAKv73dkIV8DfAIA5vEt3eXVdIebzmBW"}`} 
+                                href={fileLink(supportingDocumentsUrl)} 
                                 target="_blank" 
                                 rel="noopener noreferrer" 
                                 className="text-xs font-semibold text-primary hover:underline truncate"

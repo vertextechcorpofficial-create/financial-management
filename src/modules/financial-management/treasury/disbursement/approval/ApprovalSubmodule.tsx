@@ -17,13 +17,12 @@ import { useDisbursement } from "../hooks/useDisbursement";
 import { formatCurrency, getVoucherStepIndex, VOUCHER_STEPS } from "../utils/disbursement-utils";
 import { format } from "date-fns";
 import { cn } from "@/lib/utils";
+import { fileLink } from "@/lib/file-link";
 
 // Attachment preview sub-component
 function AttachmentPreview({ docUrl }: { docUrl: string }) {
     const [contentType, setContentType] = useState<string>("");
-    const cleanBase = (process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/+$/, "");
-    const token = process.env.NEXT_PUBLIC_DIRECTUS_STATIC_TOKEN || "AAKv73dkIV8DfAIA5vEt3eXVdIebzmBW";
-    const viewUrl = docUrl.startsWith("http") ? docUrl : `${cleanBase}/assets/${docUrl}?access_token=${token}`;
+    const viewUrl = fileLink(docUrl);
 
     useEffect(() => {
         if (!viewUrl) return;
