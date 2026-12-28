@@ -1,18 +1,13 @@
 "use client";
 
 import * as React from "react";
-import { TableFooter } from "../../shared/TableFooter";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { RowActions } from "../../shared/RowActions";
 
 /**
- * The LGU asset management system's own administration. Section 2 of the guide gives the System
- * Admin the lists a module runs on, so this screen owns the LGU reference data only: asset
- * classes, conditions and offices. No barangay data appears here.
- *
- * Table 5 keeps this with the System Admin, so the page behind it refuses everyone else.
+ * The LGU asset management system's own administration. Owns the LGU reference data only:
+ * asset classes, conditions and offices. User access is managed in VOS User Management.
  */
 
 const API = "/api/fm/lgu-asset-management-system/system-admin";
@@ -36,29 +31,6 @@ interface ListsPayload {
   usage: Record<string, number>;
 }
 
-interface AccountRow {
-  email: string;
-  name: string;
-  blocked: boolean;
-}
-
-interface RoleRow {
-  id: number;
-  email: string;
-  role: string;
-  status: string;
-}
-
-interface AccountsPayload {
-  accounts: AccountRow[];
-  roles: RoleRow[];
-}
-
-const LGU_ROLES = [
-  { value: "municipal", label: "Municipal" },
-  { value: "system_admin", label: "System Admin" },
-];
-
 interface Column {
   field: string;
   label: string;
@@ -70,201 +42,6 @@ const YES_NO = [
   { value: "1", label: "Yes" },
   { value: "0", label: "No" },
 ];
-
-function AccountsCard({ setNotice, setError }: { setNotice: (v: string | null) => void; setError: (v: string | null) => void }) {
-  const [data, setData] = React.useState<AccountsPayload | null>(null);
-  const [query, setQuery] = React.useState("");
-  const [roleFilter, setRoleFilter] = React.useState("");
-  const [drafts, setDrafts] = React.useState<Record<string, string>>({});
-  const [page, setPage] = React.useState(1);
-  const PAGE_SIZE = 50;
-  const [busy, setBusy] = React.useState(false);
-
-  const load = React.useCallback(async () => {
-    setData((await call("?view=accounts")) as AccountsPayload);
-  }, []);
-
-  React.useEffect(() => {
-    void load().catch((err) => setError(err instanceof Error ? err.message : String(err)));
-  }, [load, setError]);
-
-  const heldBy = React.useMemo(() => {
-    const map = new Map<string, RoleRow[]>();
-    for (const row of data?.roles ?? []) {
-      const key = row.email.toLowerCase();
-      map.set(key, [...(map.get(key) ?? []), row]);
-    }
-    return map;
-  }, [data]);
-
-  const rows = React.useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return (data?.accounts ?? []).filter((account) => {
-      if (needle && !(account.name + " " + account.email).toLowerCase().includes(needle)) return false;
-      const held = heldBy.get(account.email.toLowerCase()) ?? [];
-      if (roleFilter === "none" && held.length) return false;
-      if (roleFilter && roleFilter !== "none" && !held.some((row) => row.role === roleFilter)) return false;
-      return true;
-    });
-  }, [data, query, roleFilter, heldBy]);
-
-  async function save(email: string) {
-    const role = drafts[email] ?? "";
-    if (!role) {
-      setError("Choose a role for " + email + " first.");
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      await call("", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ kind: "role", email, role }) });
-      setNotice(email + " now holds " + role.replace(/_/g, " ") + ".");
-      setDrafts((prev) => {
-        const next = { ...prev };
-        delete next[email];
-        return next;
-      });
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function revoke(id: number) {
-    setBusy(true);
-    setError(null);
-    try {
-      await call("", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ kind: "role-off", id }) });
-      setNotice("That role is now inactive. The row is kept for audit.");
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/70 bg-card/40 p-4">
-      <div className="text-sm font-medium">Accounts and roles</div>
-      <div className="mt-1 text-sm text-muted-foreground">
-        The two roles that may use this module, Municipal and System Admin. Turning a role off keeps it on record for audit.
-      </div>
-
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Input className="max-w-xs" placeholder="Filter by name or email" value={query} onChange={(e) => setQuery(e.target.value)} />
-        <select
-          className="cursor-pointer h-9 rounded-md border bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
-          value={roleFilter}
-          onChange={(e) => setRoleFilter(e.target.value)}
-        >
-          <option value="">any role</option>
-          <option value="none">no role yet</option>
-          {LGU_ROLES.map((role) => (
-            <option key={role.value} value={role.value}>
-              {role.label}
-            </option>
-          ))}
-        </select>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={!query && !roleFilter}
-          onClick={() => {
-            setQuery("");
-            setRoleFilter("");
-          }}
-        >
-          Clear
-        </Button>
-        <span className="text-xs text-muted-foreground">{rows.length} account(s)</span>
-      </div>
-
-      <div className="mt-3 min-h-0 flex-1 overflow-auto">
-        <table className="w-full text-sm">
-          <thead className="sticky top-0 z-10 bg-background">
-            <tr className="border-b text-left">
-              <th className="p-2">Name</th>
-              <th className="p-2">Email</th>
-              <th className="p-2">Roles held here</th>
-              <th className="p-2">Give a role</th>
-              <th className="p-2" />
-            </tr>
-          </thead>
-          <tbody>
-            {rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((account) => {
-              const held = heldBy.get(account.email.toLowerCase()) ?? [];
-              return (
-                <tr key={account.email} className="border-b last:border-0">
-                  <td className="p-2">
-                    {account.name}
-                    {account.blocked ? <span className="ml-2 text-xs text-destructive">blocked</span> : null}
-                  </td>
-                  <td className="p-2 text-muted-foreground">{account.email}</td>
-                  <td className="p-2">
-                    <span className="flex flex-wrap gap-1">
-                      {held.map((row) => (
-                        <span key={row.id} className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs">
-                          {row.role.replace(/_/g, " ")}
-                          <button
-                            type="button"
-                            aria-label={"Turn off the " + row.role.replace(/_/g, " ") + " role for " + row.email}
-                            className="inline-flex size-6 items-center justify-center rounded text-muted-foreground outline-none transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
-                            disabled={busy}
-                            onClick={() => void revoke(row.id)}
-                          >
-                            <span aria-hidden="true">x</span>
-                          </button>
-                        </span>
-                      ))}
-                      {held.length === 0 ? <span className="text-xs text-muted-foreground">no role yet</span> : null}
-                    </span>
-                  </td>
-                  <td className="p-2">
-                    <select
-                      className="cursor-pointer h-9 rounded-md border bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                      value={drafts[account.email] ?? ""}
-                      onChange={(e) => setDrafts({ ...drafts, [account.email]: e.target.value })}
-                    >
-                      <option value="">add a role</option>
-                      {LGU_ROLES.map((role) => (
-                        <option key={role.value} value={role.value}>
-                          {role.label}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="p-2 text-right">
-                    <Button size="sm" disabled={busy} onClick={() => void save(account.email)}>
-                      Save
-                    </Button>
-                  </td>
-                </tr>
-              );
-            })}
-            {rows.length === 0 ? (
-              <tr>
-                <td colSpan={5} className="p-4 text-center text-sm text-muted-foreground">
-                  No account matches.
-                </td>
-              </tr>
-            ) : null}
-          </tbody>
-        </table>
-      </div>
-      <TableFooter
-        page={page}
-        pageSize={PAGE_SIZE}
-        total={rows.length}
-        onPageChange={setPage}
-        noun="account"
-        pageSizes={[20, 50, 100]}
-      />
-    </div>
-  );
-}
 
 async function call(path: string, init?: RequestInit) {
   const res = await fetch(API + path, init);
@@ -461,7 +238,7 @@ function ListCard({
 
 export function LguSystemAdminScreen({ email }: { email: string | null }) {
   const [lists, setLists] = React.useState<ListsPayload | null>(null);
-  const [tab, setTab] = React.useState<Kind | "accounts">("accounts");
+  const [tab, setTab] = React.useState<Kind>("class");
   const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
 
@@ -524,7 +301,6 @@ export function LguSystemAdminScreen({ email }: { email: string | null }) {
     <div className="flex h-full min-h-0 flex-col gap-4 overflow-hidden p-4">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="text-2xl font-semibold tracking-tight">LGU Asset Management, System Admin</h1>
-        <Badge variant="outline">System Admin</Badge>
         {email ? <span className="text-sm text-muted-foreground">{email}</span> : null}
       </div>
       <p className="text-sm text-muted-foreground">
@@ -532,9 +308,6 @@ export function LguSystemAdminScreen({ email }: { email: string | null }) {
       </p>
 
       <div className="flex flex-wrap items-center gap-1 rounded-md border bg-muted/20 p-2">
-        <Button size="sm" variant={tab === "accounts" ? "secondary" : "ghost"} onClick={() => setTab("accounts")}>
-          Accounts and roles
-        </Button>
         {specs.map((spec) => (
           <Button key={spec.kind} size="sm" variant={tab === spec.kind ? "secondary" : "ghost"} onClick={() => setTab(spec.kind)}>
             {spec.title}
@@ -546,9 +319,6 @@ export function LguSystemAdminScreen({ email }: { email: string | null }) {
       {error ? <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{error}</div> : null}
       {notice ? <div className="rounded-md border bg-muted/40 p-3 text-sm">{notice}</div> : null}
 
-      {tab === "accounts" ? (
-        <AccountsCard setError={setError} setNotice={setNotice} />
-      ) : (
       <ListCard
         key={active.kind}
         kind={active.kind}
@@ -560,7 +330,6 @@ export function LguSystemAdminScreen({ email }: { email: string | null }) {
         setError={setError}
         setNotice={setNotice}
       />
-      )}
     </div>
   );
 }

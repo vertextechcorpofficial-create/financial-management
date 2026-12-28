@@ -18,6 +18,8 @@ export async function GET() {
     permissions: {
       view: can(access, "view"),
       register: can(access, "register"),
+      editRecord: can(access, "editRecord"),
+      cancelRecord: can(access, "cancelRecord"),
       assign: can(access, "assign"),
       condition: can(access, "condition"),
       disposeRequest: can(access, "disposeRequest"),
