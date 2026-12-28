@@ -1,39 +1,11 @@
 import { enc, forget, get, num, patch, post, text } from "../../shared/api";
 
 /**
- * Section 2 and Table 5 of the guide: the System Admin sets up the barangays, the offices and
- * the lists, and gives every user a role and a barangay. Table 4 makes the barangay code the
- * stem of the asset ID, so the code is maintained here and nowhere else.
- *
- * Platform users carry UUID ids, so a role row is always matched by email (user_email, compared
- * without case) and the legacy integer user_id column is never written.
+ * Manages the barangay asset reference lists: barangays, offices, custodians, asset
+ * classifications, and item types. User and module access belong in VOS User Management.
  */
 
 type Row = Record<string, unknown>;
-
-export const ADMIN_ROLES = ["barangay_admin", "property_custodian", "encoder", "viewer", "municipal", "system_admin"] as const;
-export type AdminRoleName = (typeof ADMIN_ROLES)[number];
-
-const ROLE_SET = new Set<string>(ADMIN_ROLES);
-
-export function isAdminRole(value: string): boolean {
-  return ROLE_SET.has(value);
-}
-
-export interface AdminUser {
-  id: string;
-  email: string;
-  name: string;
-  status: string | null;
-}
-
-export interface AdminRole {
-  id: number;
-  user_email: string | null;
-  barangay_id: number | null;
-  role: string;
-  status: string;
-}
 
 export interface AdminBarangay {
   id: number;
@@ -81,125 +53,6 @@ export interface AdminReferenceData {
   itemTypes: AdminItemType[];
   /** how many records point at each row, keyed "kind:id". A non zero count blocks delete. */
   usage: Record<string, number>;
-}
-
-/* --------------------------------------------------------------- the role table */
-
-const ROLE_FIELDS = "id,user_email,barangay_id,role,status";
-
-function mapUser(row: Row): AdminUser {
-  const email = text(row.email).trim();
-  const first = text(row.first_name).trim();
-  const last = text(row.last_name).trim();
-  return {
-    id: text(row.id),
-    email,
-    name: [first, last].filter(Boolean).join(" ") || email,
-    status: typeof row.status === "string" ? row.status : null,
-  };
-}
-
-function mapRole(row: Row): AdminRole {
-  const email = text(row.user_email).trim();
-  return {
-    id: Number(row.id),
-    user_email: email || null,
-    barangay_id: num(row.barangay_id),
-    role: text(row.role),
-    status: text(row.status),
-  };
-}
-
-/** Directus returns a bit column as a Buffer, so a deleted flag can arrive in three shapes. */
-function isDeletedFlag(value: unknown): boolean {
-  if (value === true || value === 1 || value === "1") return true;
-  if (value && typeof value === "object" && "data" in (value as Record<string, unknown>)) {
-    const data = (value as { data?: unknown }).data;
-    if (Array.isArray(data)) return Number(data[0] ?? 0) === 1;
-  }
-  return false;
-}
-
-function mapPlatformUser(row: Row): AdminUser {
-  const email = text(row.user_email).trim();
-  const name = [text(row.user_fname).trim(), text(row.user_lname).trim()].filter(Boolean).join(" ");
-  return {
-    id: String(row.user_id ?? email),
-    email,
-    name: name || email,
-    status: row.is_blocked === true ? "blocked" : "active",
-  };
-}
-
-/**
- * The real logins live in the platform user table, collection "user", which carries user_email.
- * The Directus system users collection only holds a handful of service accounts, so it is the
- * fallback, not the source. A failure returns an empty list so the screen still opens.
- */
-export async function listUsers(): Promise<AdminUser[]> {
-  const rows = await get<Row[]>(
-    "/items/user?fields=user_id,user_email,user_fname,user_lname,is_deleted,is_blocked&limit=-1&sort=user_lname,user_fname"
-  ).catch(() => null);
-  if (rows) {
-    return rows
-      .filter((row) => !isDeletedFlag(row.is_deleted))
-      .map(mapPlatformUser)
-      .filter((user) => user.email.includes("@"));
-  }
-  try {
-    const fallback = await get<Row[]>("/users?fields=id,email,first_name,last_name,status&limit=-1&sort=first_name");
-    return (fallback ?? []).filter((row) => text(row.email).includes("@")).map(mapUser);
-  } catch {
-    return [];
-  }
-}
-
-export async function listRoles(): Promise<AdminRole[]> {
-  const rows = await get<Row[]>("/items/brgy_user_role?sort=user_email&limit=-1&fields=" + ROLE_FIELDS);
-  return (rows ?? []).map(mapRole);
-}
-
-function sameEmail(a: string, b: string): boolean {
-  return a.trim().toLowerCase() === b.trim().toLowerCase();
-}
-
-/**
- * One row per user is the intent of Table 5, so the existing row for this email is updated and
- * only a user without a row gets a new active one. The email is matched case-insensitively by
- * fetching the candidates and comparing the trimmed values.
- */
-export async function saveRole(input: { email: string; role: string; barangayId: number | null }): Promise<AdminRole> {
-  // the role cache lives for a minute, so a grant lands on the next request after this call
-  forget("roles:");
-  const email = text(input.email).trim();
-  if (!email) throw new Error("An email is required to assign a role.");
-  if (!email.includes("@")) throw new Error("That does not look like an email address: " + email + ".");
-  if (!isAdminRole(input.role)) {
-    throw new Error("Choose one of the six roles: " + ADMIN_ROLES.join(", ") + ".");
-  }
-  const requested = num(input.barangayId);
-  const barangayId = requested && requested > 0 ? requested : null;
-
-  const rows = await get<Row[]>(
-    "/items/brgy_user_role?filter=" + enc({ user_email: { _icontains: email } }) + "&fields=" + ROLE_FIELDS + "&limit=-1"
-  );
-  // rule 18: one person may hold several roles, so the same email with a different role is a second row
-  const existing = (rows ?? []).find((row) => sameEmail(text(row.user_email), email) && text(row.role) === input.role) ?? null;
-
-  const body: Row = { user_email: email, role: input.role, barangay_id: barangayId, status: "active" };
-  if (existing) {
-    const saved = await patch<Row>("/items/brgy_user_role/" + Number(existing.id), body);
-    return mapRole(saved ?? { ...existing, ...body });
-  }
-  const created = await post<Row>("/items/brgy_user_role", body);
-  return mapRole(created ?? body);
-}
-
-/** Table 5 says records are kept for audit, so a role is turned inactive and never deleted. */
-export async function deactivateRole(id: number): Promise<void> {
-  if (!Number.isFinite(id) || id <= 0) throw new Error("A role row is required to deactivate.");
-  await patch("/items/brgy_user_role/" + id, { status: "inactive" });
-  forget("roles:");
 }
 
 /* --------------------------------------------------------------- the reference lists */
